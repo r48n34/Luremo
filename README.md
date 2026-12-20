@@ -1,41 +1,214 @@
-# Dev-RBox
+<div align="center">
 
-A fast, lightweight **Rust + Tauri v2** desktop application (Windows primary, macOS supported) for **Obsidian-style Markdown notes**, **OS folder navigation**, **Quick Command**, and **non-developer-friendly GitHub Sync**, styled with an **Affect UI** design language.
+<img src="./assets/banner.svg" alt="Dev-RBox — Fast, lightweight Rust + Tauri v2 desktop workspace" width="100%" />
 
-## Core Features
+<br />
 
-- **Notes Vault (Obsidian-inspired)**: Plain `.md` files stored locally, nested folders, tabs, auto-save, `[[WikiLinks]]`, and Edit / Split / Reading preview modes.
-- **OS Folder Navigation**: Pin project or system folders with separate Windows and macOS paths under one synced bookmark; 1-click launch into **Windows Explorer / macOS Finder**, **Windows Terminal / PowerShell / Terminal**, **VS Code (or custom editor)**, or copy path.
-- **Quick Command Palette (`Ctrl+K` / `Ctrl+P`)**: Instant fuzzy jump across notes (`#`), OS folders (`/`), sync actions, and workspace commands (`>`). Press `Shift+Enter` on a folder to open Terminal or `Alt+Enter` to open your code editor.
-- **GitHub Sync (No Git CLI Required)**: Pure-Rust GitHub API 3-way sync engine for notes and settings. Includes browser **Device Flow OAuth** (with optional GitHub OAuth Client ID), a **Guided 1-Click Token Connect** fallback, 1-click private repository creation, OS credential manager storage (Windows Credential Manager / macOS Keychain), live sync step trails, and 1-click conflict resolution cards.
-- **Fast Open & Lightweight**: Native WebView2 on Windows, ~117 kB gzipped frontend bundle, optional **Minimize to System Tray** for instant reopen.
+**A fast, lightweight, keyboard-first desktop cockpit for Markdown notes, cross-OS folder navigation, Quick Command, and zero-CLI GitHub Sync.**
 
-## Development
+<br />
+
+[![Version](https://img.shields.io/badge/version-0.1.0-2f6bff?style=flat-square&labelColor=161618)](./package.json)
+[![Tauri v2](https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square&logo=tauri&logoColor=white&labelColor=161618)](https://v2.tauri.app/)
+[![Rust](https://img.shields.io/badge/Rust-2021-CE422B?style=flat-square&logo=rust&logoColor=white&labelColor=161618)](https://www.rust-lang.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black&labelColor=161618)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white&labelColor=161618)](https://www.typescriptlang.org/)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-22c55e?style=flat-square&labelColor=161618)](#-development)
+[![Bundle](https://img.shields.io/badge/frontend%20bundle-~117%20kB%20gzip-ededed?style=flat-square&labelColor=161618)](#-development)
+
+<p>
+  <a href="#-highlights">Highlights</a> •
+  <a href="#-quick-command">Quick Command</a> •
+  <a href="#-github-sync-no-git-cli">GitHub Sync</a> •
+  <a href="#-architecture">Architecture</a> •
+  <a href="#-development">Development</a> •
+  <a href="#-roadmap">Roadmap</a>
+</p>
+
+</div>
+
+---
+
+<p align="center">
+  <img src="./assets/showcase.svg" alt="Dev-RBox Affect UI Workspace Preview" width="100%" />
+</p>
+
+## ⚡ Why Dev-RBox?
+
+Most developer knowledge tools are either **heavy Electron apps** that take seconds to open, or **cloud-locked SaaS** that bury your notes behind proprietary formats. **Dev-RBox** takes the opposite route:
+
+- **Local-first plain Markdown** — your notes stay as real `.md` files you own forever.
+- **Native speed & tiny footprint** — powered by **Rust + Tauri v2** (WebView2 on Windows), `~117 kB` gzipped frontend bundle, and optional **Minimize to System Tray** for instant reopen.
+- **Built for daily dev workflows** — jump between notes, pinned OS project folders, your terminal, and your code editor without lifting your hands off the keyboard.
+- **Calm Affect UI aesthetic** — luminance-stepped dark & light themes with restrained motion and zero visual clutter.
+
+---
+
+## ✨ Highlights
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📝 Notes Vault (Obsidian-inspired)</h3>
+      <ul>
+        <li>Plain <code>.md</code> files stored locally in nested folders</li>
+        <li>Multi-tab workspace with instant auto-save</li>
+        <li><code>[[WikiLinks]]</code> for fast cross-note navigation</li>
+        <li>Switch seamlessly between <strong>Edit</strong>, <strong>Split</strong>, and <strong>Read</strong> modes</li>
+        <li>Sanitized Markdown rendering via <code>marked</code> + <code>DOMPurify</code></li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>📂 Cross-OS Folder Navigation</h3>
+      <ul>
+        <li>Pin project and system folders under a single synced bookmark</li>
+        <li>Separate <strong>Windows</strong> and <strong>macOS</strong> paths per bookmark</li>
+        <li>1-click launch into <strong>Explorer / Finder</strong></li>
+        <li>1-click launch into <strong>Windows Terminal / PowerShell / Terminal</strong></li>
+        <li>Open directly in <strong>VS Code</strong> (or custom editor) or copy path</li>
+      </ul>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⌨️ Quick Command Palette</h3>
+      <ul>
+        <li>Instant fuzzy jump with <code>Ctrl+K</code> / <code>Ctrl+P</code></li>
+        <li>Filter scopes for notes (<code>#</code>), folders (<code>/</code>), and commands (<code>&gt;</code>)</li>
+        <li><code>Shift+Enter</code> on a folder opens it in your terminal</li>
+        <li><code>Alt+Enter</code> on a folder opens it in your code editor</li>
+      </ul>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🔄 Pure-Rust GitHub Sync</h3>
+      <ul>
+        <li>3-way sync engine for notes &amp; settings — <strong>no Git CLI required</strong></li>
+        <li>Browser <strong>Device Flow OAuth</strong> or guided 1-click Token Connect</li>
+        <li>1-click private repository creation via the GitHub API</li>
+        <li>Secrets stored in <strong>Windows Credential Manager / macOS Keychain</strong></li>
+        <li>Live sync step trails &amp; 1-click conflict resolution cards</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+---
+
+## ⌨️ Quick Command
+
+Hit **`Ctrl+K`** or **`Ctrl+P`** anywhere in the workspace to jump without touching your mouse.
+
+| Prefix / Shortcut | Action |
+| :--- | :--- |
+| **`#`** | Fuzzy search and open Markdown notes in your vault |
+| **`/`** | Fuzzy search pinned OS folders (shows your current OS path) |
+| **`>`** | Run workspace commands, theme switches, and GitHub sync actions |
+| **`Enter`** | Open the selected note, run the command, or reveal folder in Explorer / Finder |
+| **`Shift + Enter`** | Open the selected folder directly in **Terminal / PowerShell** |
+| **`Alt + Enter`** | Open the selected folder directly in **VS Code** (or your configured editor) |
+
+---
+
+## 🔄 GitHub Sync (No Git CLI)
+
+<p align="center">
+  <img src="./assets/sync-flow.svg" alt="Pure-Rust 3-Way GitHub Sync Architecture" width="100%" />
+</p>
+
+Dev-RBox includes a built-in **pure-Rust** sync engine (`reqwest` + `rustls` + `sha2` + `keyring`) that talks directly to the GitHub API — so you never have to install Git or resolve cryptic CLI merge errors.
+
+<details>
+<summary><b>Optional: Enable GitHub Browser Device Flow Sign-In</b></summary>
+
+<br />
+
+1. Go to GitHub **Settings → Developer settings → OAuth Apps → New OAuth App**.
+2. Check **Enable Device Flow** (no client secret is required).
+3. Paste the public **Client ID** into **Dev-RBox → Settings → GitHub OAuth App Client ID**, or set the `RBOX_GITHUB_CLIENT_ID` environment variable at build time.
+4. Alternatively, use **Quick Connect with Token** inside the **Sync** tab for an immediate 2-step setup without creating an OAuth App.
+
+</details>
+
+---
+
+## 🏗 Architecture
+
+```text
+dev-rbox/
+├── assets/                   # README banners & visual diagrams
+├── src/                      # React 19 + TypeScript + Vite frontend
+│   ├── components/
+│   │   ├── CommandPalette/   # Ctrl+K / Ctrl+P fuzzy launcher
+│   │   ├── Folders/          # Cross-OS folder bookmarks & modal
+│   │   ├── Layout/           # Activity ribbon & status bar
+│   │   ├── Notes/            # Vault tree, tab bar & Edit/Split/Read editor
+│   │   ├── Settings/         # Theme, editor, tray & OAuth configuration
+│   │   └── Sync/             # Live sync trails & conflict resolution UI
+│   ├── lib/                  # Fuzzy search, Markdown pipeline & Tauri IPC
+│   ├── styles/               # Affect UI design tokens (dark & light)
+│   └── types/                # Shared TypeScript interfaces
+└── src-tauri/                # Rust + Tauri v2 native backend
+    └── src/
+        ├── auth.rs           # Device Flow OAuth & OS keyring storage
+        ├── github_sync.rs    # Pure-Rust 3-way GitHub API sync engine
+        ├── models.rs         # Serde data models
+        ├── os_nav.rs         # Explorer/Finder, Terminal & Editor launchers
+        └── storage.rs        # Local vault & settings persistence
+```
+
+---
+
+## 🚀 Development
 
 ### Prerequisites
-- [Rust](https://rustup.rs/) (MSVC toolchain + Visual Studio Build Tools on Windows)
-- [Bun](https://bun.sh/) (or Node.js)
 
-### Run in Development Mode
+- **[Rust](https://rustup.rs/)** — stable toolchain (MSVC + Visual Studio Build Tools on Windows)
+- **[Bun](https://bun.sh/)** — or Node.js for frontend scripts
+
+### Run Locally
+
 ```powershell
+# Install frontend dependencies
 bun install
+
+# Launch Dev-RBox in development mode (hot reload)
 bun run tauri dev
 ```
 
-### Run Tests & Production Build
+### Test & Build
+
 ```powershell
-# Frontend typecheck & bundle
+# Frontend typecheck & production bundle
 bun run build
 
-# Rust unit tests
+# Rust backend unit tests
 cargo test --manifest-path src-tauri/Cargo.toml
 
-# Production desktop installer / executable
+# Production desktop installer / executable (LTO + size-optimized)
 bun run tauri build
 ```
 
-### Optional: Enabling GitHub Browser Device Flow Sign-In
-1. Go to GitHub **Settings → Developer settings → OAuth Apps → New OAuth App**.
-2. Check **Enable Device Flow** (no client secret is required).
-3. Paste the public **Client ID** into **Dev-RBox → Settings → GitHub OAuth App Client ID** (or set `RBOX_GITHUB_CLIENT_ID` at build time).
-4. Alternatively, use **Quick Connect with Token** inside the Sync tab for immediate 2-step setup without creating an OAuth App.
+> **Note:** Release builds in [`src-tauri/Cargo.toml`](./src-tauri/Cargo.toml) enable `opt-level = "s"`, `lto = true`, `codegen-units = 1`, `strip = true`, and `panic = "abort"` for a lean native binary.
+
+---
+
+## 🗺 Roadmap
+
+- [x] Obsidian-inspired local `.md` vault with `[[WikiLinks]]` & Split view
+- [x] Dual-path Windows / macOS folder bookmarks with 1-click Terminal & Editor launch
+- [x] Quick Command palette (`Ctrl+K` / `Ctrl+P`) with fuzzy prefixes (`#`, `/`, `>`)
+- [x] Pure-Rust 3-way GitHub Sync with Device Flow OAuth & OS Keychain storage
+- [x] Affect UI dark & light themes + optional Minimize to System Tray
+- [ ] Full-text search across all notes in the vault
+- [ ] Prebuilt GitHub Releases binaries for Windows & macOS
+- [ ] Automated Linux compatibility testing
+
+---
+
+<div align="center">
+
+Built with **Rust**, **Tauri v2**, **React 19**, and calm **Affect UI** tokens.
+
+If you find Dev-RBox useful, consider giving it a ⭐ on GitHub!
+
+</div>

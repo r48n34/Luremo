@@ -1,0 +1,64 @@
+<svg width="1200" height="220" viewBox="0 0 1200 220" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Pure-Rust 3-Way GitHub Sync Flow — No Git CLI Required">
+  <defs>
+    <linearGradient id="bgFlow" x1="0" y1="0" x2="1200" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#101012"/>
+      <stop offset="50%" stop-color="#14151b"/>
+      <stop offset="100%" stop-color="#101012"/>
+    </linearGradient>
+    <radialGradient id="centerGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(600 110) scale(300 120)">
+      <stop offset="0%" stop-color="#2f6bff" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#2f6bff" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="flowClip">
+      <rect width="1200" height="220" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#flowClip)">
+    <rect width="1200" height="220" fill="url(#bgFlow)"/>
+    <rect width="1200" height="220" fill="url(#centerGlow)"/>
+
+    <!-- Title -->
+    <text x="600" y="34" text-anchor="middle" fill="#86868f" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5" font-weight="600" letter-spacing="1.2">ZERO-CLI PURE-RUST 3-WAY GITHUB SYNC</text>
+
+    <!-- Connector arrows -->
+    <line x1="330" y1="122" x2="432" y2="122" stroke="#2f6bff" stroke-width="2" stroke-dasharray="5 5"/>
+    <polygon points="434,122 424,116 424,128" fill="#5a8dff"/>
+    <polygon points="328,122 338,116 338,128" fill="#5a8dff"/>
+
+    <line x1="768" y1="122" x2="870" y2="122" stroke="#22c55e" stroke-width="2" stroke-dasharray="5 5"/>
+    <polygon points="872,122 862,116 862,128" fill="#4ade80"/>
+    <polygon points="766,122 776,116 776,128" fill="#4ade80"/>
+
+    <!-- Node 1: Local Vault -->
+    <rect x="64" y="64" width="260" height="116" rx="14" fill="#161618" stroke="rgba(255,255,255,0.10)"/>
+    <rect x="86" y="84" width="32" height="32" rx="8" fill="rgba(47,107,255,0.16)" stroke="rgba(47,107,255,0.34)"/>
+    <text x="102" y="105" text-anchor="middle" fill="#7aa4ff" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">MD</text>
+    <text x="130" y="99" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700">Local Workspace</text>
+    <text x="130" y="116" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">Plain .md files + settings</text>
+    <text x="86" y="148" fill="#b5b5bc" font-family="ui-monospace, Consolas, monospace" font-size="11">• Win &amp; macOS paths synced</text>
+    <text x="86" y="165" fill="#b5b5bc" font-family="ui-monospace, Consolas, monospace" font-size="11">• Auto-save &amp; local first</text>
+
+    <!-- Node 2: Pure-Rust Sync Engine -->
+    <rect x="440" y="56" width="320" height="132" rx="14" fill="#1c1c1f" stroke="rgba(47,107,255,0.45)"/>
+    <rect x="462" y="76" width="34" height="34" rx="8" fill="#2f6bff"/>
+    <text x="479" y="98" text-anchor="middle" fill="#ffffff" font-family="ui-monospace, Consolas, monospace" font-size="14" font-weight="700">RS</text>
+    <text x="508" y="92" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="15.5" font-weight="700">3-Way Sync Engine</text>
+    <text x="508" y="109" fill="#7aa4ff" font-family="ui-monospace, Consolas, monospace" font-size="11">reqwest · rustls · sha2 · keyring</text>
+    <text x="462" y="142" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ Device Flow OAuth or 1-click Token</text>
+    <text x="462" y="160" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ OS Credential Manager / Keychain</text>
+    <text x="462" y="178" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ Live step trails &amp; conflict cards</text>
+
+    <!-- Node 3: Private GitHub Repo -->
+    <rect x="876" y="64" width="260" height="116" rx="14" fill="#161618" stroke="rgba(255,255,255,0.10)"/>
+    <rect x="898" y="84" width="32" height="32" rx="8" fill="rgba(34,197,94,0.16)" stroke="rgba(34,197,94,0.34)"/>
+    <text x="914" y="105" text-anchor="middle" fill="#4ade80" font-family="ui-monospace, Consolas, monospace" font-size="13" font-weight="700">GH</text>
+    <text x="942" y="99" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700">Private GitHub Repo</text>
+    <text x="942" y="116" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">1-click creation via API</text>
+    <text x="898" y="148" fill="#b5b5bc" font-family="ui-monospace, Consolas, monospace" font-size="11">• No Git CLI install needed</text>
+    <text x="898" y="165" fill="#b5b5bc" font-family="ui-monospace, Consolas, monospace" font-size="11">• Cross-machine ready</text>
+
+    <!-- Outer border -->
+    <rect x="0.5" y="0.5" width="1199" height="219" rx="15.5" stroke="rgba(255,255,255,0.11)"/>
+  </g>
+</svg>
