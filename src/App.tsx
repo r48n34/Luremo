@@ -1,3 +1,11 @@
+import { useLook, nextTheme } from "./lib/appearance";
+import { lazy, Suspense } from "react";
+import { tools, useWorkbench, blankPane } from "./lib/workbench";
+import { Apps, Monitor, Usage } from "./components/Tools/Dashboard";
+import { Projects, Jobs } from "./components/Tools/Projects";
+import { AppWindow, SquareTerminal, Clock3 } from "lucide-react";
+import type { CommandItem } from "./components/CommandPalette/CommandPalette";
+import "./styles/tools.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CommandPalette } from "./components/CommandPalette/CommandPalette";
 import { FolderModal } from "./components/Folders/FolderModal";
@@ -9,6 +17,7 @@ import { NoteTree } from "./components/Notes/NoteTree";
 import { TabBar } from "./components/Notes/TabBar";
 import { SettingsPanel } from "./components/Settings/SettingsPanel";
 import { SyncPanel } from "./components/Sync/SyncPanel";
+import { createNoteSaves, renamedPath } from "./lib/noteSaves";
 import { countWords } from "./lib/markdown";
 import { api } from "./lib/tauri";
 import type {
@@ -28,6 +37,7 @@ import type {
   VaultEntry,
 } from "./types";
 
+const Console = lazy(() => import("./components/Tools/Console"));
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   editorMode: "split",
@@ -80,9 +90,9 @@ export function App() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [editingBookmark, setEditingBookmark] = useState<FolderBookmark | null>(null);
-  const [bookmarkStatuses, setBookmarkStatuses] = useState<
-    Record<string, FolderBookmarkStatus>
-  >({});
+  const [bookmarkStatuses, setBookmarkStatuses] = useState<Record<string, FolderBookmarkStatus>>(
+    {},
+  );
 
   const [syncStatus, setSyncStatus] = useState<SyncStatusSummary | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -90,25 +100,83 @@ export function App() {
   const [conflicts, setConflicts] = useState<ConflictItem[]>([]);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const saveTimersRef = useRef<Record<string, number>>({});
+  const [busy, setBusy] = useState(false);
+  const [syncOnBoot, setSyncOnBoot] = useState(false);
+  const locked = useRef(false);
   const resizingRef = useRef(false);
 
-  const notify = useCallback(
-    (kind: "info" | "success" | "error", text: string) => {
-      const id = crypto.randomUUID();
-      setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3600);
-    },
-    []
+  const notify = useCallback((kind: "info" | "success" | "error", text: string) => {
+    const id = crypto.randomUUID();
+    setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const appearance = useLook(settings.theme);
+
+  const work = useWorkbench(setMainView, notify);
+  const folders = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          Object.values(bookmarkStatuses).flatMap((b) =>
+            b.exists && b.resolvedPath ? [b.resolvedPath] : [],
+          ),
+        ),
+      ),
+    [bookmarkStatuses],
   );
-
-  // Sync HTML data-theme attribute immediately when theme changes
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", settings.theme);
-  }, [settings.theme]);
-
+  const vault = syncStatus?.vaultDir ?? "";
+  const runShell = (cwd: string, command = "") =>
+    work.start({
+      id: crypto.randomUUID(),
+      name: cwd.split(/[\\/]/).pop() || cwd,
+      split: false,
+      panes: [{ ...blankPane(cwd), command }],
+    });
+  const extra: CommandItem[] = cmdOpen
+    ? [
+        ...tools.map(({ id, name, icon: Icon }) => ({
+          id,
+          section: "Sync & App" as const,
+          title: name,
+          icon: <Icon size={15} />,
+          searchText: name,
+          run: () => setMainView(id),
+        })),
+        ...work.apps.map((a) => ({
+          id: a.id,
+          section: "Sync & App" as const,
+          title: "Launch " + a.name,
+          subtitle: a.path,
+          icon: <AppWindow size={15} />,
+          searchText: "launch app " + a.name,
+          run: () => work.launch(a),
+        })),
+        ...work.profiles.map((p) => ({
+          id: p.id,
+          section: "Sync & App" as const,
+          title: "Start " + p.name,
+          subtitle: p.panes.map((x) => x.name).join(" · "),
+          icon: <SquareTerminal size={15} />,
+          searchText: "terminal profile " + p.name,
+          run: () => work.start(p),
+        })),
+        ...work.jobs.map((j) => ({
+          id: j.id,
+          section: "Sync & App" as const,
+          title: "Run job " + j.name,
+          subtitle: j.pane.command,
+          icon: <Clock3 size={15} />,
+          searchText: "run job " + j.name,
+          run: () => {
+            const id = work.run(j);
+            if (id) work.showOutput(id);
+          },
+        })),
+      ]
+    : [];
   const currentOs: OsKind = syncStatus?.currentOs ?? "windows";
 
   const refreshBookmarkStatuses = useCallback(async (bookmarks: FolderBookmark[]) => {
@@ -140,6 +208,56 @@ export function App() {
     }
   }, []);
 
+  // A status check scans the vault. Batch bursts of successful saves.
+  const statusTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(statusTimer.current), []);
+
+  const saves = useMemo(
+    () =>
+      createNoteSaves(
+        async (path, content) => {
+          const saved = await api.saveNote(path, content);
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.path === path
+                ? { ...t, savedContent: content, modifiedAt: saved.modifiedAt, saveFailed: false }
+                : t,
+            ),
+          );
+          window.clearTimeout(statusTimer.current);
+          statusTimer.current = window.setTimeout(() => void refreshSyncStatus(), 250);
+        },
+        (path, error) => {
+          setTabs((prev) => prev.map((t) => (t.path === path ? { ...t, saveFailed: true } : t)));
+          notify("error", `Could not save ${path}: ${String(error)}`);
+        },
+      ),
+    [notify, refreshSyncStatus],
+  );
+
+  useEffect(() => {
+    const flush = () => void saves.flushAll();
+    window.addEventListener("blur", flush);
+    return () => window.removeEventListener("blur", flush);
+  }, [saves]);
+
+  const withSavedNotes = useCallback(
+    async (action: () => Promise<void>) => {
+      if (locked.current) return;
+      locked.current = true;
+      setBusy(true);
+      try {
+        if (await saves.flushAll()) await action();
+      } catch (err) {
+        notify("error", String(err));
+      } finally {
+        locked.current = false;
+        setBusy(false);
+      }
+    },
+    [saves, notify],
+  );
+
   const openNote = useCallback(
     async (path: string) => {
       setMainView("notes");
@@ -150,54 +268,57 @@ export function App() {
       }
       try {
         const doc = await api.readNote(path);
-        setTabs((prev) => [
-          ...prev,
-          {
-            path: doc.path,
-            name: doc.name,
-            content: doc.content,
-            savedContent: doc.content,
-            modifiedAt: doc.modifiedAt,
-          },
-        ]);
+        setTabs((prev) =>
+          prev.some((t) => t.path === doc.path)
+            ? prev
+            : [
+                ...prev,
+                {
+                  path: doc.path,
+                  name: doc.name,
+                  content: doc.content,
+                  savedContent: doc.content,
+                  modifiedAt: doc.modifiedAt,
+                },
+              ],
+        );
         setActiveNotePath(doc.path);
       } catch (err) {
         notify("error", `Could not open note: ${String(err)}`);
       }
     },
-    [tabs, notify]
+    [tabs, notify],
   );
 
   const reloadOpenTabsFromDisk = useCallback(async () => {
-    setTabs((currentTabs) => {
-      void Promise.all(
-        currentTabs.map(async (t) => {
-          try {
-            const fresh = await api.readNote(t.path);
-            return {
-              ...t,
-              content: fresh.content,
-              savedContent: fresh.content,
-              modifiedAt: fresh.modifiedAt,
-            };
-          } catch {
-            return null;
-          }
-        })
-      ).then((updated) => {
-        const alive = updated.filter((x): x is OpenTab => x !== null);
-        setTabs(alive);
-        setActiveNotePath((curr) =>
-          curr && alive.some((t) => t.path === curr)
-            ? curr
-            : (alive[0]?.path ?? null)
-        );
-      });
-      return currentTabs;
-    });
-  }, []);
+    const updated = await Promise.all(
+      tabs.map(async (tab) => {
+        try {
+          const fresh = await api.readNote(tab.path);
+          return { ...fresh, savedContent: fresh.content };
+        } catch (err) {
+          if (String(err).startsWith("Not found:")) return null;
+          notify("error", String(err));
+          return tab;
+        }
+      }),
+    );
+    const alive = updated.filter((tab) => tab !== null);
+    setTabs(alive);
+    setActiveNotePath((path) =>
+      alive.some((t) => t.path === path) ? path : (alive[0]?.path ?? null),
+    );
+  }, [tabs, notify]);
 
-  const runSync = useCallback(async () => {
+  const reloadVault = useCallback(async () => {
+    await reloadOpenTabsFromDisk();
+    await refreshVault();
+    const freshSettings = await api.getSettings();
+    setSettings(freshSettings);
+    await refreshBookmarkStatuses(freshSettings.bookmarks);
+  }, [refreshBookmarkStatuses, refreshVault, reloadOpenTabsFromDisk]);
+
+  const syncVault = useCallback(async () => {
     if (isSyncing) return;
     setIsSyncing(true);
     try {
@@ -210,11 +331,7 @@ export function App() {
         notify("info", report.message);
       } else {
         if (report.pulledCount > 0 || report.deletedLocalCount > 0) {
-          const freshSettings = await api.getSettings();
-          setSettings(freshSettings);
-          await refreshBookmarkStatuses(freshSettings.bookmarks);
-          await refreshVault();
-          await reloadOpenTabsFromDisk();
+          await reloadVault();
         }
         notify("success", report.message);
       }
@@ -224,14 +341,9 @@ export function App() {
     } finally {
       setIsSyncing(false);
     }
-  }, [
-    isSyncing,
-    notify,
-    refreshBookmarkStatuses,
-    refreshSyncStatus,
-    refreshVault,
-    reloadOpenTabsFromDisk,
-  ]);
+  }, [isSyncing, notify, refreshSyncStatus, reloadVault]);
+
+  const runSync = useCallback(() => withSavedNotes(syncVault), [withSavedNotes, syncVault]);
 
   // Initial fast boot
   useEffect(() => {
@@ -249,8 +361,7 @@ export function App() {
         setSyncStatus(status);
         void refreshBookmarkStatuses(loadedSettings.bookmarks);
 
-        const initial =
-          findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
+        const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
         if (initial) {
           const doc = await api.readNote(initial.path);
           if (!active) return;
@@ -267,17 +378,7 @@ export function App() {
         }
 
         if (loadedSettings.autoSyncOnStart && status.connected && status.repo) {
-          void api.syncNow().then(async (rep) => {
-            if (!active) return;
-            setLastSyncReport(rep);
-            setConflicts(rep.conflicts);
-            if (rep.pulledCount > 0) {
-              const s2 = await api.getSettings();
-              setSettings(s2);
-              await refreshVault();
-            }
-            await refreshSyncStatus();
-          });
+          setSyncOnBoot(true);
         }
       } catch (err) {
         notify("error", `Startup error: ${String(err)}`);
@@ -288,71 +389,48 @@ export function App() {
     };
   }, [notify, refreshBookmarkStatuses, refreshSyncStatus, refreshVault]);
 
+  useEffect(() => {
+    if (!syncOnBoot) return;
+    setSyncOnBoot(false);
+    void runSync();
+  }, [syncOnBoot, runSync]);
+
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
       const next: AppSettings = { ...settings, ...patch };
-      setSettings(next);
-      try {
-        await api.saveSettings(next);
-        if (patch.bookmarks) {
-          await refreshBookmarkStatuses(next.bookmarks);
+      const persist = async () => {
+        setSettings(next);
+        try {
+          await api.saveSettings(next);
+        } catch (err) {
+          setSettings(settings);
+          notify("error", `Failed saving settings: ${String(err)}`);
+          return;
         }
+        if (patch.bookmarks) await refreshBookmarkStatuses(next.bookmarks);
         if (patch.vaultPath !== undefined) {
-          await refreshVault();
           setTabs([]);
           setActiveNotePath(null);
+          setVaultTree([]);
+          await refreshVault();
         }
         void refreshSyncStatus();
-      } catch (err) {
-        notify("error", `Failed saving settings: ${String(err)}`);
-      }
+      };
+      if (patch.vaultPath !== undefined) await withSavedNotes(persist);
+      else await persist();
     },
-    [settings, notify, refreshBookmarkStatuses, refreshSyncStatus, refreshVault]
-  );
-
-  const saveTabNow = useCallback(
-    async (path: string, explicitContent?: string) => {
-      if (saveTimersRef.current[path]) {
-        window.clearTimeout(saveTimersRef.current[path]);
-        delete saveTimersRef.current[path];
-      }
-      const tab = tabs.find((t) => t.path === path);
-      const content = explicitContent ?? tab?.content;
-      if (content === undefined) return;
-      try {
-        const saved = await api.saveNote(path, content);
-        setTabs((prev) =>
-          prev.map((t) =>
-            t.path === path
-              ? {
-                  ...t,
-                  savedContent: content,
-                  modifiedAt: saved.modifiedAt,
-                }
-              : t
-          )
-        );
-        void refreshSyncStatus();
-      } catch (err) {
-        notify("error", `Save failed: ${String(err)}`);
-      }
-    },
-    [tabs, notify, refreshSyncStatus]
+    [settings, notify, refreshBookmarkStatuses, refreshSyncStatus, refreshVault, withSavedNotes],
   );
 
   const handleNoteContentChange = useCallback(
     (path: string, content: string) => {
+      if (locked.current) return;
+      saves.schedule(path, content);
       setTabs((prev) =>
-        prev.map((t) => (t.path === path ? { ...t, content } : t))
+        prev.map((t) => (t.path === path ? { ...t, content, saveFailed: false } : t)),
       );
-      if (saveTimersRef.current[path]) {
-        window.clearTimeout(saveTimersRef.current[path]);
-      }
-      saveTimersRef.current[path] = window.setTimeout(() => {
-        void saveTabNow(path, content);
-      }, 600);
     },
-    [saveTabNow]
+    [saves],
   );
 
   const handleCreateNote = useCallback(
@@ -377,7 +455,7 @@ export function App() {
         notify("error", String(err));
       }
     },
-    [notify, refreshSyncStatus, refreshVault]
+    [notify, refreshSyncStatus, refreshVault],
   );
 
   const handleCreateFolder = useCallback(
@@ -389,79 +467,51 @@ export function App() {
         notify("error", String(err));
       }
     },
-    [notify, refreshVault]
+    [notify, refreshVault],
   );
 
   const handleRenameEntry = useCallback(
-    async (oldPath: string, newPath: string) => {
-      try {
-        const updatedPath = await api.renameNoteEntry(oldPath, newPath);
-        await refreshVault();
+    (oldPath: string, newPath: string) =>
+      withSavedNotes(async () => {
+        const updated = await api.renameNoteEntry(oldPath, newPath);
         setTabs((prev) =>
-          prev.map((t) =>
-            t.path === oldPath
-              ? {
-                  ...t,
-                  path: updatedPath,
-                  name: updatedPath
-                    .split("/")
-                    .pop()!
-                    .replace(/\.md$/i, ""),
-                }
-              : t
-          )
+          prev.map((tab) => {
+            const path = renamedPath(tab.path, oldPath, updated);
+            if (path === tab.path) return tab;
+            return { ...tab, path, name: path.split("/").pop()!.replace(/\.md$/i, "") };
+          }),
         );
-        if (activeNotePath === oldPath) {
-          setActiveNotePath(updatedPath);
-        }
+        setActiveNotePath((path) => path && renamedPath(path, oldPath, updated));
+        await refreshVault();
         void refreshSyncStatus();
-      } catch (err) {
-        notify("error", String(err));
-      }
-    },
-    [activeNotePath, notify, refreshSyncStatus, refreshVault]
+      }),
+    [withSavedNotes, refreshSyncStatus, refreshVault],
   );
 
   const handleDeleteEntry = useCallback(
-    async (path: string) => {
-      try {
+    (path: string) =>
+      withSavedNotes(async () => {
         await api.deleteNoteEntry(path);
+        const keep = (t: OpenTab) => t.path !== path && !t.path.startsWith(path + "/");
+        const remaining = tabs.filter(keep);
+        setTabs((prev) => prev.filter(keep));
+        setActiveNotePath((current) =>
+          remaining.some((t) => t.path === current) ? current : (remaining[0]?.path ?? null),
+        );
         await refreshVault();
-        setTabs((prev) => {
-          const remaining = prev.filter(
-            (t) => t.path !== path && !t.path.startsWith(`${path}/`)
-          );
-          if (
-            activeNotePath === path ||
-            activeNotePath?.startsWith(`${path}/`)
-          ) {
-            setActiveNotePath(remaining[0]?.path ?? null);
-          }
-          return remaining;
-        });
         void refreshSyncStatus();
-      } catch (err) {
-        notify("error", String(err));
-      }
-    },
-    [activeNotePath, notify, refreshSyncStatus, refreshVault]
+      }),
+    [tabs, withSavedNotes, refreshSyncStatus, refreshVault],
   );
 
   const closeTab = useCallback(
-    (path: string) => {
-      const target = tabs.find((t) => t.path === path);
-      if (target && target.content !== target.savedContent) {
-        void saveTabNow(path, target.content);
-      }
-      setTabs((prev) => {
-        const next = prev.filter((t) => t.path !== path);
-        if (activeNotePath === path) {
-          setActiveNotePath(next[next.length - 1]?.path ?? null);
-        }
-        return next;
-      });
+    async (path: string) => {
+      if (!(await saves.flush(path)) || saves.has(path)) return;
+      const fallback = tabs.filter((t) => t.path !== path).at(-1)?.path ?? null;
+      setTabs((prev) => prev.filter((t) => t.path !== path));
+      setActiveNotePath((current) => (current === path ? fallback : current));
     },
-    [activeNotePath, saveTabNow, tabs]
+    [saves, tabs],
   );
 
   const handleWikilinkClick = useCallback(
@@ -473,17 +523,15 @@ export function App() {
         void handleCreateNote(target);
       }
     },
-    [handleCreateNote, openNote, vaultTree]
+    [handleCreateNote, openNote, vaultTree],
   );
 
   // OS Folder Navigation actions
   const resolveBookmarkPath = useCallback(
     (b: FolderBookmark): string | null => {
-      return currentOs === "windows"
-        ? b.paths.windows
-        : (b.paths.macos ?? b.paths.windows);
+      return currentOs === "windows" ? b.paths.windows : (b.paths.macos ?? b.paths.windows);
     },
-    [currentOs]
+    [currentOs],
   );
 
   const openBookmarkInExplorer = useCallback(
@@ -501,7 +549,7 @@ export function App() {
         notify("error", String(err));
       }
     },
-    [currentOs, notify, resolveBookmarkPath]
+    [currentOs, notify, resolveBookmarkPath],
   );
 
   const openBookmarkInTerminal = useCallback(
@@ -517,7 +565,7 @@ export function App() {
         notify("error", String(err));
       }
     },
-    [currentOs, notify, resolveBookmarkPath]
+    [currentOs, notify, resolveBookmarkPath],
   );
 
   const openBookmarkInEditor = useCallback(
@@ -534,7 +582,7 @@ export function App() {
         notify("error", String(err));
       }
     },
-    [currentOs, notify, resolveBookmarkPath, settings.defaultEditor]
+    [currentOs, notify, resolveBookmarkPath, settings.defaultEditor],
   );
 
   const handleSaveBookmark = useCallback(
@@ -548,28 +596,22 @@ export function App() {
       await updateSettings({ bookmarks: next });
       notify("success", exists ? `Updated "${bookmark.name}"` : `Pinned "${bookmark.name}"`);
     },
-    [notify, settings.bookmarks, updateSettings]
+    [notify, settings.bookmarks, updateSettings],
   );
 
   const handleResolveConflict = useCallback(
-    async (item: ConflictItem, resolution: ConflictResolution) => {
-      try {
-        await api.resolveSyncConflict(
-          item.repoPath,
-          resolution,
-          item.remoteContent
-        );
+    (item: ConflictItem, resolution: ConflictResolution) =>
+      withSavedNotes(async () => {
+        await api.resolveSyncConflict(item.repoPath, resolution, item.remoteContent);
+        if (resolution !== "keepLocal") await reloadVault();
         const remaining = conflicts.filter((c) => c.repoPath !== item.repoPath);
         setConflicts(remaining);
         notify("success", `Resolved ${item.displayName}`);
         if (remaining.length === 0) {
-          await runSync();
+          await syncVault();
         }
-      } catch (err) {
-        notify("error", String(err));
-      }
-    },
-    [conflicts, notify, runSync]
+      }),
+    [conflicts, notify, reloadVault, syncVault, withSavedNotes],
   );
 
   const cycleEditorMode = useCallback(() => {
@@ -582,10 +624,18 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (!mod) return;
+      if (!mod || e.defaultPrevented || e.isComposing) return;
       const key = e.key.toLowerCase();
+      const paletteShortcut = key === "k" || key === "p";
+      if (locked.current || folderModalOpen || (cmdOpen && !paletteShortcut)) {
+        if (["w", "s", "n", "p", "k"].includes(key)) e.preventDefault();
+        return;
+      }
 
-      if (key === "k" || key === "p") {
+      if (key === "`") {
+        e.preventDefault();
+        setMainView((v) => (v === "terminal" ? "notes" : "terminal"));
+      } else if (paletteShortcut) {
         e.preventDefault();
         setCmdOpen((o) => !o);
       } else if (key === "b") {
@@ -603,7 +653,7 @@ export function App() {
         void runSync();
       } else if (key === "s") {
         e.preventDefault();
-        if (activeNotePath) void saveTabNow(activeNotePath);
+        if (activeNotePath) void saves.flush(activeNotePath);
       } else if (key === "w" && activeNotePath && mainView === "notes") {
         e.preventDefault();
         closeTab(activeNotePath);
@@ -614,11 +664,13 @@ export function App() {
   }, [
     activeNotePath,
     closeTab,
+    cmdOpen,
+    folderModalOpen,
     cycleEditorMode,
     handleCreateNote,
     mainView,
     runSync,
-    saveTabNow,
+    saves,
   ]);
 
   // Sidebar resize drag
@@ -641,12 +693,12 @@ export function App() {
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.path === activeNotePath) ?? null,
-    [tabs, activeNotePath]
+    [tabs, activeNotePath],
   );
 
   const activeStats = useMemo(
     () => (activeTab ? countWords(activeTab.content) : null),
-    [activeTab]
+    [activeTab],
   );
 
   const syncIndicator = useMemo(() => {
@@ -658,8 +710,13 @@ export function App() {
   }, [conflicts.length, isSyncing, syncStatus]);
 
   return (
-    <div className="app-shell">
-      <div className="app-body">
+    <div className="app-shell" aria-busy={busy}>
+      {busy && (
+        <div className="toast-stack" role="status">
+          <div className="toast-item">{isSyncing ? "Syncing with GitHub…" : "Updating vault…"}</div>
+        </div>
+      )}
+      <div className="app-body" inert={busy}>
         <ActivityRibbon
           sidebarOpen={sidebarOpen}
           sidebarView={sidebarView}
@@ -678,7 +735,7 @@ export function App() {
           onOpenCommandPalette={() => setCmdOpen(true)}
           onToggleTheme={() =>
             void updateSettings({
-              theme: settings.theme === "dark" ? "light" : "dark",
+              theme: nextTheme(settings.theme),
             })
           }
         />
@@ -704,6 +761,7 @@ export function App() {
               />
             ) : (
               <FolderPanel
+                onShell={runShell}
                 bookmarks={settings.bookmarks}
                 statuses={bookmarkStatuses}
                 currentOs={currentOs}
@@ -724,7 +782,7 @@ export function App() {
                 onTogglePin={(id) =>
                   void updateSettings({
                     bookmarks: settings.bookmarks.map((b) =>
-                      b.id === id ? { ...b, pinned: !b.pinned } : b
+                      b.id === id ? { ...b, pinned: !b.pinned } : b,
                     ),
                   })
                 }
@@ -755,16 +813,14 @@ export function App() {
                 editorMode={settings.editorMode}
                 onSelectTab={(p) => setActiveNotePath(p)}
                 onCloseTab={closeTab}
-                onChangeEditorMode={(mode) =>
-                  void updateSettings({ editorMode: mode })
-                }
+                onChangeEditorMode={(mode) => void updateSettings({ editorMode: mode })}
               />
               <NoteEditor
                 tab={activeTab}
                 editorMode={settings.editorMode}
                 fontSize={settings.fontSize}
                 onChangeContent={handleNoteContentChange}
-                onSaveNow={(p) => void saveTabNow(p)}
+                onSaveNow={(p) => void saves.flush(p)}
                 onWikilinkClick={handleWikilinkClick}
                 onExternalLinkClick={(url) => void api.openExternalUrl(url)}
                 onRevealInOs={(p) => void api.revealNoteInOs(p)}
@@ -774,6 +830,18 @@ export function App() {
             </>
           )}
 
+          {mainView === "apps" && <Apps work={work} />}
+          {mainView === "monitor" && <Monitor />}
+          {mainView === "usage" && <Usage />}
+          {mainView === "jobs" && <Jobs work={work} folders={folders} vault={vault} />}
+          {work.sessions.length > 0 && (
+            <Suspense fallback={null}>
+              <Console work={work} visible={mainView === "terminal"} />
+            </Suspense>
+          )}
+          {mainView === "terminal" && !work.sessions.some((s) => s.id === work.active) && (
+            <Projects work={work} folders={folders} vault={vault} />
+          )}
           {mainView === "sync" && (
             <SyncPanel
               syncStatus={syncStatus}
@@ -793,6 +861,7 @@ export function App() {
 
           {mainView === "settings" && (
             <SettingsPanel
+              {...appearance}
               settings={settings}
               activeVaultDir={syncStatus?.vaultDir ?? ""}
               onUpdateSettings={updateSettings}
@@ -807,9 +876,11 @@ export function App() {
       </div>
 
       <StatusBar
+        busy={busy}
         osLabel={syncStatus?.currentOsLabel ?? "Windows"}
         wordCount={mainView === "notes" && activeStats ? activeStats.words : null}
         lineCount={mainView === "notes" && activeStats ? activeStats.lines : null}
+        saveFailed={activeTab?.saveFailed}
         isDirty={Boolean(activeTab && activeTab.content !== activeTab.savedContent)}
         isSyncing={isSyncing}
         syncStatus={syncStatus}
@@ -819,6 +890,9 @@ export function App() {
       />
 
       <CommandPalette
+        projects={Array.from(new Set([...folders, vault])).filter(Boolean)}
+        onRun={runShell}
+        extra={extra}
         open={cmdOpen}
         notes={vaultTree}
         bookmarks={settings.bookmarks}
@@ -841,7 +915,7 @@ export function App() {
         onOpenSettings={() => setMainView("settings")}
         onToggleTheme={() =>
           void updateSettings({
-            theme: settings.theme === "dark" ? "light" : "dark",
+            theme: nextTheme(settings.theme),
           })
         }
         onToggleSidebar={() => setSidebarOpen((o) => !o)}

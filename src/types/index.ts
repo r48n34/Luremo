@@ -1,8 +1,8 @@
 export type OsKind = "windows" | "macos" | "linux";
-export type ThemeMode = "dark" | "light";
+export type ThemeMode = "dark" | "light" | "ocean" | "forest" | "paper";
 export type EditorMode = "edit" | "split" | "preview";
 export type SidebarView = "notes" | "folders";
-export type MainView = "notes" | "sync" | "settings";
+export type MainView = import("../lib/workbench").Tool | "notes" | "sync" | "settings";
 
 export interface VaultEntry {
   path: string;
@@ -152,6 +152,7 @@ export interface OpenTab {
   name: string;
   content: string;
   savedContent: string;
+  saveFailed?: boolean;
   modifiedAt: string;
 }
 

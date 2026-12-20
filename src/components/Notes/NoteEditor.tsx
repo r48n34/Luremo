@@ -1,5 +1,7 @@
-import { useMemo, useRef } from "react";
+import { FindBar } from "./FindBar";
+import { useMemo, useRef, useState } from "react";
 import {
+  Search,
   Bold,
   CheckSquare,
   Code,
@@ -10,6 +12,7 @@ import {
   Link2,
   Save,
 } from "lucide-react";
+import { listEdit } from "../../lib/listEditing";
 import { renderMarkdown } from "../../lib/markdown";
 import type { EditorMode, OpenTab } from "../../types";
 
@@ -38,12 +41,11 @@ export function NoteEditor({
   onCreateFirstNote,
   onOpenCommandPalette,
 }: NoteEditorProps) {
+  const [finding, find] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const previewHtml = useMemo(() => {
-    if (!tab || editorMode === "edit") return "";
-    return renderMarkdown(tab.content);
-  }, [tab, editorMode]);
+  const source = editorMode === "edit" ? "" : tab?.content;
+  const previewHtml = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
 
   if (!tab) {
     return (
@@ -71,19 +73,11 @@ export function NoteEditor({
           <span className="aui-kbd">Ctrl+K</span> to jump anywhere.
         </p>
         <div style={{ display: "flex", gap: 8, marginTop: 4 }}>
-          <button
-            type="button"
-            className="aui-btn aui-btn-primary"
-            onClick={onCreateFirstNote}
-          >
+          <button type="button" className="aui-btn aui-btn-primary" onClick={onCreateFirstNote}>
             <FilePlus size={14} />
             New Note
           </button>
-          <button
-            type="button"
-            className="aui-btn"
-            onClick={onOpenCommandPalette}
-          >
+          <button type="button" className="aui-btn" onClick={onOpenCommandPalette}>
             Quick Command
           </button>
         </div>
@@ -98,19 +92,39 @@ export function NoteEditor({
     if (!el) return;
     const start = el.selectionStart;
     const end = el.selectionEnd;
-    const selected = tab.content.slice(start, end);
-    const updated =
-      tab.content.slice(0, start) +
-      before +
-      selected +
-      after +
-      tab.content.slice(end);
-    onChangeContent(tab.path, updated);
-    requestAnimationFrame(() => {
-      el.focus();
-      const cursor = start + before.length + selected.length;
-      el.setSelectionRange(cursor, cursor);
-    });
+    const selected = el.value.slice(start, end);
+    el.focus();
+    insertText(el, before + selected + after);
+    const cursor = start + before.length + selected.length;
+    el.setSelectionRange(cursor, cursor);
+  };
+
+  function insertText(el: HTMLTextAreaElement, text: string) {
+    // WebView's native edit command preserves the textarea undo history.
+    if (!document.execCommand(text ? "insertText" : "delete", false, text)) {
+      el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+      onChangeContent(tab!.path, el.value);
+    }
+  }
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.altKey || event.shiftKey) return;
+    const mod = event.ctrlKey || event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && key === "i") {
+      event.preventDefault();
+      insertWrap("*", "*");
+      return;
+    }
+    const el = event.currentTarget;
+    if (key !== "enter" || el.selectionStart !== el.selectionEnd) return;
+    const cursor = el.selectionStart;
+    const edit = listEdit(el.value, cursor, mod);
+    if (!edit) return;
+    event.preventDefault();
+    el.setSelectionRange(edit.start, edit.end);
+    insertText(el, edit.insert);
+    if (mod) el.setSelectionRange(cursor, cursor);
   };
 
   const handlePreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -131,7 +145,19 @@ export function NoteEditor({
   };
 
   return (
-    <div className="editor-shell">
+    <div
+      className="editor-shell"
+      onKeyDown={(e) => {
+        if (editorMode !== "preview" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+          e.preventDefault();
+          find(true);
+          e.currentTarget.querySelector<HTMLInputElement>(".find-bar input")?.focus();
+        } else if (e.key === "Escape" && finding) {
+          find(false);
+          textareaRef.current?.focus();
+        }
+      }}
+    >
       <div className="editor-toolbar">
         <div className="editor-breadcrumb" title={tab.path}>
           <span>{tab.path}</span>
@@ -140,6 +166,13 @@ export function NoteEditor({
         <div className="editor-format-bar">
           {editorMode !== "preview" && (
             <>
+              <button
+                className="aui-icon-btn"
+                title="Find and replace (Ctrl+F)"
+                onClick={() => find(!finding)}
+              >
+                <Search size={14} />
+              </button>
               <button
                 type="button"
                 className="aui-icon-btn"
@@ -159,7 +192,7 @@ export function NoteEditor({
               <button
                 type="button"
                 className="aui-icon-btn"
-                title="Italic"
+                title="Italic (Ctrl+I)"
                 onClick={() => insertWrap("*", "*")}
               >
                 <Italic size={14} />
@@ -175,7 +208,7 @@ export function NoteEditor({
               <button
                 type="button"
                 className="aui-icon-btn"
-                title="Task Item"
+                title="Task item (Ctrl+Enter to toggle)"
                 onClick={() => insertWrap("- [ ] ")}
               >
                 <CheckSquare size={14} />
@@ -210,10 +243,25 @@ export function NoteEditor({
         </div>
       </div>
 
+      {finding && editorMode !== "preview" && (
+        <FindBar
+          key={tab.path}
+          editor={textareaRef}
+          content={tab.content}
+          close={() => {
+            find(false);
+            textareaRef.current?.focus();
+          }}
+          insert={insertText}
+        />
+      )}
       <div className={`editor-panes ${editorMode === "split" ? "is-split" : ""}`}>
         {editorMode !== "preview" && (
           <div className="editor-write-pane">
             <textarea
+              key={tab.path}
+              aria-label="Markdown editor"
+              onKeyDown={handleKeyDown}
               ref={textareaRef}
               className="editor-textarea"
               style={{ fontSize }}

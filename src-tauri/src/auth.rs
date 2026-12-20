@@ -40,6 +40,7 @@ pub fn delete_token() -> Result<(), String> {
 
 pub fn build_http_client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
         .user_agent(APP_USER_AGENT)
         .build()
         .map_err(|e| format!("Failed to initialize HTTP client: {}", e))

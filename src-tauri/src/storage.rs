@@ -3,6 +3,7 @@ use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 use walkdir::WalkDir;
@@ -26,6 +27,27 @@ pub type StorageResult<T> = Result<T, StorageError>;
 #[derive(Debug, Clone)]
 pub struct StorageManager {
     app_data_dir: PathBuf,
+}
+
+// Stage on the same filesystem so readers never see a partial note.
+fn write_atomic(path: &Path, bytes: &[u8], create_only: bool) -> StorageResult<()> {
+    let parent = path.parent().ok_or_else(|| StorageError::InvalidPath(path.display().to_string()))?;
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(bytes)?;
+    if create_only {
+        tmp.persist_noclobber(path).map_err(|e| e.error)?;
+    } else {
+        if let Ok(meta) = fs::metadata(path) {
+            let permissions = meta.permissions();
+            if permissions.readonly() {
+                return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
+            }
+            tmp.as_file().set_permissions(permissions)?;
+        }
+        tmp.persist(path).map_err(|e| e.error)?;
+    }
+    Ok(())
 }
 
 impl StorageManager {
@@ -181,14 +203,7 @@ Inside `Ctrl+K`:
     }
 
     fn write_json_atomic<T: Serialize>(&self, path: &Path, value: &T) -> StorageResult<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        let content = serde_json::to_string_pretty(value)?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, content)?;
-        fs::rename(&tmp, path)?;
-        Ok(())
+        write_atomic(path, &serde_json::to_vec_pretty(value)?, false)
     }
 
     pub fn resolve_vault_path(&self, rel_path: &str) -> StorageResult<PathBuf> {
@@ -225,10 +240,10 @@ Inside `Ctrl+K`:
     pub fn save_note(&self, rel_path: &str, content: &str) -> StorageResult<NoteDocument> {
         let clean_rel = ensure_md_extension(&sanitize_rel_path(rel_path)?);
         let full = self.resolve_vault_path(&clean_rel)?;
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent)?;
+        if !full.is_file() {
+            return Err(StorageError::NotFound(clean_rel));
         }
-        fs::write(&full, content)?;
+        write_atomic(&full, content.as_bytes(), false)?;
         let meta = fs::metadata(&full)?;
         Ok(NoteDocument {
             path: clean_rel.clone(),
@@ -244,14 +259,11 @@ Inside `Ctrl+K`:
         if full.exists() {
             return Err(StorageError::AlreadyExists(clean_rel));
         }
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let title = note_display_name(&clean_rel);
         let body = initial_content
             .map(|s| s.to_string())
             .unwrap_or_else(|| format!("# {}\n\n", title));
-        fs::write(&full, &body)?;
+        write_atomic(&full, body.as_bytes(), true)?;
         let meta = fs::metadata(&full)?;
         Ok(NoteDocument {
             path: clean_rel,
@@ -347,10 +359,7 @@ Inside `Ctrl+K`:
 
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
-            if let Some(parent) = full.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&full, bytes)?;
+            write_atomic(&full, bytes, false)?;
         }
         Ok(())
     }
@@ -501,8 +510,8 @@ fn build_tree(root: &Path, current: &Path) -> StorageResult<Vec<VaultEntry>> {
         }
     }
 
-    dirs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    dirs.sort_by_cached_key(|entry| entry.name.to_lowercase());
+    files.sort_by_cached_key(|entry| entry.name.to_lowercase());
     dirs.extend(files);
     Ok(dirs)
 }
@@ -519,6 +528,22 @@ mod tests {
         assert!(sanitize_rel_path("C:\\Windows\\System32").is_err());
         assert!(sanitize_rel_path("").is_err());
         assert_eq!(sanitize_rel_path("Work\\Daily.md").unwrap(), "Work/Daily.md");
+    }
+
+    #[test]
+    fn stale_saves_and_duplicate_creates_preserve_notes() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+        mgr.create_note("Work/A", Some("original")).unwrap();
+        mgr.save_note("Work/A", "edited").unwrap();
+        assert!(mgr.create_note("Work/A", Some("duplicate")).is_err());
+        mgr.rename_entry("Work", "Done").unwrap();
+        assert!(mgr.save_note("Work/A", "stale").is_err());
+        assert!(!mgr.resolve_vault_path("Work").unwrap().exists());
+        assert_eq!(mgr.read_note("Done/A.md").unwrap().content, "edited");
+        mgr.delete_entry("Done/A.md").unwrap();
+        assert!(mgr.save_note("Done/A", "stale").is_err());
+        assert!(!mgr.resolve_vault_path("Done/A.md").unwrap().exists());
     }
 
     #[test]

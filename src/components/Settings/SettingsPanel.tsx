@@ -1,8 +1,11 @@
+import { presets, themes, type Look } from "../../lib/appearance";
 import { FolderSearch, RotateCcw } from "lucide-react";
 import { api } from "../../lib/tauri";
-import type { AppSettings, EditorMode, ThemeMode } from "../../types";
+import type { AppSettings, EditorMode } from "../../types";
 
 interface SettingsPanelProps {
+  look: Look;
+  setLook: (look: Look) => void;
   settings: AppSettings;
   activeVaultDir: string;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -11,6 +14,8 @@ interface SettingsPanelProps {
 
 export function SettingsPanel({
   settings,
+  look,
+  setLook,
   activeVaultDir,
   onUpdateSettings,
   onOpenVaultInExplorer,
@@ -29,7 +34,8 @@ export function SettingsPanel({
           <div>
             <h1>Settings</h1>
             <p>
-              Appearance, editor preferences, and folder bookmarks are synced via GitHub. Your local vault path stays device-specific.
+              Theme, editor size, view and bookmarks sync with GitHub. Typography, shortcuts,
+              terminals and jobs stay on this device.
             </p>
           </div>
         </div>
@@ -39,22 +45,83 @@ export function SettingsPanel({
             <h2 className="aui-card-title">Appearance & Editor</h2>
           </div>
 
+          <div className="preset">
+            {presets.map(({ name, look: style, ...patch }) => (
+              <button
+                className="aui-btn"
+                key={name}
+                onClick={() => {
+                  setLook(style);
+                  void onUpdateSettings(patch);
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+          <div className="preset">
+            <label>
+              Editor font
+              <select
+                value={look.font}
+                onChange={(e) => setLook({ ...look, font: e.target.value as Look["font"] })}
+              >
+                {["Default", "Mono", "Book", "System", "Modern"].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Line height
+              <select
+                value={look.leading}
+                onChange={(e) => setLook({ ...look, leading: +e.target.value })}
+              >
+                {[1.3, 1.45, 1.65, 1.72, 1.9, 2].map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Reading width
+              <select
+                value={look.width}
+                onChange={(e) => setLook({ ...look, width: +e.target.value })}
+              >
+                {[55, 64, 72, 74, 96, 120].map((v) => (
+                  <option key={v} value={v}>
+                    {v} ch
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Density
+              <select
+                value={look.density}
+                onChange={(e) => setLook({ ...look, density: e.target.value as Look["density"] })}
+              >
+                <option value="normal">Normal</option>
+                <option value="compact">Compact</option>
+              </select>
+            </label>
+          </div>
           <div className="settings-row">
             <div className="settings-row-info">
               <div className="settings-row-title">Theme</div>
               <div className="settings-row-desc">
-                Context-native Affect UI dark charcoal or crisp light palette.
+                Choose a palette or cycle themes from the sidebar.
               </div>
             </div>
             <div className="segmented">
-              {(["dark", "light"] as ThemeMode[]).map((t) => (
+              {themes.map((t) => (
                 <button
                   key={t}
                   type="button"
                   className={`segmented-btn ${settings.theme === t ? "is-active" : ""}`}
                   onClick={() => void onUpdateSettings({ theme: t })}
                 >
-                  {t === "dark" ? "Dark" : "Light"}
+                  {t[0].toUpperCase() + t.slice(1)}
                 </button>
               ))}
             </div>
@@ -93,9 +160,7 @@ export function SettingsPanel({
               min={12}
               max={20}
               value={settings.fontSize}
-              onChange={(e) =>
-                void onUpdateSettings({ fontSize: Number(e.target.value) })
-              }
+              onChange={(e) => void onUpdateSettings({ fontSize: Number(e.target.value) })}
             />
           </div>
         </div>
@@ -116,11 +181,7 @@ export function SettingsPanel({
               </div>
             </div>
             <div style={{ display: "flex", gap: 6 }}>
-              <button
-                type="button"
-                className="aui-btn aui-btn-sm"
-                onClick={onOpenVaultInExplorer}
-              >
+              <button type="button" className="aui-btn aui-btn-sm" onClick={onOpenVaultInExplorer}>
                 Open
               </button>
               <button
@@ -148,16 +209,15 @@ export function SettingsPanel({
             <div className="settings-row-info">
               <div className="settings-row-title">Default Code Editor Command</div>
               <div className="settings-row-desc">
-                Used when opening OS folder bookmarks in your editor (e.g. <code>code</code>, <code>cursor</code>).
+                Used when opening OS folder bookmarks in your editor (e.g. <code>code</code>,{" "}
+                <code>cursor</code>).
               </div>
             </div>
             <input
               className="aui-input"
               style={{ width: 150, fontFamily: "var(--aui-font-mono)" }}
               value={settings.defaultEditor}
-              onChange={(e) =>
-                void onUpdateSettings({ defaultEditor: e.target.value })
-              }
+              onChange={(e) => void onUpdateSettings({ defaultEditor: e.target.value })}
             />
           </div>
 
@@ -211,7 +271,8 @@ export function SettingsPanel({
             <div className="settings-row-info">
               <div className="settings-row-title">GitHub OAuth App Client ID (Optional)</div>
               <div className="settings-row-desc">
-                Enables 1-click browser Device Flow sign-in. Create a free GitHub OAuth App with Device Flow enabled and paste its public Client ID here.
+                Enables 1-click browser Device Flow sign-in. Create a free GitHub OAuth App with
+                Device Flow enabled and paste its public Client ID here.
               </div>
             </div>
             <input
@@ -219,9 +280,7 @@ export function SettingsPanel({
               style={{ width: 220, fontFamily: "var(--aui-font-mono)" }}
               placeholder="Ov23li..."
               value={settings.githubClientId}
-              onChange={(e) =>
-                void onUpdateSettings({ githubClientId: e.target.value })
-              }
+              onChange={(e) => void onUpdateSettings({ githubClientId: e.target.value })}
             />
           </div>
         </div>

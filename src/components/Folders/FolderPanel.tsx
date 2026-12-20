@@ -24,6 +24,7 @@ interface FolderPanelProps {
   onDeleteBookmark: (id: string) => void;
   onTogglePin: (id: string) => void;
   onOpenExplorer: (bookmark: FolderBookmark) => void;
+  onShell: (cwd: string) => void;
   onOpenTerminal: (bookmark: FolderBookmark) => void;
   onOpenEditor: (bookmark: FolderBookmark) => void;
   onCopyPath: (path: string) => void;
@@ -39,6 +40,7 @@ export function FolderPanel({
   onDeleteBookmark,
   onTogglePin,
   onOpenExplorer,
+  onShell,
   onOpenTerminal,
   onOpenEditor,
   onCopyPath,
@@ -50,10 +52,9 @@ export function FolderPanel({
       fuzzyFilter(
         bookmarks,
         query,
-        (b) =>
-          `${b.name} ${b.category} ${b.paths.windows ?? ""} ${b.paths.macos ?? ""}`
+        (b) => `${b.name} ${b.category} ${b.paths.windows ?? ""} ${b.paths.macos ?? ""}`,
       ),
-    [bookmarks, query]
+    [bookmarks, query],
   );
 
   const pinned = filtered.filter((b) => b.pinned);
@@ -64,8 +65,7 @@ export function FolderPanel({
   const renderBookmark = (b: FolderBookmark) => {
     const status = statuses[b.id];
     const resolved =
-      status?.resolvedPath ??
-      (currentOs === "windows" ? b.paths.windows : b.paths.macos);
+      status?.resolvedPath ?? (currentOs === "windows" ? b.paths.windows : b.paths.macos);
     const exists = status ? status.exists : Boolean(resolved);
     const editorLabel = (b.preferredEditor || defaultEditor || "code").trim();
 
@@ -124,12 +124,7 @@ export function FolderPanel({
           className={`folder-card-path ${!exists ? "is-missing" : ""}`}
           title={resolved ?? `No ${currentOs} path assigned yet`}
         >
-          {!exists && (
-            <AlertTriangle
-              size={11}
-              style={{ verticalAlign: "-1px", marginRight: 4 }}
-            />
-          )}
+          {!exists && <AlertTriangle size={11} style={{ verticalAlign: "-1px", marginRight: 4 }} />}
           {resolved
             ? exists
               ? resolved
@@ -138,6 +133,16 @@ export function FolderPanel({
         </div>
 
         <div className="folder-card-actions">
+          {resolved && (
+            <button
+              type="button"
+              className="folder-quick-btn"
+              onClick={() => onShell(resolved)}
+              title="Open embedded shell"
+            >
+              <Terminal size={11} /> Dev-RBox
+            </button>
+          )}
           <button
             type="button"
             className="folder-quick-btn"
@@ -216,7 +221,14 @@ export function FolderPanel({
 
       <div className="sidebar-content">
         {bookmarks.length === 0 ? (
-          <div style={{ padding: "24px 10px", textAlign: "center", color: "var(--aui-ink-muted)", fontSize: 12.5 }}>
+          <div
+            style={{
+              padding: "24px 10px",
+              textAlign: "center",
+              color: "var(--aui-ink-muted)",
+              fontSize: 12.5,
+            }}
+          >
             <p style={{ margin: "0 0 10px" }}>
               Pin frequently used folders to jump straight into Explorer, Terminal, or VS Code.
             </p>

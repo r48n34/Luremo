@@ -109,6 +109,23 @@ Hit **`Ctrl+K`** or **`Ctrl+P`** anywhere in the workspace to jump without touch
 
 ---
 
+## Desktop tools
+
+- **Applications** lists Windows Start menu shortcuts. Select one to pin it, or browse for an executable or shortcut. Launch pinned apps from this view or Quick Command.
+- **Terminals** saves named profiles with up to four panes. Each pane has its own shell, working directory and optional startup commands. Enter one command per line. Switch between split view and tabs without restarting the shells. Interrupt sends Ctrl+C. Closing a session stops its terminals.
+- **Quick Command** accepts `!command` followed by project selection. For example, type `!bun test`, select the repository with the arrow keys and press Enter. Use **Ctrl + backtick** to toggle between notes and terminals.
+- **Scheduled jobs** runs scripts once, daily at local time or at a minute interval. Keep the app open or enable minimize to tray. If a trigger was missed, one run starts on reopening. Overlapping runs are skipped. Open **Output** to see the latest session. Closing the app ends the session.
+- **System monitor** samples CPU, RAM, network transfer rates, disk space and the busiest Windows GPU engine every two seconds when the panel is visible. GPU data requires driver counters.
+- **Settings** offers five palettes, four presets, editor fonts, line spacing, reading width and density. In the Markdown editor, use **Ctrl+F** for literal find and replace, **Ctrl+Enter** to toggle tasks and **Ctrl+I** for italics.
+
+Shortcuts, profiles, job commands and typography preferences stay in the local webview profile. Treat command text as plain text and keep secrets out of it. Only run commands and shortcuts you trust.
+
+### AI usage
+
+Open **AI usage** and choose **Check** for a signed-in [Codex CLI](https://learn.chatgpt.com/docs/app-server) or [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/). Both commands must be on the application PATH for their respective cards. CLI quota and API usage are separate.
+
+**Connect** accepts an [OpenCode Go key](https://opencode.ai/docs/console/go/), [Command Code key](https://commandcode.ai/docs/provider), [OpenRouter key](https://openrouter.ai/docs/api/reference/limits), [OpenAI organization admin key](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/completions/) or [Anthropic admin key](https://platform.claude.com/cookbook/observability-usage-cost-api). The Command Code adapter uses its [alpha summary endpoint](https://pkg.go.dev/github.com/janekbaraniewski/openusage%40v0.26.1/internal/providers/command_code), which may change. API keys go to the OS credential store on Windows and macOS. The app sends a key only to the selected provider when you check usage. Select **Key → Remove key** to disconnect.
+
 ## 🔄 GitHub Sync (No Git CLI)
 
 <p align="center">
@@ -178,7 +195,8 @@ bun run tauri dev
 ### Test & Build
 
 ```powershell
-# Frontend typecheck & production bundle
+# Frontend tests, typecheck and production bundle
+bun test tests
 bun run build
 
 # Rust backend unit tests

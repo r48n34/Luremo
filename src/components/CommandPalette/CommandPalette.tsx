@@ -1,3 +1,4 @@
+import { nextTheme } from "../../lib/appearance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Command,
@@ -15,7 +16,7 @@ import {
 import { fuzzyScore } from "../../lib/fuzzy";
 import type { FolderBookmark, OsKind, ThemeMode, VaultEntry } from "../../types";
 
-interface CommandItem {
+export interface CommandItem {
   id: string;
   section: "Notes" | "OS Folders" | "Sync & App";
   title: string;
@@ -28,6 +29,9 @@ interface CommandItem {
 }
 
 interface CommandPaletteProps {
+  projects: string[];
+  onRun: (cwd: string, command: string) => void;
+  extra: CommandItem[];
   open: boolean;
   notes: VaultEntry[];
   bookmarks: FolderBookmark[];
@@ -62,6 +66,9 @@ function flattenNotes(entries: VaultEntry[]): VaultEntry[] {
 
 export function CommandPalette({
   open,
+  extra,
+  projects,
+  onRun,
   notes,
   bookmarks,
   currentOs,
@@ -82,6 +89,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [rawQuery, setRawQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const selectedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -95,7 +103,23 @@ export function CommandPalette({
   const flatNotes = useMemo(() => flattenNotes(notes), [notes]);
 
   const items = useMemo<CommandItem[]>(() => {
+    if (!open) return [];
     const trimmed = rawQuery.trim();
+    if (trimmed.startsWith("!")) {
+      const command = trimmed.slice(1).trim();
+      return projects.map((cwd) => ({
+        id: "shell:" + cwd,
+        section: "Sync & App",
+        title: command ? "Run " + command : "Start shell",
+        subtitle: cwd,
+        icon: <Command size={15} />,
+        searchText: cwd,
+        run: () => {
+          onClose();
+          onRun(cwd, command);
+        },
+      }));
+    }
     let mode: "all" | "folders" | "commands" | "notes" = "all";
     let query = trimmed;
     if (trimmed.startsWith("/")) {
@@ -131,9 +155,7 @@ export function CommandPalette({
     if (mode === "all" || mode === "folders") {
       for (const b of bookmarks) {
         const osPath =
-          currentOs === "windows"
-            ? b.paths.windows
-            : (b.paths.macos ?? b.paths.windows);
+          currentOs === "windows" ? b.paths.windows : (b.paths.macos ?? b.paths.windows);
         candidates.push({
           id: `folder:${b.id}`,
           section: "OS Folders",
@@ -199,11 +221,10 @@ export function CommandPalette({
         {
           id: "cmd:toggle-theme",
           section: "Sync & App",
-          title:
-            theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme",
+          title: "Switch theme to " + nextTheme(theme),
           subtitle: "Toggle Affect UI appearance",
           icon: theme === "dark" ? <Sun size={15} /> : <Moon size={15} />,
-          searchText: "theme dark light mode appearance",
+          searchText: "theme dark light ocean forest paper mode appearance",
           run: () => {
             onToggleTheme();
             onClose();
@@ -246,7 +267,16 @@ export function CommandPalette({
           },
         },
       ];
-      candidates.push(...actions);
+      candidates.push(
+        ...extra.map((item) => ({
+          ...item,
+          run: () => {
+            onClose();
+            item.run();
+          },
+        })),
+        ...actions,
+      );
     }
 
     let results: CommandItem[];
@@ -263,9 +293,7 @@ export function CommandPalette({
 
     // Always allow instant note creation from the typed query when in all/notes mode
     if (query && (mode === "all" || mode === "notes")) {
-      const exactMatch = flatNotes.some(
-        (n) => n.name.toLowerCase() === query.toLowerCase()
-      );
+      const exactMatch = flatNotes.some((n) => n.name.toLowerCase() === query.toLowerCase());
       if (!exactMatch) {
         results.push({
           id: `create:${query}`,
@@ -284,6 +312,10 @@ export function CommandPalette({
 
     return results;
   }, [
+    open,
+    extra,
+    projects,
+    onRun,
     rawQuery,
     flatNotes,
     bookmarks,
@@ -308,9 +340,14 @@ export function CommandPalette({
     setSelectedIdx(0);
   }, [rawQuery]);
 
+  useEffect(() => {
+    if (open) selectedRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open, selectedIdx, rawQuery]);
+
   if (!open) return null;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
@@ -319,9 +356,7 @@ export function CommandPalette({
       setSelectedIdx((i) => (items.length ? (i + 1) % items.length : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIdx((i) =>
-        items.length ? (i - 1 + items.length) % items.length : 0
-      );
+      setSelectedIdx((i) => (items.length ? (i - 1 + items.length) % items.length : 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
       const target = items[selectedIdx];
@@ -341,11 +376,7 @@ export function CommandPalette({
       aria-modal="true"
       aria-label="Quick Command Palette"
     >
-      <div
-        className="cmd-dialog"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
-      >
+      <div className="cmd-dialog" onClick={(e) => e.stopPropagation()} onKeyDown={handleKeyDown}>
         <div className="cmd-input-row">
           <Search size={16} style={{ color: "var(--aui-ink-muted)" }} />
           <input
@@ -353,7 +384,7 @@ export function CommandPalette({
             className="cmd-input"
             value={rawQuery}
             onChange={(e) => setRawQuery(e.target.value)}
-            placeholder="Jump to note, OS folder (/), or command (>)..."
+            placeholder="Note (#), folder (/), action (>) or shell (!command)…"
           />
           <span className="aui-kbd">Esc</span>
         </div>
@@ -369,28 +400,21 @@ export function CommandPalette({
               lastSection = item.section;
               return (
                 <div key={item.id}>
-                  {showSection && (
-                    <div className="cmd-section-title">{item.section}</div>
-                  )}
+                  {showSection && <div className="cmd-section-title">{item.section}</div>}
                   <div
+                    ref={idx === selectedIdx ? selectedRef : null}
                     role="option"
                     aria-selected={idx === selectedIdx}
                     className={`cmd-item ${idx === selectedIdx ? "is-selected" : ""}`}
-                    onMouseEnter={() => setSelectedIdx(idx)}
-                    onClick={(e) =>
-                      item.run({ shift: e.shiftKey, alt: e.altKey })
-                    }
+                    onMouseMove={() => setSelectedIdx(idx)}
+                    onClick={(e) => item.run({ shift: e.shiftKey, alt: e.altKey })}
                   >
                     <span className="cmd-item-icon">{item.icon}</span>
                     <div className="cmd-item-body">
                       <div className="cmd-item-title">{item.title}</div>
-                      {item.subtitle && (
-                        <div className="cmd-item-sub">{item.subtitle}</div>
-                      )}
+                      {item.subtitle && <div className="cmd-item-sub">{item.subtitle}</div>}
                     </div>
-                    {item.shortcut && (
-                      <span className="aui-kbd">{item.shortcut}</span>
-                    )}
+                    {item.shortcut && <span className="aui-kbd">{item.shortcut}</span>}
                   </div>
                 </div>
               );
@@ -400,6 +424,9 @@ export function CommandPalette({
 
         <div className="cmd-footer">
           <div className="cmd-hints">
+            <span>
+              <span className="aui-kbd">!</span> Shell
+            </span>
             <span>
               <span className="aui-kbd">/</span> Folders
             </span>

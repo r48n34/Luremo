@@ -1,0 +1,225 @@
+use serde_json::{json, Value};
+use std::{path::Path, sync::Mutex, time::Instant};
+use sysinfo::{Disks, Networks, System};
+use tauri_plugin_opener::OpenerExt;
+
+#[tauri::command]
+pub fn launch_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    let ext = p
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !p.is_absolute()
+        || !p.exists()
+        || !matches!(ext.as_str(), "exe" | "lnk" | "app" | "appref-ms")
+    {
+        return Err("Choose an existing application or shortcut.".into());
+    }
+    app.opener()
+        .open_path(path, None::<String>)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn installed_apps() -> Vec<(String, String)> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut apps = Vec::new();
+        let mut roots = Vec::new();
+        for key in ["ProgramData", "APPDATA"] {
+            if let Some(root) = std::env::var_os(key) {
+                roots.push(Path::new(&root).join(r"Microsoft\Windows\Start Menu\Programs"));
+            }
+        }
+        if cfg!(target_os = "macos") {
+            roots.push("/Applications".into());
+        }
+        for root in roots {
+            for item in walkdir::WalkDir::new(root)
+                .max_depth(6)
+                .into_iter()
+                .flatten()
+            {
+                let p = item.path();
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(ext.as_str(), "lnk" | "app" | "appref-ms") {
+                    let name = p.file_stem().unwrap_or_default().to_string_lossy();
+                    if !name.to_lowercase().contains("uninstall") {
+                        apps.push((name.to_string(), p.display().to_string()));
+                    }
+                }
+            }
+        }
+        apps.sort();
+        apps
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[cfg(windows)]
+mod gpu {
+    use std::{collections::HashMap, ptr::null_mut};
+    use windows_sys::Win32::System::Performance::*;
+    pub struct Counter {
+        query: usize,
+        counter: usize,
+    }
+    impl Counter {
+        pub fn new() -> Option<Self> {
+            let (mut query, mut counter) = (null_mut(), null_mut());
+            let path: Vec<u16> = r"\GPU Engine(*)\Utilization Percentage"
+                .encode_utf16()
+                .chain([0])
+                .collect();
+            // PDH owns both handles, which are used only under the sampler lock.
+            unsafe {
+                if PdhOpenQueryW(std::ptr::null(), 0, &mut query) != 0 {
+                    return None;
+                }
+                if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) != 0 {
+                    PdhCloseQuery(query);
+                    return None;
+                }
+            }
+            Some(Self {
+                query: query as usize,
+                counter: counter as usize,
+            })
+        }
+        pub fn sample(&mut self) -> Option<f64> {
+            let mut engines = HashMap::new();
+            unsafe {
+                if PdhCollectQueryData(self.query as _) != 0 {
+                    return None;
+                }
+                let (mut bytes, mut count) = (0, 0);
+                let handle = self.counter as _;
+                if PdhGetFormattedCounterArrayW(
+                    handle,
+                    PDH_FMT_DOUBLE,
+                    &mut bytes,
+                    &mut count,
+                    null_mut(),
+                ) != PDH_MORE_DATA
+                    || bytes == 0
+                {
+                    return None;
+                }
+                // PDH stores aligned items followed by UTF-16 instance names in the same buffer.
+                let mut buf = vec![
+                    PDH_FMT_COUNTERVALUE_ITEM_W::default();
+                    (bytes as usize)
+                        .div_ceil(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>())
+                ];
+                if PdhGetFormattedCounterArrayW(
+                    handle,
+                    PDH_FMT_DOUBLE,
+                    &mut bytes,
+                    &mut count,
+                    buf.as_mut_ptr(),
+                ) != 0
+                {
+                    return None;
+                }
+                for item in buf.iter().take(count as usize) {
+                    if item.FmtValue.CStatus > 1 || item.szName.is_null() {
+                        continue;
+                    }
+                    let mut n = 0;
+                    while *item.szName.add(n) != 0 {
+                        n += 1
+                    }
+                    let name = String::from_utf16_lossy(std::slice::from_raw_parts(item.szName, n));
+                    let engine = name.split_once("_luid_").map_or(&*name, |(_, id)| id);
+                    *engines.entry(engine.to_owned()).or_insert(0.0) +=
+                        item.FmtValue.Anonymous.doubleValue;
+                }
+            }
+            engines
+                .into_values()
+                .reduce(f64::max)
+                .map(|x| x.clamp(0., 100.))
+        }
+    }
+    impl Drop for Counter {
+        fn drop(&mut self) {
+            unsafe {
+                PdhCloseQuery(self.query as _);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Monitor(Mutex<Option<Sampler>>);
+struct Sampler {
+    system: System,
+    net: Networks,
+    disks: Disks,
+    last: Instant,
+    #[cfg(windows)]
+    gpu: Option<gpu::Counter>,
+}
+impl Sampler {
+    fn new() -> Self {
+        Self {
+            system: System::new(),
+            net: Networks::new_with_refreshed_list(),
+            disks: Disks::new_with_refreshed_list(),
+            last: Instant::now(),
+            #[cfg(windows)]
+            gpu: gpu::Counter::new(),
+        }
+    }
+    fn sample(&mut self) -> Value {
+        self.system.refresh_cpu_usage();
+        self.system.refresh_memory();
+        self.net.refresh(true);
+        let seconds = self.last.elapsed().as_secs_f64().max(0.1);
+        self.last = Instant::now();
+        let (mut down, mut up) = (0, 0);
+        for (_, n) in &self.net {
+            down += n.received();
+            up += n.transmitted();
+        }
+        let mut disks = Vec::new();
+        for d in self.disks.list_mut() {
+            if d.is_removable() {
+                continue;
+            }
+            d.refresh();
+            disks.push(
+                json!({"name":d.mount_point(),"total":d.total_space(),"free":d.available_space()}),
+            );
+        }
+        #[cfg(windows)]
+        let gpu = self.gpu.as_mut().and_then(|c| c.sample());
+        #[cfg(not(windows))]
+        let gpu: Option<f64> = None;
+        json!({"cpu":self.system.global_cpu_usage(),"cores":self.system.cpus().len(),"gpu":gpu,"used":self.system.used_memory(),"total":self.system.total_memory(),"down":down as f64/seconds,"up":up as f64/seconds,"disks":disks,"uptime":System::uptime()})
+    }
+}
+
+#[tauri::command]
+pub async fn machine_stats(state: tauri::State<'_, Monitor>) -> Result<Value, String> {
+    let mut lock = state.0.lock().map_err(|_| "Monitor is unavailable")?;
+    Ok(lock.get_or_insert_with(Sampler::new).sample())
+}
+
+#[test]
+fn live_sample() {
+    let mut s = Sampler::new();
+    s.sample();
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    let v = s.sample();
+    assert!(v["total"].as_u64().unwrap() > 0);
+    assert!(v["cores"].as_u64().unwrap() > 0);
+    assert!((0.0..=100.0).contains(&v["cpu"].as_f64().unwrap()));
+    println!("{v}");
+}

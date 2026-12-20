@@ -1,8 +1,11 @@
 mod auth;
+mod desktop;
 mod github_sync;
 mod models;
 mod os_nav;
 mod storage;
+mod terminal;
+mod usage;
 
 use crate::models::{
     AppSettings, ConflictResolution, DeviceCodeStart, DevicePollResult, FolderBookmark,
@@ -284,6 +287,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(terminal::Sessions::default())
+        .manage(desktop::Monitor::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -317,6 +322,16 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            usage::usage_keys,
+            usage::set_usage_key,
+            usage::read_usage,
+            desktop::machine_stats,
+            desktop::installed_apps,
+            desktop::launch_app,
+            terminal::start_terminal,
+            terminal::terminal_input,
+            terminal::resize_terminal,
+            terminal::close_terminal,
             get_vault_tree,
             read_note,
             save_note,

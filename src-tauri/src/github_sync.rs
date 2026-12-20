@@ -687,10 +687,10 @@ pub async fn resolve_conflict(
                     .read_synced_file_text(repo_path)
                     .map_err(|e| e.to_string())?;
                 let stem = note_rel.trim_end_matches(".md");
-                let stamp = Utc::now().format("%Y-%m-%d-%H%M");
+                let stamp = Utc::now().format("%Y-%m-%d-%H%M%S-%3f");
                 let conflict_note = format!("{} (local copy {}).md", stem, stamp);
                 storage
-                    .save_note(&conflict_note, &local_text)
+                    .create_note(&conflict_note, Some(&local_text))
                     .map_err(|e| e.to_string())?;
             }
             let bytes = remote_content.as_bytes();

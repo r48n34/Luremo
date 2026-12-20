@@ -2,10 +2,12 @@ import { Cloud, CloudOff, Command, Monitor, RefreshCw } from "lucide-react";
 import type { SyncStatusSummary } from "../../types";
 
 interface StatusBarProps {
+  busy: boolean;
   osLabel: string;
   wordCount: number | null;
   lineCount: number | null;
   isDirty: boolean;
+  saveFailed?: boolean;
   isSyncing: boolean;
   syncStatus: SyncStatusSummary | null;
   onSyncClick: () => void;
@@ -14,10 +16,12 @@ interface StatusBarProps {
 }
 
 export function StatusBar({
+  busy,
   osLabel,
   wordCount,
   lineCount,
   isDirty,
+  saveFailed,
   isSyncing,
   syncStatus,
   onSyncClick,
@@ -28,7 +32,7 @@ export function StatusBar({
   const pending = syncStatus?.pendingLocalChanges ?? 0;
 
   return (
-    <footer className="status-bar">
+    <footer className="status-bar" inert={busy}>
       <div className="status-group">
         <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
           <Monitor size={12} />
@@ -37,7 +41,12 @@ export function StatusBar({
 
         {wordCount !== null && lineCount !== null && (
           <span>
-            {wordCount} words · {lineCount} lines{isDirty ? " · Saving..." : " · Saved"}
+            {wordCount} words · {lineCount} lines
+            {saveFailed
+              ? " · Save failed (Ctrl+S to retry)"
+              : isDirty
+                ? " · Saving..."
+                : " · Saved"}
           </span>
         )}
       </div>
@@ -68,14 +77,17 @@ export function StatusBar({
             {isSyncing ? (
               <RefreshCw size={12} className="spin" />
             ) : (
-              <Cloud size={12} style={{ color: pending > 0 ? "var(--aui-warning)" : "var(--aui-success)" }} />
+              <Cloud
+                size={12}
+                style={{ color: pending > 0 ? "var(--aui-warning)" : "var(--aui-success)" }}
+              />
             )}
             <span>
               {isSyncing
                 ? "Syncing..."
                 : pending > 0
                   ? `${pending} pending`
-                  : syncStatus?.repo?.repo ?? "Synced"}
+                  : (syncStatus?.repo?.repo ?? "Synced")}
             </span>
           </button>
         ) : (
