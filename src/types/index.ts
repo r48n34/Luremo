@@ -1,0 +1,162 @@
+export type OsKind = "windows" | "macos" | "linux";
+export type ThemeMode = "dark" | "light";
+export type EditorMode = "edit" | "split" | "preview";
+export type SidebarView = "notes" | "folders";
+export type MainView = "notes" | "sync" | "settings";
+
+export interface VaultEntry {
+  path: string;
+  name: string;
+  isDir: boolean;
+  modifiedAt: string;
+  size: number;
+  children: VaultEntry[];
+}
+
+export interface NoteDocument {
+  path: string;
+  name: string;
+  content: string;
+  modifiedAt: string;
+}
+
+export interface OsPaths {
+  windows: string | null;
+  macos: string | null;
+}
+
+export interface FolderBookmark {
+  id: string;
+  name: string;
+  category: string;
+  pinned: boolean;
+  paths: OsPaths;
+  preferredEditor: string | null;
+  lastOpenedAt: string | null;
+}
+
+export interface FolderBookmarkStatus {
+  id: string;
+  resolvedPath: string | null;
+  exists: boolean;
+}
+
+export interface AppSettings {
+  theme: ThemeMode;
+  editorMode: EditorMode;
+  fontSize: number;
+  defaultEditor: string;
+  vaultPath: string | null;
+  minimizeToTray: boolean;
+  autoSyncOnStart: boolean;
+  autoSyncIntervalSecs: number;
+  githubClientId: string;
+  bookmarks: FolderBookmark[];
+}
+
+export interface GitHubUser {
+  login: string;
+  name: string | null;
+  avatarUrl: string;
+  htmlUrl: string;
+}
+
+export interface GitHubRepo {
+  id: number;
+  name: string;
+  fullName: string;
+  ownerLogin: string;
+  private: boolean;
+  defaultBranch: string;
+  htmlUrl: string;
+  updatedAt: string | null;
+}
+
+export interface DeviceCodeStart {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface DevicePollResult {
+  status: "pending" | "slow_down" | "authorized" | "expired" | "denied" | "error";
+  user: GitHubUser | null;
+  message: string | null;
+  interval: number | null;
+}
+
+export interface SyncRepoTarget {
+  owner: string;
+  repo: string;
+  branch: string;
+  private: boolean;
+  htmlUrl: string;
+}
+
+export interface SyncHistoryEntry {
+  id: string;
+  timestamp: string;
+  status: string;
+  summary: string;
+  pushedCount: number;
+  pulledCount: number;
+  commitSha: string | null;
+}
+
+export interface SyncStep {
+  label: string;
+  status: "done" | "active" | "error" | "skipped";
+  detail: string | null;
+}
+
+export interface ConflictItem {
+  repoPath: string;
+  displayName: string;
+  localContent: string;
+  remoteContent: string;
+  localHash: string;
+  remoteHash: string;
+}
+
+export type ConflictResolution = "keepLocal" | "keepRemote" | "keepBoth";
+
+export interface SyncReport {
+  status: "synced" | "conflicts" | "error" | "up_to_date";
+  message: string;
+  pushedCount: number;
+  pulledCount: number;
+  deletedLocalCount: number;
+  deletedRemoteCount: number;
+  commitSha: string | null;
+  steps: SyncStep[];
+  conflicts: ConflictItem[];
+  syncedAt: string;
+}
+
+export interface SyncStatusSummary {
+  connected: boolean;
+  user: GitHubUser | null;
+  repo: SyncRepoTarget | null;
+  lastSyncedAt: string | null;
+  pendingLocalChanges: number;
+  history: SyncHistoryEntry[];
+  currentOs: OsKind;
+  currentOsLabel: string;
+  vaultDir: string;
+}
+
+export interface OpenTab {
+  path: string;
+  name: string;
+  content: string;
+  savedContent: string;
+  modifiedAt: string;
+}
+
+export interface ToastMessage {
+  id: string;
+  kind: "info" | "success" | "error";
+  text: string;
+}

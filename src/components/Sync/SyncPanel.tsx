@@ -1,0 +1,720 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cloud,
+  Copy,
+  ExternalLink,
+  FolderGit2,
+  Github,
+  KeyRound,
+  Lock,
+  LogOut,
+  Plus,
+  RefreshCw,
+} from "lucide-react";
+import { api } from "../../lib/tauri";
+import type {
+  ConflictItem,
+  ConflictResolution,
+  DeviceCodeStart,
+  GitHubRepo,
+  SyncReport,
+  SyncStatusSummary,
+} from "../../types";
+
+interface SyncPanelProps {
+  syncStatus: SyncStatusSummary | null;
+  githubClientId: string;
+  isSyncing: boolean;
+  lastReport: SyncReport | null;
+  conflicts: ConflictItem[];
+  onRefreshStatus: () => Promise<void>;
+  onSyncNow: () => Promise<void>;
+  onResolveConflict: (
+    item: ConflictItem,
+    resolution: ConflictResolution
+  ) => Promise<void>;
+  onNotify: (kind: "info" | "success" | "error", text: string) => void;
+  onOpenSettings: () => void;
+}
+
+const PREFILLED_TOKEN_URL =
+  "https://github.com/settings/tokens/new?scopes=repo,read:user&description=Dev-RBox%20Sync";
+
+export function SyncPanel({
+  syncStatus,
+  githubClientId,
+  isSyncing,
+  lastReport,
+  conflicts,
+  onRefreshStatus,
+  onSyncNow,
+  onResolveConflict,
+  onNotify,
+  onOpenSettings,
+}: SyncPanelProps) {
+  // Auth state
+  const [deviceStart, setDeviceStart] = useState<DeviceCodeStart | null>(null);
+  const [deviceMessage, setDeviceMessage] = useState<string>("");
+  const [showTokenBox, setShowTokenBox] = useState(!githubClientId.trim());
+  const [tokenInput, setTokenInput] = useState("");
+  const [authBusy, setAuthBusy] = useState(false);
+  const pollTimerRef = useRef<number | null>(null);
+
+  // Repo setup state
+  const [repos, setRepos] = useState<GitHubRepo[]>([]);
+  const [loadingRepos, setLoadingRepos] = useState(false);
+  const [repoSearch, setRepoSearch] = useState("");
+  const [newRepoName, setNewRepoName] = useState("dev-rbox-sync");
+  const [newRepoPrivate, setNewRepoPrivate] = useState(true);
+  const [creatingRepo, setCreatingRepo] = useState(false);
+  const [showRepoPicker, setShowRepoPicker] = useState(false);
+
+  const stopPolling = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => stopPolling();
+  }, []);
+
+  useEffect(() => {
+    if (syncStatus?.connected && (!syncStatus.repo || showRepoPicker)) {
+      void loadRepos();
+    }
+  }, [syncStatus?.connected, syncStatus?.repo, showRepoPicker]);
+
+  const loadRepos = async () => {
+    setLoadingRepos(true);
+    try {
+      const list = await api.githubListRepos();
+      setRepos(list);
+    } catch (e) {
+      onNotify("error", String(e));
+    } finally {
+      setLoadingRepos(false);
+    }
+  };
+
+  const startDeviceSignIn = async () => {
+    const cid = githubClientId.trim();
+    if (!cid) {
+      setShowTokenBox(true);
+      onNotify(
+        "info",
+        "No OAuth Client ID set yet. Use Quick Connect with GitHub Token below, or add an OAuth Client ID in Settings."
+      );
+      return;
+    }
+
+    setAuthBusy(true);
+    stopPolling();
+    try {
+      const start = await api.githubDeviceFlowStart(cid);
+      setDeviceStart(start);
+      setDeviceMessage("Waiting for approval in your browser...");
+      try {
+        await navigator.clipboard.writeText(start.userCode);
+        onNotify("info", `Code ${start.userCode} copied! Opening GitHub in your browser...`);
+      } catch {
+        // clipboard may be unavailable in restricted contexts
+      }
+      await api.openExternalUrl(start.verificationUri);
+
+      const pollOnce = async (intervalSec: number) => {
+        try {
+          const res = await api.githubDeviceFlowPoll(cid, start.deviceCode);
+          if (res.status === "authorized") {
+            setDeviceStart(null);
+            setAuthBusy(false);
+            onNotify(
+              "success",
+              `Signed in as @${res.user?.login ?? "GitHub user"}`
+            );
+            await onRefreshStatus();
+            return;
+          }
+          if (res.status === "pending" || res.status === "slow_down") {
+            const nextSec = res.interval ?? (res.status === "slow_down" ? intervalSec + 5 : intervalSec);
+            setDeviceMessage(res.message ?? "Waiting for approval...");
+            pollTimerRef.current = window.setTimeout(
+              () => void pollOnce(nextSec),
+              nextSec * 1000
+            );
+            return;
+          }
+          setDeviceStart(null);
+          setAuthBusy(false);
+          onNotify("error", res.message ?? "GitHub sign-in was cancelled.");
+        } catch (err) {
+          setDeviceStart(null);
+          setAuthBusy(false);
+          onNotify("error", String(err));
+        }
+      };
+
+      pollTimerRef.current = window.setTimeout(
+        () => void pollOnce(start.interval),
+        start.interval * 1000
+      );
+    } catch (e) {
+      setAuthBusy(false);
+      onNotify("error", String(e));
+    }
+  };
+
+  const handleTokenLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tokenInput.trim()) return;
+    setAuthBusy(true);
+    try {
+      const user = await api.githubLoginWithToken(tokenInput);
+      setTokenInput("");
+      onNotify("success", `Signed in to GitHub as @${user.login}`);
+      await onRefreshStatus();
+    } catch (err) {
+      onNotify("error", String(err));
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    stopPolling();
+    setDeviceStart(null);
+    try {
+      await api.githubLogout();
+      setShowRepoPicker(false);
+      onNotify("info", "Signed out of GitHub.");
+      await onRefreshStatus();
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  };
+
+  const handleCreateRepo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newRepoName.trim()) return;
+    setCreatingRepo(true);
+    try {
+      const target = await api.githubCreateSyncRepo(
+        newRepoName.trim(),
+        newRepoPrivate,
+        "Personal notes and settings synced by Dev-RBox"
+      );
+      setShowRepoPicker(false);
+      onNotify("success", `Created & connected ${target.owner}/${target.repo}`);
+      await onRefreshStatus();
+      await onSyncNow();
+    } catch (err) {
+      onNotify("error", String(err));
+    } finally {
+      setCreatingRepo(false);
+    }
+  };
+
+  const handleSelectRepo = async (repo: GitHubRepo) => {
+    try {
+      await api.githubSelectSyncRepo({
+        owner: repo.ownerLogin,
+        repo: repo.name,
+        branch: repo.defaultBranch,
+        private: repo.private,
+        htmlUrl: repo.htmlUrl,
+      });
+      setShowRepoPicker(false);
+      onNotify("success", `Connected to ${repo.fullName}`);
+      await onRefreshStatus();
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  };
+
+  const filteredRepos = repos.filter((r) =>
+    r.fullName.toLowerCase().includes(repoSearch.trim().toLowerCase())
+  );
+
+  return (
+    <div className="panel-scroll">
+      <div className="panel-container">
+        <div className="panel-heading">
+          <div>
+            <h1>GitHub Sync</h1>
+            <p>
+              Keep your Markdown notes, theme, and cross-OS folder bookmarks safely synced via GitHub—no Git CLI needed.
+            </p>
+          </div>
+          {syncStatus?.connected && syncStatus.repo && (
+            <button
+              type="button"
+              className="aui-btn aui-btn-primary"
+              disabled={isSyncing}
+              onClick={() => void onSyncNow()}
+            >
+              <RefreshCw size={14} className={isSyncing ? "spin" : undefined} />
+              {isSyncing ? "Syncing..." : "Sync Now"}
+            </button>
+          )}
+        </div>
+
+        {/* Step 1: Not Signed In */}
+        {!syncStatus?.connected && (
+          <div className="aui-card">
+            <div className="aui-card-header">
+              <div>
+                <h2 className="aui-card-title">Step 1 · Sign in to GitHub</h2>
+                <p className="aui-card-desc">
+                  Your credentials are encrypted in your OS Credential Manager (Windows Credential Manager / macOS Keychain).
+                </p>
+              </div>
+              <span className="aui-badge accent">Secure</span>
+            </div>
+
+            {!deviceStart ? (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-primary"
+                  disabled={authBusy}
+                  onClick={() => void startDeviceSignIn()}
+                >
+                  <Github size={15} />
+                  Sign in with GitHub Browser
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn"
+                  onClick={() => setShowTokenBox((s) => !s)}
+                >
+                  <KeyRound size={14} />
+                  Quick Connect with Token
+                </button>
+                {!githubClientId.trim() && (
+                  <button
+                    type="button"
+                    className="aui-btn"
+                    onClick={onOpenSettings}
+                  >
+                    Configure OAuth Client ID
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div>
+                <div className="device-code-box">
+                  <div>
+                    <div style={{ fontSize: 11.5, color: "var(--aui-ink-muted)", marginBottom: 4 }}>
+                      Enter this one-time code on GitHub:
+                    </div>
+                    <div className="device-code-value">{deviceStart.userCode}</div>
+                  </div>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="aui-btn"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(deviceStart.userCode);
+                        onNotify("info", "Code copied to clipboard");
+                      }}
+                    >
+                      <Copy size={13} />
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-primary"
+                      onClick={() => void api.openExternalUrl(deviceStart.verificationUri)}
+                    >
+                      <ExternalLink size={13} />
+                      Open GitHub
+                    </button>
+                  </div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <RefreshCw size={13} className="spin" />
+                    {deviceMessage}
+                  </span>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => {
+                      stopPolling();
+                      setDeviceStart(null);
+                      setAuthBusy(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {showTokenBox && (
+              <div
+                style={{
+                  marginTop: 12,
+                  paddingTop: 14,
+                  borderTop: "1px solid var(--aui-border)",
+                }}
+              >
+                <div style={{ fontSize: 12.5, color: "var(--aui-ink-secondary)", marginBottom: 8 }}>
+                  <strong>Easy 2-step token connect:</strong> Click the button to open GitHub with permissions pre-selected, scroll down to click <em>Generate token</em>, then paste it below.
+                </div>
+                <div style={{ marginBottom: 10 }}>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => void api.openExternalUrl(PREFILLED_TOKEN_URL)}
+                  >
+                    <ExternalLink size={13} />
+                    1. Open Pre-filled GitHub Token Page
+                  </button>
+                </div>
+                <form className="form-row" onSubmit={handleTokenLogin}>
+                  <input
+                    className="aui-input"
+                    type="password"
+                    style={{ fontFamily: "var(--aui-font-mono)" }}
+                    placeholder="2. Paste your ghp_... token here"
+                    value={tokenInput}
+                    onChange={(e) => setTokenInput(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="aui-btn aui-btn-primary"
+                    disabled={authBusy || !tokenInput.trim()}
+                  >
+                    {authBusy ? "Verifying..." : "Connect"}
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Signed In Account Banner */}
+        {syncStatus?.connected && syncStatus.user && (
+          <div className="aui-card">
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <img
+                  src={syncStatus.user.avatarUrl}
+                  alt={syncStatus.user.login}
+                  style={{
+                    width: 38,
+                    height: 38,
+                    borderRadius: 99,
+                    border: "1px solid var(--aui-border-strong)",
+                  }}
+                />
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>
+                    {syncStatus.user.name || syncStatus.user.login}
+                    <span style={{ color: "var(--aui-ink-muted)", fontWeight: 400, marginLeft: 6 }}>
+                      @{syncStatus.user.login}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: "var(--aui-ink-muted)", display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
+                    <span className="aui-badge success">Connected</span>
+                    {syncStatus.repo && (
+                      <span style={{ fontFamily: "var(--aui-font-mono)" }}>
+                        {syncStatus.repo.owner}/{syncStatus.repo.repo} ({syncStatus.repo.branch})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 8 }}>
+                {syncStatus.repo && (
+                  <>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => void api.openExternalUrl(syncStatus.repo!.htmlUrl)}
+                    >
+                      <ExternalLink size={13} />
+                      View on GitHub
+                    </button>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => setShowRepoPicker((v) => !v)}
+                    >
+                      <FolderGit2 size={13} />
+                      Switch Repo
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => void handleLogout()}
+                >
+                  <LogOut size={13} />
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2: Create or Select Repository */}
+        {syncStatus?.connected && (!syncStatus.repo || showRepoPicker) && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14 }}>
+            <div className="aui-card">
+              <div className="aui-card-header">
+                <div>
+                  <h2 className="aui-card-title">Create New Sync Repo</h2>
+                  <p className="aui-card-desc">
+                    Recommended for first-time setup. Creates a clean private repository automatically.
+                  </p>
+                </div>
+                <span className="aui-badge accent">1-Click</span>
+              </div>
+
+              <form onSubmit={handleCreateRepo}>
+                <div className="form-field">
+                  <label className="form-label">Repository Name</label>
+                  <input
+                    className="aui-input"
+                    style={{ fontFamily: "var(--aui-font-mono)" }}
+                    value={newRepoName}
+                    onChange={(e) => setNewRepoName(e.target.value)}
+                    placeholder="dev-rbox-sync"
+                  />
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10 }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={newRepoPrivate}
+                      className={`aui-switch ${newRepoPrivate ? "is-on" : ""}`}
+                      onClick={() => setNewRepoPrivate((p) => !p)}
+                    />
+                    <Lock size={13} />
+                    Private repository
+                  </label>
+                  <button
+                    type="submit"
+                    className="aui-btn aui-btn-primary"
+                    disabled={creatingRepo || !newRepoName.trim()}
+                  >
+                    <Plus size={14} />
+                    {creatingRepo ? "Creating..." : "Create & Sync"}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div className="aui-card">
+              <div className="aui-card-header">
+                <div>
+                  <h2 className="aui-card-title">Connect Existing Repo</h2>
+                  <p className="aui-card-desc">
+                    Pick a repository you already synced from another Windows or macOS machine.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  title="Refresh repositories"
+                  onClick={() => void loadRepos()}
+                >
+                  <RefreshCw size={14} className={loadingRepos ? "spin" : undefined} />
+                </button>
+              </div>
+
+              <input
+                className="aui-input"
+                placeholder="Search your repositories..."
+                value={repoSearch}
+                onChange={(e) => setRepoSearch(e.target.value)}
+                style={{ marginBottom: 8 }}
+              />
+
+              <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+                {loadingRepos ? (
+                  <div style={{ padding: 14, fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
+                    Loading repositories...
+                  </div>
+                ) : filteredRepos.length === 0 ? (
+                  <div style={{ padding: 14, fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
+                    No repositories found.
+                  </div>
+                ) : (
+                  filteredRepos.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className="tree-item"
+                      style={{
+                        border: "1px solid var(--aui-border-subtle)",
+                        background: "var(--aui-inset)",
+                        width: "100%",
+                        textAlign: "left",
+                      }}
+                      onClick={() => void handleSelectRepo(r)}
+                    >
+                      <FolderGit2 size={14} style={{ color: "var(--aui-ink-muted)" }} />
+                      <span className="tree-item-label">{r.fullName}</span>
+                      {r.private && <span className="aui-badge">Private</span>}
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Affect UI Decision Cards for Sync Conflicts */}
+        {conflicts.length > 0 && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {conflicts.map((item) => (
+              <div key={item.repoPath} className="decision-card">
+                <div className="aui-card-header" style={{ marginBottom: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <AlertTriangle size={16} style={{ color: "var(--aui-warning)" }} />
+                    <div>
+                      <h3 className="aui-card-title">
+                        Conflict in {item.displayName}
+                      </h3>
+                      <p className="aui-card-desc">
+                        This file was edited both on this device and on GitHub. Choose which version to keep:
+                      </p>
+                    </div>
+                  </div>
+                  <span className="aui-badge warning">Action Required</span>
+                </div>
+
+                <div className="decision-diff-grid">
+                  <div>
+                    <div className="form-label" style={{ marginBottom: 4 }}>
+                      This Device (Local)
+                    </div>
+                    <div className="decision-diff-box">
+                      {item.localContent.slice(0, 800)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="form-label" style={{ marginBottom: 4 }}>
+                      GitHub (Remote)
+                    </div>
+                    <div className="decision-diff-box">
+                      {item.remoteContent.slice(0, 800)}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-primary aui-btn-sm"
+                    onClick={() => void onResolveConflict(item, "keepLocal")}
+                  >
+                    Keep Local Version
+                  </button>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => void onResolveConflict(item, "keepRemote")}
+                  >
+                    Use GitHub Version
+                  </button>
+                  {item.repoPath.startsWith("notes/") && (
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => void onResolveConflict(item, "keepBoth")}
+                    >
+                      Keep Both (Save Copy)
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Latest Sync Step Trail (Affect UI StepTrail pattern) */}
+        {lastReport && (
+          <div className="aui-card">
+            <div className="aui-card-header">
+              <div>
+                <h2 className="aui-card-title">Latest Sync Activity</h2>
+                <p className="aui-card-desc">{lastReport.message}</p>
+              </div>
+              <span
+                className={`aui-badge ${
+                  lastReport.status === "conflicts" || lastReport.status === "error"
+                    ? "warning"
+                    : "success"
+                }`}
+              >
+                {lastReport.status === "up_to_date"
+                  ? "Up to date"
+                  : lastReport.status === "synced"
+                    ? "Synced"
+                    : lastReport.status}
+              </span>
+            </div>
+
+            <div className="step-trail">
+              {lastReport.steps.map((s, idx) => (
+                <div key={idx} className="step-row">
+                  <span className={`step-dot ${s.status}`} />
+                  <span className="step-label">{s.label}</span>
+                  {s.detail && <span className="step-detail">{s.detail}</span>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Sync History Log */}
+        {syncStatus?.connected && syncStatus.repo && (
+          <div className="aui-card">
+            <div className="aui-card-header">
+              <div>
+                <h2 className="aui-card-title">Recent Sync History</h2>
+                <p className="aui-card-desc">
+                  {syncStatus.pendingLocalChanges > 0
+                    ? `${syncStatus.pendingLocalChanges} local file(s) changed since last sync.`
+                    : "All local notes and settings match your last sync snapshot."}
+                </p>
+              </div>
+              <Cloud size={16} style={{ color: "var(--aui-ink-muted)" }} />
+            </div>
+
+            {syncStatus.history.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
+                No sync runs recorded yet. Click <strong>Sync Now</strong> to push your vault & settings.
+              </div>
+            ) : (
+              <div className="step-trail">
+                {syncStatus.history.slice(0, 8).map((h) => (
+                  <div key={h.id} className="step-row">
+                    <CheckCircle2
+                      size={14}
+                      style={{ color: "var(--aui-success)", flexShrink: 0 }}
+                    />
+                    <span className="step-label">{h.summary}</span>
+                    <span className="step-detail">
+                      {new Date(h.timestamp).toLocaleString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

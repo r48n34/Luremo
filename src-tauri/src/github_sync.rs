@@ -1,0 +1,1118 @@
+use crate::auth::{build_http_client, extract_github_message, load_token};
+use crate::models::{
+    ConflictItem, ConflictResolution, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport,
+    SyncStep,
+};
+use crate::storage::{sha256_hex, StorageManager};
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
+use chrono::Utc;
+use reqwest::header::{ACCEPT, AUTHORIZATION, USER_AGENT};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+const API_BASE: &str = "https://api.github.com";
+const APP_USER_AGENT: &str = "Dev-RBox/0.1.0";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncAction {
+    Noop,
+    PushLocal,
+    PullRemote,
+    DeleteLocal,
+    DeleteRemote,
+    CheckContentConflict,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiffPlan {
+    pub actions: BTreeMap<String, SyncAction>,
+}
+
+/// Pure 3-way diff algorithm between current local hashes, remote Git blob SHAs,
+/// and last-synced baseline maps.
+pub fn compute_sync_plan(
+    local_hashes: &BTreeMap<String, String>,
+    remote_shas: &BTreeMap<String, String>,
+    last_local_hashes: &BTreeMap<String, String>,
+    last_remote_shas: &BTreeMap<String, String>,
+) -> DiffPlan {
+    let mut all_paths = BTreeSet::new();
+    for k in local_hashes.keys() {
+        all_paths.insert(k.clone());
+    }
+    for k in remote_shas.keys() {
+        all_paths.insert(k.clone());
+    }
+    for k in last_local_hashes.keys() {
+        all_paths.insert(k.clone());
+    }
+
+    let mut actions = BTreeMap::new();
+
+    for path in all_paths {
+        if !is_managed_repo_path(&path) {
+            continue;
+        }
+        let local_hash = local_hashes.get(&path);
+        let remote_sha = remote_shas.get(&path);
+        let prev_local = last_local_hashes.get(&path);
+        let prev_remote = last_remote_shas.get(&path);
+        let was_synced = prev_local.is_some() || prev_remote.is_some();
+
+        let action = match (local_hash, remote_sha) {
+            (Some(lh), Some(rs)) => {
+                if !was_synced {
+                    SyncAction::CheckContentConflict
+                } else {
+                    let local_changed = prev_local.map(|p| p != lh).unwrap_or(true);
+                    let remote_changed = prev_remote.map(|p| p != rs).unwrap_or(true);
+                    match (local_changed, remote_changed) {
+                        (false, false) => SyncAction::Noop,
+                        (true, false) => SyncAction::PushLocal,
+                        (false, true) => SyncAction::PullRemote,
+                        (true, true) => SyncAction::CheckContentConflict,
+                    }
+                }
+            }
+            (Some(lh), None) => {
+                if !was_synced {
+                    SyncAction::PushLocal
+                } else {
+                    let local_changed = prev_local.map(|p| p != lh).unwrap_or(true);
+                    if local_changed {
+                        // Preserve local edits over remote deletion
+                        SyncAction::PushLocal
+                    } else {
+                        SyncAction::DeleteLocal
+                    }
+                }
+            }
+            (None, Some(rs)) => {
+                if !was_synced {
+                    SyncAction::PullRemote
+                } else {
+                    let remote_changed = prev_remote.map(|p| p != rs).unwrap_or(true);
+                    if remote_changed {
+                        // Preserve remote edits over local deletion
+                        SyncAction::PullRemote
+                    } else {
+                        SyncAction::DeleteRemote
+                    }
+                }
+            }
+            (None, None) => SyncAction::Noop,
+        };
+
+        actions.insert(path, action);
+    }
+
+    DiffPlan { actions }
+}
+
+pub fn is_managed_repo_path(path: &str) -> bool {
+    path == "settings/app-settings.json"
+        || (path.starts_with("notes/") && path.to_lowercase().ends_with(".md"))
+}
+
+pub fn count_pending_local_changes(storage: &StorageManager) -> usize {
+    let Ok(state) = storage.load_sync_state() else {
+        return 0;
+    };
+    if state.repo.is_none() {
+        return 0;
+    }
+    let Ok(local_files) = storage.collect_syncable_files() else {
+        return 0;
+    };
+    let local_hashes: BTreeMap<String, String> = local_files
+        .iter()
+        .map(|(k, v)| (k.clone(), sha256_hex(v)))
+        .collect();
+
+    let mut count = 0usize;
+    for (k, h) in &local_hashes {
+        if state.synced_hashes.get(k) != Some(h) {
+            count += 1;
+        }
+    }
+    for k in state.synced_hashes.keys() {
+        if !local_hashes.contains_key(k) {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn require_token() -> Result<String, String> {
+    load_token()?.ok_or_else(|| "Not signed in to GitHub. Please sign in first.".to_string())
+}
+
+#[derive(Debug, Deserialize)]
+struct RepoApiItem {
+    id: u64,
+    name: String,
+    full_name: String,
+    owner: RepoOwnerApi,
+    private: bool,
+    default_branch: Option<String>,
+    html_url: String,
+    updated_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RepoOwnerApi {
+    login: String,
+}
+
+pub async fn list_repos() -> Result<Vec<GitHubRepo>, String> {
+    let token = require_token()?;
+    let client = build_http_client()?;
+    let resp = client
+        .get(format!(
+            "{}/user/repos?sort=updated&per_page=100&affiliation=owner,collaborator",
+            API_BASE
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch repositories: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Could not list repos: {}", extract_github_message(&body)));
+    }
+
+    let items: Vec<RepoApiItem> = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid repo list payload: {}", e))?;
+
+    Ok(items
+        .into_iter()
+        .map(|r| GitHubRepo {
+            id: r.id,
+            name: r.name,
+            full_name: r.full_name,
+            owner_login: r.owner.login,
+            private: r.private,
+            default_branch: r.default_branch.unwrap_or_else(|| "main".to_string()),
+            html_url: r.html_url,
+            updated_at: r.updated_at,
+        })
+        .collect())
+}
+
+pub async fn create_sync_repo(
+    storage: &StorageManager,
+    name: &str,
+    is_private: bool,
+    description: Option<&str>,
+) -> Result<SyncRepoTarget, String> {
+    let repo_name = name.trim();
+    if repo_name.is_empty() {
+        return Err("Repository name cannot be empty.".to_string());
+    }
+
+    let token = require_token()?;
+    let client = build_http_client()?;
+    let desc = description
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())
+        .unwrap_or("Personal notes and settings synced by Dev-RBox");
+
+    let resp = client
+        .post(format!("{}/user/repos", API_BASE))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .json(&serde_json::json!({
+            "name": repo_name,
+            "private": is_private,
+            "description": desc,
+            "auto_init": true
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Network error creating repository: {}", e))?;
+
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "Failed to create repository (HTTP {}): {}",
+            status.as_u16(),
+            extract_github_message(&body)
+        ));
+    }
+
+    let created: RepoApiItem = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid created repository response: {}", e))?;
+
+    let target = SyncRepoTarget {
+        owner: created.owner.login,
+        repo: created.name,
+        branch: created.default_branch.unwrap_or_else(|| "main".to_string()),
+        private: created.private,
+        html_url: created.html_url,
+    };
+
+    select_sync_repo(storage, target.clone())?;
+    Ok(target)
+}
+
+pub fn select_sync_repo(storage: &StorageManager, target: SyncRepoTarget) -> Result<SyncRepoTarget, String> {
+    let mut state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let changed_repo = state
+        .repo
+        .as_ref()
+        .map(|r| r.owner != target.owner || r.repo != target.repo || r.branch != target.branch)
+        .unwrap_or(true);
+    state.repo = Some(target.clone());
+    if changed_repo {
+        state.last_commit_sha = None;
+        state.synced_hashes.clear();
+        state.synced_remote_shas.clear();
+    }
+    storage.save_sync_state(&state).map_err(|e| e.to_string())?;
+    Ok(target)
+}
+
+#[derive(Debug, Deserialize)]
+struct GitRefResponse {
+    object: GitRefObject,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitRefObject {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitCommitResponse {
+    sha: String,
+    tree: GitTreeRef,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitTreeRef {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitTreeResponse {
+    tree: Vec<GitTreeItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitTreeItem {
+    path: String,
+    #[serde(rename = "type")]
+    item_type: String,
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitBlobResponse {
+    content: String,
+    encoding: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateBlobResponse {
+    sha: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTreeResponse {
+    sha: String,
+}
+
+pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
+    let token = require_token()?;
+    let client = build_http_client()?;
+    let mut state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let target = state
+        .repo
+        .clone()
+        .ok_or_else(|| "No sync repository selected yet. Create or select a repository first.".to_string())?;
+
+    let mut steps = Vec::new();
+
+    // 1. Scan local vault + settings
+    let local_files = storage
+        .collect_syncable_files()
+        .map_err(|e| format!("Failed reading local vault: {}", e))?;
+    let local_hashes: BTreeMap<String, String> = local_files
+        .iter()
+        .map(|(k, v)| (k.clone(), sha256_hex(v)))
+        .collect();
+    steps.push(SyncStep {
+        label: "Scanned local vault & settings".to_string(),
+        status: "done".to_string(),
+        detail: Some(format!("{} files indexed", local_files.len())),
+    });
+
+    // 2. Fetch remote HEAD commit (auto-seed empty repo if needed)
+    let (head_commit_sha, base_tree_sha) =
+        ensure_remote_branch_head(&client, &token, &target).await?;
+
+    let remote_tree = fetch_recursive_tree(&client, &token, &target, &base_tree_sha).await?;
+    let mut remote_shas = BTreeMap::new();
+    for item in remote_tree.tree {
+        if item.item_type == "blob" && is_managed_repo_path(&item.path) {
+            remote_shas.insert(item.path, item.sha);
+        }
+    }
+    steps.push(SyncStep {
+        label: "Fetched GitHub repository state".to_string(),
+        status: "done".to_string(),
+        detail: Some(format!(
+            "{}/{} ({})",
+            target.owner,
+            target.repo,
+            &head_commit_sha[..head_commit_sha.len().min(7)]
+        )),
+    });
+
+    // 3. Compute 3-way diff plan
+    let plan = compute_sync_plan(
+        &local_hashes,
+        &remote_shas,
+        &state.synced_hashes,
+        &state.synced_remote_shas,
+    );
+
+    let mut to_push: Vec<String> = Vec::new();
+    let mut to_pull: Vec<String> = Vec::new();
+    let mut to_delete_local: Vec<String> = Vec::new();
+    let mut to_delete_remote: Vec<String> = Vec::new();
+    let mut conflicts: Vec<ConflictItem> = Vec::new();
+
+    // Resolve CheckContentConflict by fetching remote blobs & comparing actual content hashes
+    let mut fetched_remote_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (path, action) in &plan.actions {
+        match action {
+            SyncAction::Noop => {}
+            SyncAction::PushLocal => to_push.push(path.clone()),
+            SyncAction::PullRemote => to_pull.push(path.clone()),
+            SyncAction::DeleteLocal => to_delete_local.push(path.clone()),
+            SyncAction::DeleteRemote => to_delete_remote.push(path.clone()),
+            SyncAction::CheckContentConflict => {
+                if let (Some(local_bytes), Some(remote_sha)) =
+                    (local_files.get(path), remote_shas.get(path))
+                {
+                    let remote_bytes = fetch_blob_bytes(&client, &token, &target, remote_sha).await?;
+                    let lh = sha256_hex(local_bytes);
+                    let rh = sha256_hex(&remote_bytes);
+                    if lh == rh {
+                        // Content matches byte-for-byte; record baseline without conflict
+                        state.synced_hashes.insert(path.clone(), lh);
+                        state.synced_remote_shas.insert(path.clone(), remote_sha.clone());
+                    } else {
+                        conflicts.push(ConflictItem {
+                            repo_path: path.clone(),
+                            display_name: display_name_for_repo_path(path),
+                            local_content: String::from_utf8_lossy(local_bytes).to_string(),
+                            remote_content: String::from_utf8_lossy(&remote_bytes).to_string(),
+                            local_hash: lh,
+                            remote_hash: rh,
+                        });
+                    }
+                    fetched_remote_bytes.insert(path.clone(), remote_bytes);
+                }
+            }
+        }
+    }
+
+    if !conflicts.is_empty() {
+        steps.push(SyncStep {
+            label: "Conflicts need your choice".to_string(),
+            status: "error".to_string(),
+            detail: Some(format!(
+                "{} file(s) changed on both this device and GitHub",
+                conflicts.len()
+            )),
+        });
+        let now = Utc::now().to_rfc3339();
+        return Ok(SyncReport {
+            status: "conflicts".to_string(),
+            message: format!(
+                "{} conflict(s) detected. Choose how to resolve each file below.",
+                conflicts.len()
+            ),
+            pushed_count: 0,
+            pulled_count: 0,
+            deleted_local_count: 0,
+            deleted_remote_count: 0,
+            commit_sha: Some(head_commit_sha),
+            steps,
+            conflicts,
+            synced_at: now,
+        });
+    }
+
+    // 4. Apply remote pulls & local deletions
+    let mut pulled_count = 0usize;
+    for path in &to_pull {
+        if let Some(remote_sha) = remote_shas.get(path) {
+            let bytes = if let Some(cached) = fetched_remote_bytes.remove(path) {
+                cached
+            } else {
+                fetch_blob_bytes(&client, &token, &target, remote_sha).await?
+            };
+            storage
+                .write_synced_file(path, &bytes)
+                .map_err(|e| format!("Failed writing pulled file {}: {}", path, e))?;
+            // Recompute stored local hash (important for settings.json which preserves local vault_path stripped during collect)
+            let updated_hash = storage
+                .collect_syncable_files()
+                .ok()
+                .and_then(|m| m.get(path).map(|b| sha256_hex(b)))
+                .unwrap_or_else(|| sha256_hex(&bytes));
+            state.synced_hashes.insert(path.clone(), updated_hash);
+            state.synced_remote_shas.insert(path.clone(), remote_sha.clone());
+            pulled_count += 1;
+        }
+    }
+
+    let mut deleted_local_count = 0usize;
+    for path in &to_delete_local {
+        storage
+            .delete_synced_file(path)
+            .map_err(|e| format!("Failed deleting local file {}: {}", path, e))?;
+        state.synced_hashes.remove(path);
+        state.synced_remote_shas.remove(path);
+        deleted_local_count += 1;
+    }
+
+    if pulled_count > 0 || deleted_local_count > 0 {
+        steps.push(SyncStep {
+            label: "Applied updates from GitHub".to_string(),
+            status: "done".to_string(),
+            detail: Some(format!(
+                "{} updated, {} removed locally",
+                pulled_count, deleted_local_count
+            )),
+        });
+    }
+
+    // 5. Push local changes in one atomic commit
+    let mut pushed_count = 0usize;
+    let mut deleted_remote_count = 0usize;
+    let mut final_commit_sha = head_commit_sha.clone();
+
+    if !to_push.is_empty() || !to_delete_remote.is_empty() {
+        let mut tree_entries = Vec::new();
+        let mut new_blob_shas: BTreeMap<String, String> = BTreeMap::new();
+
+        for path in &to_push {
+            if let Some(bytes) = local_files.get(path) {
+                let blob_sha = create_blob(&client, &token, &target, bytes).await?;
+                tree_entries.push(serde_json::json!({
+                    "path": path,
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": blob_sha
+                }));
+                new_blob_shas.insert(path.clone(), blob_sha);
+                pushed_count += 1;
+            }
+        }
+
+        for path in &to_delete_remote {
+            tree_entries.push(serde_json::json!({
+                "path": path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": serde_json::Value::Null
+            }));
+            deleted_remote_count += 1;
+        }
+
+        let new_tree_sha =
+            create_tree(&client, &token, &target, &base_tree_sha, tree_entries).await?;
+        let commit_msg = format!(
+            "Dev-RBox sync ({} updated, {} removed)",
+            pushed_count, deleted_remote_count
+        );
+        let new_commit_sha = create_commit(
+            &client,
+            &token,
+            &target,
+            &commit_msg,
+            &new_tree_sha,
+            &head_commit_sha,
+        )
+        .await?;
+        update_branch_ref(&client, &token, &target, &new_commit_sha).await?;
+        final_commit_sha = new_commit_sha;
+
+        for (path, blob_sha) in new_blob_shas {
+            if let Some(lh) = local_hashes.get(&path) {
+                state.synced_hashes.insert(path.clone(), lh.clone());
+            }
+            state.synced_remote_shas.insert(path, blob_sha);
+        }
+        for path in &to_delete_remote {
+            state.synced_hashes.remove(path);
+            state.synced_remote_shas.remove(path);
+        }
+
+        steps.push(SyncStep {
+            label: "Pushed changes to GitHub".to_string(),
+            status: "done".to_string(),
+            detail: Some(format!(
+                "{} pushed, {} removed ({})",
+                pushed_count,
+                deleted_remote_count,
+                &final_commit_sha[..final_commit_sha.len().min(7)]
+            )),
+        });
+    }
+
+    let now = Utc::now().to_rfc3339();
+    state.last_commit_sha = Some(final_commit_sha.clone());
+    state.last_synced_at = Some(now.clone());
+
+    let any_changes =
+        pushed_count > 0 || pulled_count > 0 || deleted_local_count > 0 || deleted_remote_count > 0;
+    let status = if any_changes { "synced" } else { "up_to_date" };
+    let message = if any_changes {
+        format!(
+            "Synced cleanly: {} pushed, {} pulled.",
+            pushed_count, pulled_count
+        )
+    } else {
+        "Everything is already up to date.".to_string()
+    };
+
+    steps.push(SyncStep {
+        label: if any_changes {
+            "Sync completed"
+        } else {
+            "Already up to date"
+        }
+        .to_string(),
+        status: "done".to_string(),
+        detail: Some(message.clone()),
+    });
+
+    state.history.insert(
+        0,
+        SyncHistoryEntry {
+            id: Uuid::new_v4().to_string(),
+            timestamp: now.clone(),
+            status: status.to_string(),
+            summary: message.clone(),
+            pushed_count,
+            pulled_count,
+            commit_sha: Some(final_commit_sha.clone()),
+        },
+    );
+    state.history.truncate(20);
+    storage.save_sync_state(&state).map_err(|e| e.to_string())?;
+
+    Ok(SyncReport {
+        status: status.to_string(),
+        message,
+        pushed_count,
+        pulled_count,
+        deleted_local_count,
+        deleted_remote_count,
+        commit_sha: Some(final_commit_sha),
+        steps,
+        conflicts: Vec::new(),
+        synced_at: now,
+    })
+}
+
+pub async fn resolve_conflict(
+    storage: &StorageManager,
+    repo_path: &str,
+    resolution: ConflictResolution,
+    remote_content: &str,
+) -> Result<(), String> {
+    let mut state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let target = state
+        .repo
+        .clone()
+        .ok_or_else(|| "No sync repository configured.".to_string())?;
+    let token = require_token()?;
+    let client = build_http_client()?;
+
+    // Fetch current remote blob SHA so our baseline aligns cleanly for the next sync_now()
+    let (_head_sha, base_tree_sha) = ensure_remote_branch_head(&client, &token, &target).await?;
+    let remote_tree = fetch_recursive_tree(&client, &token, &target, &base_tree_sha).await?;
+    let current_remote_sha = remote_tree
+        .tree
+        .into_iter()
+        .find(|i| i.path == repo_path && i.item_type == "blob")
+        .map(|i| i.sha);
+
+    match resolution {
+        ConflictResolution::KeepLocal => {
+            // Mark baseline remote_sha as current remote so next sync treats only local as modified
+            if let Some(rsha) = current_remote_sha {
+                state.synced_remote_shas.insert(repo_path.to_string(), rsha);
+            }
+            state
+                .synced_hashes
+                .insert(repo_path.to_string(), "__force_push__".to_string());
+        }
+        ConflictResolution::KeepRemote => {
+            let bytes = remote_content.as_bytes();
+            storage
+                .write_synced_file(repo_path, bytes)
+                .map_err(|e| e.to_string())?;
+            let local_hash = storage
+                .collect_syncable_files()
+                .ok()
+                .and_then(|m| m.get(repo_path).map(|b| sha256_hex(b)))
+                .unwrap_or_else(|| sha256_hex(bytes));
+            state.synced_hashes.insert(repo_path.to_string(), local_hash);
+            if let Some(rsha) = current_remote_sha {
+                state.synced_remote_shas.insert(repo_path.to_string(), rsha);
+            }
+        }
+        ConflictResolution::KeepBoth => {
+            // Save local copy alongside, then adopt remote version at original path
+            if let Some(note_rel) = repo_path.strip_prefix("notes/") {
+                let local_text = storage
+                    .read_synced_file_text(repo_path)
+                    .map_err(|e| e.to_string())?;
+                let stem = note_rel.trim_end_matches(".md");
+                let stamp = Utc::now().format("%Y-%m-%d-%H%M");
+                let conflict_note = format!("{} (local copy {}).md", stem, stamp);
+                storage
+                    .save_note(&conflict_note, &local_text)
+                    .map_err(|e| e.to_string())?;
+            }
+            let bytes = remote_content.as_bytes();
+            storage
+                .write_synced_file(repo_path, bytes)
+                .map_err(|e| e.to_string())?;
+            let local_hash = storage
+                .collect_syncable_files()
+                .ok()
+                .and_then(|m| m.get(repo_path).map(|b| sha256_hex(b)))
+                .unwrap_or_else(|| sha256_hex(bytes));
+            state.synced_hashes.insert(repo_path.to_string(), local_hash);
+            if let Some(rsha) = current_remote_sha {
+                state.synced_remote_shas.insert(repo_path.to_string(), rsha);
+            }
+        }
+    }
+
+    storage.save_sync_state(&state).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+async fn ensure_remote_branch_head(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+) -> Result<(String, String), String> {
+    let ref_url = format!(
+        "{}/repos/{}/{}/git/ref/heads/{}",
+        API_BASE, target.owner, target.repo, target.branch
+    );
+    let resp = client
+        .get(&ref_url)
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Network error contacting GitHub: {}", e))?;
+
+    if resp.status().as_u16() == 404 || resp.status().as_u16() == 409 {
+        // Initialize an empty repository automatically so non-developers never hit empty-repo errors
+        let readme_b64 = BASE64.encode(b"# Dev-RBox Sync Repository\n\nManaged automatically by Dev-RBox.\n");
+        let init_resp = client
+            .put(format!(
+                "{}/repos/{}/{}/contents/README.md",
+                API_BASE, target.owner, target.repo
+            ))
+            .header(ACCEPT, "application/vnd.github+json")
+            .header(AUTHORIZATION, format!("Bearer {}", token))
+            .header(USER_AGENT, APP_USER_AGENT)
+            .json(&serde_json::json!({
+                "message": "Initialize Dev-RBox sync repository",
+                "content": readme_b64,
+                "branch": target.branch
+            }))
+            .send()
+            .await
+            .map_err(|e| format!("Failed to initialize empty repo: {}", e))?;
+
+        if !init_resp.status().is_success() {
+            let body = init_resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "Could not initialize repository: {}",
+                extract_github_message(&body)
+            ));
+        }
+
+        let retry = client
+            .get(&ref_url)
+            .header(ACCEPT, "application/vnd.github+json")
+            .header(AUTHORIZATION, format!("Bearer {}", token))
+            .header(USER_AGENT, APP_USER_AGENT)
+            .send()
+            .await
+            .map_err(|e| format!("Failed reading branch ref: {}", e))?;
+        let git_ref: GitRefResponse = retry
+            .json()
+            .await
+            .map_err(|e| format!("Invalid branch ref response: {}", e))?;
+        let commit = fetch_commit(client, token, target, &git_ref.object.sha).await?;
+        return Ok((commit.sha, commit.tree.sha));
+    }
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "Failed to access repository branch '{}': {}",
+            target.branch,
+            extract_github_message(&body)
+        ));
+    }
+
+    let git_ref: GitRefResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid branch ref payload: {}", e))?;
+    let commit = fetch_commit(client, token, target, &git_ref.object.sha).await?;
+    Ok((commit.sha, commit.tree.sha))
+}
+
+async fn fetch_commit(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    commit_sha: &str,
+) -> Result<GitCommitResponse, String> {
+    let resp = client
+        .get(format!(
+            "{}/repos/{}/{}/git/commits/{}",
+            API_BASE, target.owner, target.repo, commit_sha
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching commit: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Could not read commit: {}", extract_github_message(&body)));
+    }
+    resp.json()
+        .await
+        .map_err(|e| format!("Invalid commit payload: {}", e))
+}
+
+async fn fetch_recursive_tree(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    tree_sha: &str,
+) -> Result<GitTreeResponse, String> {
+    let resp = client
+        .get(format!(
+            "{}/repos/{}/{}/git/trees/{}?recursive=1",
+            API_BASE, target.owner, target.repo, tree_sha
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching repository tree: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Could not read repo tree: {}", extract_github_message(&body)));
+    }
+    resp.json()
+        .await
+        .map_err(|e| format!("Invalid tree payload: {}", e))
+}
+
+async fn fetch_blob_bytes(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    blob_sha: &str,
+) -> Result<Vec<u8>, String> {
+    let resp = client
+        .get(format!(
+            "{}/repos/{}/{}/git/blobs/{}",
+            API_BASE, target.owner, target.repo, blob_sha
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading remote file: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Could not download file: {}", extract_github_message(&body)));
+    }
+    let blob: GitBlobResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid blob payload: {}", e))?;
+
+    if blob.encoding == "base64" {
+        let compact: String = blob.content.chars().filter(|c| !c.is_whitespace()).collect();
+        BASE64
+            .decode(compact)
+            .map_err(|e| format!("Failed decoding remote file content: {}", e))
+    } else {
+        Ok(blob.content.into_bytes())
+    }
+}
+
+async fn create_blob(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    bytes: &[u8],
+) -> Result<String, String> {
+    let encoded = BASE64.encode(bytes);
+    let resp = client
+        .post(format!(
+            "{}/repos/{}/{}/git/blobs",
+            API_BASE, target.owner, target.repo
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .json(&serde_json::json!({
+            "content": encoded,
+            "encoding": "base64"
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed uploading file blob: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Upload blob failed: {}", extract_github_message(&body)));
+    }
+    let out: CreateBlobResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid blob creation response: {}", e))?;
+    Ok(out.sha)
+}
+
+async fn create_tree(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    base_tree_sha: &str,
+    entries: Vec<serde_json::Value>,
+) -> Result<String, String> {
+    let resp = client
+        .post(format!(
+            "{}/repos/{}/{}/git/trees",
+            API_BASE, target.owner, target.repo
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .json(&serde_json::json!({
+            "base_tree": base_tree_sha,
+            "tree": entries
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed creating Git tree: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Create tree failed: {}", extract_github_message(&body)));
+    }
+    let out: CreateTreeResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid tree response: {}", e))?;
+    Ok(out.sha)
+}
+
+async fn create_commit(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    message: &str,
+    tree_sha: &str,
+    parent_sha: &str,
+) -> Result<String, String> {
+    let resp = client
+        .post(format!(
+            "{}/repos/{}/{}/git/commits",
+            API_BASE, target.owner, target.repo
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .json(&serde_json::json!({
+            "message": message,
+            "tree": tree_sha,
+            "parents": [parent_sha]
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed creating sync commit: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Create commit failed: {}", extract_github_message(&body)));
+    }
+    let out: GitCommitResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid commit response: {}", e))?;
+    Ok(out.sha)
+}
+
+async fn update_branch_ref(
+    client: &reqwest::Client,
+    token: &str,
+    target: &SyncRepoTarget,
+    commit_sha: &str,
+) -> Result<(), String> {
+    let resp = client
+        .patch(format!(
+            "{}/repos/{}/{}/git/refs/heads/{}",
+            API_BASE, target.owner, target.repo, target.branch
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .json(&serde_json::json!({
+            "sha": commit_sha,
+            "force": false
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Failed updating branch ref: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!(
+            "Failed updating GitHub branch (remote may have changed during sync—please retry): {}",
+            extract_github_message(&body)
+        ));
+    }
+    Ok(())
+}
+
+fn display_name_for_repo_path(repo_path: &str) -> String {
+    if repo_path == "settings/app-settings.json" {
+        "App Settings & Folder Bookmarks".to_string()
+    } else if let Some(rel) = repo_path.strip_prefix("notes/") {
+        rel.to_string()
+    } else {
+        repo_path.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
+        entries
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn three_way_diff_handles_all_cases() {
+        let local = map(&[
+            ("notes/unchanged.md", "h1"),
+            ("notes/local_edit.md", "h2_new"),
+            ("notes/remote_edit.md", "h3"),
+            ("notes/both_edit.md", "h4_local"),
+            ("notes/new_local.md", "h5"),
+            ("notes/remote_deleted.md", "h6"),
+            ("notes/local_edit_vs_remote_del.md", "h7_new"),
+            ("README.md", "ignored"),
+        ]);
+
+        let remote = map(&[
+            ("notes/unchanged.md", "r1"),
+            ("notes/local_edit.md", "r2"),
+            ("notes/remote_edit.md", "r3_new"),
+            ("notes/both_edit.md", "r4_remote"),
+            ("notes/new_remote.md", "r8"),
+            ("notes/local_deleted.md", "r9"),
+            ("notes/remote_edit_vs_local_del.md", "r10_new"),
+            ("README.md", "r_ignored"),
+        ]);
+
+        let prev_local = map(&[
+            ("notes/unchanged.md", "h1"),
+            ("notes/local_edit.md", "h2"),
+            ("notes/remote_edit.md", "h3"),
+            ("notes/both_edit.md", "h4"),
+            ("notes/remote_deleted.md", "h6"),
+            ("notes/local_edit_vs_remote_del.md", "h7"),
+            ("notes/local_deleted.md", "h9"),
+            ("notes/remote_edit_vs_local_del.md", "h10"),
+        ]);
+
+        let prev_remote = map(&[
+            ("notes/unchanged.md", "r1"),
+            ("notes/local_edit.md", "r2"),
+            ("notes/remote_edit.md", "r3"),
+            ("notes/both_edit.md", "r4"),
+            ("notes/remote_deleted.md", "r6"),
+            ("notes/local_edit_vs_remote_del.md", "r7"),
+            ("notes/local_deleted.md", "r9"),
+            ("notes/remote_edit_vs_local_del.md", "r10"),
+        ]);
+
+        let plan = compute_sync_plan(&local, &remote, &prev_local, &prev_remote);
+
+        assert_eq!(plan.actions.get("notes/unchanged.md"), Some(&SyncAction::Noop));
+        assert_eq!(plan.actions.get("notes/local_edit.md"), Some(&SyncAction::PushLocal));
+        assert_eq!(plan.actions.get("notes/remote_edit.md"), Some(&SyncAction::PullRemote));
+        assert_eq!(
+            plan.actions.get("notes/both_edit.md"),
+            Some(&SyncAction::CheckContentConflict)
+        );
+        assert_eq!(plan.actions.get("notes/new_local.md"), Some(&SyncAction::PushLocal));
+        assert_eq!(plan.actions.get("notes/new_remote.md"), Some(&SyncAction::PullRemote));
+        assert_eq!(
+            plan.actions.get("notes/remote_deleted.md"),
+            Some(&SyncAction::DeleteLocal)
+        );
+        assert_eq!(
+            plan.actions.get("notes/local_deleted.md"),
+            Some(&SyncAction::DeleteRemote)
+        );
+        assert_eq!(
+            plan.actions.get("notes/local_edit_vs_remote_del.md"),
+            Some(&SyncAction::PushLocal)
+        );
+        assert_eq!(
+            plan.actions.get("notes/remote_edit_vs_local_del.md"),
+            Some(&SyncAction::PullRemote)
+        );
+        assert!(!plan.actions.contains_key("README.md"));
+    }
+}

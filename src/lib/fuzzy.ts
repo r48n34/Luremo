@@ -1,0 +1,60 @@
+export interface FuzzyResult<T> {
+  item: T;
+  score: number;
+}
+
+/**
+ * Lightweight, allocation-minimal fuzzy matcher prioritizing prefix matches,
+ * word boundary hits, and contiguous character runs.
+ */
+export function fuzzyScore(query: string, target: string): number {
+  const q = query.trim().toLowerCase();
+  if (!q) return 1;
+  const t = target.toLowerCase();
+
+  if (t === q) return 1000;
+  if (t.startsWith(q)) return 600 - (t.length - q.length);
+
+  const subIdx = t.indexOf(q);
+  if (subIdx !== -1) {
+    const boundaryBonus =
+      subIdx === 0 || /[\s/\\_-]/.test(t[subIdx - 1]) ? 120 : 0;
+    return 350 + boundaryBonus - subIdx * 2;
+  }
+
+  let qi = 0;
+  let score = 0;
+  let consecutive = 0;
+
+  for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+    if (t[ti] === q[qi]) {
+      consecutive++;
+      const boundary = ti === 0 || /[\s/\\_-]/.test(t[ti - 1]) ? 18 : 0;
+      score += 10 + consecutive * 7 + boundary;
+      qi++;
+    } else {
+      consecutive = 0;
+    }
+  }
+
+  return qi === q.length ? score - t.length * 0.25 : 0;
+}
+
+export function fuzzyFilter<T>(
+  items: T[],
+  query: string,
+  getText: (item: T) => string
+): T[] {
+  const trimmed = query.trim();
+  if (!trimmed) return items;
+
+  const scored: FuzzyResult<T>[] = [];
+  for (const item of items) {
+    const score = fuzzyScore(trimmed, getText(item));
+    if (score > 0) {
+      scored.push({ item, score });
+    }
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.map((r) => r.item);
+}
