@@ -12,9 +12,12 @@ import {
   LogOut,
   Plus,
   RefreshCw,
+  ShieldCheck,
 } from "lucide-react";
+import { BranchHistoryCard } from "./BranchHistoryCard";
 import { api } from "../../lib/tauri";
 import type {
+  AppSettings,
   ConflictItem,
   ConflictResolution,
   DeviceCodeStart,
@@ -25,12 +28,14 @@ import type {
 
 interface SyncPanelProps {
   syncStatus: SyncStatusSummary | null;
+  settings: AppSettings;
   githubClientId: string;
   isSyncing: boolean;
   lastReport: SyncReport | null;
   conflicts: ConflictItem[];
   onRefreshStatus: () => Promise<void>;
   onSyncNow: () => Promise<void>;
+  onApplySettings: (next: AppSettings) => Promise<void>;
   onResolveConflict: (
     item: ConflictItem,
     resolution: ConflictResolution
@@ -39,17 +44,22 @@ interface SyncPanelProps {
   onOpenSettings: () => void;
 }
 
-const PREFILLED_TOKEN_URL =
-  "https://github.com/settings/tokens/new?scopes=repo,read:user&description=Dev-RBox%20Sync";
+const NEW_REPO_URL = "https://github.com/new";
+const FINE_GRAINED_TOKEN_URL =
+  "https://github.com/settings/personal-access-tokens/new";
+const MANAGE_TOKENS_URL =
+  "https://github.com/settings/personal-access-tokens";
 
 export function SyncPanel({
   syncStatus,
+  settings,
   githubClientId,
   isSyncing,
   lastReport,
   conflicts,
   onRefreshStatus,
   onSyncNow,
+  onApplySettings,
   onResolveConflict,
   onNotify,
   onOpenSettings,
@@ -354,46 +364,95 @@ export function SyncPanel({
               </div>
             )}
 
-            {showTokenBox && (
-              <div
-                style={{
-                  marginTop: 12,
-                  paddingTop: 14,
-                  borderTop: "1px solid var(--aui-border)",
-                }}
-              >
-                <div style={{ fontSize: 12.5, color: "var(--aui-ink-secondary)", marginBottom: 8 }}>
-                  <strong>Easy 2-step token connect:</strong> Click the button to open GitHub with permissions pre-selected, scroll down to click <em>Generate token</em>, then paste it below.
+            {showTokenBox && (() => {
+              const trimmedToken = tokenInput.trim();
+              const isClassicToken = /^ghp_/i.test(trimmedToken);
+              const isFineGrainedToken = /^github_pat_/i.test(trimmedToken);
+              return (
+                <div className="token-guide-wrap">
+                  <div className="token-security-card">
+                    <div className="token-security-header">
+                      <ShieldCheck size={15} className="token-security-icon" />
+                      <strong>Use a single-repo fine-grained token (recommended)</strong>
+                    </div>
+                    <p className="token-security-intro">
+                      Restrict your token so it can only access your dedicated notes repository, not your other GitHub projects.
+                    </p>
+                    <ol className="token-guide-steps">
+                      <li>
+                        Create a private notes repo first (for example <code>dev-rbox-notes</code>), if you do not have one yet.
+                      </li>
+                      <li>
+                        Open <strong>Fine-grained personal access tokens</strong> and name it <code>Dev-RBox Notes Sync</code> with an expiration (for example 90 days).
+                      </li>
+                      <li>
+                        Under <strong>Repository access</strong>, select <strong>Only select repositories</strong> and pick only your notes repo.
+                      </li>
+                      <li>
+                        Under <strong>Permissions → Repository permissions</strong>, set <strong>Contents</strong> to <strong>Read and write</strong>. Leave all other permissions off. (Metadata: Read-only is added automatically.)
+                      </li>
+                      <li>
+                        Click <strong>Generate token</strong> and paste the <code>github_pat_...</code> token below.
+                      </li>
+                    </ol>
+                    <div className="token-guide-actions">
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm"
+                        onClick={() => void api.openExternalUrl(NEW_REPO_URL)}
+                      >
+                        <ExternalLink size={13} />
+                        Create Private Notes Repo
+                      </button>
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm aui-btn-primary"
+                        onClick={() => void api.openExternalUrl(FINE_GRAINED_TOKEN_URL)}
+                      >
+                        <ExternalLink size={13} />
+                        Open Fine-Grained Token Page
+                      </button>
+                    </div>
+                  </div>
+
+                  <form className="form-row" onSubmit={handleTokenLogin}>
+                    <input
+                      className="aui-input"
+                      type="password"
+                      style={{ fontFamily: "var(--aui-font-mono)" }}
+                      placeholder="Paste your github_pat_... token here"
+                      value={tokenInput}
+                      onChange={(e) => setTokenInput(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="aui-btn aui-btn-primary"
+                      disabled={authBusy || !trimmedToken}
+                    >
+                      {authBusy ? "Verifying..." : "Connect"}
+                    </button>
+                  </form>
+
+                  {isFineGrainedToken && (
+                    <div className="token-kind-hint is-good" role="status">
+                      <ShieldCheck size={13} />
+                      <span>
+                        Fine-grained token detected. Make sure Repository access is limited to only your notes repository.
+                      </span>
+                    </div>
+                  )}
+
+                  {isClassicToken && (
+                    <div className="token-kind-hint is-warn" role="alert">
+                      <AlertTriangle size={13} />
+                      <span>
+                        Classic token (<code>ghp_...</code>) detected. Classic tokens grant broad access across repositories; prefer a fine-grained token (<code>github_pat_...</code>) scoped to one repo.
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <div style={{ marginBottom: 10 }}>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    onClick={() => void api.openExternalUrl(PREFILLED_TOKEN_URL)}
-                  >
-                    <ExternalLink size={13} />
-                    1. Open Pre-filled GitHub Token Page
-                  </button>
-                </div>
-                <form className="form-row" onSubmit={handleTokenLogin}>
-                  <input
-                    className="aui-input"
-                    type="password"
-                    style={{ fontFamily: "var(--aui-font-mono)" }}
-                    placeholder="2. Paste your ghp_... token here"
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                  />
-                  <button
-                    type="submit"
-                    className="aui-btn aui-btn-primary"
-                    disabled={authBusy || !tokenInput.trim()}
-                  >
-                    {authBusy ? "Verifying..." : "Connect"}
-                  </button>
-                </form>
-              </div>
-            )}
+              );
+            })()}
           </div>
         )}
 
@@ -454,6 +513,15 @@ export function SyncPanel({
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
+                  title="Review or revoke GitHub tokens"
+                  onClick={() => void api.openExternalUrl(MANAGE_TOKENS_URL)}
+                >
+                  <KeyRound size={13} />
+                  Manage Tokens
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
                   onClick={() => void handleLogout()}
                 >
                   <LogOut size={13} />
@@ -472,7 +540,7 @@ export function SyncPanel({
                 <div>
                   <h2 className="aui-card-title">Create New Sync Repo</h2>
                   <p className="aui-card-desc">
-                    Recommended for first-time setup. Creates a clean private repository automatically.
+                    Creates a private repository automatically. If you use a single-repo fine-grained token, use Connect Existing Repo instead.
                   </p>
                 </div>
                 <span className="aui-badge accent">1-Click</span>
@@ -675,6 +743,17 @@ export function SyncPanel({
               ))}
             </div>
           </div>
+        )}
+
+        {/* Branch Browser, Cloud/Local Options Sync & Selective Restore */}
+        {syncStatus?.connected && syncStatus.repo && (
+          <BranchHistoryCard
+            syncStatus={syncStatus}
+            settings={settings}
+            onApplySettings={onApplySettings}
+            onRefreshStatus={onRefreshStatus}
+            onNotify={onNotify}
+          />
         )}
 
         {/* Sync History Log */}

@@ -238,7 +238,7 @@ Inside `Ctrl+K`:
     }
 
     pub fn save_note(&self, rel_path: &str, content: &str) -> StorageResult<NoteDocument> {
-        let clean_rel = ensure_md_extension(&sanitize_rel_path(rel_path)?);
+        let clean_rel = ensure_note_extension(&sanitize_rel_path(rel_path)?, "md");
         let full = self.resolve_vault_path(&clean_rel)?;
         if !full.is_file() {
             return Err(StorageError::NotFound(clean_rel));
@@ -254,7 +254,7 @@ Inside `Ctrl+K`:
     }
 
     pub fn create_note(&self, rel_path: &str, initial_content: Option<&str>) -> StorageResult<NoteDocument> {
-        let clean_rel = ensure_md_extension(&sanitize_rel_path(rel_path)?);
+        let clean_rel = ensure_note_extension(&sanitize_rel_path(rel_path)?, "md");
         let full = self.resolve_vault_path(&clean_rel)?;
         if full.exists() {
             return Err(StorageError::AlreadyExists(clean_rel));
@@ -288,7 +288,12 @@ Inside `Ctrl+K`:
         }
         let mut new_clean = sanitize_rel_path(new_rel)?;
         if old_full.is_file() {
-            new_clean = ensure_md_extension(&new_clean);
+            let fallback_ext = old_full
+                .extension()
+                .and_then(|e| e.to_str())
+                .filter(|e| e.eq_ignore_ascii_case("mdx"))
+                .unwrap_or("md");
+            new_clean = ensure_note_extension(&new_clean, fallback_ext);
         }
         let new_full = self.resolve_vault_path(&new_clean)?;
         if new_full.exists() && old_full != new_full {
@@ -316,7 +321,7 @@ Inside `Ctrl+K`:
     }
 
     /// Collects all files participating in GitHub Sync:
-    /// - `notes/<rel_path>` for every `.md` file in the vault
+    /// - `notes/<rel_path>` for every `.md` / `.mdx` file in the vault
     /// - `settings/app-settings.json` for synced application settings (excluding machine-local vault_path)
     pub fn collect_syncable_files(&self) -> StorageResult<BTreeMap<String, Vec<u8>>> {
         let mut files = BTreeMap::new();
@@ -427,27 +432,35 @@ pub fn sanitize_rel_path(input: &str) -> StorageResult<String> {
     Ok(parts.join("/"))
 }
 
-fn ensure_md_extension(rel_path: &str) -> String {
-    if rel_path.to_lowercase().ends_with(".md") {
+fn has_note_extension(rel_path: &str) -> bool {
+    let lower = rel_path.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".mdx")
+}
+
+fn ensure_note_extension(rel_path: &str, default_ext: &str) -> String {
+    if has_note_extension(rel_path) {
         rel_path.to_string()
     } else {
-        format!("{}.md", rel_path)
+        format!("{}.{}", rel_path, default_ext)
     }
 }
 
 fn note_display_name(rel_path: &str) -> String {
     let file_name = rel_path.rsplit('/').next().unwrap_or(rel_path);
-    file_name
-        .strip_suffix(".md")
-        .or_else(|| file_name.strip_suffix(".MD"))
-        .unwrap_or(file_name)
-        .to_string()
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(".mdx") {
+        file_name[..file_name.len() - 4].to_string()
+    } else if lower.ends_with(".md") {
+        file_name[..file_name.len() - 3].to_string()
+    } else {
+        file_name.to_string()
+    }
 }
 
 fn is_markdown_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|ext| ext.eq_ignore_ascii_case("md"))
+        .map(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("mdx"))
         .unwrap_or(false)
 }
 

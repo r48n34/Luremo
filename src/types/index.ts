@@ -1,6 +1,8 @@
 export type OsKind = "windows" | "macos" | "linux";
 export type ThemeMode = "dark" | "light" | "ocean" | "forest" | "paper";
 export type EditorMode = "edit" | "split" | "preview";
+export type CloseBehavior = "tray" | "saveAndClose" | "closeWithoutSaving";
+export type SyncConflictStrategy = "ask" | "preferLocal" | "preferRemote";
 export type SidebarView = "notes" | "folders";
 export type MainView = import("../lib/workbench").Tool | "notes" | "sync" | "settings";
 
@@ -48,8 +50,10 @@ export interface AppSettings {
   defaultEditor: string;
   vaultPath: string | null;
   minimizeToTray: boolean;
+  closeBehavior?: CloseBehavior;
   autoSyncOnStart: boolean;
   autoSyncIntervalSecs: number;
+  syncConflictStrategy?: SyncConflictStrategy;
   githubClientId: string;
   bookmarks: FolderBookmark[];
 }
@@ -145,6 +149,29 @@ export interface SyncStatusSummary {
   currentOs: OsKind;
   currentOsLabel: string;
   vaultDir: string;
+}
+
+export interface GitBranchInfo {
+  name: string;
+  sha: string;
+  isCurrent: boolean;
+}
+
+export interface GitCommitInfo {
+  sha: string;
+  shortSha: string;
+  message: string;
+  author: string;
+  date: string;
+  htmlUrl: string;
+}
+
+export interface CommitSettingsPreview {
+  sha: string;
+  hasSettings: boolean;
+  settingsJson: string | null;
+  settings: AppSettings | null;
+  noteCount: number;
 }
 
 export interface OpenTab {

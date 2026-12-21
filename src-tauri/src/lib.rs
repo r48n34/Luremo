@@ -8,15 +8,19 @@ mod terminal;
 mod usage;
 
 use crate::models::{
-    AppSettings, ConflictResolution, DeviceCodeStart, DevicePollResult, FolderBookmark,
-    FolderBookmarkStatus, GitHubRepo, GitHubUser, NoteDocument, OsKind, SyncRepoTarget,
-    SyncReport, SyncStatusSummary, VaultEntry,
+    AppSettings, CommitSettingsPreview, ConflictResolution, DeviceCodeStart, DevicePollResult,
+    FolderBookmark, FolderBookmarkStatus, GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser,
+    NoteDocument, OsKind, SyncRepoTarget, SyncReport, SyncStatusSummary, VaultEntry,
 };
 use crate::storage::StorageManager;
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Manager, State, WindowEvent};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+static EXIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
 
 struct AppState {
     storage: StorageManager,
@@ -86,6 +90,67 @@ fn reveal_note_in_os(state: State<'_, AppState>, path: String) -> Result<(), Str
         .resolve_vault_path(&path)
         .map_err(|e| e.to_string())?;
     os_nav::reveal_in_explorer(&full.to_string_lossy())
+}
+
+fn note_window_label(rel_path: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(rel_path.to_lowercase().as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("note-{}", &digest[..12])
+}
+
+#[tauri::command]
+fn confirm_exit_app(app: tauri::AppHandle) {
+    EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+#[tauri::command]
+async fn open_note_window(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    x: Option<f64>,
+    y: Option<f64>,
+) -> Result<(), String> {
+    let doc = state.storage.read_note(&path).map_err(|e| e.to_string())?;
+    let label = note_window_label(&doc.path);
+
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let init_script = format!(
+        "window.__RBOX_NOTE_PATH__ = {};",
+        serde_json::to_string(&doc.path).map_err(|e| e.to_string())?
+    );
+
+    let mut builder = WebviewWindowBuilder::new(
+        &app,
+        label,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title(format!("{} — Dev-RBox", doc.name))
+    .inner_size(760.0, 620.0)
+    .min_inner_size(420.0, 320.0)
+    .resizable(true)
+    .initialization_script(&init_script);
+
+    if let (Some(px), Some(py)) = (x, y) {
+        if px.is_finite() && py.is_finite() {
+            builder = builder.position((px - 120.0).max(0.0), (py - 24.0).max(0.0));
+        } else {
+            builder = builder.center();
+        }
+    } else {
+        builder = builder.center();
+    }
+
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -188,6 +253,32 @@ fn github_select_sync_repo(
 #[tauri::command]
 async fn sync_now(state: State<'_, AppState>) -> Result<SyncReport, String> {
     github_sync::sync_now(&state.storage).await
+}
+
+#[tauri::command]
+async fn github_list_branches(state: State<'_, AppState>) -> Result<Vec<GitBranchInfo>, String> {
+    github_sync::list_branches(&state.storage).await
+}
+
+#[tauri::command]
+async fn github_list_commits(
+    state: State<'_, AppState>,
+    branch: Option<String>,
+) -> Result<Vec<GitCommitInfo>, String> {
+    github_sync::list_commits(&state.storage, branch.as_deref()).await
+}
+
+#[tauri::command]
+async fn github_preview_commit_settings(
+    state: State<'_, AppState>,
+    commit_sha: String,
+) -> Result<CommitSettingsPreview, String> {
+    github_sync::preview_commit_settings(&state.storage, &commit_sha).await
+}
+
+#[tauri::command]
+async fn github_push_settings_now(state: State<'_, AppState>) -> Result<String, String> {
+    github_sync::push_settings_now(&state.storage).await
 }
 
 #[tauri::command]
@@ -309,15 +400,30 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
+                if EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                    return;
+                }
                 let state = window.state::<AppState>();
-                let minimize_to_tray = state
+                let behavior = state
                     .storage
                     .get_settings()
-                    .map(|s| s.minimize_to_tray)
-                    .unwrap_or(false);
-                if minimize_to_tray {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    .map(|s| s.effective_close_behavior().to_string())
+                    .unwrap_or_else(|_| "saveAndClose".to_string());
+                match behavior.as_str() {
+                    "tray" => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    "saveAndClose" => {
+                        api.prevent_close();
+                        let _ = window.emit("rbox-close-save-request", ());
+                    }
+                    _ => {
+                        // "closeWithoutSaving": allow immediate exit without flushing drafts
+                    }
                 }
             }
         })
@@ -340,6 +446,8 @@ pub fn run() {
             rename_note_entry,
             delete_note_entry,
             reveal_note_in_os,
+            open_note_window,
+            confirm_exit_app,
             get_settings,
             save_settings,
             open_folder_in_explorer,
@@ -353,6 +461,10 @@ pub fn run() {
             github_list_repos,
             github_create_sync_repo,
             github_select_sync_repo,
+            github_list_branches,
+            github_list_commits,
+            github_preview_commit_settings,
+            github_push_settings_now,
             sync_now,
             resolve_sync_conflict,
             get_sync_status,

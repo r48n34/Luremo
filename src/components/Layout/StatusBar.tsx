@@ -1,5 +1,45 @@
-import { Cloud, CloudOff, Command, Monitor, RefreshCw } from "lucide-react";
+import { Activity, Cloud, CloudOff, Monitor, RefreshCw } from "lucide-react";
+import { useMonitorSnapshot } from "../../lib/monitorStore";
+import {
+  formatStatusBarStats,
+  type MonitorBarPosition,
+  type MonitorVisibility,
+} from "../../lib/preferences";
 import type { SyncStatusSummary } from "../../types";
+
+function StatusBarMonitor({
+  visibility,
+  onOpenMonitor,
+}: {
+  visibility: MonitorVisibility;
+  onOpenMonitor: () => void;
+}) {
+  const { samples } = useMonitorSnapshot();
+  const statItems = formatStatusBarStats(samples.at(-1), visibility);
+  if (statItems.length === 0) return null;
+
+  return (
+    <button
+      type="button"
+      className="status-monitor-btn"
+      onClick={onOpenMonitor}
+      title="Open System monitor"
+      aria-label="Open System monitor"
+    >
+      <Activity size={12} className="status-monitor-icon" />
+      {statItems.map((item) => (
+        <span
+          key={item.id}
+          className={`status-monitor-item ${item.warn ? "is-warn" : ""}`}
+          title={item.title}
+        >
+          <span className="status-monitor-label">{item.label}</span>
+          <span className="status-monitor-value">{item.value}</span>
+        </span>
+      ))}
+    </button>
+  );
+}
 
 interface StatusBarProps {
   busy: boolean;
@@ -10,9 +50,11 @@ interface StatusBarProps {
   saveFailed?: boolean;
   isSyncing: boolean;
   syncStatus: SyncStatusSummary | null;
+  monitorVisibility: MonitorVisibility;
+  monitorPosition: MonitorBarPosition;
+  onOpenMonitor: () => void;
   onSyncClick: () => void;
   onOpenSyncPanel: () => void;
-  onOpenCommandPalette: () => void;
 }
 
 export function StatusBar({
@@ -24,23 +66,31 @@ export function StatusBar({
   saveFailed,
   isSyncing,
   syncStatus,
+  monitorVisibility,
+  monitorPosition,
+  onOpenMonitor,
   onSyncClick,
   onOpenSyncPanel,
-  onOpenCommandPalette,
 }: StatusBarProps) {
   const connected = Boolean(syncStatus?.connected && syncStatus?.repo);
   const pending = syncStatus?.pendingLocalChanges ?? 0;
 
+  const monitorChip = (
+    <StatusBarMonitor visibility={monitorVisibility} onOpenMonitor={onOpenMonitor} />
+  );
+
   return (
     <footer className="status-bar" inert={busy}>
-      <div className="status-group">
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+      <div className="status-group status-group-left">
+        {monitorPosition === "left" && monitorChip}
+
+        <span className="status-os-label">
           <Monitor size={12} />
           {osLabel}
         </span>
 
         {wordCount !== null && lineCount !== null && (
-          <span>
+          <span className="status-note-stats">
             {wordCount} words · {lineCount} lines
             {saveFailed
               ? " · Save failed (Ctrl+S to retry)"
@@ -52,17 +102,7 @@ export function StatusBar({
       </div>
 
       <div className="status-group">
-        <button
-          type="button"
-          className="status-pill"
-          onClick={onOpenCommandPalette}
-          title="Open Quick Command Palette"
-        >
-          <Command size={12} />
-          <span>Quick Command</span>
-          <span className="aui-kbd">Ctrl+K</span>
-        </button>
-
+        {monitorPosition === "right" && monitorChip}
         {connected ? (
           <button
             type="button"

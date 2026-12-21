@@ -1,7 +1,7 @@
 use crate::auth::{build_http_client, extract_github_message, load_token};
 use crate::models::{
-    ConflictItem, ConflictResolution, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport,
-    SyncStep,
+    AppSettings, CommitSettingsPreview, ConflictItem, ConflictResolution, GitBranchInfo,
+    GitCommitInfo, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport, SyncStep,
 };
 use crate::storage::{sha256_hex, StorageManager};
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -112,8 +112,9 @@ pub fn compute_sync_plan(
 }
 
 pub fn is_managed_repo_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
     path == "settings/app-settings.json"
-        || (path.starts_with("notes/") && path.to_lowercase().ends_with(".md"))
+        || (path.starts_with("notes/") && (lower.ends_with(".md") || lower.ends_with(".mdx")))
 }
 
 pub fn count_pending_local_changes(storage: &StorageManager) -> usize {
@@ -394,6 +395,11 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
     let mut to_delete_remote: Vec<String> = Vec::new();
     let mut conflicts: Vec<ConflictItem> = Vec::new();
 
+    let sync_strategy = storage
+        .get_settings()
+        .map(|s| s.effective_sync_strategy().to_string())
+        .unwrap_or_else(|_| "ask".to_string());
+
     // Resolve CheckContentConflict by fetching remote blobs & comparing actual content hashes
     let mut fetched_remote_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (path, action) in &plan.actions {
@@ -414,6 +420,10 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
                         // Content matches byte-for-byte; record baseline without conflict
                         state.synced_hashes.insert(path.clone(), lh);
                         state.synced_remote_shas.insert(path.clone(), remote_sha.clone());
+                    } else if sync_strategy == "preferLocal" {
+                        to_push.push(path.clone());
+                    } else if sync_strategy == "preferRemote" {
+                        to_pull.push(path.clone());
                     } else {
                         conflicts.push(ConflictItem {
                             repo_path: path.clone(),
@@ -686,9 +696,16 @@ pub async fn resolve_conflict(
                 let local_text = storage
                     .read_synced_file_text(repo_path)
                     .map_err(|e| e.to_string())?;
-                let stem = note_rel.trim_end_matches(".md");
+                let lower = note_rel.to_ascii_lowercase();
+                let (stem, ext) = if lower.ends_with(".mdx") {
+                    (&note_rel[..note_rel.len() - 4], "mdx")
+                } else if lower.ends_with(".md") {
+                    (&note_rel[..note_rel.len() - 3], "md")
+                } else {
+                    (note_rel, "md")
+                };
                 let stamp = Utc::now().format("%Y-%m-%d-%H%M%S-%3f");
-                let conflict_note = format!("{} (local copy {}).md", stem, stamp);
+                let conflict_note = format!("{} (local copy {}).{}", stem, stamp, ext);
                 storage
                     .create_note(&conflict_note, Some(&local_text))
                     .map_err(|e| e.to_string())?;
@@ -1017,6 +1034,256 @@ async fn update_branch_ref(
         ));
     }
     Ok(())
+}
+
+pub async fn list_branches(storage: &StorageManager) -> Result<Vec<GitBranchInfo>, String> {
+    let state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let target = state
+        .repo
+        .clone()
+        .ok_or_else(|| "No sync repository configured.".to_string())?;
+    let token = require_token()?;
+    let client = build_http_client()?;
+
+    #[derive(Debug, Deserialize)]
+    struct BranchApiItem {
+        name: String,
+        commit: GitRefObject,
+    }
+
+    let resp = client
+        .get(format!(
+            "{}/repos/{}/{}/branches?per_page=100",
+            API_BASE, target.owner, target.repo
+        ))
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching branches: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Could not list branches: {}", extract_github_message(&body)));
+    }
+
+    let items: Vec<BranchApiItem> = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid branches payload: {}", e))?;
+
+    Ok(items
+        .into_iter()
+        .map(|b| GitBranchInfo {
+            is_current: b.name == target.branch,
+            name: b.name,
+            sha: b.commit.sha,
+        })
+        .collect())
+}
+
+pub async fn list_commits(
+    storage: &StorageManager,
+    branch: Option<&str>,
+) -> Result<Vec<GitCommitInfo>, String> {
+    let state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let target = state
+        .repo
+        .clone()
+        .ok_or_else(|| "No sync repository configured.".to_string())?;
+    let token = require_token()?;
+    let client = build_http_client()?;
+    let sha_ref = branch
+        .map(|b| b.trim())
+        .filter(|b| !b.is_empty())
+        .unwrap_or(target.branch.as_str());
+
+    #[derive(Debug, Deserialize)]
+    struct CommitApiAuthor {
+        name: Option<String>,
+        date: Option<String>,
+    }
+    #[derive(Debug, Deserialize)]
+    struct CommitApiDetails {
+        message: String,
+        author: Option<CommitApiAuthor>,
+    }
+    #[derive(Debug, Deserialize)]
+    struct CommitApiItem {
+        sha: String,
+        commit: CommitApiDetails,
+        html_url: String,
+    }
+
+    let resp = client
+        .get(format!(
+            "{}/repos/{}/{}/commits",
+            API_BASE, target.owner, target.repo
+        ))
+        .query(&[("sha", sha_ref), ("per_page", "25")])
+        .header(ACCEPT, "application/vnd.github+json")
+        .header(AUTHORIZATION, format!("Bearer {}", token))
+        .header(USER_AGENT, APP_USER_AGENT)
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching commits: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("Could not list commits: {}", extract_github_message(&body)));
+    }
+
+    let items: Vec<CommitApiItem> = resp
+        .json()
+        .await
+        .map_err(|e| format!("Invalid commits payload: {}", e))?;
+
+    Ok(items
+        .into_iter()
+        .map(|c| {
+            let short_sha = c.sha[..c.sha.len().min(7)].to_string();
+            let message = c.commit.message.lines().next().unwrap_or("").to_string();
+            let author = c
+                .commit
+                .author
+                .as_ref()
+                .and_then(|a| a.name.clone())
+                .unwrap_or_else(|| "Unknown".to_string());
+            let date = c
+                .commit
+                .author
+                .as_ref()
+                .and_then(|a| a.date.clone())
+                .unwrap_or_default();
+            GitCommitInfo {
+                sha: c.sha,
+                short_sha,
+                message,
+                author,
+                date,
+                html_url: c.html_url,
+            }
+        })
+        .collect())
+}
+
+pub async fn preview_commit_settings(
+    storage: &StorageManager,
+    commit_sha: &str,
+) -> Result<CommitSettingsPreview, String> {
+    let state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let target = state
+        .repo
+        .clone()
+        .ok_or_else(|| "No sync repository configured.".to_string())?;
+    let token = require_token()?;
+    let client = build_http_client()?;
+
+    let commit = fetch_commit(&client, &token, &target, commit_sha).await?;
+    let tree = fetch_recursive_tree(&client, &token, &target, &commit.tree.sha).await?;
+
+    let mut note_count = 0usize;
+    let mut settings_blob: Option<String> = None;
+    for item in tree.tree {
+        if item.item_type != "blob" {
+            continue;
+        }
+        if item.path == "settings/app-settings.json" {
+            settings_blob = Some(item.sha);
+        } else if item.path.starts_with("notes/") && is_managed_repo_path(&item.path) {
+            note_count += 1;
+        }
+    }
+
+    if let Some(blob_sha) = settings_blob {
+        let bytes = fetch_blob_bytes(&client, &token, &target, &blob_sha).await?;
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let parsed: Option<AppSettings> = serde_json::from_slice(&bytes).ok();
+        let pretty = parsed
+            .as_ref()
+            .and_then(|s| serde_json::to_string_pretty(s).ok())
+            .unwrap_or(text);
+        Ok(CommitSettingsPreview {
+            sha: commit.sha,
+            has_settings: parsed.is_some(),
+            settings_json: Some(pretty),
+            settings: parsed,
+            note_count,
+        })
+    } else {
+        Ok(CommitSettingsPreview {
+            sha: commit.sha,
+            has_settings: false,
+            settings_json: None,
+            settings: None,
+            note_count,
+        })
+    }
+}
+
+pub async fn push_settings_now(storage: &StorageManager) -> Result<String, String> {
+    let mut state = storage.load_sync_state().map_err(|e| e.to_string())?;
+    let target = state
+        .repo
+        .clone()
+        .ok_or_else(|| "No sync repository configured.".to_string())?;
+    let token = require_token()?;
+    let client = build_http_client()?;
+
+    let mut synced_settings = storage.get_settings().map_err(|e| e.to_string())?;
+    synced_settings.vault_path = None;
+    let bytes = serde_json::to_string_pretty(&synced_settings)
+        .map_err(|e| e.to_string())?
+        .into_bytes();
+    let local_hash = sha256_hex(&bytes);
+
+    let (head_commit_sha, base_tree_sha) =
+        ensure_remote_branch_head(&client, &token, &target).await?;
+    let blob_sha = create_blob(&client, &token, &target, &bytes).await?;
+    let tree_entries = vec![serde_json::json!({
+        "path": "settings/app-settings.json",
+        "mode": "100644",
+        "type": "blob",
+        "sha": blob_sha
+    })];
+    let new_tree_sha = create_tree(&client, &token, &target, &base_tree_sha, tree_entries).await?;
+    let new_commit_sha = create_commit(
+        &client,
+        &token,
+        &target,
+        "Dev-RBox settings sync",
+        &new_tree_sha,
+        &head_commit_sha,
+    )
+    .await?;
+    update_branch_ref(&client, &token, &target, &new_commit_sha).await?;
+
+    let now = Utc::now().to_rfc3339();
+    state.last_commit_sha = Some(new_commit_sha.clone());
+    state.last_synced_at = Some(now.clone());
+    state
+        .synced_hashes
+        .insert("settings/app-settings.json".to_string(), local_hash);
+    state
+        .synced_remote_shas
+        .insert("settings/app-settings.json".to_string(), blob_sha);
+    state.history.insert(
+        0,
+        SyncHistoryEntry {
+            id: Uuid::new_v4().to_string(),
+            timestamp: now,
+            status: "synced".to_string(),
+            summary: "Pushed app settings to GitHub.".to_string(),
+            pushed_count: 1,
+            pulled_count: 0,
+            commit_sha: Some(new_commit_sha.clone()),
+        },
+    );
+    state.history.truncate(20);
+    storage.save_sync_state(&state).map_err(|e| e.to_string())?;
+
+    Ok(new_commit_sha)
 }
 
 fn display_name_for_repo_path(repo_path: &str) -> String {

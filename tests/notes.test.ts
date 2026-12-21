@@ -1,6 +1,33 @@
 import { expect, test } from "bun:test";
 import { createNoteSaves, renamedPath } from "../src/lib/noteSaves";
 import { listEdit } from "../src/lib/listEditing";
+import {
+  findNoteByTarget,
+  isDroppedOutsideWindow,
+  moveNoteTargetPath,
+  reorderTabs,
+} from "../src/lib/noteDrag";
+import { tokenizeMarkdown } from "../src/lib/mdHighlight";
+import { parseMdxDocument } from "../src/lib/markdown";
+import {
+  ensureNoteExtension,
+  getNoteExtension,
+  hasNoteExtension,
+  isMdxPath,
+  stripNoteExtension,
+} from "../src/lib/noteFormat";
+import {
+  cleanTemplateTitle,
+  collectDirPaths,
+  countAllNotes,
+  countNotesInEntry,
+  filterAndSortTree,
+  flattenNotes,
+  formatByteSize,
+  formatRelativeDate,
+  getNoteTemplate,
+  normalizeNoteTreePrefs,
+} from "../src/lib/noteTree";
 
 test("flush coalesces typing and waits for in-flight saves in order", async () => {
   const writes: string[] = [];
@@ -87,4 +114,248 @@ test("debounced autosave writes the latest draft once without manual flush", asy
   await Bun.sleep(700);
   expect(calls).toEqual(["new"]);
   expect(saves.has("A")).toBe(false);
+});
+
+test("note drag helpers move notes across folders and detect drops outside window", () => {
+  expect(moveNoteTargetPath("Inbox/Todo.md", "Projects")).toBe("Projects/Todo.md");
+  expect(moveNoteTargetPath("Inbox/Todo.md", "")).toBe("Todo.md");
+  expect(moveNoteTargetPath("Todo.md", "")).toBeNull();
+  expect(moveNoteTargetPath("Inbox/Todo.md", "inbox")).toBeNull();
+
+  const tabs = [
+    { path: "a.md", name: "a", content: "", savedContent: "", modifiedAt: "" },
+    { path: "b.md", name: "b", content: "", savedContent: "", modifiedAt: "" },
+    { path: "c.md", name: "c", content: "", savedContent: "", modifiedAt: "" },
+  ];
+  expect(reorderTabs(tabs, "c.md", "a.md", "before").map((t) => t.path)).toEqual([
+    "c.md",
+    "a.md",
+    "b.md",
+  ]);
+  expect(reorderTabs(tabs, "a.md", "b.md", "after").map((t) => t.path)).toEqual([
+    "b.md",
+    "a.md",
+    "c.md",
+  ]);
+
+  const base = {
+    dropEffect: "none",
+    clientX: 100,
+    clientY: 100,
+    innerWidth: 800,
+    innerHeight: 600,
+    screenX: 200,
+    screenY: 200,
+    winScreenX: 100,
+    winScreenY: 100,
+    outerWidth: 820,
+    outerHeight: 640,
+  };
+  expect(isDroppedOutsideWindow(base)).toBe(false);
+  expect(isDroppedOutsideWindow({ ...base, dropEffect: "move", clientX: -20 })).toBe(false);
+  expect(isDroppedOutsideWindow({ ...base, clientX: -12 })).toBe(true);
+  expect(isDroppedOutsideWindow({ ...base, screenX: 1200 })).toBe(true);
+});
+
+test("findNoteByTarget resolves note names and nested relative paths case-insensitively", () => {
+  const tree = [
+    {
+      path: "Guides",
+      name: "Guides",
+      isDir: true,
+      modifiedAt: "",
+      size: 0,
+      children: [
+        {
+          path: "Guides/Quick Guide.md",
+          name: "Quick Guide",
+          isDir: false,
+          modifiedAt: "",
+          size: 10,
+          children: [],
+        },
+      ],
+    },
+    {
+      path: "Welcome.md",
+      name: "Welcome",
+      isDir: false,
+      modifiedAt: "",
+      size: 5,
+      children: [],
+    },
+  ];
+  expect(findNoteByTarget(tree, "Welcome")?.path).toBe("Welcome.md");
+  expect(findNoteByTarget(tree, "quick guide.md")?.path).toBe("Guides/Quick Guide.md");
+  expect(findNoteByTarget(tree, "guides\\quick guide")?.path).toBe("Guides/Quick Guide.md");
+  expect(findNoteByTarget(tree, "missing")).toBeNull();
+  expect(findNoteByTarget(tree, "   ")).toBeNull();
+});
+
+test("tokenizeMarkdown is lossless and highlights common Markdown syntax", () => {
+  const sample = [
+    "# Heading with **bold** and `code`",
+    "",
+    "See [[Welcome]] and [Docs](https://example.com) ==note== ~~old~~ *em* #work",
+    "- [ ] Open task",
+    "- [x] Done task",
+    "> Quote line",
+    "---",
+    "```ts",
+    "const x = **not bold**; // [[not link]]",
+    "```",
+  ].join("\n");
+
+  const tokens = tokenizeMarkdown(sample);
+  expect(tokens.map((t) => t.text).join("")).toBe(sample);
+
+  const kinds = new Set(tokens.map((t) => t.kind));
+  expect(kinds.has("heading-mark")).toBe(true);
+  expect(kinds.has("heading")).toBe(true);
+  expect(kinds.has("bold")).toBe(true);
+  expect(kinds.has("italic")).toBe(true);
+  expect(kinds.has("code")).toBe(true);
+  expect(kinds.has("wikilink")).toBe(true);
+  expect(kinds.has("link-text")).toBe(true);
+  expect(kinds.has("link-url")).toBe(true);
+  expect(kinds.has("highlight")).toBe(true);
+  expect(kinds.has("strike")).toBe(true);
+  expect(kinds.has("tag")).toBe(true);
+  expect(kinds.has("task-open")).toBe(true);
+  expect(kinds.has("task-done")).toBe(true);
+  expect(kinds.has("quote-mark")).toBe(true);
+  expect(kinds.has("quote-text")).toBe(true);
+  expect(kinds.has("hr")).toBe(true);
+  expect(kinds.has("code-fence")).toBe(true);
+  expect(kinds.has("code-block")).toBe(true);
+  expect(tokens.find((t) => t.text.includes("not bold"))?.kind).toBe("code-block");
+});
+
+test("noteFormat helpers support both .md and .mdx extensions", () => {
+  expect(hasNoteExtension("Guide.md")).toBe(true);
+  expect(hasNoteExtension("Docs/Intro.mdx")).toBe(true);
+  expect(hasNoteExtension("Notes.txt")).toBe(false);
+  expect(isMdxPath("Docs/Intro.mdx")).toBe(true);
+  expect(isMdxPath("Guide.md")).toBe(false);
+  expect(getNoteExtension("Docs/Intro.mdx")).toBe("mdx");
+  expect(getNoteExtension("Guide.md")).toBe("md");
+  expect(stripNoteExtension("Docs/Intro.mdx")).toBe("Docs/Intro");
+  expect(stripNoteExtension("Guide.MD")).toBe("Guide");
+  expect(ensureNoteExtension("Roadmap", "mdx")).toBe("Roadmap.mdx");
+  expect(ensureNoteExtension("Roadmap.md", "mdx")).toBe("Roadmap.md");
+});
+
+test("MDX parser extracts frontmatter and imports and tokenizer handles MDX losslessly", () => {
+  const mdx = [
+    "---",
+    "title: Roadmap",
+    "status: active",
+    "---",
+    'import { Callout } from "./components"',
+    "",
+    "# Plan {version}",
+    '<Callout type="tip" title="Heads up">Ship **fast**</Callout>',
+    "<Widget />",
+  ].join("\n");
+
+  const parsed = parseMdxDocument(mdx);
+  expect(parsed.frontmatter).toEqual([
+    { key: "title", value: "Roadmap" },
+    { key: "status", value: "active" },
+  ]);
+  expect(parsed.imports).toEqual(['import { Callout } from "./components"']);
+  expect(parsed.body).toContain("# Plan {version}");
+
+  const tokens = tokenizeMarkdown(mdx);
+  expect(tokens.map((t) => t.text).join("")).toBe(mdx);
+  const kinds = new Set(tokens.map((t) => t.kind));
+  expect(kinds.has("frontmatter")).toBe(true);
+  expect(kinds.has("mdx-import")).toBe(true);
+  expect(kinds.has("mdx-tag")).toBe(true);
+  expect(kinds.has("mdx-expr")).toBe(true);
+});
+
+test("noteTree helpers normalize prefs, filter by format, sort, flatten, and build templates", () => {
+  expect(normalizeNoteTreePrefs({ sort: "invalid", format: "mdx", display: "list", showMeta: 1 })).toEqual({
+    sort: "name-asc",
+    format: "mdx",
+    display: "list",
+    showMeta: true,
+  });
+
+  const tree = [
+    {
+      path: "Beta.md",
+      name: "Beta.md",
+      isDir: false,
+      modifiedAt: "2026-12-20T10:00:00Z",
+      size: 512,
+      children: [],
+    },
+    {
+      path: "Docs",
+      name: "Docs",
+      isDir: true,
+      modifiedAt: "2026-12-21T09:00:00Z",
+      size: 0,
+      children: [
+        {
+          path: "Docs/Intro.mdx",
+          name: "Intro.mdx",
+          isDir: false,
+          modifiedAt: "2026-12-21T11:00:00Z",
+          size: 2048,
+          children: [],
+        },
+        {
+          path: "Docs/Notes.md",
+          name: "Notes.md",
+          isDir: false,
+          modifiedAt: "2026-12-19T08:00:00Z",
+          size: 100,
+          children: [],
+        },
+      ],
+    },
+    {
+      path: "Empty",
+      name: "Empty",
+      isDir: true,
+      modifiedAt: "2026-12-18T08:00:00Z",
+      size: 0,
+      children: [],
+    },
+  ];
+
+  // Folders first and descending name sort
+  const desc = filterAndSortTree(tree, "", "all", "name-desc");
+  expect(desc.map((e) => e.path)).toEqual(["Empty", "Docs", "Beta.md"]);
+
+  // Format filter hides empty folders and non-matching files
+  const mdxOnly = filterAndSortTree(tree, "", "mdx", "name-asc");
+  expect(mdxOnly.map((e) => e.path)).toEqual(["Docs"]);
+  expect(mdxOnly[0].children.map((e) => e.path)).toEqual(["Docs/Intro.mdx"]);
+
+  // Flatten sorted by recently modified
+  const flat = flattenNotes(tree, "", "all", "modified-desc");
+  expect(flat.map((x) => x.entry.path)).toEqual(["Docs/Intro.mdx", "Beta.md", "Docs/Notes.md"]);
+  expect(flat[0].parentDir).toBe("Docs");
+  expect(flat[1].parentDir).toBe("");
+
+  expect(countAllNotes(tree)).toBe(3);
+  expect(countNotesInEntry(tree[1])).toBe(2);
+  expect(collectDirPaths(tree)).toEqual(["Docs", "Empty"]);
+
+  expect(formatByteSize(512)).toBe("512 B");
+  expect(formatByteSize(2048)).toBe("2.0 KB");
+  const now = Date.parse("2026-12-21T12:00:00Z");
+  expect(formatRelativeDate("2026-12-21T11:59:40Z", now)).toBe("now");
+  expect(formatRelativeDate("2026-12-21T11:30:00Z", now)).toBe("30m");
+  expect(formatRelativeDate("2026-12-21T09:00:00Z", now)).toBe("3h");
+
+  expect(cleanTemplateTitle("Docs/Sprint Plan.mdx")).toBe("Sprint Plan");
+  const mdxTpl = getNoteTemplate("doc-mdx");
+  expect(mdxTpl?.ext).toBe("mdx");
+  expect(mdxTpl?.build("Sprint Plan")).toContain("<Callout");
+  expect(getNoteTemplate("meeting-md")?.build("Sync")).toContain("## Action Items");
 });

@@ -1,25 +1,37 @@
 import { useLook, nextTheme } from "./lib/appearance";
 import { lazy, Suspense } from "react";
 import { tools, useWorkbench, blankPane } from "./lib/workbench";
-import { Apps, Monitor, Usage } from "./components/Tools/Dashboard";
-import { Projects, Jobs } from "./components/Tools/Projects";
 import { AppWindow, SquareTerminal, Clock3 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
-import "./styles/tools.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CommandPalette } from "./components/CommandPalette/CommandPalette";
-import { FolderModal } from "./components/Folders/FolderModal";
-import { FolderPanel } from "./components/Folders/FolderPanel";
 import { ActivityRibbon } from "./components/Layout/ActivityRibbon";
 import { StatusBar } from "./components/Layout/StatusBar";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { TopBar } from "./components/Layout/TopBar";
+import { setMonitorPollingEnabled } from "./lib/monitorStore";
+import {
+  getHomeTargetLabel,
+  MONITOR_ITEMS,
+  shouldShowSidebar,
+  useAiUsagePrefs,
+  useHomeTarget,
+  useMonitorBarPosition,
+  useMonitorVisibility,
+  useRibbonMenu,
+  useTopBarConfig,
+  type AiProviderId,
+  type UsageMetric,
+} from "./lib/preferences";
 import { NoteEditor } from "./components/Notes/NoteEditor";
 import { NoteTree } from "./components/Notes/NoteTree";
 import { TabBar } from "./components/Notes/TabBar";
-import { SettingsPanel } from "./components/Settings/SettingsPanel";
-import { SyncPanel } from "./components/Sync/SyncPanel";
 import { createNoteSaves, renamedPath } from "./lib/noteSaves";
+import { findNoteByTarget, reorderTabs } from "./lib/noteDrag";
+import { stripNoteExtension } from "./lib/noteFormat";
 import { countWords } from "./lib/markdown";
 import { api } from "./lib/tauri";
+import { collectExitPendingItems, type ExitPendingSummary } from "./lib/exitGuard";
 import type {
   AppSettings,
   ConflictItem,
@@ -38,6 +50,48 @@ import type {
 } from "./types";
 
 const Console = lazy(() => import("./components/Tools/Console"));
+const Apps = lazy(() =>
+  import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })),
+);
+const Usage = lazy(() =>
+  import("./components/Tools/UsagePage").then((m) => ({ default: m.Usage })),
+);
+const Monitor = lazy(() =>
+  import("./components/Tools/Dashboard").then((m) => ({ default: m.Monitor })),
+);
+const Projects = lazy(() =>
+  import("./components/Tools/Projects").then((m) => ({ default: m.Projects })),
+);
+const Jobs = lazy(() =>
+  import("./components/Tools/Projects").then((m) => ({ default: m.Jobs })),
+);
+const SyncPanel = lazy(() =>
+  import("./components/Sync/SyncPanel").then((m) => ({ default: m.SyncPanel })),
+);
+const SettingsPanel = lazy(() =>
+  import("./components/Settings/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
+);
+const FolderPanel = lazy(() =>
+  import("./components/Folders/FolderPanel").then((m) => ({ default: m.FolderPanel })),
+);
+const FolderModal = lazy(() =>
+  import("./components/Folders/FolderModal").then((m) => ({ default: m.FolderModal })),
+);
+const CommandPalette = lazy(() =>
+  import("./components/CommandPalette/CommandPalette").then((m) => ({
+    default: m.CommandPalette,
+  })),
+);
+const ExitConfirmModal = lazy(() =>
+  import("./components/Layout/ExitConfirmModal").then((m) => ({
+    default: m.ExitConfirmModal,
+  })),
+);
+const ConflictResolverModal = lazy(() =>
+  import("./components/Sync/ConflictResolverModal").then((m) => ({
+    default: m.ConflictResolverModal,
+  })),
+);
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   editorMode: "split",
@@ -45,6 +99,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   defaultEditor: "code",
   vaultPath: null,
   minimizeToTray: false,
+  closeBehavior: "saveAndClose",
   autoSyncOnStart: false,
   autoSyncIntervalSecs: 0,
   githubClientId: "",
@@ -60,22 +115,6 @@ function findFirstNote(entries: VaultEntry[]): VaultEntry | null {
   return null;
 }
 
-function findNoteByTarget(entries: VaultEntry[], target: string): VaultEntry | null {
-  const norm = target.trim().toLowerCase().replace(/\.md$/i, "");
-  for (const e of entries) {
-    if (e.isDir) {
-      const hit = findNoteByTarget(e.children, target);
-      if (hit) return hit;
-    } else {
-      const pathNoExt = e.path.toLowerCase().replace(/\.md$/i, "");
-      if (e.name.toLowerCase() === norm || pathNoExt === norm) {
-        return e;
-      }
-    }
-  }
-  return null;
-}
-
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [vaultTree, setVaultTree] = useState<VaultEntry[]>([]);
@@ -85,7 +124,12 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(264);
   const [sidebarView, setSidebarView] = useState<SidebarView>("notes");
+  const [foldersFocused, setFoldersFocused] = useState(false);
   const [mainView, setMainView] = useState<MainView>("notes");
+
+  useEffect(() => {
+    setFoldersFocused(false);
+  }, [mainView]);
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
@@ -98,10 +142,17 @@ export function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncReport, setLastSyncReport] = useState<SyncReport | null>(null);
   const [conflicts, setConflicts] = useState<ConflictItem[]>([]);
+  const [conflictModalOpen, setConflictModalOpen] = useState(false);
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [syncOnBoot, setSyncOnBoot] = useState(false);
+  const [exitPrompt, setExitPrompt] = useState<ExitPendingSummary | null>(null);
+  const [exitSaving, setExitSaving] = useState(false);
+  const [exitError, setExitError] = useState<string | null>(null);
+  const [settingsSaveFailed, setSettingsSaveFailed] = useState(false);
+  const settingsInFlightRef = useRef(0);
+  const pendingSettingsRef = useRef<AppSettings | null>(null);
   const locked = useRef(false);
   const resizingRef = useRef(false);
 
@@ -114,6 +165,89 @@ export function App() {
   }, []);
 
   const appearance = useLook(settings.theme);
+  const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
+  const { homeTarget, setHomeTarget } = useHomeTarget();
+  const { config: topBarConfig, updateConfig: updateTopBarConfig } = useTopBarConfig();
+  const {
+    prefs: usagePrefs,
+    toggleProvider: toggleUsageProvider,
+    toggleField: toggleUsageField,
+    reset: resetUsagePrefs,
+  } = useAiUsagePrefs();
+  const {
+    visibility: monitorVisibility,
+    toggle: toggleMonitorItem,
+    showAll: showAllMonitorItems,
+  } = useMonitorVisibility();
+  const { position: monitorBarPosition, setPosition: setMonitorBarPosition } =
+    useMonitorBarPosition();
+
+  const anyMonitorVisible = MONITOR_ITEMS.some((item) => monitorVisibility[item.id]);
+  useEffect(() => {
+    setMonitorPollingEnabled(anyMonitorVisible || mainView === "monitor");
+  }, [anyMonitorVisible, mainView]);
+  useEffect(() => () => setMonitorPollingEnabled(false), []);
+  const [usageSnapshots, setUsageSnapshots] = useState<Partial<Record<AiProviderId, UsageMetric[]>>>(
+    {},
+  );
+  const [usageErrors, setUsageErrors] = useState<Partial<Record<AiProviderId, string>>>({});
+  const [usageLoadingByProvider, setUsageLoadingByProvider] = useState<
+    Partial<Record<AiProviderId, boolean>>
+  >({});
+
+  const handleUsageUpdate = useCallback((provider: AiProviderId, metrics: UsageMetric[]) => {
+    setUsageSnapshots((prev) => ({ ...prev, [provider]: metrics }));
+    setUsageErrors((prev) => {
+      if (!(provider in prev)) return prev;
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
+  }, []);
+
+  const handleUsageClear = useCallback((provider: AiProviderId) => {
+    setUsageSnapshots((prev) => {
+      if (!(provider in prev)) return prev;
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
+    setUsageErrors((prev) => {
+      if (!(provider in prev)) return prev;
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
+  }, []);
+
+  const refreshTopBarUsage = useCallback(async () => {
+    const provider = topBarConfig.aiUsageProvider;
+    setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: true }));
+    try {
+      const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
+      handleUsageUpdate(provider, metrics);
+    } catch (err) {
+      setUsageErrors((prev) => ({ ...prev, [provider]: String(err) }));
+    } finally {
+      setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: false }));
+    }
+  }, [handleUsageUpdate, topBarConfig.aiUsageProvider]);
+
+  const handleGoHome = useCallback(() => {
+    if (homeTarget === "notes") {
+      setFoldersFocused(false);
+      setMainView("notes");
+      setSidebarView("notes");
+      setSidebarOpen(true);
+    } else if (homeTarget === "folders") {
+      setSidebarView("folders");
+      setSidebarOpen(true);
+      setFoldersFocused(true);
+    } else {
+      setFoldersFocused(false);
+      setMainView(homeTarget);
+    }
+  }, [homeTarget]);
 
   const work = useWorkbench(setMainView, notify);
   const folders = useMemo(
@@ -241,6 +375,89 @@ export function App() {
     return () => window.removeEventListener("blur", flush);
   }, [saves]);
 
+  const closeStateRef = useRef({
+    tabs,
+    settingsSaveFailed,
+    syncStatus,
+    exitPromptOpen: Boolean(exitPrompt),
+  });
+  useEffect(() => {
+    closeStateRef.current = {
+      tabs,
+      settingsSaveFailed,
+      syncStatus,
+      exitPromptOpen: Boolean(exitPrompt),
+    };
+  }, [exitPrompt, settingsSaveFailed, syncStatus, tabs]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen("rbox-close-save-request", async () => {
+      const current = closeStateRef.current;
+      if (current.exitPromptOpen) return;
+      const pending = collectExitPendingItems({
+        tabs: current.tabs,
+        settingsSaveFailed: current.settingsSaveFailed,
+        settingsSaving: settingsInFlightRef.current > 0,
+        syncConnected: Boolean(current.syncStatus?.connected),
+        pendingLocalChanges: current.syncStatus?.pendingLocalChanges ?? 0,
+      });
+      if (!pending.hasAny) {
+        await api.confirmExitApp();
+        return;
+      }
+      setExitError(null);
+      setExitPrompt(pending);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
+
+  const handleSaveAndExit = useCallback(
+    async (alsoSync: boolean) => {
+      setExitSaving(true);
+      setExitError(null);
+      try {
+        const notesSaved = await saves.flushAll();
+        if (!notesSaved) {
+          setExitError("Could not save one or more notes. Fix the error and try again.");
+          return;
+        }
+        if (pendingSettingsRef.current) {
+          await api.saveSettings(pendingSettingsRef.current);
+          setSettings(pendingSettingsRef.current);
+          pendingSettingsRef.current = null;
+          setSettingsSaveFailed(false);
+        }
+        if (alsoSync && syncStatus?.connected) {
+          const report = await api.syncNow();
+          setLastSyncReport(report);
+          setConflicts(report.conflicts);
+          if (report.status === "conflicts") {
+            setExitPrompt(null);
+            setConflictModalOpen(true);
+            notify("info", report.message);
+            return;
+          }
+          if (report.status === "error") {
+            setExitError(report.message || "GitHub sync failed before closing.");
+            return;
+          }
+          await refreshSyncStatus();
+        }
+        await api.confirmExitApp();
+      } catch (err) {
+        setExitError(String(err));
+      } finally {
+        setExitSaving(false);
+      }
+    },
+    [notify, refreshSyncStatus, saves, syncStatus?.connected],
+  );
+
   const withSavedNotes = useCallback(
     async (action: () => Promise<void>) => {
       if (locked.current) return;
@@ -327,9 +544,10 @@ export function App() {
       setConflicts(report.conflicts);
 
       if (report.status === "conflicts") {
-        setMainView("sync");
+        setConflictModalOpen(true);
         notify("info", report.message);
       } else {
+        setConflictModalOpen(false);
         if (report.pulledCount > 0 || report.deletedLocalCount > 0) {
           await reloadVault();
         }
@@ -344,6 +562,22 @@ export function App() {
   }, [isSyncing, notify, refreshSyncStatus, reloadVault]);
 
   const runSync = useCallback(() => withSavedNotes(syncVault), [withSavedNotes, syncVault]);
+
+  const runSyncRef = useRef(runSync);
+  useEffect(() => {
+    runSyncRef.current = runSync;
+  }, [runSync]);
+
+  // Scheduled interval auto-sync (minutes to hours)
+  useEffect(() => {
+    if (!syncStatus?.connected || settings.autoSyncIntervalSecs < 60) return;
+    const intervalMs = settings.autoSyncIntervalSecs * 1000;
+    const timer = window.setInterval(() => {
+      if (locked.current || isSyncing || conflicts.length > 0 || exitPrompt) return;
+      void runSyncRef.current();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [conflicts.length, exitPrompt, isSyncing, settings.autoSyncIntervalSecs, syncStatus?.connected]);
 
   // Initial fast boot
   useEffect(() => {
@@ -400,12 +634,18 @@ export function App() {
       const next: AppSettings = { ...settings, ...patch };
       const persist = async () => {
         setSettings(next);
+        settingsInFlightRef.current += 1;
         try {
           await api.saveSettings(next);
+          pendingSettingsRef.current = null;
+          setSettingsSaveFailed(false);
         } catch (err) {
-          setSettings(settings);
+          pendingSettingsRef.current = next;
+          setSettingsSaveFailed(true);
           notify("error", `Failed saving settings: ${String(err)}`);
           return;
+        } finally {
+          settingsInFlightRef.current = Math.max(0, settingsInFlightRef.current - 1);
         }
         if (patch.bookmarks) await refreshBookmarkStatuses(next.bookmarks);
         if (patch.vaultPath !== undefined) {
@@ -434,9 +674,16 @@ export function App() {
   );
 
   const handleCreateNote = useCallback(
-    async (relPath: string) => {
+    async (relPath: string, initialContent?: string) => {
       try {
         const doc = await api.createNote(relPath);
+        let content = doc.content;
+        let modifiedAt = doc.modifiedAt;
+        if (typeof initialContent === "string" && initialContent !== doc.content) {
+          const saved = await api.saveNote(doc.path, initialContent);
+          content = initialContent;
+          modifiedAt = saved.modifiedAt;
+        }
         await refreshVault();
         setMainView("notes");
         setTabs((prev) => [
@@ -444,9 +691,9 @@ export function App() {
           {
             path: doc.path,
             name: doc.name,
-            content: doc.content,
-            savedContent: doc.content,
-            modifiedAt: doc.modifiedAt,
+            content,
+            savedContent: content,
+            modifiedAt,
           },
         ]);
         setActiveNotePath(doc.path);
@@ -478,7 +725,7 @@ export function App() {
           prev.map((tab) => {
             const path = renamedPath(tab.path, oldPath, updated);
             if (path === tab.path) return tab;
-            return { ...tab, path, name: path.split("/").pop()!.replace(/\.md$/i, "") };
+            return { ...tab, path, name: stripNoteExtension(path.split("/").pop()!) };
           }),
         );
         setActiveNotePath((path) => path && renamedPath(path, oldPath, updated));
@@ -512,6 +759,31 @@ export function App() {
       setActiveNotePath((current) => (current === path ? fallback : current));
     },
     [saves, tabs],
+  );
+
+  const handleReorderTabs = useCallback(
+    (fromPath: string, toPath: string, position: "before" | "after") => {
+      setTabs((prev) => reorderTabs(prev, fromPath, toPath, position));
+    },
+    [],
+  );
+
+  const handlePopOutNote = useCallback(
+    (path: string, x?: number, y?: number) => {
+      void (async () => {
+        try {
+          if (tabs.some((t) => t.path === path)) {
+            await saves.flush(path);
+          }
+          await api.openNoteWindow(path, x, y);
+          const name = stripNoteExtension(path.split(/[/\\]/).pop() ?? path);
+          notify("info", `Opened "${name}" in a new window`);
+        } catch (err) {
+          notify("error", `Could not open note window: ${String(err)}`);
+        }
+      })();
+    },
+    [notify, saves, tabs],
   );
 
   const handleWikilinkClick = useCallback(
@@ -608,8 +880,27 @@ export function App() {
         setConflicts(remaining);
         notify("success", `Resolved ${item.displayName}`);
         if (remaining.length === 0) {
+          setConflictModalOpen(false);
           await syncVault();
         }
+      }),
+    [conflicts, notify, reloadVault, syncVault, withSavedNotes],
+  );
+
+  const handleResolveAllConflicts = useCallback(
+    (resolution: "keepLocal" | "keepRemote") =>
+      withSavedNotes(async () => {
+        for (const item of conflicts) {
+          await api.resolveSyncConflict(item.repoPath, resolution, item.remoteContent);
+        }
+        if (resolution !== "keepLocal") await reloadVault();
+        setConflicts([]);
+        setConflictModalOpen(false);
+        notify(
+          "success",
+          `Resolved all conflicts using ${resolution === "keepLocal" ? "local" : "cloud"} versions`,
+        );
+        await syncVault();
       }),
     [conflicts, notify, reloadVault, syncVault, withSavedNotes],
   );
@@ -640,7 +931,12 @@ export function App() {
         setCmdOpen((o) => !o);
       } else if (key === "b") {
         e.preventDefault();
-        setSidebarOpen((o) => !o);
+        if (mainView === "notes" || foldersFocused) {
+          setSidebarOpen((o) => {
+            if (o) setFoldersFocused(false);
+            return !o;
+          });
+        }
       } else if (key === "e") {
         e.preventDefault();
         cycleEditorMode();
@@ -666,6 +962,7 @@ export function App() {
     closeTab,
     cmdOpen,
     folderModalOpen,
+    foldersFocused,
     cycleEditorMode,
     handleCreateNote,
     mainView,
@@ -690,6 +987,8 @@ export function App() {
       window.removeEventListener("mouseup", onUp);
     };
   }, []);
+
+  const showSidebar = shouldShowSidebar(mainView, sidebarOpen, foldersFocused);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.path === activeNotePath) ?? null,
@@ -716,23 +1015,56 @@ export function App() {
           <div className="toast-item">{isSyncing ? "Syncing with GitHub…" : "Updating vault…"}</div>
         </div>
       )}
+      <TopBar
+        busy={busy}
+        config={topBarConfig}
+        homeLabel={getHomeTargetLabel(homeTarget)}
+        usageMetrics={usageSnapshots[topBarConfig.aiUsageProvider]}
+        visibleFields={usagePrefs.visibleFields}
+        usageLoading={Boolean(usageLoadingByProvider[topBarConfig.aiUsageProvider])}
+        usageError={usageErrors[topBarConfig.aiUsageProvider]}
+        onGoHome={handleGoHome}
+        onOpenCommandPalette={() => setCmdOpen(true)}
+        onOpenUsage={() => setMainView("usage")}
+        onRefreshUsage={() => void refreshTopBarUsage()}
+      />
+
       <div className="app-body" inert={busy}>
         <ActivityRibbon
+          menuItems={ribbonMenu}
           sidebarOpen={sidebarOpen}
           sidebarView={sidebarView}
+          foldersFocused={foldersFocused}
           mainView={mainView}
           theme={settings.theme}
           syncIndicator={syncIndicator}
-          onSelectSidebar={(view) => {
-            if (sidebarOpen && sidebarView === view) {
+          onSelectNotes={() => {
+            setFoldersFocused(false);
+            if (mainView !== "notes") {
+              setMainView("notes");
+              setSidebarView("notes");
+              setSidebarOpen(true);
+            } else if (sidebarOpen && sidebarView === "notes") {
               setSidebarOpen(false);
             } else {
-              setSidebarView(view);
+              setSidebarView("notes");
               setSidebarOpen(true);
             }
           }}
-          onSelectMain={(view) => setMainView(view)}
-          onOpenCommandPalette={() => setCmdOpen(true)}
+          onSelectFolders={() => {
+            if (sidebarOpen && sidebarView === "folders" && foldersFocused) {
+              setSidebarOpen(false);
+              setFoldersFocused(false);
+            } else {
+              setSidebarView("folders");
+              setSidebarOpen(true);
+              setFoldersFocused(true);
+            }
+          }}
+          onSelectMain={(view) => {
+            setFoldersFocused(false);
+            setMainView(view);
+          }}
           onToggleTheme={() =>
             void updateSettings({
               theme: nextTheme(settings.theme),
@@ -740,7 +1072,7 @@ export function App() {
           }
         />
 
-        {sidebarOpen && (
+        {showSidebar && (
           <aside className="sidebar" style={{ width: sidebarWidth }}>
             {sidebarView === "notes" ? (
               <NoteTree
@@ -758,42 +1090,45 @@ export function App() {
                     notify("error", String(err));
                   }
                 }}
+                onPopOutNote={handlePopOutNote}
               />
             ) : (
-              <FolderPanel
-                onShell={runShell}
-                bookmarks={settings.bookmarks}
-                statuses={bookmarkStatuses}
-                currentOs={currentOs}
-                defaultEditor={settings.defaultEditor}
-                onAddBookmark={() => {
-                  setEditingBookmark(null);
-                  setFolderModalOpen(true);
-                }}
-                onEditBookmark={(b) => {
-                  setEditingBookmark(b);
-                  setFolderModalOpen(true);
-                }}
-                onDeleteBookmark={(id) =>
-                  void updateSettings({
-                    bookmarks: settings.bookmarks.filter((b) => b.id !== id),
-                  })
-                }
-                onTogglePin={(id) =>
-                  void updateSettings({
-                    bookmarks: settings.bookmarks.map((b) =>
-                      b.id === id ? { ...b, pinned: !b.pinned } : b,
-                    ),
-                  })
-                }
-                onOpenExplorer={(b) => void openBookmarkInExplorer(b)}
-                onOpenTerminal={(b) => void openBookmarkInTerminal(b)}
-                onOpenEditor={(b) => void openBookmarkInEditor(b)}
-                onCopyPath={(p) => {
-                  void navigator.clipboard.writeText(p);
-                  notify("info", `Copied path: ${p}`);
-                }}
-              />
+              <Suspense fallback={null}>
+                <FolderPanel
+                  onShell={runShell}
+                  bookmarks={settings.bookmarks}
+                  statuses={bookmarkStatuses}
+                  currentOs={currentOs}
+                  defaultEditor={settings.defaultEditor}
+                  onAddBookmark={() => {
+                    setEditingBookmark(null);
+                    setFolderModalOpen(true);
+                  }}
+                  onEditBookmark={(b) => {
+                    setEditingBookmark(b);
+                    setFolderModalOpen(true);
+                  }}
+                  onDeleteBookmark={(id) =>
+                    void updateSettings({
+                      bookmarks: settings.bookmarks.filter((b) => b.id !== id),
+                    })
+                  }
+                  onTogglePin={(id) =>
+                    void updateSettings({
+                      bookmarks: settings.bookmarks.map((b) =>
+                        b.id === id ? { ...b, pinned: !b.pinned } : b,
+                      ),
+                    })
+                  }
+                  onOpenExplorer={(b) => void openBookmarkInExplorer(b)}
+                  onOpenTerminal={(b) => void openBookmarkInTerminal(b)}
+                  onOpenEditor={(b) => void openBookmarkInEditor(b)}
+                  onCopyPath={(p) => {
+                    void navigator.clipboard.writeText(p);
+                    notify("info", `Copied path: ${p}`);
+                  }}
+                />
+              </Suspense>
             )}
             <div
               className="sidebar-resizer"
@@ -813,6 +1148,8 @@ export function App() {
                 editorMode={settings.editorMode}
                 onSelectTab={(p) => setActiveNotePath(p)}
                 onCloseTab={closeTab}
+                onReorderTabs={handleReorderTabs}
+                onPopOutNote={handlePopOutNote}
                 onChangeEditorMode={(mode) => void updateSettings({ editorMode: mode })}
               />
               <NoteEditor
@@ -830,48 +1167,82 @@ export function App() {
             </>
           )}
 
-          {mainView === "apps" && <Apps work={work} />}
-          {mainView === "monitor" && <Monitor />}
-          {mainView === "usage" && <Usage />}
-          {mainView === "jobs" && <Jobs work={work} folders={folders} vault={vault} />}
-          {work.sessions.length > 0 && (
-            <Suspense fallback={null}>
-              <Console work={work} visible={mainView === "terminal"} />
-            </Suspense>
-          )}
-          {mainView === "terminal" && !work.sessions.some((s) => s.id === work.active) && (
-            <Projects work={work} folders={folders} vault={vault} />
-          )}
-          {mainView === "sync" && (
-            <SyncPanel
-              syncStatus={syncStatus}
-              githubClientId={settings.githubClientId}
-              isSyncing={isSyncing}
-              lastReport={lastSyncReport}
-              conflicts={conflicts}
-              onRefreshStatus={async () => {
-                await refreshSyncStatus();
-              }}
-              onSyncNow={runSync}
-              onResolveConflict={handleResolveConflict}
-              onNotify={notify}
-              onOpenSettings={() => setMainView("settings")}
-            />
-          )}
-
-          {mainView === "settings" && (
-            <SettingsPanel
-              {...appearance}
-              settings={settings}
-              activeVaultDir={syncStatus?.vaultDir ?? ""}
-              onUpdateSettings={updateSettings}
-              onOpenVaultInExplorer={() => {
-                if (syncStatus?.vaultDir) {
-                  void api.openFolderInExplorer(syncStatus.vaultDir);
+          <Suspense fallback={null}>
+            {mainView === "apps" && <Apps work={work} />}
+            {mainView === "monitor" && (
+              <Monitor
+                visibility={monitorVisibility}
+                barPosition={monitorBarPosition}
+                onChangeBarPosition={setMonitorBarPosition}
+                onToggleItem={toggleMonitorItem}
+                onShowAll={showAllMonitorItems}
+              />
+            )}
+            {mainView === "usage" && (
+              <Usage
+                prefs={usagePrefs}
+                topBarProvider={topBarConfig.aiUsageProvider}
+                showInTopBar={topBarConfig.showAiUsage}
+                snapshots={usageSnapshots}
+                onToggleProvider={toggleUsageProvider}
+                onToggleField={toggleUsageField}
+                onResetPrefs={resetUsagePrefs}
+                onSelectTopBarProvider={(id) => updateTopBarConfig({ aiUsageProvider: id })}
+                onToggleShowInTopBar={() =>
+                  updateTopBarConfig({ showAiUsage: !topBarConfig.showAiUsage })
                 }
-              }}
-            />
-          )}
+                onUsageUpdate={handleUsageUpdate}
+                onUsageClear={handleUsageClear}
+              />
+            )}
+            {mainView === "jobs" && <Jobs work={work} folders={folders} vault={vault} />}
+            {work.sessions.length > 0 && (
+              <Console work={work} visible={mainView === "terminal"} />
+            )}
+            {mainView === "terminal" && !work.sessions.some((s) => s.id === work.active) && (
+              <Projects work={work} folders={folders} vault={vault} />
+            )}
+            {mainView === "sync" && (
+              <SyncPanel
+                syncStatus={syncStatus}
+                settings={settings}
+                githubClientId={settings.githubClientId}
+                isSyncing={isSyncing}
+                lastReport={lastSyncReport}
+                conflicts={conflicts}
+                onRefreshStatus={async () => {
+                  await refreshSyncStatus();
+                }}
+                onSyncNow={runSync}
+                onApplySettings={async (next) => {
+                  await updateSettings(next);
+                }}
+                onResolveConflict={handleResolveConflict}
+                onNotify={notify}
+                onOpenSettings={() => setMainView("settings")}
+              />
+            )}
+
+            {mainView === "settings" && (
+              <SettingsPanel
+                {...appearance}
+                settings={settings}
+                ribbonMenu={ribbonMenu}
+                onChangeRibbonMenu={setRibbonMenu}
+                homeTarget={homeTarget}
+                onChangeHomeTarget={setHomeTarget}
+                topBarConfig={topBarConfig}
+                onUpdateTopBarConfig={updateTopBarConfig}
+                activeVaultDir={syncStatus?.vaultDir ?? ""}
+                onUpdateSettings={updateSettings}
+                onOpenVaultInExplorer={() => {
+                  if (syncStatus?.vaultDir) {
+                    void api.openFolderInExplorer(syncStatus.vaultDir);
+                  }
+                }}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
@@ -884,54 +1255,104 @@ export function App() {
         isDirty={Boolean(activeTab && activeTab.content !== activeTab.savedContent)}
         isSyncing={isSyncing}
         syncStatus={syncStatus}
+        monitorVisibility={monitorVisibility}
+        monitorPosition={monitorBarPosition}
+        onOpenMonitor={() => setMainView("monitor")}
         onSyncClick={() => void runSync()}
         onOpenSyncPanel={() => setMainView("sync")}
-        onOpenCommandPalette={() => setCmdOpen(true)}
       />
 
-      <CommandPalette
-        projects={Array.from(new Set([...folders, vault])).filter(Boolean)}
-        onRun={runShell}
-        extra={extra}
-        open={cmdOpen}
-        notes={vaultTree}
-        bookmarks={settings.bookmarks}
-        currentOs={currentOs}
-        theme={settings.theme}
-        onClose={() => setCmdOpen(false)}
-        onOpenNote={(p) => void openNote(p)}
-        onCreateNote={(title) => void handleCreateNote(title)}
-        onOpenFolderExplorer={(b) => void openBookmarkInExplorer(b)}
-        onOpenFolderTerminal={(b) => void openBookmarkInTerminal(b)}
-        onOpenFolderEditor={(b) => void openBookmarkInEditor(b)}
-        onAddFolder={() => {
-          setSidebarView("folders");
-          setSidebarOpen(true);
-          setEditingBookmark(null);
-          setFolderModalOpen(true);
-        }}
-        onSyncNow={() => void runSync()}
-        onOpenSyncPanel={() => setMainView("sync")}
-        onOpenSettings={() => setMainView("settings")}
-        onToggleTheme={() =>
-          void updateSettings({
-            theme: nextTheme(settings.theme),
-          })
-        }
-        onToggleSidebar={() => setSidebarOpen((o) => !o)}
-        onCycleEditorMode={cycleEditorMode}
-      />
+      {cmdOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            projects={Array.from(new Set([...folders, vault])).filter(Boolean)}
+            onRun={runShell}
+            extra={extra}
+            open={cmdOpen}
+            notes={vaultTree}
+            bookmarks={settings.bookmarks}
+            currentOs={currentOs}
+            theme={settings.theme}
+            onClose={() => setCmdOpen(false)}
+            onOpenNote={(p) => void openNote(p)}
+            onCreateNote={(title) => void handleCreateNote(title)}
+            onOpenFolderExplorer={(b) => void openBookmarkInExplorer(b)}
+            onOpenFolderTerminal={(b) => void openBookmarkInTerminal(b)}
+            onOpenFolderEditor={(b) => void openBookmarkInEditor(b)}
+            onAddFolder={() => {
+              setSidebarView("folders");
+              setSidebarOpen(true);
+              setFoldersFocused(true);
+              setEditingBookmark(null);
+              setFolderModalOpen(true);
+            }}
+            onSyncNow={() => void runSync()}
+            onOpenSyncPanel={() => setMainView("sync")}
+            onOpenSettings={() => setMainView("settings")}
+            onToggleTheme={() =>
+              void updateSettings({
+                theme: nextTheme(settings.theme),
+              })
+            }
+            onToggleSidebar={() => {
+              if (mainView === "notes" || foldersFocused) {
+                setSidebarOpen((o) => {
+                  if (o) setFoldersFocused(false);
+                  return !o;
+                });
+              }
+            }}
+            onCycleEditorMode={cycleEditorMode}
+          />
+        </Suspense>
+      )}
 
       {folderModalOpen && (
-        <FolderModal
-          initial={editingBookmark}
-          currentOs={currentOs}
-          onSave={(b) => void handleSaveBookmark(b)}
-          onClose={() => {
-            setFolderModalOpen(false);
-            setEditingBookmark(null);
-          }}
-        />
+        <Suspense fallback={null}>
+          <FolderModal
+            initial={editingBookmark}
+            currentOs={currentOs}
+            onSave={(b) => void handleSaveBookmark(b)}
+            onClose={() => {
+              setFolderModalOpen(false);
+              setEditingBookmark(null);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {conflictModalOpen && conflicts.length > 0 && (
+        <Suspense fallback={null}>
+          <ConflictResolverModal
+            conflicts={conflicts}
+            resolving={busy || isSyncing}
+            onResolveOne={(item, res) => void handleResolveConflict(item, res)}
+            onResolveAll={(res) => void handleResolveAllConflicts(res)}
+            onOpenSyncPanel={() => {
+              setConflictModalOpen(false);
+              setMainView("sync");
+            }}
+            onDismiss={() => setConflictModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {exitPrompt && (
+        <Suspense fallback={null}>
+          <ExitConfirmModal
+            pending={exitPrompt}
+            saving={exitSaving}
+            error={exitError}
+            onSaveAndExit={(alsoSync) => void handleSaveAndExit(alsoSync)}
+            onExitWithoutSaving={() => void api.confirmExitApp()}
+            onCancel={() => {
+              if (!exitSaving) {
+                setExitPrompt(null);
+                setExitError(null);
+              }
+            }}
+          />
+        </Suspense>
       )}
 
       {toasts.length > 0 && (

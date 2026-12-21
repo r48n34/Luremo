@@ -129,9 +129,13 @@ pub struct AppSettings {
     #[serde(default)]
     pub minimize_to_tray: bool,
     #[serde(default)]
+    pub close_behavior: Option<String>,
+    #[serde(default)]
     pub auto_sync_on_start: bool,
     #[serde(default = "default_auto_sync_interval")]
     pub auto_sync_interval_secs: u64,
+    #[serde(default)]
+    pub sync_conflict_strategy: Option<String>,
     #[serde(default)]
     pub github_client_id: String,
     #[serde(default)]
@@ -167,12 +171,34 @@ impl Default for AppSettings {
             default_editor: default_editor_cmd(),
             vault_path: None,
             minimize_to_tray: false,
+            close_behavior: None,
             auto_sync_on_start: false,
             auto_sync_interval_secs: default_auto_sync_interval(),
+            sync_conflict_strategy: None,
             github_client_id: option_env!("RBOX_GITHUB_CLIENT_ID")
                 .unwrap_or("")
                 .to_string(),
             bookmarks: Vec::new(),
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn effective_close_behavior(&self) -> &str {
+        match self.close_behavior.as_deref() {
+            Some("tray") => "tray",
+            Some("closeWithoutSaving") => "closeWithoutSaving",
+            Some("saveAndClose") => "saveAndClose",
+            _ if self.minimize_to_tray => "tray",
+            _ => "saveAndClose",
+        }
+    }
+
+    pub fn effective_sync_strategy(&self) -> &str {
+        match self.sync_conflict_strategy.as_deref() {
+            Some("preferLocal") => "preferLocal",
+            Some("preferRemote") => "preferRemote",
+            _ => "ask",
         }
     }
 }
@@ -308,6 +334,35 @@ pub struct SyncStatusSummary {
     pub current_os: OsKind,
     pub current_os_label: String,
     pub vault_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchInfo {
+    pub name: String,
+    pub sha: String,
+    pub is_current: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitInfo {
+    pub sha: String,
+    pub short_sha: String,
+    pub message: String,
+    pub author: String,
+    pub date: String,
+    pub html_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitSettingsPreview {
+    pub sha: String,
+    pub has_settings: bool,
+    pub settings_json: Option<String>,
+    pub settings: Option<AppSettings>,
+    pub note_count: usize,
 }
 
 #[cfg(test)]

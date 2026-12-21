@@ -8,8 +8,11 @@ import type {
   DevicePollResult,
   FolderBookmark,
   FolderBookmarkStatus,
+  GitBranchInfo,
+  GitCommitInfo,
   GitHubRepo,
   GitHubUser,
+  CommitSettingsPreview,
   NoteDocument,
   SyncRepoTarget,
   SyncReport,
@@ -30,6 +33,9 @@ export const api = {
     invoke<string>("rename_note_entry", { oldPath, newPath }),
   deleteNoteEntry: (path: string) => invoke<void>("delete_note_entry", { path }),
   revealNoteInOs: (path: string) => invoke<void>("reveal_note_in_os", { path }),
+  openNoteWindow: (path: string, x?: number, y?: number) =>
+    invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),
+  confirmExitApp: () => invoke<void>("confirm_exit_app"),
 
   // Settings
   getSettings: () => invoke<AppSettings>("get_settings"),
@@ -74,6 +80,12 @@ export const api = {
     }),
   githubSelectSyncRepo: (target: SyncRepoTarget) =>
     invoke<SyncRepoTarget>("github_select_sync_repo", { target }),
+  githubListBranches: () => invoke<GitBranchInfo[]>("github_list_branches"),
+  githubListCommits: (branch?: string) =>
+    invoke<GitCommitInfo[]>("github_list_commits", { branch: branch ?? null }),
+  githubPreviewCommitSettings: (commitSha: string) =>
+    invoke<CommitSettingsPreview>("github_preview_commit_settings", { commitSha }),
+  githubPushSettingsNow: () => invoke<string>("github_push_settings_now"),
   syncNow: () => invoke<SyncReport>("sync_now"),
   resolveSyncConflict: (
     repoPath: string,

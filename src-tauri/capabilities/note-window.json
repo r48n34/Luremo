@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "note-window",
+  "description": "Capabilities for detached Dev-RBox note windows",
+  "windows": ["note-*"],
+  "permissions": [
+    "core:default",
+    "opener:default"
+  ]
+}

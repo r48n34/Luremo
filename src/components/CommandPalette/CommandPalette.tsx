@@ -14,6 +14,7 @@ import {
   Sun,
 } from "lucide-react";
 import { fuzzyScore } from "../../lib/fuzzy";
+import { ensureNoteExtension } from "../../lib/noteFormat";
 import type { FolderBookmark, OsKind, ThemeMode, VaultEntry } from "../../types";
 
 export interface CommandItem {
@@ -299,7 +300,7 @@ export function CommandPalette({
           id: `create:${query}`,
           section: "Notes",
           title: `Create new note "${query}"`,
-          subtitle: `${query}.md`,
+          subtitle: ensureNoteExtension(query),
           icon: <FilePlus size={15} />,
           searchText: query,
           run: () => {

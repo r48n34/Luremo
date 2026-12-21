@@ -1,0 +1,212 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Columns2, Eye, FileText, PencilLine } from "lucide-react";
+import { NoteEditor } from "./NoteEditor";
+import { useLook } from "../../lib/appearance";
+import { findNoteByTarget } from "../../lib/noteDrag";
+import { createNoteSaves } from "../../lib/noteSaves";
+import { api } from "../../lib/tauri";
+import type { EditorMode, OpenTab, ThemeMode, ToastMessage } from "../../types";
+
+interface DetachedNoteWindowProps {
+  notePath: string;
+}
+
+export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
+  const [tab, setTab] = useState<OpenTab | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>("dark");
+  const [editorMode, setEditorMode] = useState<EditorMode>("split");
+  const [fontSize, setFontSize] = useState(15);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useLook(theme);
+
+  const notify = useCallback((kind: "info" | "success" | "error", text: string) => {
+    const id = crypto.randomUUID();
+    setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  const saves = useMemo(
+    () =>
+      createNoteSaves(
+        async (path, content) => {
+          const saved = await api.saveNote(path, content);
+          setTab((prev) =>
+            prev && prev.path === path
+              ? { ...prev, savedContent: content, modifiedAt: saved.modifiedAt, saveFailed: false }
+              : prev,
+          );
+        },
+        (path, err) => {
+          setTab((prev) => (prev && prev.path === path ? { ...prev, saveFailed: true } : prev));
+          notify("error", `Could not save ${path}: ${String(err)}`);
+        },
+      ),
+    [notify],
+  );
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const [settings, doc] = await Promise.all([api.getSettings(), api.readNote(notePath)]);
+        if (!active) return;
+        setTheme(settings.theme);
+        setEditorMode(settings.editorMode);
+        setFontSize(settings.fontSize);
+        setTab({
+          path: doc.path,
+          name: doc.name,
+          content: doc.content,
+          savedContent: doc.content,
+          modifiedAt: doc.modifiedAt,
+        });
+        document.title = `${doc.name} — Dev-RBox`;
+      } catch (err) {
+        if (active) setError(String(err));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [notePath]);
+
+  useEffect(() => {
+    const flush = () => void saves.flushAll();
+    window.addEventListener("blur", flush);
+    window.addEventListener("beforeunload", flush);
+    return () => {
+      window.removeEventListener("blur", flush);
+      window.removeEventListener("beforeunload", flush);
+    };
+  }, [saves]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.defaultPrevented || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      if (key === "s" && tab) {
+        e.preventDefault();
+        void saves.flush(tab.path);
+      } else if (key === "e") {
+        e.preventDefault();
+        const order: EditorMode[] = ["edit", "split", "preview"];
+        setEditorMode((prev) => order[(order.indexOf(prev) + 1) % order.length]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [saves, tab]);
+
+  const handleChangeContent = useCallback(
+    (path: string, content: string) => {
+      saves.schedule(path, content);
+      setTab((prev) => (prev && prev.path === path ? { ...prev, content, saveFailed: false } : prev));
+    },
+    [saves],
+  );
+
+  const isDirty = Boolean(tab && tab.content !== tab.savedContent);
+
+  return (
+    <div className="detached-shell">
+      <header className="detached-header">
+        <div className="detached-title">
+          <FileText size={14} className="detached-icon" />
+          <span className="detached-name">{tab?.name ?? notePath}</span>
+          {isDirty && <span className="tab-dirty-dot" title="Unsaved changes" />}
+          {tab && (
+            <span className="detached-status">
+              {tab.saveFailed ? "Save failed" : isDirty ? "Saving…" : "Saved"}
+            </span>
+          )}
+        </div>
+
+        <div className="segmented" role="group" aria-label="Editor view mode">
+          <button
+            type="button"
+            className={`segmented-btn ${editorMode === "edit" ? "is-active" : ""}`}
+            onClick={() => setEditorMode("edit")}
+            title="Edit mode (Ctrl+E)"
+          >
+            <PencilLine size={12} />
+            Edit
+          </button>
+          <button
+            type="button"
+            className={`segmented-btn ${editorMode === "split" ? "is-active" : ""}`}
+            onClick={() => setEditorMode("split")}
+            title="Split view (Ctrl+E)"
+          >
+            <Columns2 size={12} />
+            Split
+          </button>
+          <button
+            type="button"
+            className={`segmented-btn ${editorMode === "preview" ? "is-active" : ""}`}
+            onClick={() => setEditorMode("preview")}
+            title="Reading preview (Ctrl+E)"
+          >
+            <Eye size={12} />
+            Read
+          </button>
+        </div>
+      </header>
+
+      <main className="main-pane">
+        {loading ? (
+          <div className="empty-state">
+            <p>Loading note…</p>
+          </div>
+        ) : error ? (
+          <div className="empty-state">
+            <p role="alert">Could not open note: {error}</p>
+          </div>
+        ) : (
+          <NoteEditor
+            tab={tab}
+            editorMode={editorMode}
+            fontSize={fontSize}
+            onChangeContent={handleChangeContent}
+            onSaveNow={(p) => void saves.flush(p)}
+            onWikilinkClick={(target) => {
+              void (async () => {
+                try {
+                  const tree = await api.getVaultTree();
+                  const match = findNoteByTarget(tree, target);
+                  if (!match) {
+                    notify("info", `Note "${target}" not found in vault.`);
+                    return;
+                  }
+                  await api.openNoteWindow(match.path);
+                } catch (err) {
+                  notify("error", String(err));
+                }
+              })();
+            }}
+            onExternalLinkClick={(url) => void api.openExternalUrl(url)}
+            onRevealInOs={(p) => void api.revealNoteInOs(p)}
+            onCreateFirstNote={() => undefined}
+            onOpenCommandPalette={() => undefined}
+          />
+        )}
+      </main>
+
+      {toasts.length > 0 && (
+        <div className="toast-stack" role="status" aria-live="polite">
+          {toasts.map((t) => (
+            <div key={t.id} className={`toast-item ${t.kind}`}>
+              {t.text}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

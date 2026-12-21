@@ -1,19 +1,29 @@
 import { FindBar } from "./FindBar";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Bold,
   CheckSquare,
+  ChevronDown,
   Code,
   ExternalLink,
   FilePlus,
   Heading2,
+  Highlighter,
   Italic,
   Link2,
+  List,
+  MoveHorizontal,
+  Plus,
+  Quote,
   Save,
+  Strikethrough,
 } from "lucide-react";
 import { listEdit } from "../../lib/listEditing";
 import { renderMarkdown } from "../../lib/markdown";
+import { tokenizeMarkdown } from "../../lib/mdHighlight";
+import { isMdxPath } from "../../lib/noteFormat";
+import { useLocal } from "../../lib/workbench";
 import type { EditorMode, OpenTab } from "../../types";
 
 interface NoteEditorProps {
@@ -29,6 +39,85 @@ interface NoteEditorProps {
   onOpenCommandPalette: () => void;
 }
 
+const SPLIT_MIN = 0.2;
+const SPLIT_MAX = 0.8;
+const SPLIT_DEFAULT = 0.5;
+
+function clampSplitRatio(value: number): number {
+  if (!Number.isFinite(value)) return SPLIT_DEFAULT;
+  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, value));
+}
+
+type ProseWidth = "narrow" | "standard" | "wide";
+
+const PROSE_WIDTH_ORDER: ProseWidth[] = ["narrow", "standard", "wide"];
+const PROSE_WIDTH_LABELS: Record<ProseWidth, string> = {
+  narrow: "Narrow reading width (64ch)",
+  standard: "Standard reading width (74ch)",
+  wide: "Wide reading width (full)",
+};
+
+interface InsertVariant {
+  id: string;
+  label: string;
+  group: "Markdown" | "Blocks" | "MDX";
+  before: string;
+  after?: string;
+}
+
+const INSERT_VARIANTS: readonly InsertVariant[] = [
+  { id: "h1", label: "Heading 1 (#)", group: "Markdown", before: "# " },
+  { id: "h2", label: "Heading 2 (##)", group: "Markdown", before: "## " },
+  { id: "h3", label: "Heading 3 (###)", group: "Markdown", before: "### " },
+  { id: "mark", label: "Highlight (==)", group: "Markdown", before: "==", after: "==" },
+  { id: "ol", label: "Numbered list", group: "Markdown", before: "1. " },
+  { id: "codeblock", label: "Code block", group: "Blocks", before: "```ts\n", after: "\n```" },
+  {
+    id: "table",
+    label: "Table (3×2)",
+    group: "Blocks",
+    before: "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Cell | Cell | Cell |\n| Cell | Cell | Cell |\n",
+  },
+  { id: "hr", label: "Divider (---)", group: "Blocks", before: "\n---\n\n" },
+  { id: "link", label: "External link", group: "Blocks", before: "[", after: "](https://)" },
+  { id: "image", label: "Image", group: "Blocks", before: "![", after: "](url)" },
+  {
+    id: "callout-info",
+    label: "Callout · Info",
+    group: "MDX",
+    before: '<Callout type="info" title="Info">\n',
+    after: "\n</Callout>\n",
+  },
+  {
+    id: "callout-tip",
+    label: "Callout · Tip",
+    group: "MDX",
+    before: '<Callout type="tip" title="Tip">\n',
+    after: "\n</Callout>\n",
+  },
+  {
+    id: "callout-warn",
+    label: "Callout · Warning",
+    group: "MDX",
+    before: '<Callout type="warning" title="Warning">\n',
+    after: "\n</Callout>\n",
+  },
+  {
+    id: "details",
+    label: "Collapsible <Details>",
+    group: "MDX",
+    before: '<Details title="Details">\n',
+    after: "\n</Details>\n",
+  },
+  { id: "badge", label: "Status <Badge />", group: "MDX", before: '<Badge label="New" />' },
+  {
+    id: "frontmatter",
+    label: "YAML Frontmatter",
+    group: "MDX",
+    before: "---\ntitle: Note\ntags: notes\n---\n\n",
+  },
+];
+
 export function NoteEditor({
   tab,
   editorMode,
@@ -42,10 +131,105 @@ export function NoteEditor({
   onOpenCommandPalette,
 }: NoteEditorProps) {
   const [finding, find] = useState(false);
+  const [insertOpen, setInsertOpen] = useState(false);
+  const [highlightEnabled, setHighlightEnabled] = useLocal("editorHighlight", true);
+  const [proseWidth, setProseWidth] = useLocal<ProseWidth>("editorProseWidth", "standard");
+  const safeProseWidth: ProseWidth = PROSE_WIDTH_ORDER.includes(proseWidth) ? proseWidth : "standard";
+  const [storedSplitRatio, setSplitRatio] = useLocal("editorSplitRatio", SPLIT_DEFAULT);
+  const splitRatio = clampSplitRatio(storedSplitRatio);
+  const [isDraggingSplit, setIsDraggingSplit] = useState(false);
+  const panesRef = useRef<HTMLDivElement | null>(null);
+  const insertMenuRef = useRef<HTMLDivElement | null>(null);
+  const dragRatioRef = useRef(splitRatio);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const highlightRef = useRef<HTMLPreElement | null>(null);
+
+  useEffect(() => {
+    if (!insertOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (insertMenuRef.current?.contains(target) || target?.closest(".editor-insert-btn")) return;
+      setInsertOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setInsertOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [insertOpen]);
+
+  useEffect(() => {
+    dragRatioRef.current = splitRatio;
+  }, [splitRatio]);
+
+  const applySplitRatio = (ratio: number) => {
+    const clamped = clampSplitRatio(ratio);
+    dragRatioRef.current = clamped;
+    panesRef.current?.style.setProperty("--editor-split-ratio", String(clamped));
+    return clamped;
+  };
+
+  const handleSplitterPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !panesRef.current) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRatioRef.current = splitRatio;
+    setIsDraggingSplit(true);
+  };
+
+  const handleSplitterPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingSplit || !panesRef.current) return;
+    const rect = panesRef.current.getBoundingClientRect();
+    if (rect.width > 0) {
+      applySplitRatio((e.clientX - rect.left) / rect.width);
+    }
+  };
+
+  const finishSplitterDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDraggingSplit) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    setIsDraggingSplit(false);
+    setSplitRatio(clampSplitRatio(dragRatioRef.current));
+  };
+
+  const handleSplitterKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 0.05 : 0.02;
+    let next: number | null = null;
+    if (e.key === "ArrowLeft") next = splitRatio - step;
+    else if (e.key === "ArrowRight") next = splitRatio + step;
+    else if (e.key === "Home") next = SPLIT_MIN;
+    else if (e.key === "End") next = SPLIT_MAX;
+    else if (e.key === "Enter" || e.key === "0") next = SPLIT_DEFAULT;
+    if (next === null) return;
+    e.preventDefault();
+    const clamped = applySplitRatio(next);
+    setSplitRatio(clamped);
+  };
 
   const source = editorMode === "edit" ? "" : tab?.content;
   const previewHtml = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
+  const highlightTokens = useMemo(
+    () => (highlightEnabled && editorMode !== "preview" && tab ? tokenizeMarkdown(tab.content) : []),
+    [highlightEnabled, editorMode, tab],
+  );
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    const pre = highlightRef.current;
+    if (el && pre) {
+      pre.scrollTop = el.scrollTop;
+      pre.scrollLeft = el.scrollLeft;
+    }
+  }, [tab?.path, editorMode, highlightEnabled]);
 
   if (!tab) {
     return (
@@ -108,9 +292,27 @@ export function NoteEditor({
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.altKey || event.shiftKey) return;
+    if (event.nativeEvent.isComposing || event.altKey) return;
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
+    if (mod && event.shiftKey) {
+      if (key === "x") {
+        event.preventDefault();
+        insertWrap("~~", "~~");
+        return;
+      }
+      if (key === "h") {
+        event.preventDefault();
+        insertWrap("==", "==");
+        return;
+      }
+      if (key === "k") {
+        event.preventDefault();
+        insertWrap("```\n", "\n```");
+        return;
+      }
+      return;
+    }
     if (mod && key === "i") {
       event.preventDefault();
       insertWrap("*", "*");
@@ -161,6 +363,7 @@ export function NoteEditor({
       <div className="editor-toolbar">
         <div className="editor-breadcrumb" title={tab.path}>
           <span>{tab.path}</span>
+          {isMdxPath(tab.path) && <span className="tree-ext-tag">MDX</span>}
         </div>
 
         <div className="editor-format-bar">
@@ -200,10 +403,34 @@ export function NoteEditor({
               <button
                 type="button"
                 className="aui-icon-btn"
+                title="Strikethrough (Ctrl+Shift+X)"
+                onClick={() => insertWrap("~~", "~~")}
+              >
+                <Strikethrough size={14} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
                 title="Inline Code"
                 onClick={() => insertWrap("`", "`")}
               >
                 <Code size={14} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="Blockquote"
+                onClick={() => insertWrap("> ")}
+              >
+                <Quote size={14} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="Bullet list"
+                onClick={() => insertWrap("- ")}
+              >
+                <List size={14} />
               </button>
               <button
                 type="button"
@@ -221,7 +448,68 @@ export function NoteEditor({
               >
                 <Link2 size={14} />
               </button>
+              <div className="editor-insert-wrap">
+                <button
+                  type="button"
+                  className={`aui-btn aui-btn-sm editor-insert-btn ${insertOpen ? "is-active-tool" : ""}`}
+                  title="Insert Markdown or MDX block"
+                  aria-haspopup="menu"
+                  aria-expanded={insertOpen}
+                  onClick={() => setInsertOpen((o) => !o)}
+                >
+                  <Plus size={12} />
+                  <span>Insert</span>
+                  <ChevronDown size={11} />
+                </button>
+                {insertOpen && (
+                  <div ref={insertMenuRef} className="editor-insert-menu" role="menu">
+                    {(["Markdown", "Blocks", "MDX"] as const).map((group) => (
+                      <div key={group} className="editor-insert-group">
+                        <div className="editor-insert-heading">{group}</div>
+                        {INSERT_VARIANTS.filter((v) => v.group === group).map((variant) => (
+                          <button
+                            key={variant.id}
+                            type="button"
+                            role="menuitem"
+                            className="tree-menu-item"
+                            onClick={() => {
+                              setInsertOpen(false);
+                              insertWrap(variant.before, variant.after ?? "");
+                            }}
+                          >
+                            <span>{variant.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className={`aui-icon-btn ${highlightEnabled ? "is-active-tool" : ""}`}
+                aria-pressed={highlightEnabled}
+                title={highlightEnabled ? "Disable syntax highlighting" : "Enable syntax highlighting"}
+                onClick={() => setHighlightEnabled((v) => !v)}
+              >
+                <Highlighter size={14} />
+              </button>
             </>
+          )}
+          {editorMode !== "edit" && (
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title={PROSE_WIDTH_LABELS[safeProseWidth]}
+              aria-label={PROSE_WIDTH_LABELS[safeProseWidth]}
+              onClick={() =>
+                setProseWidth(
+                  PROSE_WIDTH_ORDER[(PROSE_WIDTH_ORDER.indexOf(safeProseWidth) + 1) % PROSE_WIDTH_ORDER.length],
+                )
+              }
+            >
+              <MoveHorizontal size={14} />
+            </button>
           )}
           <button
             type="button"
@@ -255,28 +543,81 @@ export function NoteEditor({
           insert={insertText}
         />
       )}
-      <div className={`editor-panes ${editorMode === "split" ? "is-split" : ""}`}>
+      <div
+        ref={panesRef}
+        className={`editor-panes ${editorMode === "split" ? "is-split" : ""} ${isDraggingSplit ? "is-resizing" : ""}`}
+        style={{ "--editor-split-ratio": splitRatio } as React.CSSProperties}
+      >
         {editorMode !== "preview" && (
           <div className="editor-write-pane">
+            {highlightEnabled && (
+              <pre
+                ref={highlightRef}
+                className="editor-highlight"
+                style={{ fontSize }}
+                aria-hidden="true"
+              >
+                {highlightTokens.map((tok, i) =>
+                  tok.kind === "plain" ? (
+                    tok.text
+                  ) : (
+                    <span key={i} className={`md-tok-${tok.kind}`}>
+                      {tok.text}
+                    </span>
+                  ),
+                )}
+                {"\n"}
+              </pre>
+            )}
             <textarea
               key={tab.path}
               aria-label="Markdown editor"
               onKeyDown={handleKeyDown}
+              onScroll={(e) => {
+                const pre = highlightRef.current;
+                if (pre) {
+                  pre.scrollTop = e.currentTarget.scrollTop;
+                  pre.scrollLeft = e.currentTarget.scrollLeft;
+                }
+              }}
               ref={textareaRef}
-              className="editor-textarea"
+              className={`editor-textarea ${highlightEnabled ? "has-highlight" : ""}`}
               style={{ fontSize }}
               spellCheck={false}
               value={tab.content}
               onChange={(e) => onChangeContent(tab.path, e.target.value)}
-              placeholder="Write in Markdown... Use [[Note Name]] to link notes."
+              placeholder="Write in Markdown or MDX (<Callout>, <Details>, [[Note Name]])..."
             />
           </div>
+        )}
+
+        {editorMode === "split" && (
+          <div
+            role="separator"
+            tabIndex={0}
+            aria-orientation="vertical"
+            aria-label="Resize editor and preview panes"
+            aria-valuemin={Math.round(SPLIT_MIN * 100)}
+            aria-valuemax={Math.round(SPLIT_MAX * 100)}
+            aria-valuenow={Math.round(splitRatio * 100)}
+            title="Drag to resize panes (double-click to reset)"
+            className={`editor-splitter ${isDraggingSplit ? "is-dragging" : ""}`}
+            onPointerDown={handleSplitterPointerDown}
+            onPointerMove={handleSplitterPointerMove}
+            onPointerUp={finishSplitterDrag}
+            onPointerCancel={finishSplitterDrag}
+            onDoubleClick={() => {
+              const reset = applySplitRatio(SPLIT_DEFAULT);
+              setSplitRatio(reset);
+            }}
+            onKeyDown={handleSplitterKeyDown}
+          />
         )}
 
         {editorMode !== "edit" && (
           <div className="editor-preview-pane" onClick={handlePreviewClick}>
             <article
-              className="md-prose"
+              className={`md-prose is-width-${safeProseWidth}`}
               style={{ fontSize }}
               dangerouslySetInnerHTML={{ __html: previewHtml }}
             />
