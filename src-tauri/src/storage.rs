@@ -1,4 +1,4 @@
-use crate::models::{AppSettings, NoteDocument, SyncState, VaultEntry};
+use crate::models::{AppSettings, NoteDocument, PillConfig, SyncState, VaultEntry};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -23,6 +23,56 @@ pub enum StorageError {
 }
 
 pub type StorageResult<T> = Result<T, StorageError>;
+
+pub const WELCOME_NOTE: &str = r#"# Welcome to Dev-RBox
+
+A fast, lightweight workspace for **Markdown notes**, **Quick Command**, and **GitHub Sync**.
+
+## Quick Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+K` or `Ctrl+P` | Open **Quick Command** palette |
+| `Ctrl+N` | Create a new note |
+| `Ctrl+B` | Toggle the sidebar |
+| `Ctrl+E` | Switch Edit / Split / Reading mode |
+| `Ctrl+Shift+S` | Sync notes & settings with GitHub |
+
+## Try These First
+
+- Click [[Quick Guide]] to test Obsidian-style wikilinks.
+- Open **Sync** to connect your GitHub account and create a private sync repository in one click—no `git` CLI required.
+"#;
+
+pub const QUICK_GUIDE_NOTE: &str = r#"# Quick Guide
+
+## Notes & Wikilinks
+
+All notes live as plain `.md` files in your local vault folder—100% compatible with Obsidian and any text editor.
+
+- Link to another note using `[[Note Name]]`, like [[Welcome]].
+- Organize notes in nested folders from the left sidebar.
+- Edits auto-save automatically as you type.
+
+## Quick Command Prefixes
+
+Inside `Ctrl+K`:
+- Type anything to fuzzy-search notes and commands.
+- Start with `>` to search **commands** only.
+- Start with `#` to search **notes** only.
+"#;
+
+pub fn is_seeded_default_note(repo_path: &str, bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    let normalized = text.replace("\r\n", "\n");
+    match repo_path {
+        "notes/Welcome.md" => normalized == WELCOME_NOTE.replace("\r\n", "\n"),
+        "notes/Quick Guide.md" => normalized == QUICK_GUIDE_NOTE.replace("\r\n", "\n"),
+        _ => false,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct StorageManager {
@@ -63,6 +113,14 @@ impl StorageManager {
 
     pub fn settings_file(&self) -> PathBuf {
         self.meta_dir().join("settings.json")
+    }
+
+    pub fn pill_config_file(&self) -> PathBuf {
+        self.meta_dir().join("pill-config.json")
+    }
+
+    pub fn terminal_profiles_file(&self) -> PathBuf {
+        self.meta_dir().join("terminal-profiles.json")
     }
 
     pub fn sync_state_file(&self) -> PathBuf {
@@ -116,52 +174,8 @@ impl StorageManager {
     }
 
     fn seed_welcome_notes(&self, vault: &Path) -> StorageResult<()> {
-        let welcome = r#"# Welcome to Dev-RBox
-
-A fast, lightweight workspace for **Markdown notes**, **OS folder navigation**, **Quick Command**, and **GitHub Sync**.
-
-## Quick Shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+K` or `Ctrl+P` | Open **Quick Command** palette |
-| `Ctrl+N` | Create a new note |
-| `Ctrl+B` | Toggle the sidebar |
-| `Ctrl+E` | Switch Edit / Split / Reading mode |
-| `Ctrl+Shift+S` | Sync notes & settings with GitHub |
-
-## Try These First
-
-- Click [[Quick Guide]] to test Obsidian-style wikilinks.
-- Open the **Folders** icon on the left ribbon to pin your Windows / macOS project directories and launch Explorer, Terminal, or VS Code in one click.
-- Open **Sync** to connect your GitHub account and create a private sync repository in one click—no `git` CLI required.
-"#;
-
-        let guide = r#"# Quick Guide
-
-## Notes & Wikilinks
-
-All notes live as plain `.md` files in your local vault folder—100% compatible with Obsidian and any text editor.
-
-- Link to another note using `[[Note Name]]`, like [[Welcome]].
-- Organize notes in nested folders from the left sidebar.
-- Edits auto-save automatically as you type.
-
-## Cross-OS Folder Bookmarks
-
-Each pinned folder stores separate paths for **Windows** and **macOS**, so syncing your settings across machines never overwrites your Windows paths.
-
-## Quick Command Prefixes
-
-Inside `Ctrl+K`:
-- Type anything to fuzzy-search notes, folders, and commands.
-- Start with `/` to search **OS folders** only.
-- Start with `>` to search **commands** only.
-- Start with `#` to search **notes** only.
-"#;
-
-        fs::write(vault.join("Welcome.md"), welcome)?;
-        fs::write(vault.join("Quick Guide.md"), guide)?;
+        fs::write(vault.join("Welcome.md"), WELCOME_NOTE)?;
+        fs::write(vault.join("Quick Guide.md"), QUICK_GUIDE_NOTE)?;
         Ok(())
     }
 
@@ -187,6 +201,48 @@ Inside `Ctrl+K`:
         }
         self.write_json_atomic(&self.settings_file(), settings)?;
         Ok(settings.clone())
+    }
+
+    pub fn get_pill_config(&self) -> StorageResult<PillConfig> {
+        let path = self.pill_config_file();
+        if !path.exists() {
+            return Ok(PillConfig::default());
+        }
+        let raw = fs::read_to_string(path)?;
+        Ok(serde_json::from_str(&raw)?)
+    }
+
+    pub fn save_pill_config(&self, config: &PillConfig) -> StorageResult<PillConfig> {
+        self.write_json_atomic(&self.pill_config_file(), config)?;
+        Ok(config.clone())
+    }
+
+    pub fn get_terminal_profiles(&self) -> StorageResult<Option<serde_json::Value>> {
+        let path = self.terminal_profiles_file();
+        if !path.exists() {
+            return Ok(None);
+        }
+        let raw = fs::read_to_string(path)?;
+        let value: serde_json::Value = serde_json::from_str(&raw)?;
+        if !value.is_array() {
+            return Err(StorageError::InvalidPath(
+                "Terminal profiles file must be a JSON array.".to_string(),
+            ));
+        }
+        Ok(Some(value))
+    }
+
+    pub fn save_terminal_profiles(
+        &self,
+        profiles: &serde_json::Value,
+    ) -> StorageResult<serde_json::Value> {
+        if !profiles.is_array() {
+            return Err(StorageError::InvalidPath(
+                "Terminal profiles must be a JSON array.".to_string(),
+            ));
+        }
+        self.write_json_atomic(&self.terminal_profiles_file(), profiles)?;
+        Ok(profiles.clone())
     }
 
     pub fn load_sync_state(&self) -> StorageResult<SyncState> {
@@ -323,6 +379,7 @@ Inside `Ctrl+K`:
     /// Collects all files participating in GitHub Sync:
     /// - `notes/<rel_path>` for every `.md` / `.mdx` file in the vault
     /// - `settings/app-settings.json` for synced application settings (excluding machine-local vault_path)
+    /// - `settings/terminal-profiles.json` for reusable terminal profiles (excluding local directory roots)
     pub fn collect_syncable_files(&self) -> StorageResult<BTreeMap<String, Vec<u8>>> {
         let mut files = BTreeMap::new();
         let vault = self.active_vault_dir();
@@ -346,6 +403,11 @@ Inside `Ctrl+K`:
         let settings_bytes = serde_json::to_string_pretty(&synced_settings)?.into_bytes();
         files.insert("settings/app-settings.json".to_string(), settings_bytes);
 
+        if let Some(profiles) = self.get_terminal_profiles()? {
+            let profile_bytes = serde_json::to_string_pretty(&profiles)?.into_bytes();
+            files.insert("settings/terminal-profiles.json".to_string(), profile_bytes);
+        }
+
         Ok(files)
     }
 
@@ -362,6 +424,12 @@ Inside `Ctrl+K`:
             return Ok(());
         }
 
+        if repo_path == "settings/terminal-profiles.json" {
+            let incoming: serde_json::Value = serde_json::from_slice(bytes)?;
+            self.save_terminal_profiles(&incoming)?;
+            return Ok(());
+        }
+
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
             write_atomic(&full, bytes, false)?;
@@ -370,6 +438,13 @@ Inside `Ctrl+K`:
     }
 
     pub fn delete_synced_file(&self, repo_path: &str) -> StorageResult<()> {
+        if repo_path == "settings/terminal-profiles.json" {
+            let path = self.terminal_profiles_file();
+            if path.is_file() {
+                fs::remove_file(&path)?;
+            }
+            return Ok(());
+        }
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
             if full.is_file() {
@@ -582,5 +657,75 @@ mod tests {
 
         mgr.delete_entry("Projects/Plan.md").unwrap();
         assert!(mgr.read_note("Projects/Plan.md").is_err());
+    }
+
+    #[test]
+    fn pill_config_round_trip_and_excluded_from_sync() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+
+        let initial = mgr.get_pill_config().unwrap();
+        assert!(!initial.enabled);
+        assert!(initial.items.clock);
+        assert!(!initial.items.storage);
+
+        let mut updated = initial.clone();
+        updated.enabled = true;
+        updated.weather_city = "Taipei".to_string();
+        updated.items.storage = true;
+        updated.x = Some(1200);
+        updated.y = Some(1040);
+        mgr.save_pill_config(&updated).unwrap();
+
+        let reloaded = mgr.get_pill_config().unwrap();
+        assert_eq!(reloaded, updated);
+
+        let syncable = mgr.collect_syncable_files().unwrap();
+        assert!(!syncable.keys().any(|k| k.contains("pill")));
+
+        // Partial JSON gracefully uses defaults for omitted fields
+        fs::write(mgr.pill_config_file(), r#"{"enabled": true}"#).unwrap();
+        let partial = mgr.get_pill_config().unwrap();
+        assert!(partial.enabled);
+        assert!(partial.items.cpu);
+        assert!(partial.use_24_hour);
+    }
+
+    #[test]
+    fn terminal_profiles_sync_round_trip_and_validate_array() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+
+        assert!(mgr.get_terminal_profiles().unwrap().is_none());
+        let initial_files = mgr.collect_syncable_files().unwrap();
+        assert!(!initial_files.contains_key("settings/terminal-profiles.json"));
+
+        let profiles = serde_json::json!([
+            { "id": "p1", "name": "Open Frontend and Backend", "split": true, "panes": [] }
+        ]);
+        mgr.save_terminal_profiles(&profiles).unwrap();
+        assert_eq!(mgr.get_terminal_profiles().unwrap(), Some(profiles.clone()));
+
+        let syncable = mgr.collect_syncable_files().unwrap();
+        assert!(syncable.contains_key("settings/terminal-profiles.json"));
+        assert!(!syncable.keys().any(|k| k.contains("Roots") || k.contains("directories")));
+
+        let remote_profiles = serde_json::json!([
+            { "id": "p2", "name": "Remote Stack", "split": false, "panes": [] }
+        ]);
+        mgr.write_synced_file(
+            "settings/terminal-profiles.json",
+            serde_json::to_string(&remote_profiles).unwrap().as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(mgr.get_terminal_profiles().unwrap(), Some(remote_profiles));
+
+        assert!(mgr
+            .save_terminal_profiles(&serde_json::json!({ "not": "array" }))
+            .is_err());
+
+        mgr.delete_synced_file("settings/terminal-profiles.json")
+            .unwrap();
+        assert!(mgr.get_terminal_profiles().unwrap().is_none());
     }
 }

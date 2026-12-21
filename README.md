@@ -4,7 +4,7 @@
 
 <br />
 
-**A fast, lightweight, keyboard-first desktop cockpit for Markdown notes, cross-OS folder navigation, Quick Command, and zero-CLI GitHub Sync.**
+**A fast, lightweight, keyboard-first desktop cockpit for Markdown notes, Quick Command, and zero-CLI GitHub Sync.**
 
 <br />
 
@@ -39,7 +39,7 @@ Most developer knowledge tools are either **heavy Electron apps** that take seco
 
 - **Local-first plain Markdown** — your notes stay as real `.md` files you own forever.
 - **Native speed & tiny footprint** — powered by **Rust + Tauri v2** (WebView2 on Windows), `~117 kB` gzipped frontend bundle, and optional **Minimize to System Tray** for instant reopen.
-- **Built for daily dev workflows** — jump between notes, pinned OS project folders, your terminal, and your code editor without lifting your hands off the keyboard.
+- **Built for daily dev workflows** — jump between notes, terminals, desktop shortcuts, and tools without lifting your hands off the keyboard.
 - **Calm Affect UI aesthetic** — luminance-stepped dark & light themes with restrained motion and zero visual clutter.
 
 ---
@@ -59,24 +59,12 @@ Most developer knowledge tools are either **heavy Electron apps** that take seco
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>📂 Cross-OS Folder Navigation</h3>
-      <ul>
-        <li>Pin project and system folders under a single synced bookmark</li>
-        <li>Separate <strong>Windows</strong> and <strong>macOS</strong> paths per bookmark</li>
-        <li>1-click launch into <strong>Explorer / Finder</strong></li>
-        <li>1-click launch into <strong>Windows Terminal / PowerShell / Terminal</strong></li>
-        <li>Open directly in <strong>VS Code</strong> (or custom editor) or copy path</li>
-      </ul>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
       <h3>⌨️ Quick Command Palette</h3>
       <ul>
         <li>Instant fuzzy jump with <code>Ctrl+K</code> / <code>Ctrl+P</code></li>
-        <li>Filter scopes for notes (<code>#</code>), folders (<code>/</code>), and commands (<code>&gt;</code>)</li>
-        <li><code>Shift+Enter</code> on a folder opens it in your terminal</li>
-        <li><code>Alt+Enter</code> on a folder opens it in your code editor</li>
+        <li>Filter scopes for notes (<code>#</code>), commands (<code>&gt;</code>), and shell (<code>!</code>)</li>
+        <li>Instant note creation directly from your search query</li>
+        <li>Launch apps, terminal profiles, and scheduled jobs in seconds</li>
       </ul>
     </td>
     <td width="50%" valign="top">
@@ -101,11 +89,9 @@ Hit **`Ctrl+K`** or **`Ctrl+P`** anywhere in the workspace to jump without touch
 | Prefix / Shortcut | Action |
 | :--- | :--- |
 | **`#`** | Fuzzy search and open Markdown notes in your vault |
-| **`/`** | Fuzzy search pinned OS folders (shows your current OS path) |
 | **`>`** | Run workspace commands, theme switches, and GitHub sync actions |
-| **`Enter`** | Open the selected note, run the command, or reveal folder in Explorer / Finder |
-| **`Shift + Enter`** | Open the selected folder directly in **Terminal / PowerShell** |
-| **`Alt + Enter`** | Open the selected folder directly in **VS Code** (or your configured editor) |
+| **`!`** | Run a shell command in your vault directory |
+| **`Enter`** | Open the selected note or run the command |
 
 ---
 
@@ -156,7 +142,6 @@ dev-rbox/
 ├── src/                      # React 19 + TypeScript + Vite frontend
 │   ├── components/
 │   │   ├── CommandPalette/   # Ctrl+K / Ctrl+P fuzzy launcher
-│   │   ├── Folders/          # Cross-OS folder bookmarks & modal
 │   │   ├── Layout/           # Activity ribbon & status bar
 │   │   ├── Notes/            # Vault tree, tab bar & Edit/Split/Read editor
 │   │   ├── Settings/         # Theme, editor, tray & OAuth configuration
@@ -169,7 +154,7 @@ dev-rbox/
         ├── auth.rs           # Device Flow OAuth & OS keyring storage
         ├── github_sync.rs    # Pure-Rust 3-way GitHub API sync engine
         ├── models.rs         # Serde data models
-        ├── os_nav.rs         # Explorer/Finder, Terminal & Editor launchers
+        ├── os_nav.rs         # Explorer/Finder reveal & vault launcher
         └── storage.rs        # Local vault & settings persistence
 ```
 
@@ -213,8 +198,7 @@ bun run tauri build
 ## 🗺 Roadmap
 
 - [x] Obsidian-inspired local `.md` vault with `[[WikiLinks]]` & Split view
-- [x] Dual-path Windows / macOS folder bookmarks with 1-click Terminal & Editor launch
-- [x] Quick Command palette (`Ctrl+K` / `Ctrl+P`) with fuzzy prefixes (`#`, `/`, `>`)
+- [x] Quick Command palette (`Ctrl+K` / `Ctrl+P`) with fuzzy prefixes (`#`, `>`, `!`)
 - [x] Pure-Rust 3-way GitHub Sync with Device Flow OAuth & OS Keychain storage
 - [x] Affect UI dark & light themes + optional Minimize to System Tray
 - [ ] Full-text search across all notes in the vault

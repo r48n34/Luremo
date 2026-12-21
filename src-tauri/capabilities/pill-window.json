@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pill-window",
+  "description": "Capabilities for the floating Dev-RBox desktop pill window",
+  "windows": ["pill"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-outer-position"
+  ]
+}

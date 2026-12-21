@@ -10,6 +10,16 @@ import {
 import { tokenizeMarkdown } from "../src/lib/mdHighlight";
 import { parseMdxDocument } from "../src/lib/markdown";
 import {
+  applyCodeBlockFormat,
+  applyInlineFormat,
+  applyLineBlock,
+  applyLinkFormat,
+  clearInlineFormatting,
+  computeContextMenuPosition,
+  getActiveInlineFormats,
+  transformTextCase,
+} from "../src/lib/textFormat";
+import {
   ensureNoteExtension,
   getNoteExtension,
   hasNoteExtension,
@@ -196,7 +206,7 @@ test("tokenizeMarkdown is lossless and highlights common Markdown syntax", () =>
   const sample = [
     "# Heading with **bold** and `code`",
     "",
-    "See [[Welcome]] and [Docs](https://example.com) ==note== ~~old~~ *em* #work",
+    "See [[Welcome]] and [Docs](https://example.com) ==note== ~~old~~ *em* <u>under</u> #work",
     "- [ ] Open task",
     "- [x] Done task",
     "> Quote line",
@@ -214,6 +224,7 @@ test("tokenizeMarkdown is lossless and highlights common Markdown syntax", () =>
   expect(kinds.has("heading")).toBe(true);
   expect(kinds.has("bold")).toBe(true);
   expect(kinds.has("italic")).toBe(true);
+  expect(kinds.has("underline")).toBe(true);
   expect(kinds.has("code")).toBe(true);
   expect(kinds.has("wikilink")).toBe(true);
   expect(kinds.has("link-text")).toBe(true);
@@ -358,4 +369,99 @@ test("noteTree helpers normalize prefs, filter by format, sort, flatten, and bui
   expect(mdxTpl?.ext).toBe("mdx");
   expect(mdxTpl?.build("Sprint Plan")).toContain("<Callout");
   expect(getNoteTemplate("meeting-md")?.build("Sync")).toContain("## Action Items");
+});
+
+function applyEditResult(text: string, edit: ReturnType<typeof applyInlineFormat>) {
+  return {
+    text: text.slice(0, edit.replaceStart) + edit.insert + text.slice(edit.replaceEnd),
+    start: edit.selectStart,
+    end: edit.selectEnd,
+  };
+}
+
+test("textFormat toggles inline effects cleanly and detects nested active styles", () => {
+  const base = "Toggle the sidebar now";
+  const s = base.indexOf("the sidebar");
+  const e = s + "the sidebar".length;
+
+  // Wrap bold and keep inner words selected
+  const bolded = applyEditResult(base, applyInlineFormat(base, s, e, "bold"));
+  expect(bolded.text).toBe("Toggle **the sidebar** now");
+  expect(bolded.text.slice(bolded.start, bolded.end)).toBe("the sidebar");
+  expect(getActiveInlineFormats(bolded.text, bolded.start, bolded.end).bold).toBe(true);
+  expect(getActiveInlineFormats(bolded.text, bolded.start, bolded.end).italic).toBe(false);
+
+  // Stack highlight on top of bold
+  const both = applyEditResult(bolded.text, applyInlineFormat(bolded.text, bolded.start, bolded.end, "highlight"));
+  expect(both.text).toBe("Toggle **==the sidebar==** now");
+  const activeBoth = getActiveInlineFormats(both.text, both.start, both.end);
+  expect(activeBoth.bold).toBe(true);
+  expect(activeBoth.highlight).toBe(true);
+
+  // Toggle bold off while leaving highlight intact AND keeping inner words selected
+  const onlyHl = applyEditResult(both.text, applyInlineFormat(both.text, both.start, both.end, "bold"));
+  expect(onlyHl.text).toBe("Toggle ==the sidebar== now");
+  expect(onlyHl.text.slice(onlyHl.start, onlyHl.end)).toBe("the sidebar");
+  expect(getActiveInlineFormats(onlyHl.text, onlyHl.start, onlyHl.end).bold).toBe(false);
+  expect(getActiveInlineFormats(onlyHl.text, onlyHl.start, onlyHl.end).highlight).toBe(true);
+
+  // Unwrap when user selects markers too
+  const unwrapOuter = applyEditResult(
+    onlyHl.text,
+    applyInlineFormat(onlyHl.text, onlyHl.start - 2, onlyHl.end + 2, "highlight"),
+  );
+  expect(unwrapOuter.text).toBe(base);
+  expect(unwrapOuter.text.slice(unwrapOuter.start, unwrapOuter.end)).toBe("the sidebar");
+
+  // Trailing whitespace is trimmed outside markers
+  const spaced = applyEditResult("hello world", applyInlineFormat("hello world", 0, 6, "underline"));
+  expect(spaced.text).toBe("<u>hello</u> world");
+
+  // Clear formatting strips nested markers
+  const dirty = "Say **==<u>hi</u>==**!";
+  const cleared = applyEditResult(dirty, clearInlineFormatting(dirty, 4, dirty.length - 1));
+  expect(cleared.text).toBe("Say hi!");
+
+  // Italic vs bold-italic detection
+  const bi = "***both***";
+  const biActive = getActiveInlineFormats(bi, 3, 7);
+  expect(biActive.bold).toBe(true);
+  expect(biActive.italic).toBe(true);
+});
+
+test("textFormat applies line blocks, links, code blocks, case transforms, and clamps menu position", () => {
+  // Headings replace existing heading level or toggle off
+  const h2 = applyEditResult("# Title", applyLineBlock("# Title", 2, 7, "h2"));
+  expect(h2.text).toBe("## Title");
+  const plain = applyEditResult(h2.text, applyLineBlock(h2.text, 0, h2.text.length, "h2"));
+  expect(plain.text).toBe("Title");
+
+  // Multi-line bullet and task toggling
+  const multi = "one\ntwo";
+  const bullets = applyEditResult(multi, applyLineBlock(multi, 0, multi.length, "bullet"));
+  expect(bullets.text).toBe("- one\n- two");
+  const tasks = applyEditResult(bullets.text, applyLineBlock(bullets.text, 0, bullets.text.length, "task"));
+  expect(tasks.text).toBe("- [ ] one\n- [ ] two");
+
+  // Link selects placeholder URL
+  const linked = applyEditResult("click docs", applyLinkFormat("click docs", 6, 10));
+  expect(linked.text).toBe("click [docs](https://)");
+  expect(linked.text.slice(linked.start, linked.end)).toBe("https://");
+
+  // Code block wraps and toggles off
+  const fenced = applyEditResult("const x = 1;", applyCodeBlockFormat("const x = 1;", 0, 12));
+  expect(fenced.text).toBe("```\nconst x = 1;\n```");
+  const unfenced = applyEditResult(fenced.text, applyCodeBlockFormat(fenced.text, fenced.start, fenced.end));
+  expect(unfenced.text).toBe("const x = 1;");
+
+  // Case transforms
+  expect(transformTextCase("hello world", 0, 11, "upper").insert).toBe("HELLO WORLD");
+  expect(transformTextCase("Hello WORLD", 0, 11, "lower").insert).toBe("hello world");
+  expect(transformTextCase("toggle the sidebar", 0, 18, "title").insert).toBe("Toggle The Sidebar");
+
+  // Menu position clamps and flips inside viewport
+  expect(computeContextMenuPosition(100, 100, 240, 280, 1200, 800)).toEqual({ left: 100, top: 100 });
+  const flipped = computeContextMenuPosition(1150, 760, 240, 280, 1200, 800);
+  expect(flipped.left).toBe(952);
+  expect(flipped.top).toBe(474);
 });

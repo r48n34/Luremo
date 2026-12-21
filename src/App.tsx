@@ -1,6 +1,14 @@
 import { useLook, nextTheme } from "./lib/appearance";
 import { lazy, Suspense } from "react";
-import { tools, useWorkbench, blankPane } from "./lib/workbench";
+import {
+  tools,
+  useWorkbench,
+  blankPane,
+  normalizeProfiles,
+  pathBaseName,
+  uniquePaths,
+  type Session,
+} from "./lib/workbench";
 import { AppWindow, SquareTerminal, Clock3 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,6 +19,8 @@ import { listen } from "@tauri-apps/api/event";
 import { TopBar } from "./components/Layout/TopBar";
 import { setMonitorPollingEnabled } from "./lib/monitorStore";
 import {
+  formatUsageBadge,
+  getAiProviderMeta,
   getHomeTargetLabel,
   MONITOR_ITEMS,
   shouldShowSidebar,
@@ -23,6 +33,8 @@ import {
   type AiProviderId,
   type UsageMetric,
 } from "./lib/preferences";
+import { defaultPillConfig, normalizePillConfig } from "./lib/pill";
+import { formatZoomPercent, resolveZoomAction, useAppZoom } from "./lib/zoom";
 import { NoteEditor } from "./components/Notes/NoteEditor";
 import { NoteTree } from "./components/Notes/NoteTree";
 import { TabBar } from "./components/Notes/TabBar";
@@ -37,12 +49,9 @@ import type {
   ConflictItem,
   ConflictResolution,
   EditorMode,
-  FolderBookmark,
-  FolderBookmarkStatus,
   MainView,
   OpenTab,
-  OsKind,
-  SidebarView,
+  PillConfig,
   SyncReport,
   SyncStatusSummary,
   ToastMessage,
@@ -50,6 +59,11 @@ import type {
 } from "./types";
 
 const Console = lazy(() => import("./components/Tools/Console"));
+const TerminalSidebar = lazy(() =>
+  import("./components/Tools/TerminalSidebar").then((m) => ({
+    default: m.TerminalSidebar,
+  })),
+);
 const Apps = lazy(() =>
   import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })),
 );
@@ -71,12 +85,6 @@ const SyncPanel = lazy(() =>
 const SettingsPanel = lazy(() =>
   import("./components/Settings/SettingsPanel").then((m) => ({ default: m.SettingsPanel })),
 );
-const FolderPanel = lazy(() =>
-  import("./components/Folders/FolderPanel").then((m) => ({ default: m.FolderPanel })),
-);
-const FolderModal = lazy(() =>
-  import("./components/Folders/FolderModal").then((m) => ({ default: m.FolderModal })),
-);
 const CommandPalette = lazy(() =>
   import("./components/CommandPalette/CommandPalette").then((m) => ({
     default: m.CommandPalette,
@@ -96,14 +104,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   editorMode: "split",
   fontSize: 15,
-  defaultEditor: "code",
   vaultPath: null,
   minimizeToTray: false,
   closeBehavior: "saveAndClose",
   autoSyncOnStart: false,
   autoSyncIntervalSecs: 0,
   githubClientId: "",
-  bookmarks: [],
 };
 
 function findFirstNote(entries: VaultEntry[]): VaultEntry | null {
@@ -122,21 +128,13 @@ export function App() {
   const [activeNotePath, setActiveNotePath] = useState<string | null>(null);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [terminalSidebarOpen, setTerminalSidebarOpen] = useState(true);
+  const [openNewProfile, setOpenNewProfile] = useState(false);
+  const consumeNewProfile = useCallback(() => setOpenNewProfile(false), []);
   const [sidebarWidth, setSidebarWidth] = useState(264);
-  const [sidebarView, setSidebarView] = useState<SidebarView>("notes");
-  const [foldersFocused, setFoldersFocused] = useState(false);
   const [mainView, setMainView] = useState<MainView>("notes");
 
-  useEffect(() => {
-    setFoldersFocused(false);
-  }, [mainView]);
-
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [folderModalOpen, setFolderModalOpen] = useState(false);
-  const [editingBookmark, setEditingBookmark] = useState<FolderBookmark | null>(null);
-  const [bookmarkStatuses, setBookmarkStatuses] = useState<Record<string, FolderBookmarkStatus>>(
-    {},
-  );
 
   const [syncStatus, setSyncStatus] = useState<SyncStatusSummary | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -151,6 +149,9 @@ export function App() {
   const [exitSaving, setExitSaving] = useState(false);
   const [exitError, setExitError] = useState<string | null>(null);
   const [settingsSaveFailed, setSettingsSaveFailed] = useState(false);
+  const [pillConfig, setPillConfig] = useState<PillConfig>(defaultPillConfig);
+  const [autostartEnabled, setAutostartEnabled] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
   const settingsInFlightRef = useRef(0);
   const pendingSettingsRef = useRef<AppSettings | null>(null);
   const locked = useRef(false);
@@ -163,6 +164,18 @@ export function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
   }, []);
+
+  const zoomToastTimerRef = useRef<number | undefined>(undefined);
+  const { zoom, setZoom, zoomIn, zoomOut, resetZoom, applyAction: applyZoomAction } = useAppZoom();
+  const showZoomToast = useCallback((nextZoom: number) => {
+    const text = `Zoom ${formatZoomPercent(nextZoom)}`;
+    setToasts((prev) => [...prev.filter((t) => t.id !== "app-zoom").slice(-3), { id: "app-zoom", kind: "info", text }]);
+    window.clearTimeout(zoomToastTimerRef.current);
+    zoomToastTimerRef.current = window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== "app-zoom"));
+    }, 1200);
+  }, []);
+  useEffect(() => () => window.clearTimeout(zoomToastTimerRef.current), []);
 
   const appearance = useLook(settings.theme);
   const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
@@ -191,12 +204,35 @@ export function App() {
     {},
   );
   const [usageErrors, setUsageErrors] = useState<Partial<Record<AiProviderId, string>>>({});
+  const [usageCheckedAt, setUsageCheckedAt] = useState<Partial<Record<AiProviderId, string>>>({});
   const [usageLoadingByProvider, setUsageLoadingByProvider] = useState<
     Partial<Record<AiProviderId, boolean>>
   >({});
+  const usageInFlightRef = useRef<Set<AiProviderId>>(new Set());
+
+  // Keep desktop pill AI usage summary in sync with the active top-bar provider
+  useEffect(() => {
+    const provider = topBarConfig.aiUsageProvider;
+    const meta = getAiProviderMeta(provider);
+    const badge = formatUsageBadge(usageSnapshots[provider], usagePrefs.visibleFields);
+    const err = usageErrors[provider];
+    const summary = {
+      providerId: provider,
+      providerLabel: meta.shortLabel,
+      text: badge ? badge.text : err ? "Error" : "—",
+      title: err
+        ? `${meta.label}: ${err}`
+        : badge
+          ? `${meta.label}\n${badge.title}`
+          : `${meta.label}: Open AI usage to refresh`,
+      hasError: Boolean(err && !badge),
+    };
+    void api.publishAiUsageSummary(summary).catch(() => undefined);
+  }, [topBarConfig.aiUsageProvider, usageErrors, usagePrefs.visibleFields, usageSnapshots]);
 
   const handleUsageUpdate = useCallback((provider: AiProviderId, metrics: UsageMetric[]) => {
     setUsageSnapshots((prev) => ({ ...prev, [provider]: metrics }));
+    setUsageCheckedAt((prev) => ({ ...prev, [provider]: new Date().toLocaleTimeString() }));
     setUsageErrors((prev) => {
       if (!(provider in prev)) return prev;
       const next = { ...prev };
@@ -212,6 +248,12 @@ export function App() {
       delete next[provider];
       return next;
     });
+    setUsageCheckedAt((prev) => {
+      if (!(provider in prev)) return prev;
+      const next = { ...prev };
+      delete next[provider];
+      return next;
+    });
     setUsageErrors((prev) => {
       if (!(provider in prev)) return prev;
       const next = { ...prev };
@@ -220,53 +262,69 @@ export function App() {
     });
   }, []);
 
+  const refreshUsageProvider = useCallback(
+    async (provider: AiProviderId) => {
+      if (usageInFlightRef.current.has(provider)) return;
+      usageInFlightRef.current.add(provider);
+      setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: true }));
+      try {
+        const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
+        handleUsageUpdate(provider, metrics);
+      } catch (err) {
+        setUsageErrors((prev) => ({ ...prev, [provider]: String(err) }));
+      } finally {
+        usageInFlightRef.current.delete(provider);
+        setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: false }));
+      }
+    },
+    [handleUsageUpdate],
+  );
+
+  const refreshConnectedUsage = useCallback(
+    async (providers: AiProviderId[]) => {
+      const unique = Array.from(new Set(providers));
+      await Promise.allSettled(unique.map((provider) => refreshUsageProvider(provider)));
+    },
+    [refreshUsageProvider],
+  );
+
   const refreshTopBarUsage = useCallback(async () => {
-    const provider = topBarConfig.aiUsageProvider;
-    setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: true }));
-    try {
-      const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
-      handleUsageUpdate(provider, metrics);
-    } catch (err) {
-      setUsageErrors((prev) => ({ ...prev, [provider]: String(err) }));
-    } finally {
-      setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: false }));
-    }
-  }, [handleUsageUpdate, topBarConfig.aiUsageProvider]);
+    await refreshUsageProvider(topBarConfig.aiUsageProvider);
+  }, [refreshUsageProvider, topBarConfig.aiUsageProvider]);
 
   const handleGoHome = useCallback(() => {
     if (homeTarget === "notes") {
-      setFoldersFocused(false);
       setMainView("notes");
-      setSidebarView("notes");
       setSidebarOpen(true);
-    } else if (homeTarget === "folders") {
-      setSidebarView("folders");
-      setSidebarOpen(true);
-      setFoldersFocused(true);
     } else {
-      setFoldersFocused(false);
       setMainView(homeTarget);
     }
   }, [homeTarget]);
 
   const work = useWorkbench(setMainView, notify);
-  const folders = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          Object.values(bookmarkStatuses).flatMap((b) =>
-            b.exists && b.resolvedPath ? [b.resolvedPath] : [],
-          ),
-        ),
-      ),
-    [bookmarkStatuses],
-  );
   const vault = syncStatus?.vaultDir ?? "";
+  const profilesHydratedRef = useRef(false);
+  const skipNextProfileSaveRef = useRef(false);
+  const profilesRef = useRef(work.profiles);
+  useEffect(() => {
+    profilesRef.current = work.profiles;
+  }, [work.profiles]);
+  const commandProjects = useMemo(() => uniquePaths([...work.roots, vault]), [work.roots, vault]);
+  const closeTerminalSession = useCallback(
+    (s: Session) => {
+      if (!s.ended && !window.confirm("Close this session and stop its terminals?")) return;
+      if (!s.ended) work.finish(s.id, s.jobId, -1);
+      work.setSessions((prev) => prev.filter((x) => x.id !== s.id));
+      if (work.active === s.id) work.setActive("");
+    },
+    [work.active, work.finish, work.setActive, work.setSessions],
+  );
   const runShell = (cwd: string, command = "") =>
     work.start({
       id: crypto.randomUUID(),
-      name: cwd.split(/[\\/]/).pop() || cwd,
+      name: pathBaseName(cwd) || cwd,
       split: false,
+      root: cwd,
       panes: [{ ...blankPane(cwd), command }],
     });
   const extra: CommandItem[] = cmdOpen
@@ -288,15 +346,19 @@ export function App() {
           searchText: "launch app " + a.name,
           run: () => work.launch(a),
         })),
-        ...work.profiles.map((p) => ({
-          id: p.id,
-          section: "Sync & App" as const,
-          title: "Start " + p.name,
-          subtitle: p.panes.map((x) => x.name).join(" · "),
-          icon: <SquareTerminal size={15} />,
-          searchText: "terminal profile " + p.name,
-          run: () => work.start(p),
-        })),
+        ...work.profiles.map((p) => {
+          const targetRoot = work.selectedRoot || work.roots[0] || "";
+          const paneSummary = p.description?.trim() || p.panes.map((x) => x.name).join(" · ");
+          return {
+            id: p.id,
+            section: "Sync & App" as const,
+            title: "Start " + p.name,
+            subtitle: targetRoot ? `${paneSummary} · in ${pathBaseName(targetRoot)}` : paneSummary,
+            icon: <SquareTerminal size={15} />,
+            searchText: `terminal profile ${p.name} ${p.description ?? ""}`,
+            run: () => work.startOnRoot(p, targetRoot),
+          };
+        }),
         ...work.jobs.map((j) => ({
           id: j.id,
           section: "Sync & App" as const,
@@ -311,20 +373,6 @@ export function App() {
         })),
       ]
     : [];
-  const currentOs: OsKind = syncStatus?.currentOs ?? "windows";
-
-  const refreshBookmarkStatuses = useCallback(async (bookmarks: FolderBookmark[]) => {
-    try {
-      const list = await api.checkBookmarkPaths(bookmarks);
-      const map: Record<string, FolderBookmarkStatus> = {};
-      for (const s of list) {
-        map[s.id] = s;
-      }
-      setBookmarkStatuses(map);
-    } catch {
-      // ignore path check errors
-    }
-  }, []);
 
   const refreshVault = useCallback(async () => {
     const tree = await api.getVaultTree();
@@ -530,10 +578,19 @@ export function App() {
   const reloadVault = useCallback(async () => {
     await reloadOpenTabsFromDisk();
     await refreshVault();
-    const freshSettings = await api.getSettings();
+    const [freshSettings, freshProfiles] = await Promise.all([
+      api.getSettings(),
+      api.getTerminalProfiles().catch(() => null),
+    ]);
     setSettings(freshSettings);
-    await refreshBookmarkStatuses(freshSettings.bookmarks);
-  }, [refreshBookmarkStatuses, refreshVault, reloadOpenTabsFromDisk]);
+    if (Array.isArray(freshProfiles)) {
+      const normalized = normalizeProfiles(freshProfiles);
+      if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
+        skipNextProfileSaveRef.current = true;
+        work.setProfiles(normalized);
+      }
+    }
+  }, [refreshVault, reloadOpenTabsFromDisk, work.setProfiles]);
 
   const syncVault = useCallback(async () => {
     if (isSyncing) return;
@@ -579,21 +636,131 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [conflicts.length, exitPrompt, isSyncing, settings.autoSyncIntervalSecs, syncStatus?.connected]);
 
+  useEffect(() => {
+    const unlisteners: (() => void)[] = [];
+    void listen<PillConfig>("pill-config-updated", (e) => {
+      setPillConfig(normalizePillConfig(e.payload));
+    }).then((fn) => unlisteners.push(fn));
+
+    void listen<string>("rbox-navigate", (e) => {
+      const target = e.payload;
+      const valid: readonly MainView[] = [
+        "notes",
+        "apps",
+        "terminal",
+        "jobs",
+        "usage",
+        "monitor",
+        "sync",
+        "settings",
+      ];
+      if ((valid as readonly string[]).includes(target)) {
+        setMainView(target as MainView);
+      }
+    }).then((fn) => unlisteners.push(fn));
+
+    return () => {
+      for (const fn of unlisteners) fn();
+    };
+  }, []);
+
+  const handleUpdatePillConfig = useCallback(
+    async (patch: Partial<PillConfig>) => {
+      const next: PillConfig = {
+        ...pillConfig,
+        ...patch,
+        items: patch.items ? { ...pillConfig.items, ...patch.items } : pillConfig.items,
+      };
+      setPillConfig(next);
+      try {
+        const saved = await api.savePillConfig(next);
+        setPillConfig(normalizePillConfig(saved));
+      } catch (err) {
+        notify("error", `Could not update desktop pill: ${String(err)}`);
+        try {
+          setPillConfig(normalizePillConfig(await api.getPillConfig()));
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [notify, pillConfig],
+  );
+
+  const handleResetPillPosition = useCallback(async () => {
+    try {
+      const saved = await api.resetPillPosition();
+      setPillConfig(normalizePillConfig(saved));
+      notify("info", "Desktop pill position reset next to the system tray");
+    } catch (err) {
+      notify("error", `Could not reset pill position: ${String(err)}`);
+    }
+  }, [notify]);
+
+  const handleRefreshPillWeather = useCallback(async () => {
+    try {
+      const snap = await api.refreshPillWeather();
+      if (snap.error) {
+        notify("error", snap.error);
+      } else {
+        notify("success", `Updated weather for ${snap.location}`);
+      }
+    } catch (err) {
+      notify("error", `Could not refresh weather: ${String(err)}`);
+    }
+  }, [notify]);
+
+  const handleToggleAutostart = useCallback(
+    async (enabled: boolean) => {
+      setAutostartBusy(true);
+      try {
+        const actual = await api.setAutostart(enabled);
+        setAutostartEnabled(actual);
+        notify(
+          "success",
+          actual
+            ? "Dev-RBox will start quietly in the system tray on PC login"
+            : "Removed Dev-RBox from PC startup",
+        );
+      } catch (err) {
+        notify("error", `Could not update startup setting: ${String(err)}`);
+      } finally {
+        setAutostartBusy(false);
+      }
+    },
+    [notify],
+  );
+
   // Initial fast boot
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [loadedSettings, tree, status] = await Promise.all([
-          api.getSettings(),
-          api.getVaultTree(),
-          api.getSyncStatus(),
-        ]);
+        const [loadedSettings, tree, status, loadedPill, loadedAutostart, loadedProfiles] =
+          await Promise.all([
+            api.getSettings(),
+            api.getVaultTree(),
+            api.getSyncStatus(),
+            api.getPillConfig().catch(() => defaultPillConfig()),
+            api.getAutostart().catch(() => false),
+            api.getTerminalProfiles().catch(() => null),
+          ]);
         if (!active) return;
         setSettings(loadedSettings);
         setVaultTree(tree);
         setSyncStatus(status);
-        void refreshBookmarkStatuses(loadedSettings.bookmarks);
+        setPillConfig(normalizePillConfig(loadedPill));
+        setAutostartEnabled(Boolean(loadedAutostart));
+        if (Array.isArray(loadedProfiles)) {
+          const normalized = normalizeProfiles(loadedProfiles);
+          if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
+            skipNextProfileSaveRef.current = true;
+            work.setProfiles(normalized);
+          }
+        } else if (profilesRef.current.length > 0) {
+          void api.saveTerminalProfiles(profilesRef.current).catch(() => undefined);
+        }
+        profilesHydratedRef.current = true;
 
         const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
         if (initial) {
@@ -621,7 +788,24 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [notify, refreshBookmarkStatuses, refreshSyncStatus, refreshVault]);
+  }, [notify, refreshSyncStatus, refreshVault]);
+
+  useEffect(() => {
+    if (!profilesHydratedRef.current) return;
+    if (skipNextProfileSaveRef.current) {
+      skipNextProfileSaveRef.current = false;
+      return;
+    }
+    void api
+      .saveTerminalProfiles(work.profiles)
+      .then(() => {
+        window.clearTimeout(statusTimer.current);
+        statusTimer.current = window.setTimeout(() => void refreshSyncStatus(), 250);
+      })
+      .catch((err) => {
+        notify("error", `Failed saving terminal profiles: ${String(err)}`);
+      });
+  }, [notify, refreshSyncStatus, work.profiles]);
 
   useEffect(() => {
     if (!syncOnBoot) return;
@@ -647,7 +831,6 @@ export function App() {
         } finally {
           settingsInFlightRef.current = Math.max(0, settingsInFlightRef.current - 1);
         }
-        if (patch.bookmarks) await refreshBookmarkStatuses(next.bookmarks);
         if (patch.vaultPath !== undefined) {
           setTabs([]);
           setActiveNotePath(null);
@@ -659,7 +842,7 @@ export function App() {
       if (patch.vaultPath !== undefined) await withSavedNotes(persist);
       else await persist();
     },
-    [settings, notify, refreshBookmarkStatuses, refreshSyncStatus, refreshVault, withSavedNotes],
+    [settings, notify, refreshSyncStatus, refreshVault, withSavedNotes],
   );
 
   const handleNoteContentChange = useCallback(
@@ -798,79 +981,6 @@ export function App() {
     [handleCreateNote, openNote, vaultTree],
   );
 
-  // OS Folder Navigation actions
-  const resolveBookmarkPath = useCallback(
-    (b: FolderBookmark): string | null => {
-      return currentOs === "windows" ? b.paths.windows : (b.paths.macos ?? b.paths.windows);
-    },
-    [currentOs],
-  );
-
-  const openBookmarkInExplorer = useCallback(
-    async (b: FolderBookmark) => {
-      const p = resolveBookmarkPath(b);
-      if (!p) {
-        setEditingBookmark(b);
-        setFolderModalOpen(true);
-        notify("info", `Assign a ${currentOs} path for "${b.name}" first.`);
-        return;
-      }
-      try {
-        await api.openFolderInExplorer(p);
-      } catch (err) {
-        notify("error", String(err));
-      }
-    },
-    [currentOs, notify, resolveBookmarkPath],
-  );
-
-  const openBookmarkInTerminal = useCallback(
-    async (b: FolderBookmark) => {
-      const p = resolveBookmarkPath(b);
-      if (!p) {
-        notify("error", `No ${currentOs} path assigned for "${b.name}".`);
-        return;
-      }
-      try {
-        await api.openFolderInTerminal(p);
-      } catch (err) {
-        notify("error", String(err));
-      }
-    },
-    [currentOs, notify, resolveBookmarkPath],
-  );
-
-  const openBookmarkInEditor = useCallback(
-    async (b: FolderBookmark) => {
-      const p = resolveBookmarkPath(b);
-      if (!p) {
-        notify("error", `No ${currentOs} path assigned for "${b.name}".`);
-        return;
-      }
-      const cmd = b.preferredEditor || settings.defaultEditor || "code";
-      try {
-        await api.openFolderInEditor(p, cmd);
-      } catch (err) {
-        notify("error", String(err));
-      }
-    },
-    [currentOs, notify, resolveBookmarkPath, settings.defaultEditor],
-  );
-
-  const handleSaveBookmark = useCallback(
-    async (bookmark: FolderBookmark) => {
-      const exists = settings.bookmarks.some((b) => b.id === bookmark.id);
-      const next = exists
-        ? settings.bookmarks.map((b) => (b.id === bookmark.id ? bookmark : b))
-        : [bookmark, ...settings.bookmarks];
-      setFolderModalOpen(false);
-      setEditingBookmark(null);
-      await updateSettings({ bookmarks: next });
-      notify("success", exists ? `Updated "${bookmark.name}"` : `Pinned "${bookmark.name}"`);
-    },
-    [notify, settings.bookmarks, updateSettings],
-  );
-
   const handleResolveConflict = useCallback(
     (item: ConflictItem, resolution: ConflictResolution) =>
       withSavedNotes(async () => {
@@ -916,9 +1026,16 @@ export function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.defaultPrevented || e.isComposing) return;
+      const zoomAction = resolveZoomAction(e);
+      if (zoomAction) {
+        e.preventDefault();
+        const next = applyZoomAction(zoomAction);
+        showZoomToast(next);
+        return;
+      }
       const key = e.key.toLowerCase();
       const paletteShortcut = key === "k" || key === "p";
-      if (locked.current || folderModalOpen || (cmdOpen && !paletteShortcut)) {
+      if (locked.current || (cmdOpen && !paletteShortcut)) {
         if (["w", "s", "n", "p", "k"].includes(key)) e.preventDefault();
         return;
       }
@@ -931,11 +1048,10 @@ export function App() {
         setCmdOpen((o) => !o);
       } else if (key === "b") {
         e.preventDefault();
-        if (mainView === "notes" || foldersFocused) {
-          setSidebarOpen((o) => {
-            if (o) setFoldersFocused(false);
-            return !o;
-          });
+        if (mainView === "notes") {
+          setSidebarOpen((o) => !o);
+        } else if (mainView === "terminal") {
+          setTerminalSidebarOpen((o) => !o);
         }
       } else if (key === "e") {
         e.preventDefault();
@@ -959,15 +1075,15 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     activeNotePath,
+    applyZoomAction,
     closeTab,
     cmdOpen,
-    folderModalOpen,
-    foldersFocused,
     cycleEditorMode,
     handleCreateNote,
     mainView,
     runSync,
     saves,
+    showZoomToast,
   ]);
 
   // Sidebar resize drag
@@ -988,7 +1104,8 @@ export function App() {
     };
   }, []);
 
-  const showSidebar = shouldShowSidebar(mainView, sidebarOpen, foldersFocused);
+  const activeSidebarOpen = mainView === "terminal" ? terminalSidebarOpen : sidebarOpen;
+  const showSidebar = shouldShowSidebar(mainView, activeSidebarOpen);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.path === activeNotePath) ?? null,
@@ -1032,38 +1149,24 @@ export function App() {
       <div className="app-body" inert={busy}>
         <ActivityRibbon
           menuItems={ribbonMenu}
-          sidebarOpen={sidebarOpen}
-          sidebarView={sidebarView}
-          foldersFocused={foldersFocused}
           mainView={mainView}
           theme={settings.theme}
           syncIndicator={syncIndicator}
           onSelectNotes={() => {
-            setFoldersFocused(false);
             if (mainView !== "notes") {
               setMainView("notes");
-              setSidebarView("notes");
               setSidebarOpen(true);
-            } else if (sidebarOpen && sidebarView === "notes") {
-              setSidebarOpen(false);
             } else {
-              setSidebarView("notes");
-              setSidebarOpen(true);
-            }
-          }}
-          onSelectFolders={() => {
-            if (sidebarOpen && sidebarView === "folders" && foldersFocused) {
-              setSidebarOpen(false);
-              setFoldersFocused(false);
-            } else {
-              setSidebarView("folders");
-              setSidebarOpen(true);
-              setFoldersFocused(true);
+              setSidebarOpen((o) => !o);
             }
           }}
           onSelectMain={(view) => {
-            setFoldersFocused(false);
-            setMainView(view);
+            if (view === "terminal" && mainView === "terminal") {
+              setTerminalSidebarOpen((o) => !o);
+            } else {
+              setMainView(view);
+              if (view === "terminal") setTerminalSidebarOpen(true);
+            }
           }}
           onToggleTheme={() =>
             void updateSettings({
@@ -1074,10 +1177,10 @@ export function App() {
 
         {showSidebar && (
           <aside className="sidebar" style={{ width: sidebarWidth }}>
-            {sidebarView === "notes" ? (
+            {mainView === "notes" ? (
               <NoteTree
                 entries={vaultTree}
-                activePath={mainView === "notes" ? activeNotePath : null}
+                activePath={activeNotePath}
                 onOpenNote={(p) => void openNote(p)}
                 onCreateNote={handleCreateNote}
                 onCreateFolder={handleCreateFolder}
@@ -1094,39 +1197,14 @@ export function App() {
               />
             ) : (
               <Suspense fallback={null}>
-                <FolderPanel
-                  onShell={runShell}
-                  bookmarks={settings.bookmarks}
-                  statuses={bookmarkStatuses}
-                  currentOs={currentOs}
-                  defaultEditor={settings.defaultEditor}
-                  onAddBookmark={() => {
-                    setEditingBookmark(null);
-                    setFolderModalOpen(true);
+                <TerminalSidebar
+                  work={work}
+                  vault={vault}
+                  onCloseSession={closeTerminalSession}
+                  onOpenExplorer={(path) => {
+                    void api.openFolderInExplorer(path).catch((err) => notify("error", String(err)));
                   }}
-                  onEditBookmark={(b) => {
-                    setEditingBookmark(b);
-                    setFolderModalOpen(true);
-                  }}
-                  onDeleteBookmark={(id) =>
-                    void updateSettings({
-                      bookmarks: settings.bookmarks.filter((b) => b.id !== id),
-                    })
-                  }
-                  onTogglePin={(id) =>
-                    void updateSettings({
-                      bookmarks: settings.bookmarks.map((b) =>
-                        b.id === id ? { ...b, pinned: !b.pinned } : b,
-                      ),
-                    })
-                  }
-                  onOpenExplorer={(b) => void openBookmarkInExplorer(b)}
-                  onOpenTerminal={(b) => void openBookmarkInTerminal(b)}
-                  onOpenEditor={(b) => void openBookmarkInEditor(b)}
-                  onCopyPath={(p) => {
-                    void navigator.clipboard.writeText(p);
-                    notify("info", `Copied path: ${p}`);
-                  }}
+                  onNewProfile={() => setOpenNewProfile(true)}
                 />
               </Suspense>
             )}
@@ -1184,6 +1262,11 @@ export function App() {
                 topBarProvider={topBarConfig.aiUsageProvider}
                 showInTopBar={topBarConfig.showAiUsage}
                 snapshots={usageSnapshots}
+                errors={usageErrors}
+                loadingByProvider={usageLoadingByProvider}
+                checkedAt={usageCheckedAt}
+                onRefreshProvider={refreshUsageProvider}
+                onRefreshAll={refreshConnectedUsage}
                 onToggleProvider={toggleUsageProvider}
                 onToggleField={toggleUsageField}
                 onResetPrefs={resetUsagePrefs}
@@ -1195,12 +1278,21 @@ export function App() {
                 onUsageClear={handleUsageClear}
               />
             )}
-            {mainView === "jobs" && <Jobs work={work} folders={folders} vault={vault} />}
+            {mainView === "jobs" && <Jobs work={work} vault={vault} />}
             {work.sessions.length > 0 && (
-              <Console work={work} visible={mainView === "terminal"} />
+              <Console
+                work={work}
+                visible={mainView === "terminal" && work.sessions.some((s) => s.id === work.active)}
+                onCloseSession={closeTerminalSession}
+              />
             )}
             {mainView === "terminal" && !work.sessions.some((s) => s.id === work.active) && (
-              <Projects work={work} folders={folders} vault={vault} />
+              <Projects
+                work={work}
+                vault={vault}
+                openNewProfile={openNewProfile}
+                onConsumeNewProfile={consumeNewProfile}
+              />
             )}
             {mainView === "sync" && (
               <SyncPanel
@@ -1227,12 +1319,24 @@ export function App() {
               <SettingsPanel
                 {...appearance}
                 settings={settings}
+                zoom={zoom}
+                onZoomIn={() => showZoomToast(zoomIn())}
+                onZoomOut={() => showZoomToast(zoomOut())}
+                onResetZoom={() => showZoomToast(resetZoom())}
+                onSetZoom={(v) => showZoomToast(setZoom(v))}
                 ribbonMenu={ribbonMenu}
                 onChangeRibbonMenu={setRibbonMenu}
                 homeTarget={homeTarget}
                 onChangeHomeTarget={setHomeTarget}
                 topBarConfig={topBarConfig}
                 onUpdateTopBarConfig={updateTopBarConfig}
+                pillConfig={pillConfig}
+                onUpdatePillConfig={handleUpdatePillConfig}
+                onResetPillPosition={handleResetPillPosition}
+                onRefreshPillWeather={handleRefreshPillWeather}
+                autostartEnabled={autostartEnabled}
+                autostartBusy={autostartBusy}
+                onToggleAutostart={handleToggleAutostart}
                 activeVaultDir={syncStatus?.vaultDir ?? ""}
                 onUpdateSettings={updateSettings}
                 onOpenVaultInExplorer={() => {
@@ -1265,27 +1369,15 @@ export function App() {
       {cmdOpen && (
         <Suspense fallback={null}>
           <CommandPalette
-            projects={Array.from(new Set([...folders, vault])).filter(Boolean)}
+            projects={commandProjects}
             onRun={runShell}
             extra={extra}
             open={cmdOpen}
             notes={vaultTree}
-            bookmarks={settings.bookmarks}
-            currentOs={currentOs}
             theme={settings.theme}
             onClose={() => setCmdOpen(false)}
             onOpenNote={(p) => void openNote(p)}
             onCreateNote={(title) => void handleCreateNote(title)}
-            onOpenFolderExplorer={(b) => void openBookmarkInExplorer(b)}
-            onOpenFolderTerminal={(b) => void openBookmarkInTerminal(b)}
-            onOpenFolderEditor={(b) => void openBookmarkInEditor(b)}
-            onAddFolder={() => {
-              setSidebarView("folders");
-              setSidebarOpen(true);
-              setFoldersFocused(true);
-              setEditingBookmark(null);
-              setFolderModalOpen(true);
-            }}
             onSyncNow={() => void runSync()}
             onOpenSyncPanel={() => setMainView("sync")}
             onOpenSettings={() => setMainView("settings")}
@@ -1295,28 +1387,13 @@ export function App() {
               })
             }
             onToggleSidebar={() => {
-              if (mainView === "notes" || foldersFocused) {
-                setSidebarOpen((o) => {
-                  if (o) setFoldersFocused(false);
-                  return !o;
-                });
+              if (mainView === "notes") {
+                setSidebarOpen((o) => !o);
+              } else if (mainView === "terminal") {
+                setTerminalSidebarOpen((o) => !o);
               }
             }}
             onCycleEditorMode={cycleEditorMode}
-          />
-        </Suspense>
-      )}
-
-      {folderModalOpen && (
-        <Suspense fallback={null}>
-          <FolderModal
-            initial={editingBookmark}
-            currentOs={currentOs}
-            onSave={(b) => void handleSaveBookmark(b)}
-            onClose={() => {
-              setFolderModalOpen(false);
-              setEditingBookmark(null);
-            }}
           />
         </Suspense>
       )}

@@ -1,5 +1,9 @@
 use serde_json::{json, Value};
-use std::{path::Path, sync::Mutex, time::Instant};
+use std::{
+    path::Path,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use sysinfo::{Disks, Networks, System};
 use tauri_plugin_opener::OpenerExt;
 
@@ -156,13 +160,24 @@ mod gpu {
     }
 }
 
+const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(900);
+
 #[derive(Default)]
 pub struct Monitor(Mutex<Option<Sampler>>);
+
+impl Monitor {
+    pub fn sample_stats(&self) -> Result<Value, String> {
+        let mut lock = self.0.lock().map_err(|_| "Monitor is unavailable")?;
+        Ok(lock.get_or_insert_with(Sampler::new).sample_cached(MIN_SAMPLE_INTERVAL))
+    }
+}
+
 struct Sampler {
     system: System,
     net: Networks,
     disks: Disks,
     last: Instant,
+    cached: Option<(Instant, Value)>,
     #[cfg(windows)]
     gpu: Option<gpu::Counter>,
 }
@@ -173,9 +188,20 @@ impl Sampler {
             net: Networks::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
             last: Instant::now(),
+            cached: None,
             #[cfg(windows)]
             gpu: gpu::Counter::new(),
         }
+    }
+    fn sample_cached(&mut self, min_interval: Duration) -> Value {
+        if let Some((at, ref val)) = self.cached {
+            if at.elapsed() < min_interval {
+                return val.clone();
+            }
+        }
+        let val = self.sample();
+        self.cached = Some((Instant::now(), val.clone()));
+        val
     }
     fn sample(&mut self) -> Value {
         self.system.refresh_cpu_usage();
@@ -208,8 +234,7 @@ impl Sampler {
 
 #[tauri::command]
 pub async fn machine_stats(state: tauri::State<'_, Monitor>) -> Result<Value, String> {
-    let mut lock = state.0.lock().map_err(|_| "Monitor is unavailable")?;
-    Ok(lock.get_or_insert_with(Sampler::new).sample())
+    state.sample_stats()
 }
 
 #[test]
@@ -222,4 +247,12 @@ fn live_sample() {
     assert!(v["cores"].as_u64().unwrap() > 0);
     assert!((0.0..=100.0).contains(&v["cpu"].as_f64().unwrap()));
     println!("{v}");
+}
+
+#[test]
+fn cached_sample_avoids_double_polling() {
+    let mut s = Sampler::new();
+    let first = s.sample_cached(Duration::from_millis(900));
+    let second = s.sample_cached(Duration::from_millis(900));
+    assert_eq!(first, second);
 }

@@ -3,22 +3,45 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     io::{Read, Write},
-    sync::{Arc, Mutex},
+    sync::{mpsc, Arc, Mutex},
+    time::Duration,
 };
 use tauri::{
     ipc::{Channel, Response},
     State,
 };
 
-#[derive(Deserialize)]
+fn default_run_action() -> String {
+    "run".to_string()
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandStep {
+    #[serde(default = "default_run_action")]
+    pub action: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub delay_secs: f64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Pane {
     cwd: String,
     shell: String,
     command: String,
+    #[serde(default)]
+    env: HashMap<String, String>,
+    #[serde(default)]
+    steps: Vec<CommandStep>,
+    #[serde(default)]
+    execution_mode: String,
 }
 
 struct Session {
-    writer: std::sync::mpsc::SyncSender<String>,
+    writer: mpsc::SyncSender<String>,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
@@ -41,7 +64,76 @@ fn size(cols: u16, rows: u16) -> PtySize {
     }
 }
 
-fn shell_command(pane: &Pane, job: bool) -> Result<CommandBuilder, String> {
+fn has_type_step(steps: &[CommandStep]) -> bool {
+    steps
+        .iter()
+        .any(|s| s.action == "type" && !s.command.is_empty())
+}
+
+fn normalize_delay(secs: f64) -> f64 {
+    if secs.is_finite() {
+        secs.clamp(0.0, 3600.0)
+    } else {
+        0.0
+    }
+}
+
+fn format_posix_secs(secs: f64) -> String {
+    if (secs - secs.round()).abs() < 1e-6 {
+        format!("{}", secs.round() as u64)
+    } else {
+        let s = format!("{:.2}", secs);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn build_script_from_steps(shell: &str, steps: &[CommandStep], execution_mode: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for step in steps {
+        if step.action == "type" {
+            continue;
+        }
+        let delay = normalize_delay(step.delay_secs);
+        let cmd = step.command.trim();
+        if delay > 0.0 {
+            let sleep_cmd = match shell {
+                "powershell" | "pwsh" => {
+                    let ms = (delay * 1000.0).round() as u64;
+                    format!("Start-Sleep -Milliseconds {}", ms)
+                }
+                "cmd" => {
+                    let pings = delay.ceil() as u64 + 1;
+                    format!("ping -n {} 127.0.0.1 >nul", pings)
+                }
+                _ => format!("sleep {}", format_posix_secs(delay)),
+            };
+            parts.push(sleep_cmd);
+        }
+        if !cmd.is_empty() {
+            for line in cmd.lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_string());
+                }
+            }
+        }
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    let keep_going = execution_mode == "continue";
+    match shell {
+        "cmd" => parts.join(if keep_going { " & " } else { " && " }),
+        "powershell" | "pwsh" => parts.join(if keep_going {
+            "\n"
+        } else {
+            "\nif (!$?) { throw 'Previous command failed' }\n"
+        }),
+        _ => parts.join(if keep_going { "\n" } else { " && " }),
+    }
+}
+
+fn shell_command(pane: &Pane, job: bool, interactive_steps: bool) -> Result<CommandBuilder, String> {
     if !std::path::Path::new(&pane.cwd).is_dir() {
         return Err("Choose an existing project folder.".into());
     }
@@ -55,30 +147,52 @@ fn shell_command(pane: &Pane, job: bool) -> Result<CommandBuilder, String> {
     });
     cmd.cwd(&pane.cwd);
     cmd.env("TERM", "xterm-256color");
-    let script = pane.command.trim();
+    for (key, value) in &pane.env {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            cmd.env(trimmed, value);
+        }
+    }
+    if interactive_steps {
+        return Ok(cmd);
+    }
+    let script = if !pane.steps.is_empty() {
+        build_script_from_steps(&pane.shell, &pane.steps, &pane.execution_mode)
+    } else {
+        let raw = pane.command.trim();
+        if raw.is_empty() {
+            String::new()
+        } else {
+            let synthetic: Vec<CommandStep> = raw
+                .lines()
+                .filter(|s| !s.trim().is_empty())
+                .map(|line| CommandStep {
+                    action: "run".to_string(),
+                    command: line.to_string(),
+                    delay_secs: 0.0,
+                })
+                .collect();
+            build_script_from_steps(&pane.shell, &synthetic, &pane.execution_mode)
+        }
+    };
     if !script.is_empty() {
         match pane.shell.as_str() {
             "cmd" => {
                 cmd.arg(if job { "/C" } else { "/K" });
-                cmd.arg(script.lines().collect::<Vec<_>>().join(" && "));
+                cmd.arg(&script);
             }
             "powershell" | "pwsh" => {
                 if !job {
                     cmd.arg("-NoExit");
                 }
-                let steps = script
-                    .lines()
-                    .filter(|s| !s.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join("\nif (!$?) { throw 'Previous command failed' }\n");
-                cmd.args(["-Command", &steps]);
+                cmd.args(["-Command", &script]);
             }
             _ => {
                 cmd.arg("-c");
                 cmd.arg(if job {
-                    script.to_string()
+                    script
                 } else {
-                    format!("{}\nexec /bin/{} -i", script, pane.shell)
+                    format!("{{ {}; }}\nexec /bin/{} -i", script, pane.shell)
                 });
             }
         }
@@ -110,7 +224,13 @@ async fn spawn(
     exit: Channel<u32>,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let command = shell_command(&pane, job)?;
+        let interactive_steps = !job && has_type_step(&pane.steps);
+        let steps_to_play = if interactive_steps {
+            pane.steps.clone()
+        } else {
+            Vec::new()
+        };
+        let command = shell_command(&pane, job, interactive_steps)?;
         let pair = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(|e| e.to_string())?;
@@ -121,7 +241,7 @@ async fn spawn(
             .spawn_command(command)
             .map_err(|e| e.to_string())?;
         drop(pair.slave);
-        let (writer, requests) = std::sync::mpsc::sync_channel::<String>(256);
+        let (writer, requests) = mpsc::sync_channel::<String>(256);
         std::thread::spawn(move || {
             for data in requests {
                 if input.write_all(data.as_bytes()).is_err() {
@@ -129,7 +249,14 @@ async fn spawn(
                 }
             }
         });
+        let (ready_tx, ready_rx) = if interactive_steps {
+            let (tx, rx) = mpsc::sync_channel::<()>(1);
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
         let id = uuid::Uuid::new_v4().to_string();
+        let step_writer = writer.clone();
         sessions.0.lock().unwrap().insert(
             id.clone(),
             Session {
@@ -141,12 +268,45 @@ async fn spawn(
         let key = id.clone();
         let stream = std::thread::spawn(move || {
             let mut buf = [0u8; 16384];
+            let mut signaled = false;
             while let Ok(n) = reader.read(&mut buf) {
-                if n == 0 || output.send(Response::new(buf[..n].to_vec())).is_err() {
+                if n == 0 {
+                    break;
+                }
+                if !signaled {
+                    signaled = true;
+                    if let Some(ref tx) = ready_tx {
+                        let _ = tx.try_send(());
+                    }
+                }
+                if output.send(Response::new(buf[..n].to_vec())).is_err() {
                     break;
                 }
             }
         });
+        if let Some(rx) = ready_rx {
+            std::thread::spawn(move || {
+                let _ = rx.recv_timeout(Duration::from_millis(700));
+                std::thread::sleep(Duration::from_millis(150));
+                for step in steps_to_play {
+                    let delay = normalize_delay(step.delay_secs);
+                    if delay > 0.0 {
+                        std::thread::sleep(Duration::from_secs_f64(delay));
+                    }
+                    if step.command.is_empty() {
+                        continue;
+                    }
+                    let payload = if step.action == "type" {
+                        step.command
+                    } else {
+                        format!("{}\r", step.command)
+                    };
+                    if step_writer.send(payload).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
         std::thread::spawn(move || {
             let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
             let session = sessions.0.lock().unwrap().remove(&key);
@@ -198,6 +358,20 @@ mod tests {
                 cwd: std::env::current_dir().unwrap().display().to_string(),
                 shell: "powershell".into(),
                 command: "Write-Output firststep\nWrite-Output secondstep".into(),
+                env: HashMap::from([("RBOX_TEST_ENV".to_string(), "hello-rbox".to_string())]),
+                steps: vec![
+                    CommandStep {
+                        action: "run".into(),
+                        command: "Write-Output firststep".into(),
+                        delay_secs: 0.0,
+                    },
+                    CommandStep {
+                        action: "run".into(),
+                        command: "Write-Output \"$env:RBOX_TEST_ENV secondstep\"".into(),
+                        delay_secs: 0.0,
+                    },
+                ],
+                execution_mode: "sequential".into(),
             };
             let responder = state.clone();
             let key = spawn(
@@ -250,6 +424,7 @@ mod tests {
             );
             let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
             assert!(text.contains("firststep") && text.contains("secondstep"));
+            assert!(text.contains("hello-rbox"));
             if !job {
                 assert!(text.contains("42"))
             }
@@ -263,10 +438,48 @@ mod tests {
             cwd: ".".into(),
             shell: "invalid".into(),
             command: "echo 1".into(),
+            env: HashMap::new(),
+            steps: Vec::new(),
+            execution_mode: String::new(),
         };
-        assert!(shell_command(&pane, false).is_err());
+        assert!(shell_command(&pane, false, false).is_err());
         pane.shell = "powershell".into();
-        assert!(shell_command(&pane, true).is_ok());
+        assert!(shell_command(&pane, true, false).is_ok());
         assert_eq!(size(0, 0).rows, 2);
+    }
+
+    #[test]
+    fn step_script_builder_respects_delay_and_execution_mode() {
+        let steps = vec![
+            CommandStep {
+                action: "run".into(),
+                command: "cd frontend".into(),
+                delay_secs: 0.0,
+            },
+            CommandStep {
+                action: "run".into(),
+                command: "yarn dev".into(),
+                delay_secs: 1.5,
+            },
+            CommandStep {
+                action: "type".into(),
+                command: "echo ignored".into(),
+                delay_secs: 0.0,
+            },
+        ];
+        let ps_seq = build_script_from_steps("powershell", &steps, "sequential");
+        assert!(ps_seq.contains("cd frontend"));
+        assert!(ps_seq.contains("Start-Sleep -Milliseconds 1500"));
+        assert!(ps_seq.contains("throw 'Previous command failed'"));
+        assert!(!ps_seq.contains("echo ignored"));
+
+        let ps_cont = build_script_from_steps("powershell", &steps, "continue");
+        assert!(!ps_cont.contains("throw 'Previous command failed'"));
+
+        let cmd_seq = build_script_from_steps("cmd", &steps, "sequential");
+        assert_eq!(cmd_seq, "cd frontend && ping -n 3 127.0.0.1 >nul && yarn dev");
+
+        let bash_cont = build_script_from_steps("bash", &steps, "continue");
+        assert_eq!(bash_cont, "cd frontend\nsleep 1.5\nyarn dev");
     }
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { KeyRound, Pin, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import {
   AI_PROVIDERS,
   filterUsageMetrics,
+  getAutoRefreshProviders,
   USAGE_FIELDS,
   type AiProviderId,
   type AiProviderMeta,
@@ -37,9 +38,14 @@ interface ProviderCardProps {
   item: AiProviderMeta;
   connected: boolean;
   cachedMetrics?: UsageMetric[];
+  externalError?: string;
+  externalLoading?: boolean;
+  externalUpdated?: string;
   visibleFields: UsageFieldVisibility;
   isTopBarPinned: boolean;
   onPinTopBar: (provider: AiProviderId) => void;
+  onRefreshProvider?: (provider: AiProviderId) => Promise<void>;
+  onKeyChanged?: (provider: AiProviderId, saved: boolean) => void;
   onUsageUpdate?: (provider: AiProviderId, metrics: UsageMetric[]) => void;
   onUsageClear?: (provider: AiProviderId) => void;
 }
@@ -48,9 +54,14 @@ function ProviderCard({
   item,
   connected,
   cachedMetrics,
+  externalError,
+  externalLoading,
+  externalUpdated,
   visibleFields,
   isTopBarPinned,
   onPinTopBar,
+  onRefreshProvider,
+  onKeyChanged,
   onUsageUpdate,
   onUsageClear,
 }: ProviderCardProps) {
@@ -58,38 +69,57 @@ function ProviderCard({
   const [saved, setSaved] = useState(connected);
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState("");
-  const [data, setData] = useState<UsageMetric[]>(cachedMetrics ?? []);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [updated, setUpdated] = useState("");
+  const [localData, setLocalData] = useState<UsageMetric[]>(cachedMetrics ?? []);
+  const [localError, setLocalError] = useState("");
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localUpdated, setLocalUpdated] = useState("");
 
   async function refresh(change?: string | null) {
-    setBusy(true);
-    setError("");
-    try {
-      if (change !== undefined) {
+    setLocalError("");
+    if (change !== undefined) {
+      setLocalBusy(true);
+      try {
         await invoke("set_usage_key", { provider, key: change });
-        setSaved(change !== null);
+        const nextSaved = change !== null;
+        setSaved(nextSaved);
+        onKeyChanged?.(provider, nextSaved);
         setKey("");
         setEditing(false);
-        setData([]);
-        setUpdated("");
+        setLocalData([]);
+        setLocalUpdated("");
         onUsageClear?.(provider);
-        if (change === null) return;
+        if (!nextSaved) return;
+      } catch (e) {
+        setLocalError(String(e));
+        return;
+      } finally {
+        setLocalBusy(false);
       }
+    }
+
+    if (onRefreshProvider) {
+      await onRefreshProvider(provider);
+      return;
+    }
+
+    setLocalBusy(true);
+    try {
       const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
-      setData(metrics);
+      setLocalData(metrics);
       onUsageUpdate?.(provider, metrics);
-      setUpdated(new Date().toLocaleTimeString());
+      setLocalUpdated(new Date().toLocaleTimeString());
     } catch (e) {
-      setError(String(e));
+      setLocalError(String(e));
     } finally {
-      setBusy(false);
+      setLocalBusy(false);
     }
   }
 
   const ready = cli || saved;
-  const sourceMetrics = data.length > 0 ? data : (cachedMetrics ?? []);
+  const busy = localBusy || Boolean(externalLoading);
+  const sourceMetrics = cachedMetrics ?? localData;
+  const error = localError || externalError || "";
+  const updated = externalUpdated || localUpdated;
   const shownMetrics = filterUsageMetrics(sourceMetrics, visibleFields);
   const statusText = cli ? "Local CLI" : saved ? "Connected" : "Needs API key";
 
@@ -252,6 +282,11 @@ export interface UsageProps {
   topBarProvider: AiProviderId;
   showInTopBar: boolean;
   snapshots?: Partial<Record<AiProviderId, UsageMetric[]>>;
+  errors?: Partial<Record<AiProviderId, string>>;
+  loadingByProvider?: Partial<Record<AiProviderId, boolean>>;
+  checkedAt?: Partial<Record<AiProviderId, string>>;
+  onRefreshProvider?: (provider: AiProviderId) => Promise<void>;
+  onRefreshAll?: (providers: AiProviderId[]) => Promise<void>;
   onToggleProvider: (id: AiProviderId) => void;
   onToggleField: (id: UsageFieldId) => void;
   onResetPrefs: () => void;
@@ -266,6 +301,11 @@ export function Usage({
   topBarProvider,
   showInTopBar,
   snapshots,
+  errors,
+  loadingByProvider,
+  checkedAt,
+  onRefreshProvider,
+  onRefreshAll,
   onToggleProvider,
   onToggleField,
   onResetPrefs,
@@ -277,12 +317,46 @@ export function Usage({
   const [keys, setKeys] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"providers" | "customize">("providers");
+  const didAutoRefreshRef = useRef(false);
+  const prefsRef = useRef({
+    visibleProviders: prefs.visibleProviders,
+    topBarProvider,
+    showInTopBar,
+  });
+  const onRefreshAllRef = useRef(onRefreshAll);
+  prefsRef.current = { visibleProviders: prefs.visibleProviders, topBarProvider, showInTopBar };
+  onRefreshAllRef.current = onRefreshAll;
 
   useEffect(() => {
+    let active = true;
     invoke<string[]>("usage_keys")
-      .then(setKeys)
-      .catch((e) => setError(String(e)));
+      .then((loaded) => {
+        if (!active) return;
+        setKeys(loaded);
+        if (didAutoRefreshRef.current) return;
+        didAutoRefreshRef.current = true;
+        const targets = getAutoRefreshProviders(
+          loaded,
+          prefsRef.current.visibleProviders,
+          prefsRef.current.topBarProvider,
+          prefsRef.current.showInTopBar,
+        );
+        if (targets.length > 0) {
+          void onRefreshAllRef.current?.(targets);
+        }
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const refreshTargets = keys
+    ? getAutoRefreshProviders(keys, prefs.visibleProviders, topBarProvider, showInTopBar)
+    : [];
+  const refreshingAny = refreshTargets.some((id) => Boolean(loadingByProvider?.[id]));
 
   const visibleProviders = AI_PROVIDERS.filter((item) => prefs.visibleProviders[item.id]);
   const hiddenProviderCount = AI_PROVIDERS.length - visibleProviders.length;
@@ -296,8 +370,8 @@ export function Usage({
           <div className="usage-header-copy">
             <h1>AI usage</h1>
             <p>
-              Keys stay in your OS credential store, outside GitHub sync. Checking queries only the
-              selected provider or its local CLI.
+              Keys stay in your OS credential store, outside GitHub sync. Connected providers
+              refresh automatically when you open this page.
             </p>
           </div>
 
@@ -358,10 +432,23 @@ export function Usage({
                 </select>
               </div>
 
-              <span className="usage-summary-meta">
-                {visibleProviders.length} of {AI_PROVIDERS.length} providers shown
-                {hiddenFieldCount > 0 ? ` · ${hiddenFieldCount} field(s) hidden` : ""}
-              </span>
+              <div className="usage-summary-actions">
+                <span className="usage-summary-meta">
+                  {visibleProviders.length} of {AI_PROVIDERS.length} providers shown
+                  {hiddenFieldCount > 0 ? ` · ${hiddenFieldCount} field(s) hidden` : ""}
+                </span>
+                {onRefreshAll && (
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    disabled={refreshingAny || refreshTargets.length === 0}
+                    onClick={() => void onRefreshAll(refreshTargets)}
+                  >
+                    <RefreshCw size={13} className={refreshingAny ? "spin" : undefined} />
+                    {refreshingAny ? "Refreshing…" : "Refresh all"}
+                  </button>
+                )}
+              </div>
             </div>
 
             {visibleProviders.length === 0 ? (
@@ -380,12 +467,23 @@ export function Usage({
                       item={item}
                       connected={keys.includes(item.id)}
                       cachedMetrics={snapshots?.[item.id]}
+                      externalError={errors?.[item.id]}
+                      externalLoading={loadingByProvider?.[item.id]}
+                      externalUpdated={checkedAt?.[item.id]}
                       visibleFields={prefs.visibleFields}
                       isTopBarPinned={showInTopBar && topBarProvider === item.id}
                       onPinTopBar={(id) => {
                         if (!showInTopBar) onToggleShowInTopBar();
                         onSelectTopBarProvider(id);
                       }}
+                      onRefreshProvider={onRefreshProvider}
+                      onKeyChanged={(id, saved) =>
+                        setKeys((prev) => {
+                          if (!prev) return prev;
+                          if (saved) return prev.includes(id) ? prev : [...prev, id];
+                          return prev.filter((k) => k !== id);
+                        })
+                      }
                       onUsageUpdate={onUsageUpdate}
                       onUsageClear={onUsageClear}
                     />

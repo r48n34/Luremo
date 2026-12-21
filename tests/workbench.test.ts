@@ -1,5 +1,30 @@
 import { expect, test } from "bun:test";
-import { nextRun, type Job } from "../src/lib/workbench";
+import {
+  addProjectRoot,
+  clampDelaySecs,
+  extractLegacyProfileRoots,
+  getPaneSteps,
+  isAbsolutePath,
+  isLegacyAbsoluteCwd,
+  materializeProfile,
+  mergeEnv,
+  nextRun,
+  normalizeProfiles,
+  normalizeRootPath,
+  parseEnvText,
+  pathBaseName,
+  pathParentLabel,
+  profileHasLegacyAbsoluteCwd,
+  removeProjectRoot,
+  resolvePaneCwd,
+  resolveShell,
+  resolveWorkingDirectory,
+  stepsToCommandText,
+  toTerminalPayload,
+  uniquePaths,
+  type Job,
+  type Profile,
+} from "../src/lib/workbench";
 import { findRanges, replaceRanges } from "../src/lib/search";
 import { themes, nextTheme, presets } from "../src/lib/appearance";
 import {
@@ -11,8 +36,8 @@ import {
   formatCompactNumber,
   formatStatusBarStats,
   formatUsageBadge,
-  getActiveRibbonItem,
   getHomeTargetLabel,
+  getAutoRefreshProviders,
   HOME_TARGETS,
   moveRibbonItem,
   normalizeAiUsagePrefs,
@@ -116,12 +141,12 @@ test("reorder, move, and toggle ribbon menu items immutably", () => {
   expect(afterDropBefore[1].id).toBe("notes");
   expect(initial[0].id).toBe("notes");
 
-  const afterDropAfter = reorderRibbonMenu(initial, "notes", "folders", "after");
-  expect(afterDropAfter[0].id).toBe("folders");
+  const afterDropAfter = reorderRibbonMenu(initial, "notes", "apps", "after");
+  expect(afterDropAfter[0].id).toBe("apps");
   expect(afterDropAfter[1].id).toBe("notes");
 
-  const moved = moveRibbonItem(initial, "folders", -1);
-  expect(moved[0].id).toBe("folders");
+  const moved = moveRibbonItem(initial, "apps", -1);
+  expect(moved[0].id).toBe("apps");
   expect(moveRibbonItem(initial, "notes", -1)).toBe(initial);
 
   const toggled = toggleRibbonItem(initial, "monitor");
@@ -289,35 +314,21 @@ test("settings sync helpers merge selectively, preserve vaultPath, and validate 
     theme: "dark" as const,
     editorMode: "split" as const,
     fontSize: 15,
-    defaultEditor: "code",
     vaultPath: "C:\\LocalVault",
     minimizeToTray: false,
     autoSyncOnStart: false,
     autoSyncIntervalSecs: 0,
     githubClientId: "local-id",
-    bookmarks: [],
   };
   const remote = {
     ...current,
     theme: "ocean" as const,
     editorMode: "preview" as const,
     fontSize: 18,
-    defaultEditor: "cursor",
     vaultPath: "/RemoteVault",
     minimizeToTray: true,
     autoSyncOnStart: true,
     githubClientId: "",
-    bookmarks: [
-      {
-        id: "1",
-        name: "Docs",
-        category: "General",
-        pinned: true,
-        paths: { windows: "C:\\Docs", macos: null },
-        preferredEditor: null,
-        lastOpenedAt: null,
-      },
-    ],
   };
 
   const merged = mergeSelectedSettings(current, remote, {
@@ -327,8 +338,6 @@ test("settings sync helpers merge selectively, preserve vaultPath, and validate 
   });
   expect(merged.theme).toBe("ocean");
   expect(merged.fontSize).toBe(18);
-  expect(merged.bookmarks.length).toBe(1);
-  expect(merged.defaultEditor).toBe("code");
   expect(merged.minimizeToTray).toBe(false);
   expect(merged.autoSyncOnStart).toBe(true);
   expect(merged.githubClientId).toBe("local-id");
@@ -348,14 +357,6 @@ test("settings sync helpers merge selectively, preserve vaultPath, and validate 
   expect(resolveCloseBehavior({ minimizeToTray: false, closeBehavior: "tray" })).toBe("tray");
 });
 
-test("getActiveRibbonItem highlights only one left menu item at a time", () => {
-  expect(getActiveRibbonItem("apps", true, "folders", false)).toBe("apps");
-  expect(getActiveRibbonItem("settings", true, "folders", false)).toBe("settings");
-  expect(getActiveRibbonItem("apps", true, "folders", true)).toBe("folders");
-  expect(getActiveRibbonItem("apps", false, "folders", true)).toBe("apps");
-  expect(getActiveRibbonItem("notes", false, "notes", false)).toBe("notes");
-});
-
 test("normalizeMonitorBarPosition defaults to left and accepts right", () => {
   expect(normalizeMonitorBarPosition("right")).toBe("right");
   expect(normalizeMonitorBarPosition("left")).toBe("left");
@@ -363,14 +364,176 @@ test("normalizeMonitorBarPosition defaults to left and accepts right", () => {
   expect(normalizeMonitorBarPosition(null)).toBe("left");
 });
 
-test("shouldShowSidebar hides the left panel on full-page views unless folders are focused", () => {
-  expect(shouldShowSidebar("notes", true, false)).toBe(true);
-  expect(shouldShowSidebar("notes", false, false)).toBe(false);
-  for (const view of ["apps", "terminal", "jobs", "usage", "monitor", "sync", "settings"] as const) {
-    expect(shouldShowSidebar(view, true, false)).toBe(false);
-    expect(shouldShowSidebar(view, false, false)).toBe(false);
-    expect(shouldShowSidebar(view, true, true)).toBe(true);
+test("shouldShowSidebar shows the left panel on notes and terminal views", () => {
+  expect(shouldShowSidebar("notes", true)).toBe(true);
+  expect(shouldShowSidebar("notes", false)).toBe(false);
+  expect(shouldShowSidebar("terminal", true)).toBe(true);
+  expect(shouldShowSidebar("terminal", false)).toBe(false);
+  for (const view of ["apps", "jobs", "usage", "monitor", "sync", "settings"] as const) {
+    expect(shouldShowSidebar(view, true)).toBe(false);
+    expect(shouldShowSidebar(view, false)).toBe(false);
   }
+});
+
+test("terminal root helpers normalize, deduplicate, and format paths cleanly", () => {
+  expect(normalizeRootPath('  "D:\\Github\\dev-rbox\\"  ')).toBe("D:\\Github\\dev-rbox");
+  expect(normalizeRootPath("c:")).toBe("C:\\");
+  expect(normalizeRootPath("c:\\\\")).toBe("C:\\");
+  expect(normalizeRootPath("/home/dev/app/")).toBe("/home/dev/app");
+  expect(normalizeRootPath("/")).toBe("/");
+  expect(normalizeRootPath("   ")).toBe("");
+
+  expect(isAbsolutePath("D:\\Github\\repo")).toBe(true);
+  expect(isAbsolutePath("D:/Github/repo")).toBe(true);
+  expect(isAbsolutePath("\\\\server\\share\\repo")).toBe(true);
+  expect(isAbsolutePath("/home/dev/repo")).toBe(true);
+  expect(isAbsolutePath("apps/web")).toBe(false);
+  expect(isAbsolutePath("./frontend")).toBe(false);
+  expect(isAbsolutePath("")).toBe(false);
+
+  const first = addProjectRoot([], "D:\\Github\\App\\");
+  expect(first).toEqual({ roots: ["D:\\Github\\App"], path: "D:\\Github\\App" });
+  const dup = addProjectRoot(first.roots, "d:/github/app");
+  expect(dup).toEqual({ roots: ["D:\\Github\\App"], path: "D:\\Github\\App" });
+  const posix = addProjectRoot(["/srv/App"], "/srv/app");
+  expect(posix.roots).toEqual(["/srv/App", "/srv/app"]);
+  expect(addProjectRoot(first.roots, "")).toEqual({ roots: ["D:\\Github\\App"], path: null });
+  expect(removeProjectRoot(["D:\\Github\\App", "D:\\Other"], "d:/github/app/")).toEqual([
+    "D:\\Other",
+  ]);
+  expect(uniquePaths(["D:\\A\\", "d:/a", "", "/b/"])).toEqual(["D:\\A", "/b"]);
+
+  expect(pathBaseName("D:\\Github\\dev-rbox")).toBe("dev-rbox");
+  expect(pathBaseName("C:\\")).toBe("C:\\");
+  expect(pathBaseName("/")).toBe("/");
+  expect(pathParentLabel("D:\\Github\\dev-rbox")).toBe("D:\\Github");
+  expect(pathParentLabel("C:\\dev-rbox")).toBe("C:\\");
+  expect(pathParentLabel("/home/dev/app")).toBe("/home/dev");
+  expect(pathParentLabel("/")).toBe("");
+});
+
+test("reusable profile helpers resolve relative subfolders, override legacy absolute paths, and stay immutable", () => {
+  expect(resolvePaneCwd("D:\\Github\\app", "")).toBe("D:\\Github\\app");
+  expect(resolvePaneCwd("D:\\Github\\app", ".")).toBe("D:\\Github\\app");
+  expect(resolvePaneCwd("D:\\Github\\app", "./apps/web/")).toBe("D:\\Github\\app\\apps\\web");
+  expect(resolvePaneCwd("C:\\", "proj/api")).toBe("C:\\proj\\api");
+  expect(resolvePaneCwd("/home/dev/app", "apps\\web")).toBe("/home/dev/app/apps/web");
+  // Legacy absolute pane cwd is overridden by the selected target root
+  expect(resolvePaneCwd("D:\\NewRepo", "D:\\OldRepo\\web")).toBe("D:\\NewRepo");
+
+  const profile: Profile = {
+    id: "p1",
+    name: "Dev Stack",
+    split: true,
+    panes: [
+      { name: "Root", cwd: "", shell: "powershell", command: "bun test" },
+      { name: "Web", cwd: "apps/web", shell: "powershell", command: "bun run dev" },
+      { name: "Legacy", cwd: "C:\\Legacy\\dir", shell: "powershell", command: "dir" },
+    ],
+  };
+
+  expect(profileHasLegacyAbsoluteCwd(profile)).toBe(true);
+  expect(
+    profileHasLegacyAbsoluteCwd({ ...profile, panes: [profile.panes[0], profile.panes[1]] }),
+  ).toBe(false);
+  expect(extractLegacyProfileRoots([profile])).toEqual(["C:\\Legacy\\dir"]);
+
+  const materialized = materializeProfile(profile, "D:\\Target\\");
+  expect(materialized.root).toBe("D:\\Target");
+  expect(materialized.panes.map((p) => p.cwd)).toEqual([
+    "D:\\Target",
+    "D:\\Target\\apps\\web",
+    "D:\\Target",
+  ]);
+  // Original profile panes remain untouched
+  expect(profile.panes.map((p) => p.cwd)).toEqual(["", "apps/web", "C:\\Legacy\\dir"]);
+});
+
+test("expanded profile settings resolve workspaceFolder, env overrides, steps, shells, and normalization", () => {
+  expect(parseEnvText("# comment\nAPI_URL=http://localhost:3000/a=b\nMODE=dev mode\nBAD KEY=x\n")).toEqual({
+    API_URL: "http://localhost:3000/a=b",
+    MODE: "dev mode",
+  });
+  expect(mergeEnv("FOO=profile\nSHARED=1", "SHARED=2\nBAR=pane")).toEqual({
+    FOO: "profile",
+    SHARED: "2",
+    BAR: "pane",
+  });
+
+  expect(clampDelaySecs(-2)).toBe(0);
+  expect(clampDelaySecs("1.256")).toBe(1.26);
+  expect(clampDelaySecs(9999)).toBe(3600);
+  expect(resolveShell("", true)).toBe("powershell");
+  expect(resolveShell("", false)).toBe("bash");
+  expect(resolveShell("zsh", true)).toBe("zsh");
+
+  expect(resolveWorkingDirectory("D:\\Repo\\", "${workspaceFolder}/apps/web", "")).toBe(
+    "D:\\Repo\\apps\\web",
+  );
+  expect(
+    resolveWorkingDirectory("D:\\Repo", "${workspaceFolder}/apps", "${workspaceFolder}\\api"),
+  ).toBe("D:\\Repo\\api");
+  expect(resolveWorkingDirectory("/srv/repo", "${workspaceFolder}/web", "")).toBe("/srv/repo/web");
+  expect(isLegacyAbsoluteCwd("${workspaceFolder}/web")).toBe(false);
+  expect(isLegacyAbsoluteCwd("D:\\OldRepo")).toBe(true);
+
+  const rich: Profile = {
+    id: "rich-1",
+    name: "Open Frontend and Backend",
+    description: "Starts both dev servers",
+    icon: "book",
+    color: "blue",
+    split: true,
+    defaultCwd: "${workspaceFolder}",
+    env: "NODE_ENV=development\nPORT=3000",
+    panes: [
+      {
+        name: "Open Frontend",
+        cwd: "",
+        shell: "",
+        command: "",
+        icon: "",
+        color: "green",
+        env: "PORT=5173",
+        executionMode: "sequential",
+        steps: [
+          { id: "s1", action: "run", command: "cd frontend", delaySecs: 0 },
+          { id: "s2", action: "run", command: "yarn dev", delaySecs: 1.5 },
+          { id: "s3", action: "type", command: "echo ready", delaySecs: 0 },
+          { id: "s4", action: "run", command: "   ", delaySecs: 0 },
+        ],
+      },
+    ],
+  };
+
+  expect(profileHasLegacyAbsoluteCwd(rich)).toBe(false);
+  expect(stepsToCommandText(getPaneSteps(rich.panes[0]))).toBe("cd frontend\nyarn dev");
+
+  const mat = materializeProfile(rich, "D:\\App");
+  expect(mat.panes[0].cwd).toBe("D:\\App");
+  expect(mat.panes[0].command).toBe("cd frontend\nyarn dev");
+  expect(mat.panes[0].resolvedEnv).toEqual({ NODE_ENV: "development", PORT: "5173" });
+  expect(mat.panes[0].resolvedSteps?.length).toBe(3);
+
+  const payload = toTerminalPayload(mat.panes[0]);
+  expect(payload.env).toEqual({ NODE_ENV: "development", PORT: "5173" });
+  expect(payload.executionMode).toBe("sequential");
+  expect(payload.steps).toEqual([
+    { action: "run", command: "cd frontend", delaySecs: 0 },
+    { action: "run", command: "yarn dev", delaySecs: 1.5 },
+    { action: "type", command: "echo ready", delaySecs: 0 },
+  ]);
+
+  const normalized = normalizeProfiles([
+    rich,
+    { id: "bad-no-name" },
+    null,
+    { id: "legacy", name: "Old", split: false, panes: [{ name: "Sh", cwd: "", shell: "cmd", command: "dir" }] },
+  ]);
+  expect(normalized.length).toBe(2);
+  expect(normalized[0].icon).toBe("book");
+  expect(normalized[1].panes[0].shell).toBe("cmd");
+  expect(getPaneSteps(normalized[1].panes[0]).map((s) => s.command)).toEqual(["dir"]);
 });
 
 test("collectExitPendingItems detects unsaved notes, failed settings, and unsynced changes", () => {
@@ -426,4 +589,28 @@ test("sync interval and conflict strategy helpers round-trip cleanly", () => {
   expect(resolveSyncStrategy({})).toBe("ask");
   expect(resolveSyncStrategy({ syncConflictStrategy: "preferLocal" })).toBe("preferLocal");
   expect(resolveSyncStrategy({ syncConflictStrategy: "preferRemote" })).toBe("preferRemote");
+});
+
+test("getAutoRefreshProviders selects connected visible providers and top bar provider", () => {
+  const defaults = defaultAiUsagePrefs();
+  expect(getAutoRefreshProviders([], defaults.visibleProviders, "claude", true)).toEqual([
+    "codex",
+    "agy",
+  ]);
+  expect(
+    getAutoRefreshProviders(["claude", "router"], defaults.visibleProviders, "claude", true),
+  ).toEqual(["codex", "agy", "claude", "router"]);
+
+  const hiddenCodexAndClaude = {
+    ...defaults.visibleProviders,
+    codex: false,
+    claude: false,
+  };
+  expect(getAutoRefreshProviders(["claude"], hiddenCodexAndClaude, "claude", true)).toEqual([
+    "agy",
+    "claude",
+  ]);
+  expect(getAutoRefreshProviders(["claude"], hiddenCodexAndClaude, "claude", false)).toEqual([
+    "agy",
+  ]);
 });

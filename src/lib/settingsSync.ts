@@ -89,8 +89,8 @@ export const CLOSE_BEHAVIOR_OPTIONS: readonly {
 }[] = [
   {
     id: "tray",
-    label: "Minimize to tray",
-    description: "Keeps Dev-RBox running in the system tray for instant reopen.",
+    label: "Close to system tray",
+    description: "Hiding the window keeps Dev-RBox running in the system tray (and keeps the desktop pill active).",
   },
   {
     id: "saveAndClose",
@@ -117,11 +117,10 @@ export function resolveCloseBehavior(
   return settings.minimizeToTray ? "tray" : "saveAndClose";
 }
 
-export type SettingsRestoreGroup = "appearance" | "bookmarks" | "workspace" | "syncOptions";
+export type SettingsRestoreGroup = "appearance" | "workspace" | "syncOptions";
 
 export interface SettingsRestoreSelection {
   appearance: boolean;
-  bookmarks: boolean;
   workspace: boolean;
   syncOptions: boolean;
 }
@@ -132,15 +131,13 @@ export const SETTINGS_RESTORE_GROUPS: readonly {
   description: string;
 }[] = [
   { id: "appearance", label: "Appearance", description: "Theme, editor mode, font size" },
-  { id: "bookmarks", label: "Folder Bookmarks", description: "Pinned cross-OS folders" },
-  { id: "workspace", label: "Workspace", description: "Default editor command & tray behavior" },
+  { id: "workspace", label: "Workspace", description: "Tray & close behavior" },
   { id: "syncOptions", label: "Sync Options", description: "Auto-sync & OAuth Client ID" },
 ] as const;
 
 export function defaultRestoreSelection(): SettingsRestoreSelection {
   return {
     appearance: true,
-    bookmarks: true,
     workspace: true,
     syncOptions: false,
   };
@@ -159,12 +156,7 @@ export function mergeSelectedSettings(
     next.fontSize = incoming.fontSize;
   }
 
-  if (selection.bookmarks) {
-    next.bookmarks = incoming.bookmarks;
-  }
-
   if (selection.workspace) {
-    next.defaultEditor = incoming.defaultEditor;
     next.minimizeToTray = incoming.minimizeToTray;
     next.closeBehavior = resolveCloseBehavior(incoming);
   }
@@ -205,10 +197,6 @@ export function parseImportedSettings(raw: string): AppSettings | null {
         typeof parsed.fontSize === "number" && parsed.fontSize >= 10 && parsed.fontSize <= 28
           ? Math.round(parsed.fontSize)
           : 15,
-      defaultEditor:
-        typeof parsed.defaultEditor === "string" && parsed.defaultEditor.trim()
-          ? parsed.defaultEditor.trim()
-          : "code",
       vaultPath: null,
       minimizeToTray: Boolean(parsed.minimizeToTray),
       closeBehavior: resolveCloseBehavior({
@@ -224,7 +212,6 @@ export function parseImportedSettings(raw: string): AppSettings | null {
         syncConflictStrategy: parsed.syncConflictStrategy,
       }),
       githubClientId: typeof parsed.githubClientId === "string" ? parsed.githubClientId : "",
-      bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
     };
   } catch {
     return null;

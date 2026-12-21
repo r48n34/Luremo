@@ -1,22 +1,25 @@
+mod audio;
 mod auth;
 mod desktop;
 mod github_sync;
 mod models;
 mod os_nav;
+mod pill;
 mod storage;
 mod terminal;
 mod usage;
+mod weather;
 
 use crate::models::{
     AppSettings, CommitSettingsPreview, ConflictResolution, DeviceCodeStart, DevicePollResult,
-    FolderBookmark, FolderBookmarkStatus, GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser,
-    NoteDocument, OsKind, SyncRepoTarget, SyncReport, SyncStatusSummary, VaultEntry,
+    GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser, NoteDocument, OsKind, SyncRepoTarget,
+    SyncReport, SyncStatusSummary, VaultEntry,
 };
 use crate::storage::StorageManager;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -102,7 +105,21 @@ fn note_window_label(rel_path: &str) -> String {
 #[tauri::command]
 fn confirm_exit_app(app: tauri::AppHandle) {
     EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+    app.state::<pill::PillRuntime>().stop_all();
     app.exit(0);
+}
+
+#[tauri::command]
+fn set_window_zoom(window: tauri::WebviewWindow, scale_factor: f64) -> Result<(), String> {
+    if window.label() == pill::PILL_LABEL {
+        return Err("Desktop pill does not support zoom.".to_string());
+    }
+    if !scale_factor.is_finite() {
+        return Err("Invalid zoom factor.".to_string());
+    }
+    window
+        .set_zoom(scale_factor.clamp(0.5, 2.0))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -137,7 +154,18 @@ async fn open_note_window(
     .inner_size(760.0, 620.0)
     .min_inner_size(420.0, 320.0)
     .resizable(true)
+    .decorations(false)
     .initialization_script(&init_script);
+
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
 
     if let (Some(px), Some(py)) = (x, y) {
         if px.is_finite() && py.is_finite() {
@@ -159,11 +187,70 @@ fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-fn save_settings(state: State<'_, AppState>, settings: AppSettings) -> Result<AppSettings, String> {
-    state
+fn save_settings(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let saved = state
         .storage
         .save_settings(&settings)
+        .map_err(|e| e.to_string())?;
+    let _ = app.emit("rbox-theme-updated", &saved.theme);
+    Ok(saved)
+}
+
+#[tauri::command]
+fn get_terminal_profiles(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
+    state
+        .storage
+        .get_terminal_profiles()
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_terminal_profiles(
+    state: State<'_, AppState>,
+    profiles: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    state
+        .storage
+        .save_terminal_profiles(&profiles)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        return app.autolaunch().is_enabled().map_err(|e| e.to_string());
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = app;
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_autostart::ManagerExt;
+        let manager = app.autolaunch();
+        if enabled {
+            manager.enable().map_err(|e| e.to_string())?;
+        } else {
+            manager.disable().map_err(|e| e.to_string())?;
+        }
+        return manager.is_enabled().map_err(|e| e.to_string());
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, enabled);
+        Err("Autostart is only supported on desktop platforms.".to_string())
+    }
 }
 
 #[tauri::command]
@@ -171,23 +258,16 @@ fn open_folder_in_explorer(path: String) -> Result<(), String> {
     os_nav::open_folder_in_explorer(&path)
 }
 
-#[tauri::command]
-fn open_folder_in_terminal(path: String) -> Result<(), String> {
-    os_nav::open_folder_in_terminal(&path)
-}
-
-#[tauri::command]
-fn open_folder_in_editor(path: String, editor_cmd: String) -> Result<(), String> {
-    os_nav::open_folder_in_editor(&path, &editor_cmd)
-}
-
-#[tauri::command]
-fn check_bookmark_paths(bookmarks: Vec<FolderBookmark>) -> Vec<FolderBookmarkStatus> {
-    os_nav::check_bookmark_paths(&bookmarks)
-}
+// Temporarily disable GitHub browser (Device Flow OAuth) sign-in.
+const GITHUB_BROWSER_SIGN_IN_ENABLED: bool = false;
+const GITHUB_BROWSER_SIGN_IN_DISABLED_MSG: &str =
+    "GitHub browser sign-in is temporarily disabled. Please connect with a GitHub personal access token instead.";
 
 #[tauri::command]
 async fn github_device_flow_start(client_id: String) -> Result<DeviceCodeStart, String> {
+    if !GITHUB_BROWSER_SIGN_IN_ENABLED {
+        return Err(GITHUB_BROWSER_SIGN_IN_DISABLED_MSG.to_string());
+    }
     auth::device_flow_start(&client_id).await
 }
 
@@ -197,6 +277,9 @@ async fn github_device_flow_poll(
     client_id: String,
     device_code: String,
 ) -> Result<DevicePollResult, String> {
+    if !GITHUB_BROWSER_SIGN_IN_ENABLED {
+        return Err(GITHUB_BROWSER_SIGN_IN_DISABLED_MSG.to_string());
+    }
     let res = auth::device_flow_poll(&client_id, &device_code).await?;
     if let Some(ref user) = res.user {
         if let Ok(mut guard) = state.cached_user.lock() {
@@ -331,23 +414,46 @@ async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusSummary
     })
 }
 
-fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open Dev-RBox", true, None::<&str>)?;
+    let toggle_pill_item = CheckMenuItem::with_id(
+        app,
+        "toggle_pill",
+        "Show Desktop Pill",
+        true,
+        pill_enabled,
+        None::<&str>,
+    )?;
+    let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open_item, &quit_item])?;
+    let menu = Menu::with_items(app, &[&open_item, &toggle_pill_item, &sep, &quit_item])?;
+
+    app.state::<pill::PillRuntime>()
+        .set_tray_toggle_item(toggle_pill_item);
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
         .tooltip("Dev-RBox")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => {
-                if let Some(win) = app.get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
+                let _ = pill::focus_main_window(app, None);
+            }
+            "toggle_pill" => {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let state = app_clone.state::<AppState>();
+                    if let Ok(mut cfg) = state.storage.get_pill_config() {
+                        cfg.enabled = !cfg.enabled;
+                        if let Ok(saved) = state.storage.save_pill_config(&cfg) {
+                            let _ = pill::apply_pill_config(&app_clone, &saved);
+                            let _ = app_clone.emit("pill-config-updated", &saved);
+                        }
+                    }
+                });
             }
             "quit" => {
+                EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+                app.state::<pill::PillRuntime>().stop_all();
                 app.exit(0);
             }
             _ => {}
@@ -359,11 +465,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                 ..
             } = event
             {
-                if let Some(win) = tray.app_handle().get_webview_window("main") {
-                    let _ = win.show();
-                    let _ = win.unminimize();
-                    let _ = win.set_focus();
-                }
+                let _ = pill::focus_main_window(tray.app_handle(), None);
             }
         });
 
@@ -377,11 +479,27 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default()
         .manage(terminal::Sessions::default())
         .manage(desktop::Monitor::default())
+        .manage(pill::PillRuntime::default())
+        .manage(weather::WeatherState::default())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_dialog::init());
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args(["--autostart"])
+                .build(),
+        );
+    }
+
+    builder
+        .on_menu_event(|app, event| {
+            pill::handle_menu_event(app, event.id.as_ref());
+        })
         .setup(|app| {
             let data_dir = app
                 .path()
@@ -389,18 +507,55 @@ pub fn run() {
                 .expect("failed to resolve application data directory");
             let storage = StorageManager::new(data_dir)
                 .expect("failed to initialize Dev-RBox local storage");
+            let pill_cfg = storage.get_pill_config().unwrap_or_default();
 
             app.manage(AppState {
                 storage,
                 cached_user: Mutex::new(None),
             });
 
-            let _ = setup_tray(app);
+            if let Err(err) = setup_tray(app, pill_cfg.enabled) {
+                eprintln!("Failed to initialize system tray: {err}");
+            }
+
+            let launched_at_login = std::env::args().any(|a| a == "--autostart");
+            if !launched_at_login {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            }
+
+            if pill_cfg.enabled {
+                let app_handle = app.handle().clone();
+                let cfg_clone = pill_cfg.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = pill::open_pill_window(&app_handle, &cfg_clone) {
+                        eprintln!("Failed to open desktop pill window: {err}");
+                    }
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
+            let label = window.label();
+            if label == pill::PILL_LABEL {
+                match event {
+                    WindowEvent::Moved(pos) => {
+                        pill::handle_pill_moved(window.app_handle(), *pos);
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() != "main" {
+                if label != "main" {
                     return;
                 }
                 if EXIT_CONFIRMED.load(Ordering::SeqCst) {
@@ -422,7 +577,10 @@ pub fn run() {
                         let _ = window.emit("rbox-close-save-request", ());
                     }
                     _ => {
-                        // "closeWithoutSaving": allow immediate exit without flushing drafts
+                        // "closeWithoutSaving": exit entire app cleanly including any pill window
+                        EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+                        window.app_handle().state::<pill::PillRuntime>().stop_all();
+                        window.app_handle().exit(0);
                     }
                 }
             }
@@ -438,6 +596,20 @@ pub fn run() {
             terminal::terminal_input,
             terminal::resize_terminal,
             terminal::close_terminal,
+            pill::get_pill_config,
+            pill::save_pill_config,
+            pill::reset_pill_position,
+            pill::get_pill_panel_placement,
+            pill::resize_pill_window,
+            pill::get_pill_weather,
+            pill::refresh_pill_weather,
+            pill::publish_ai_usage_summary,
+            pill::get_ai_usage_summary,
+            pill::open_main_window,
+            pill::show_pill_context_menu,
+            get_autostart,
+            set_autostart,
+            set_window_zoom,
             get_vault_tree,
             read_note,
             save_note,
@@ -450,10 +622,9 @@ pub fn run() {
             confirm_exit_app,
             get_settings,
             save_settings,
+            get_terminal_profiles,
+            save_terminal_profiles,
             open_folder_in_explorer,
-            open_folder_in_terminal,
-            open_folder_in_editor,
-            check_bookmark_paths,
             github_device_flow_start,
             github_device_flow_poll,
             github_login_with_token,

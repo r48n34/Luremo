@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Columns2, Eye, FileText, PencilLine } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
+import {
+  handleTitleBarDoubleClick,
+  handleTitleBarMouseDown,
+  WindowControls,
+} from "../Layout/WindowControls";
 import { useLook } from "../../lib/appearance";
 import { findNoteByTarget } from "../../lib/noteDrag";
 import { createNoteSaves } from "../../lib/noteSaves";
 import { api } from "../../lib/tauri";
+import { resolveZoomAction, useAppZoom } from "../../lib/zoom";
 import type { EditorMode, OpenTab, ThemeMode, ToastMessage } from "../../types";
 
 interface DetachedNoteWindowProps {
@@ -21,6 +27,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   useLook(theme);
+  const { applyAction: applyZoomAction } = useAppZoom();
 
   const notify = useCallback((kind: "info" | "success" | "error", text: string) => {
     const id = crypto.randomUUID();
@@ -90,6 +97,12 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.defaultPrevented || e.isComposing) return;
+      const zoomAction = resolveZoomAction(e);
+      if (zoomAction) {
+        e.preventDefault();
+        applyZoomAction(zoomAction);
+        return;
+      }
       const key = e.key.toLowerCase();
       if (key === "s" && tab) {
         e.preventDefault();
@@ -102,7 +115,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [saves, tab]);
+  }, [applyZoomAction, saves, tab]);
 
   const handleChangeContent = useCallback(
     (path: string, content: string) => {
@@ -116,7 +129,11 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
   return (
     <div className="detached-shell">
-      <header className="detached-header">
+      <header
+        className="detached-header"
+        onMouseDown={handleTitleBarMouseDown}
+        onDoubleClick={handleTitleBarDoubleClick}
+      >
         <div className="detached-title">
           <FileText size={14} className="detached-icon" />
           <span className="detached-name">{tab?.name ?? notePath}</span>
@@ -128,34 +145,37 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
           )}
         </div>
 
-        <div className="segmented" role="group" aria-label="Editor view mode">
-          <button
-            type="button"
-            className={`segmented-btn ${editorMode === "edit" ? "is-active" : ""}`}
-            onClick={() => setEditorMode("edit")}
-            title="Edit mode (Ctrl+E)"
-          >
-            <PencilLine size={12} />
-            Edit
-          </button>
-          <button
-            type="button"
-            className={`segmented-btn ${editorMode === "split" ? "is-active" : ""}`}
-            onClick={() => setEditorMode("split")}
-            title="Split view (Ctrl+E)"
-          >
-            <Columns2 size={12} />
-            Split
-          </button>
-          <button
-            type="button"
-            className={`segmented-btn ${editorMode === "preview" ? "is-active" : ""}`}
-            onClick={() => setEditorMode("preview")}
-            title="Reading preview (Ctrl+E)"
-          >
-            <Eye size={12} />
-            Read
-          </button>
+        <div className="detached-header-right">
+          <div className="segmented" role="group" aria-label="Editor view mode">
+            <button
+              type="button"
+              className={`segmented-btn ${editorMode === "edit" ? "is-active" : ""}`}
+              onClick={() => setEditorMode("edit")}
+              title="Edit mode (Ctrl+E)"
+            >
+              <PencilLine size={12} />
+              Edit
+            </button>
+            <button
+              type="button"
+              className={`segmented-btn ${editorMode === "split" ? "is-active" : ""}`}
+              onClick={() => setEditorMode("split")}
+              title="Split view (Ctrl+E)"
+            >
+              <Columns2 size={12} />
+              Split
+            </button>
+            <button
+              type="button"
+              className={`segmented-btn ${editorMode === "preview" ? "is-active" : ""}`}
+              onClick={() => setEditorMode("preview")}
+              title="Reading preview (Ctrl+E)"
+            >
+              <Eye size={12} />
+              Read
+            </button>
+          </div>
+          <WindowControls />
         </div>
       </header>
 

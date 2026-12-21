@@ -34,7 +34,9 @@ function StatusBarMonitor({
           title={item.title}
         >
           <span className="status-monitor-label">{item.label}</span>
-          <span className="status-monitor-value">{item.value}</span>
+          <span className="status-monitor-value" data-stat-id={item.id}>
+            {item.value}
+          </span>
         </span>
       ))}
     </button>

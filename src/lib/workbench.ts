@@ -11,8 +11,48 @@ export const tools = [
 ] as const;
 export type Tool = (typeof tools)[number]["id"];
 export type Shortcut = { id: string; name: string; path: string };
-export type Pane = { name: string; cwd: string; shell: string; command: string };
-export type Profile = { id: string; name: string; split: boolean; panes: Pane[] };
+export type CommandAction = "run" | "type";
+export type ExecutionMode = "sequential" | "continue";
+export type CommandStep = {
+  id: string;
+  action: CommandAction;
+  command: string;
+  delaySecs: number;
+};
+export type Pane = {
+  name: string;
+  cwd: string;
+  shell: string;
+  command: string;
+  icon?: string;
+  color?: string;
+  env?: string;
+  steps?: CommandStep[];
+  executionMode?: ExecutionMode;
+};
+export type SessionPane = Pane & {
+  resolvedEnv?: Record<string, string>;
+  resolvedSteps?: CommandStep[];
+};
+export type Profile = {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  split: boolean;
+  defaultCwd?: string;
+  env?: string;
+  panes: Pane[];
+};
+export type TerminalPanePayload = {
+  cwd: string;
+  shell: string;
+  command: string;
+  env: Record<string, string>;
+  steps: { action: CommandAction; command: string; delaySecs: number }[];
+  executionMode: ExecutionMode;
+};
 export type Job = {
   id: string;
   name: string;
@@ -23,14 +63,357 @@ export type Job = {
   enabled: boolean;
   last?: string;
 };
-export type Session = Profile & { jobId?: string; ended?: boolean };
+export type Session = Omit<Profile, "panes"> & {
+  panes: SessionPane[];
+  jobId?: string;
+  ended?: boolean;
+  root?: string;
+};
+export function blankStep(
+  command = "",
+  action: CommandAction = "run",
+  delaySecs = 0,
+): CommandStep {
+  return {
+    id: crypto.randomUUID(),
+    action,
+    command,
+    delaySecs,
+  };
+}
+export function defaultPlatformShell(
+  isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows"),
+): string {
+  return isWindows ? "powershell" : "bash";
+}
+export function resolveShell(
+  shell?: string,
+  isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows"),
+): string {
+  const trimmed = (shell ?? "").trim();
+  if (!trimmed || trimmed === "default") return defaultPlatformShell(isWindows);
+  return trimmed;
+}
 export function blankPane(cwd = ""): Pane {
   return {
     cwd,
     name: "Shell",
-    shell: navigator.userAgent.includes("Windows") ? "powershell" : "bash",
+    shell: defaultPlatformShell(),
     command: "",
   };
+}
+export function parseEnvText(text?: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!text) return out;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = rawLine.indexOf("=");
+    if (eq <= 0) continue;
+    const key = rawLine.slice(0, eq).trim();
+    if (!key || /\s/.test(key)) continue;
+    const value = rawLine.slice(eq + 1).replace(/\r$/, "");
+    out[key] = value;
+  }
+  return out;
+}
+export function mergeEnv(profileEnv?: string, paneEnv?: string): Record<string, string> {
+  return {
+    ...parseEnvText(profileEnv),
+    ...parseEnvText(paneEnv),
+  };
+}
+export function clampDelaySecs(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(3600, Math.round(n * 100) / 100);
+}
+export function getPaneSteps(pane: Pane): CommandStep[] {
+  if (Array.isArray(pane.steps)) {
+    return pane.steps.map((step, i) => ({
+      id: typeof step.id === "string" && step.id ? step.id : `step-${i}`,
+      action: step.action === "type" ? "type" : "run",
+      command: typeof step.command === "string" ? step.command : "",
+      delaySecs: clampDelaySecs(step.delaySecs),
+    }));
+  }
+  return pane.command
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .map((line, i) => ({
+      id: `legacy-${i}`,
+      action: "run" as const,
+      command: line,
+      delaySecs: 0,
+    }));
+}
+export function stepsToCommandText(steps: readonly CommandStep[]): string {
+  return steps
+    .filter((s) => s.action === "run" && s.command.trim().length > 0)
+    .map((s) => s.command)
+    .join("\n");
+}
+export function isLegacyAbsoluteCwd(path?: string): boolean {
+  const trimmed = (path ?? "").trim();
+  if (!trimmed || trimmed.includes("${workspaceFolder}")) return false;
+  return isAbsolutePath(trimmed);
+}
+export function normalizeProfiles(raw: unknown): Profile[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Profile[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const p = item as Partial<Profile>;
+    if (typeof p.id !== "string" || !p.id || typeof p.name !== "string") continue;
+    const panes: Pane[] = Array.isArray(p.panes)
+      ? p.panes
+          .filter((x): x is Pane => Boolean(x && typeof x === "object"))
+          .map((pane, idx) => ({
+            name: typeof pane.name === "string" && pane.name ? pane.name : `Shell ${idx + 1}`,
+            cwd: typeof pane.cwd === "string" ? pane.cwd : "",
+            shell: typeof pane.shell === "string" ? pane.shell : "",
+            command: typeof pane.command === "string" ? pane.command : "",
+            ...(typeof pane.icon === "string" ? { icon: pane.icon } : {}),
+            ...(typeof pane.color === "string" ? { color: pane.color } : {}),
+            ...(typeof pane.env === "string" ? { env: pane.env } : {}),
+            ...(Array.isArray(pane.steps)
+              ? {
+                  steps: pane.steps.map((s, si) => ({
+                    id: typeof s?.id === "string" && s.id ? s.id : `step-${si}`,
+                    action: s?.action === "type" ? ("type" as const) : ("run" as const),
+                    command: typeof s?.command === "string" ? s.command : "",
+                    delaySecs: clampDelaySecs(s?.delaySecs),
+                  })),
+                }
+              : {}),
+            ...(pane.executionMode === "continue" || pane.executionMode === "sequential"
+              ? { executionMode: pane.executionMode }
+              : {}),
+          }))
+      : [];
+    out.push({
+      id: p.id,
+      name: p.name,
+      ...(typeof p.description === "string" ? { description: p.description } : {}),
+      ...(typeof p.icon === "string" ? { icon: p.icon } : {}),
+      ...(typeof p.color === "string" ? { color: p.color } : {}),
+      split: Boolean(p.split),
+      ...(typeof p.defaultCwd === "string" ? { defaultCwd: p.defaultCwd } : {}),
+      ...(typeof p.env === "string" ? { env: p.env } : {}),
+      panes: panes.length > 0 ? panes : [{ ...blankPane(""), shell: "" }],
+    });
+  }
+  return out;
+}
+
+function stripSurroundingQuotes(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function isWindowsPath(path: string): boolean {
+  return /^[a-zA-Z]:/.test(path) || path.startsWith("\\\\");
+}
+
+export function isAbsolutePath(path: string): boolean {
+  const cleaned = stripSurroundingQuotes(path);
+  return (
+    /^[a-zA-Z]:[\\/]/.test(cleaned) ||
+    /^[a-zA-Z]:$/.test(cleaned) ||
+    cleaned.startsWith("\\\\") ||
+    cleaned.startsWith("/")
+  );
+}
+
+export function normalizeRootPath(raw: string): string {
+  const cleaned = stripSurroundingQuotes(raw);
+  if (!cleaned) return "";
+  if (/^[a-zA-Z]:[\\/]*$/.test(cleaned)) {
+    return `${cleaned[0].toUpperCase()}:\\`;
+  }
+  if (/^\/+$/.test(cleaned)) return "/";
+  return cleaned.replace(/[\\/]+$/, "");
+}
+
+export function rootKey(path: string): string {
+  const norm = normalizeRootPath(path);
+  if (!norm) return "";
+  return isWindowsPath(norm) ? norm.replace(/\//g, "\\").toLowerCase() : norm;
+}
+
+export function uniquePaths(paths: readonly string[]): string[] {
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of paths) {
+    const norm = normalizeRootPath(raw);
+    if (!norm) continue;
+    const key = rootKey(norm);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(norm);
+  }
+  return result;
+}
+
+export function addProjectRoot(
+  roots: readonly string[],
+  rawPath: string,
+): { roots: string[]; path: string | null } {
+  const norm = normalizeRootPath(rawPath);
+  if (!norm) return { roots: [...roots], path: null };
+  const key = rootKey(norm);
+  const existing = roots.find((r) => rootKey(r) === key);
+  if (existing) return { roots: [...roots], path: existing };
+  return { roots: [...roots, norm], path: norm };
+}
+
+export function removeProjectRoot(roots: readonly string[], path: string): string[] {
+  const key = rootKey(path);
+  return roots.filter((r) => rootKey(r) !== key);
+}
+
+export function pathBaseName(path: string): string {
+  const norm = normalizeRootPath(path);
+  if (!norm) return "";
+  if (/^[a-zA-Z]:\\$/.test(norm) || norm === "/") return norm;
+  const parts = norm.split(/[\\/]+/).filter(Boolean);
+  return parts.at(-1) || norm;
+}
+
+export function pathParentLabel(path: string): string {
+  const norm = normalizeRootPath(path);
+  if (!norm || /^[a-zA-Z]:\\$/.test(norm) || norm === "/") return "";
+  const idx = Math.max(norm.lastIndexOf("\\"), norm.lastIndexOf("/"));
+  if (idx < 0) return "";
+  if (idx === 0) return "/";
+  if (idx === 2 && /^[a-zA-Z]:/.test(norm)) return norm.slice(0, 3);
+  return norm.slice(0, idx);
+}
+
+export function extractLegacyProfileRoots(profiles: readonly Profile[]): string[] {
+  const found: string[] = [];
+  for (const profile of profiles) {
+    if (typeof profile.defaultCwd === "string" && isLegacyAbsoluteCwd(profile.defaultCwd)) {
+      found.push(profile.defaultCwd);
+    }
+    for (const pane of profile.panes ?? []) {
+      if (typeof pane?.cwd === "string" && isLegacyAbsoluteCwd(pane.cwd)) {
+        found.push(pane.cwd);
+      }
+    }
+  }
+  return uniquePaths(found);
+}
+
+export function profileHasLegacyAbsoluteCwd(profile: Profile): boolean {
+  return (
+    isLegacyAbsoluteCwd(profile.defaultCwd) ||
+    profile.panes.some((pane) => isLegacyAbsoluteCwd(pane.cwd))
+  );
+}
+
+export function resolvePaneCwd(root: string, paneCwd: string): string {
+  const base = normalizeRootPath(root);
+  const sub = stripSurroundingQuotes(paneCwd);
+  if (!base) return sub;
+  const useBackslash = base.includes("\\") || isWindowsPath(base);
+  const sep = useBackslash ? "\\" : "/";
+  if (!sub) return base;
+  if (sub.includes("${workspaceFolder}")) {
+    const expanded = sub.replace(/\$\{workspaceFolder\}/g, base);
+    const normalized = useBackslash
+      ? expanded.replace(/[\\/]+/g, "\\").replace(/^\\\\/, "\\\\")
+      : expanded.replace(/[\\/]+/g, "/");
+    return normalizeRootPath(
+      isWindowsPath(base) && expanded.startsWith("\\\\")
+        ? `\\\\${expanded.slice(2).replace(/[\\/]+/g, "\\")}`
+        : normalized,
+    );
+  }
+  if (isAbsolutePath(sub)) return base;
+  const cleaned = sub
+    .replace(/[\\/]+/g, "/")
+    .replace(/^(\.\/)+/, "")
+    .replace(/\/+$/, "");
+  if (!cleaned || cleaned === ".") return base;
+  const joinedSub = useBackslash ? cleaned.replace(/\//g, "\\") : cleaned;
+  return base.endsWith(sep) ? `${base}${joinedSub}` : `${base}${sep}${joinedSub}`;
+}
+
+export function resolveWorkingDirectory(
+  root: string,
+  profileDefaultCwd = "",
+  paneCwd = "",
+): string {
+  const chosen = paneCwd.trim() || profileDefaultCwd.trim();
+  return resolvePaneCwd(root, chosen);
+}
+
+export function materializeProfile(
+  profile: Profile,
+  root: string,
+): Omit<Profile, "panes"> & { root: string; panes: SessionPane[] } {
+  const normalizedRoot = normalizeRootPath(root);
+  return {
+    ...profile,
+    root: normalizedRoot,
+    panes: profile.panes.map((pane) => {
+      const resolvedSteps = getPaneSteps(pane).filter(
+        (step) => step.command.trim().length > 0 || step.delaySecs > 0,
+      );
+      return {
+        ...pane,
+        cwd: resolveWorkingDirectory(normalizedRoot, profile.defaultCwd ?? "", pane.cwd),
+        shell: resolveShell(pane.shell),
+        command: stepsToCommandText(resolvedSteps),
+        resolvedEnv: mergeEnv(profile.env, pane.env),
+        resolvedSteps,
+        executionMode: pane.executionMode === "continue" ? "continue" : "sequential",
+        color: pane.color || profile.color || "",
+      };
+    }),
+  };
+}
+
+export function toTerminalPayload(pane: SessionPane): TerminalPanePayload {
+  const steps = pane.resolvedSteps ?? getPaneSteps(pane);
+  return {
+    cwd: pane.cwd,
+    shell: resolveShell(pane.shell),
+    command: pane.command,
+    env: pane.resolvedEnv ?? parseEnvText(pane.env),
+    steps: steps.map((s) => ({
+      action: s.action,
+      command: s.command,
+      delaySecs: clampDelaySecs(s.delaySecs),
+    })),
+    executionMode: pane.executionMode === "continue" ? "continue" : "sequential",
+  };
+}
+
+function loadInitialRoots(): string[] {
+  try {
+    const raw = localStorage.getItem("rbox.terminalRoots");
+    if (raw !== null) {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? uniquePaths(parsed.filter((x) => typeof x === "string")) : [];
+    }
+    const rawProfiles = localStorage.getItem("rbox.profiles");
+    if (rawProfiles) {
+      const parsed = JSON.parse(rawProfiles);
+      if (Array.isArray(parsed)) return extractLegacyProfileRoots(parsed as Profile[]);
+    }
+  } catch {
+    // ignore invalid localStorage data
+  }
+  return [];
 }
 export function nextRun(job: Job, now: number) {
   if (job.mode === "once") return null;
@@ -65,6 +448,40 @@ export function useWorkbench(
   const [apps, setApps] = useLocal<Shortcut[]>("apps", []);
   const [profiles, setProfiles] = useLocal<Profile[]>("profiles", []);
   const [jobs, setJobs] = useLocal<Job[]>("jobs", []);
+  const [roots, setRoots] = useState<string[]>(loadInitialRoots);
+  const [rawSelectedRoot, setRawSelectedRoot] = useLocal<string>("terminalSelectedRoot", "");
+  useEffect(() => {
+    localStorage.setItem("rbox.terminalRoots", JSON.stringify(roots));
+  }, [roots]);
+  const selectedRoot =
+    (rawSelectedRoot && roots.find((r) => rootKey(r) === rootKey(rawSelectedRoot))) ||
+    roots[0] ||
+    "";
+  const setSelectedRoot = useCallback(
+    (path: string) => {
+      setRawSelectedRoot(normalizeRootPath(path));
+    },
+    [setRawSelectedRoot],
+  );
+  const addRoot = useCallback(
+    (rawPath: string) => {
+      const res = addProjectRoot(roots, rawPath);
+      setRoots(res.roots);
+      if (res.path) setRawSelectedRoot(res.path);
+      return res.path;
+    },
+    [roots, setRawSelectedRoot],
+  );
+  const removeRoot = useCallback(
+    (path: string) => {
+      const next = removeProjectRoot(roots, path);
+      setRoots(next);
+      if (rootKey(rawSelectedRoot) === rootKey(path)) {
+        setRawSelectedRoot(next[0] ?? "");
+      }
+    },
+    [roots, rawSelectedRoot, setRawSelectedRoot],
+  );
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState("");
   const showOutput = (id: string) => {
@@ -78,19 +495,32 @@ export function useWorkbench(
     [notify],
   );
   const start = useCallback(
-    (profile: Profile, jobId?: string) => {
+    (profile: Omit<Profile, "panes"> & { panes: SessionPane[]; root?: string }, jobId?: string) => {
       const id = crypto.randomUUID();
       setSessions((prev) => [
         ...prev.filter((s) => !jobId || s.jobId !== jobId),
         { ...profile, id, jobId },
       ]);
       if (!jobId) {
+        if (profile.root) setRawSelectedRoot(normalizeRootPath(profile.root));
         setActive(id);
         select("terminal");
       }
       return id;
     },
-    [select],
+    [select, setRawSelectedRoot],
+  );
+  const startOnRoot = useCallback(
+    (profile: Profile, root: string) => {
+      const target = normalizeRootPath(root);
+      if (!target) {
+        notify("info", "Add or select a directory first to run this profile.");
+        select("terminal");
+        return null;
+      }
+      return start(materializeProfile(profile, target));
+    },
+    [notify, select, start],
   );
   const run = useCallback(
     (job: Job) => {
@@ -99,7 +529,16 @@ export function useWorkbench(
         return;
       }
       running.current.add(job.id);
-      const id = start({ id: job.id, name: job.name, panes: [job.pane], split: false }, job.id);
+      const id = start(
+        {
+          id: job.id,
+          name: job.name,
+          panes: [job.pane],
+          split: false,
+          root: normalizeRootPath(job.pane.cwd),
+        },
+        job.id,
+      );
       setJobs((prev) => prev.map((j) => (j.id === job.id ? { ...j, last: "Running" } : j)));
       return id;
     },
@@ -151,10 +590,16 @@ export function useWorkbench(
     launch,
     profiles,
     setProfiles,
+    roots,
+    selectedRoot,
+    setSelectedRoot,
+    addRoot,
+    removeRoot,
     jobs,
     setJobs,
     run,
     start,
+    startOnRoot,
     sessions,
     setSessions,
     active,

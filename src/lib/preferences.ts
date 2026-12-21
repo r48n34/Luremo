@@ -1,10 +1,9 @@
-import { Activity, AppWindow, Clock3, FileText, FolderKanban, Gauge, RefreshCw, SquareTerminal } from "lucide-react";
+import { Activity, AppWindow, Clock3, FileText, Gauge, RefreshCw, SquareTerminal } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLocal } from "./workbench";
 
 export type RibbonItemId =
   | "notes"
-  | "folders"
   | "apps"
   | "terminal"
   | "jobs"
@@ -26,7 +25,6 @@ export interface RibbonMenuItem {
 
 export const RIBBON_ITEMS: readonly RibbonItemMeta[] = [
   { id: "notes", label: "Notes Vault", description: "Browse and edit Markdown notes", icon: FileText },
-  { id: "folders", label: "OS Folder Bookmarks", description: "Quick-jump to pinned project folders", icon: FolderKanban },
   { id: "apps", label: "Applications", description: "Pin and launch desktop shortcuts", icon: AppWindow },
   { id: "terminal", label: "Terminals", description: "Multi-pane terminal sessions", icon: SquareTerminal },
   { id: "jobs", label: "Scheduled jobs", description: "Run scripts on a schedule", icon: Clock3 },
@@ -118,24 +116,11 @@ export function useRibbonMenu() {
 
 export type ActiveRibbonItem = RibbonItemId | "settings";
 
-export function getActiveRibbonItem(
-  mainView: ActiveRibbonItem,
-  sidebarOpen: boolean,
-  sidebarView: "notes" | "folders",
-  foldersFocused: boolean,
-): ActiveRibbonItem {
-  if (foldersFocused && sidebarOpen && sidebarView === "folders") {
-    return "folders";
-  }
-  return mainView;
-}
-
 export function shouldShowSidebar(
   mainView: ActiveRibbonItem,
   sidebarOpen: boolean,
-  foldersFocused: boolean,
 ): boolean {
-  return sidebarOpen && (mainView === "notes" || foldersFocused);
+  return sidebarOpen && (mainView === "notes" || mainView === "terminal");
 }
 
 export type HomeTarget = RibbonItemId | "settings";
@@ -214,6 +199,19 @@ export function normalizeAiProvider(raw: unknown): AiProviderId {
 
 export function getAiProviderMeta(id: AiProviderId): AiProviderMeta {
   return AI_PROVIDERS.find((p) => p.id === id) ?? AI_PROVIDERS[0];
+}
+
+export function getAutoRefreshProviders(
+  keys: readonly string[],
+  visibleProviders: AiProviderVisibility,
+  topBarProvider: AiProviderId,
+  showInTopBar: boolean,
+): AiProviderId[] {
+  return AI_PROVIDERS.filter((item) => {
+    const connected = item.cli || keys.includes(item.id);
+    if (!connected) return false;
+    return visibleProviders[item.id] || (showInTopBar && item.id === topBarProvider);
+  }).map((item) => item.id);
 }
 
 export interface UsageMetric {

@@ -33,6 +33,7 @@ interface BranchHistoryCardProps {
   settings: AppSettings;
   onApplySettings: (next: AppSettings) => Promise<void>;
   onRefreshStatus: () => Promise<void>;
+  onSyncNow: () => Promise<void>;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
 }
 
@@ -41,6 +42,7 @@ export function BranchHistoryCard({
   settings,
   onApplySettings,
   onRefreshStatus,
+  onSyncNow,
   onNotify,
 }: BranchHistoryCardProps) {
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
@@ -60,6 +62,7 @@ export function BranchHistoryCard({
   const [restoring, setRestoring] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastSyncedRef = useRef<string | null>(syncStatus.lastSyncedAt);
   const currentBranch = syncStatus.repo?.branch ?? "main";
 
   const loadCommits = useCallback(
@@ -108,6 +111,16 @@ export function BranchHistoryCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncStatus.repo?.owner, syncStatus.repo?.repo, syncStatus.repo?.branch]);
 
+  useEffect(() => {
+    if (syncStatus.lastSyncedAt && syncStatus.lastSyncedAt !== lastSyncedRef.current) {
+      lastSyncedRef.current = syncStatus.lastSyncedAt;
+      void loadCommits(selectedBranch);
+    } else {
+      lastSyncedRef.current = syncStatus.lastSyncedAt;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncStatus.lastSyncedAt]);
+
   const handleInspectCommit = async (commit: GitCommitInfo) => {
     setSelectedSha(commit.sha);
     setPreviewLabel(`Commit ${commit.shortSha} · ${commit.message}`);
@@ -133,8 +146,9 @@ export function BranchHistoryCard({
         ...syncStatus.repo,
         branch: selectedBranch,
       });
-      onNotify("success", `Switched sync branch to "${selectedBranch}"`);
       await onRefreshStatus();
+      onNotify("info", `Switched sync branch to "${selectedBranch}". Syncing latest data...`);
+      await onSyncNow();
     } catch (err) {
       onNotify("error", String(err));
     } finally {
@@ -391,9 +405,6 @@ export function BranchHistoryCard({
                       <span className="aui-badge accent">Theme: {preview.settings.theme}</span>
                       <span className="aui-badge">Mode: {preview.settings.editorMode}</span>
                       <span className="aui-badge">{preview.settings.fontSize}px</span>
-                      <span className="aui-badge">
-                        {preview.settings.bookmarks.length} bookmark(s)
-                      </span>
                     </>
                   ) : (
                     <span className="aui-badge warning">No settings snapshot</span>

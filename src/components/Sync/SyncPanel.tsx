@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { BranchHistoryCard } from "./BranchHistoryCard";
+import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
 import type {
   AppSettings,
@@ -67,7 +68,9 @@ export function SyncPanel({
   // Auth state
   const [deviceStart, setDeviceStart] = useState<DeviceCodeStart | null>(null);
   const [deviceMessage, setDeviceMessage] = useState<string>("");
-  const [showTokenBox, setShowTokenBox] = useState(!githubClientId.trim());
+  const [showTokenBox, setShowTokenBox] = useState(
+    !GITHUB_BROWSER_SIGN_IN_ENABLED || !githubClientId.trim()
+  );
   const [tokenInput, setTokenInput] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
@@ -79,6 +82,7 @@ export function SyncPanel({
   const [newRepoName, setNewRepoName] = useState("dev-rbox-sync");
   const [newRepoPrivate, setNewRepoPrivate] = useState(true);
   const [creatingRepo, setCreatingRepo] = useState(false);
+  const [connectingRepoId, setConnectingRepoId] = useState<number | null>(null);
   const [showRepoPicker, setShowRepoPicker] = useState(false);
 
   const stopPolling = () => {
@@ -111,6 +115,15 @@ export function SyncPanel({
   };
 
   const startDeviceSignIn = async () => {
+    if (!GITHUB_BROWSER_SIGN_IN_ENABLED) {
+      setShowTokenBox(true);
+      onNotify(
+        "info",
+        "GitHub browser sign-in is temporarily disabled. Use Quick Connect with Token below."
+      );
+      return;
+    }
+
     const cid = githubClientId.trim();
     if (!cid) {
       setShowTokenBox(true);
@@ -228,19 +241,24 @@ export function SyncPanel({
   };
 
   const handleSelectRepo = async (repo: GitHubRepo) => {
+    const branch = repo.defaultBranch || "main";
+    setConnectingRepoId(repo.id);
     try {
       await api.githubSelectSyncRepo({
         owner: repo.ownerLogin,
         repo: repo.name,
-        branch: repo.defaultBranch,
+        branch,
         private: repo.private,
         htmlUrl: repo.htmlUrl,
       });
       setShowRepoPicker(false);
-      onNotify("success", `Connected to ${repo.fullName}`);
       await onRefreshStatus();
+      onNotify("info", `Connected to ${repo.fullName} (${branch}). Syncing latest data...`);
+      await onSyncNow();
     } catch (err) {
       onNotify("error", String(err));
+    } finally {
+      setConnectingRepoId(null);
     }
   };
 
@@ -255,7 +273,8 @@ export function SyncPanel({
           <div>
             <h1>GitHub Sync</h1>
             <p>
-              Keep your Markdown notes, theme, and cross-OS folder bookmarks safely synced via GitHub—no Git CLI needed.
+              Keep your Markdown notes, settings, and reusable terminal profiles synced via
+              GitHub—no Git CLI needed. Local directory roots stay on this device.
             </p>
           </div>
           {syncStatus?.connected && syncStatus.repo && (
@@ -284,87 +303,88 @@ export function SyncPanel({
               <span className="aui-badge accent">Secure</span>
             </div>
 
-            {!deviceStart ? (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
-                <button
-                  type="button"
-                  className="aui-btn aui-btn-primary"
-                  disabled={authBusy}
-                  onClick={() => void startDeviceSignIn()}
-                >
-                  <Github size={15} />
-                  Sign in with GitHub Browser
-                </button>
-                <button
-                  type="button"
-                  className="aui-btn"
-                  onClick={() => setShowTokenBox((s) => !s)}
-                >
-                  <KeyRound size={14} />
-                  Quick Connect with Token
-                </button>
-                {!githubClientId.trim() && (
+            {GITHUB_BROWSER_SIGN_IN_ENABLED &&
+              (!deviceStart ? (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-primary"
+                    disabled={authBusy}
+                    onClick={() => void startDeviceSignIn()}
+                  >
+                    <Github size={15} />
+                    Sign in with GitHub Browser
+                  </button>
                   <button
                     type="button"
                     className="aui-btn"
-                    onClick={onOpenSettings}
+                    onClick={() => setShowTokenBox((s) => !s)}
                   >
-                    Configure OAuth Client ID
+                    <KeyRound size={14} />
+                    Quick Connect with Token
                   </button>
-                )}
-              </div>
-            ) : (
-              <div>
-                <div className="device-code-box">
-                  <div>
-                    <div style={{ fontSize: 11.5, color: "var(--aui-ink-muted)", marginBottom: 4 }}>
-                      Enter this one-time code on GitHub:
-                    </div>
-                    <div className="device-code-value">{deviceStart.userCode}</div>
-                  </div>
-                  <div style={{ display: "flex", gap: 6 }}>
+                  {!githubClientId.trim() && (
                     <button
                       type="button"
                       className="aui-btn"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(deviceStart.userCode);
-                        onNotify("info", "Code copied to clipboard");
-                      }}
+                      onClick={onOpenSettings}
                     >
-                      <Copy size={13} />
-                      Copy
+                      Configure OAuth Client ID
                     </button>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <div className="device-code-box">
+                    <div>
+                      <div style={{ fontSize: 11.5, color: "var(--aui-ink-muted)", marginBottom: 4 }}>
+                        Enter this one-time code on GitHub:
+                      </div>
+                      <div className="device-code-value">{deviceStart.userCode}</div>
+                    </div>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <button
+                        type="button"
+                        className="aui-btn"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(deviceStart.userCode);
+                          onNotify("info", "Code copied to clipboard");
+                        }}
+                      >
+                        <Copy size={13} />
+                        Copy
+                      </button>
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-primary"
+                        onClick={() => void api.openExternalUrl(deviceStart.verificationUri)}
+                      >
+                        <ExternalLink size={13} />
+                        Open GitHub
+                      </button>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <RefreshCw size={13} className="spin" />
+                      {deviceMessage}
+                    </span>
                     <button
                       type="button"
-                      className="aui-btn aui-btn-primary"
-                      onClick={() => void api.openExternalUrl(deviceStart.verificationUri)}
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => {
+                        stopPolling();
+                        setDeviceStart(null);
+                        setAuthBusy(false);
+                      }}
                     >
-                      <ExternalLink size={13} />
-                      Open GitHub
+                      Cancel
                     </button>
                   </div>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                    <RefreshCw size={13} className="spin" />
-                    {deviceMessage}
-                  </span>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    onClick={() => {
-                      stopPolling();
-                      setDeviceStart(null);
-                      setAuthBusy(false);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
+              ))}
 
-            {showTokenBox && (() => {
+            {(!GITHUB_BROWSER_SIGN_IN_ENABLED || showTokenBox) && (() => {
               const trimmedToken = tokenInput.trim();
               const isClassicToken = /^ghp_/i.test(trimmedToken);
               const isFineGrainedToken = /^github_pat_/i.test(trimmedToken);
@@ -622,6 +642,7 @@ export function SyncPanel({
                       key={r.id}
                       type="button"
                       className="tree-item"
+                      disabled={connectingRepoId !== null || creatingRepo || isSyncing}
                       style={{
                         border: "1px solid var(--aui-border-subtle)",
                         background: "var(--aui-inset)",
@@ -630,8 +651,13 @@ export function SyncPanel({
                       }}
                       onClick={() => void handleSelectRepo(r)}
                     >
-                      <FolderGit2 size={14} style={{ color: "var(--aui-ink-muted)" }} />
+                      {connectingRepoId === r.id ? (
+                        <RefreshCw size={14} className="spin" style={{ color: "var(--aui-ink-muted)" }} />
+                      ) : (
+                        <FolderGit2 size={14} style={{ color: "var(--aui-ink-muted)" }} />
+                      )}
                       <span className="tree-item-label">{r.fullName}</span>
+                      <span className="aui-badge">{r.defaultBranch || "main"}</span>
                       {r.private && <span className="aui-badge">Private</span>}
                     </button>
                   ))
@@ -752,6 +778,7 @@ export function SyncPanel({
             settings={settings}
             onApplySettings={onApplySettings}
             onRefreshStatus={onRefreshStatus}
+            onSyncNow={onSyncNow}
             onNotify={onNotify}
           />
         )}

@@ -55,64 +55,6 @@ pub struct NoteDocument {
     pub modified_at: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OsPaths {
-    pub windows: Option<String>,
-    pub macos: Option<String>,
-}
-
-impl OsPaths {
-    pub fn resolve_for(&self, os: OsKind) -> Option<&str> {
-        match os {
-            OsKind::Windows => self.windows.as_deref().filter(|s| !s.trim().is_empty()),
-            OsKind::Macos => self.macos.as_deref().filter(|s| !s.trim().is_empty()),
-            OsKind::Linux => self
-                .macos
-                .as_deref()
-                .or(self.windows.as_deref())
-                .filter(|s| !s.trim().is_empty()),
-        }
-    }
-
-    #[cfg(test)]
-    pub fn set_for(&mut self, os: OsKind, path: String) {
-        let trimmed = path.trim().to_string();
-        let val = if trimmed.is_empty() { None } else { Some(trimmed) };
-        match os {
-            OsKind::Windows => self.windows = val,
-            OsKind::Macos | OsKind::Linux => self.macos = val,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderBookmark {
-    pub id: String,
-    pub name: String,
-    #[serde(default = "default_category")]
-    pub category: String,
-    #[serde(default)]
-    pub pinned: bool,
-    #[serde(default)]
-    pub paths: OsPaths,
-    pub preferred_editor: Option<String>,
-    pub last_opened_at: Option<String>,
-}
-
-fn default_category() -> String {
-    "General".to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderBookmarkStatus {
-    pub id: String,
-    pub resolved_path: Option<String>,
-    pub exists: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
@@ -122,8 +64,6 @@ pub struct AppSettings {
     pub editor_mode: String,
     #[serde(default = "default_font_size")]
     pub font_size: u16,
-    #[serde(default = "default_editor_cmd")]
-    pub default_editor: String,
     #[serde(default)]
     pub vault_path: Option<String>,
     #[serde(default)]
@@ -138,8 +78,6 @@ pub struct AppSettings {
     pub sync_conflict_strategy: Option<String>,
     #[serde(default)]
     pub github_client_id: String,
-    #[serde(default)]
-    pub bookmarks: Vec<FolderBookmark>,
 }
 
 fn default_theme() -> String {
@@ -154,10 +92,6 @@ fn default_font_size() -> u16 {
     15
 }
 
-fn default_editor_cmd() -> String {
-    "code".to_string()
-}
-
 fn default_auto_sync_interval() -> u64 {
     0
 }
@@ -168,7 +102,6 @@ impl Default for AppSettings {
             theme: default_theme(),
             editor_mode: default_editor_mode(),
             font_size: default_font_size(),
-            default_editor: default_editor_cmd(),
             vault_path: None,
             minimize_to_tray: false,
             close_behavior: None,
@@ -178,7 +111,6 @@ impl Default for AppSettings {
             github_client_id: option_env!("RBOX_GITHUB_CLIENT_ID")
                 .unwrap_or("")
                 .to_string(),
-            bookmarks: Vec::new(),
         }
     }
 }
@@ -200,6 +132,20 @@ impl AppSettings {
             Some("preferRemote") => "preferRemote",
             _ => "ask",
         }
+    }
+
+    /// Returns true if all syncable fields still match a brand-new install's defaults.
+    /// Machine-local fields (`vault_path`, `github_client_id`) are ignored.
+    pub fn is_default_syncable_settings(&self) -> bool {
+        let defaults = Self::default();
+        self.theme == defaults.theme
+            && self.editor_mode == defaults.editor_mode
+            && self.font_size == defaults.font_size
+            && self.minimize_to_tray == defaults.minimize_to_tray
+            && self.effective_close_behavior() == defaults.effective_close_behavior()
+            && self.auto_sync_on_start == defaults.auto_sync_on_start
+            && self.auto_sync_interval_secs == defaults.auto_sync_interval_secs
+            && self.effective_sync_strategy() == defaults.effective_sync_strategy()
     }
 }
 
@@ -365,29 +311,178 @@ pub struct CommitSettingsPreview {
     pub note_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillVisualizerSource {
+    Audio,
+    Activity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillStyle {
+    Cosmic,
+    Dark,
+    Light,
+    Sky,
+    Ocean,
+    Sunset,
+    Forest,
+    Theme,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TempUnit {
+    #[serde(rename = "C")]
+    C,
+    #[serde(rename = "F")]
+    F,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_temp_unit() -> TempUnit {
+    TempUnit::C
+}
+
+fn default_visualizer_source() -> PillVisualizerSource {
+    PillVisualizerSource::Audio
+}
+
+fn default_pill_style() -> PillStyle {
+    PillStyle::Cosmic
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillItems {
+    #[serde(default = "default_true")]
+    pub clock: bool,
+    #[serde(default = "default_true")]
+    pub weather: bool,
+    #[serde(default = "default_true")]
+    pub visualizer: bool,
+    #[serde(default = "default_true")]
+    pub cpu: bool,
+    #[serde(default = "default_true")]
+    pub gpu: bool,
+    #[serde(default = "default_true")]
+    pub memory: bool,
+    #[serde(default = "default_true")]
+    pub network_up: bool,
+    #[serde(default = "default_true")]
+    pub network_down: bool,
+    #[serde(default)]
+    pub storage: bool,
+    #[serde(default)]
+    pub uptime: bool,
+    #[serde(default)]
+    pub ai_usage: bool,
+}
+
+impl Default for PillItems {
+    fn default() -> Self {
+        Self {
+            clock: true,
+            weather: true,
+            visualizer: true,
+            cpu: true,
+            gpu: true,
+            memory: true,
+            network_up: true,
+            network_down: true,
+            storage: false,
+            uptime: false,
+            ai_usage: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub items: PillItems,
+    #[serde(default = "default_true")]
+    pub use_24_hour: bool,
+    #[serde(default)]
+    pub weather_city: String,
+    #[serde(default = "default_temp_unit")]
+    pub temp_unit: TempUnit,
+    #[serde(default = "default_visualizer_source")]
+    pub visualizer_source: PillVisualizerSource,
+    #[serde(default = "default_pill_style")]
+    pub style: PillStyle,
+    #[serde(default)]
+    pub x: Option<i32>,
+    #[serde(default)]
+    pub y: Option<i32>,
+}
+
+impl Default for PillConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            items: PillItems::default(),
+            use_24_hour: true,
+            weather_city: String::new(),
+            temp_unit: default_temp_unit(),
+            visualizer_source: default_visualizer_source(),
+            style: default_pill_style(),
+            x: None,
+            y: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillWeatherSnapshot {
+    pub temp_c: f64,
+    pub weather_code: i32,
+    pub is_day: bool,
+    pub location: String,
+    pub fetched_at: String,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillAiUsageSummary {
+    pub provider_id: String,
+    pub provider_label: String,
+    pub text: String,
+    pub title: String,
+    pub has_error: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn os_paths_resolve_per_platform() {
-        let mut paths = OsPaths::default();
-        paths.set_for(OsKind::Windows, "  D:\\Github\\dev-rbox  ".to_string());
-        paths.set_for(OsKind::Macos, "/Users/dev/Github/dev-rbox".to_string());
-
-        assert_eq!(paths.resolve_for(OsKind::Windows), Some("D:\\Github\\dev-rbox"));
-        assert_eq!(paths.resolve_for(OsKind::Macos), Some("/Users/dev/Github/dev-rbox"));
-
-        paths.set_for(OsKind::Windows, "   ".to_string());
-        assert_eq!(paths.resolve_for(OsKind::Windows), None);
-    }
 
     #[test]
     fn default_settings_are_valid() {
         let settings = AppSettings::default();
         assert_eq!(settings.theme, "dark");
         assert_eq!(settings.editor_mode, "split");
-        assert_eq!(settings.default_editor, "code");
-        assert!(settings.bookmarks.is_empty());
+        assert!(settings.is_default_syncable_settings());
+
+        // Machine-local fields and explicit default-equivalent options remain default
+        let mut with_local = settings.clone();
+        with_local.vault_path = Some("D:\\CustomVault".to_string());
+        with_local.github_client_id = "local-client-id".to_string();
+        with_local.close_behavior = Some("saveAndClose".to_string());
+        with_local.sync_conflict_strategy = Some("ask".to_string());
+        assert!(with_local.is_default_syncable_settings());
+
+        // Changing a syncable preference marks settings as customized
+        let mut customized = settings;
+        customized.theme = "ocean".to_string();
+        assert!(!customized.is_default_syncable_settings());
     }
 }

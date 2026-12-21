@@ -3,7 +3,6 @@ export type ThemeMode = "dark" | "light" | "ocean" | "forest" | "paper";
 export type EditorMode = "edit" | "split" | "preview";
 export type CloseBehavior = "tray" | "saveAndClose" | "closeWithoutSaving";
 export type SyncConflictStrategy = "ask" | "preferLocal" | "preferRemote";
-export type SidebarView = "notes" | "folders";
 export type MainView = import("../lib/workbench").Tool | "notes" | "sync" | "settings";
 
 export interface VaultEntry {
@@ -22,32 +21,10 @@ export interface NoteDocument {
   modifiedAt: string;
 }
 
-export interface OsPaths {
-  windows: string | null;
-  macos: string | null;
-}
-
-export interface FolderBookmark {
-  id: string;
-  name: string;
-  category: string;
-  pinned: boolean;
-  paths: OsPaths;
-  preferredEditor: string | null;
-  lastOpenedAt: string | null;
-}
-
-export interface FolderBookmarkStatus {
-  id: string;
-  resolvedPath: string | null;
-  exists: boolean;
-}
-
 export interface AppSettings {
   theme: ThemeMode;
   editorMode: EditorMode;
   fontSize: number;
-  defaultEditor: string;
   vaultPath: string | null;
   minimizeToTray: boolean;
   closeBehavior?: CloseBehavior;
@@ -55,7 +32,6 @@ export interface AppSettings {
   autoSyncIntervalSecs: number;
   syncConflictStrategy?: SyncConflictStrategy;
   githubClientId: string;
-  bookmarks: FolderBookmark[];
 }
 
 export interface GitHubUser {
@@ -187,4 +163,67 @@ export interface ToastMessage {
   id: string;
   kind: "info" | "success" | "error";
   text: string;
+}
+
+export type PillVisualizerSource = "audio" | "activity";
+export type PillStyle =
+  | "cosmic"
+  | "dark"
+  | "light"
+  | "sky"
+  | "ocean"
+  | "sunset"
+  | "forest"
+  | "theme";
+export type TempUnit = "C" | "F";
+
+export type PillItemId =
+  | "clock"
+  | "weather"
+  | "visualizer"
+  | "cpu"
+  | "gpu"
+  | "memory"
+  | "networkUp"
+  | "networkDown"
+  | "storage"
+  | "uptime"
+  | "aiUsage";
+
+export type PillItems = Record<PillItemId, boolean>;
+
+export interface PillConfig {
+  enabled: boolean;
+  items: PillItems;
+  use24Hour: boolean;
+  weatherCity: string;
+  tempUnit: TempUnit;
+  visualizerSource: PillVisualizerSource;
+  style: PillStyle;
+  x: number | null;
+  y: number | null;
+}
+
+export interface PillWeatherSnapshot {
+  tempC: number;
+  weatherCode: number;
+  isDay: boolean;
+  location: string;
+  fetchedAt: string;
+  error: string | null;
+}
+
+export interface PillAiUsageSummary {
+  providerId: string;
+  providerLabel: string;
+  text: string;
+  title: string;
+  hasError: boolean;
+}
+
+export interface PillAudioSample {
+  active: boolean;
+  left: number;
+  right: number;
+  peak: number;
 }

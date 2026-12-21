@@ -1,5 +1,10 @@
 import { Gauge, RefreshCw, Search } from "lucide-react";
 import {
+  handleTitleBarDoubleClick,
+  handleTitleBarMouseDown,
+  WindowControls,
+} from "./WindowControls";
+import {
   formatUsageBadge,
   getAiProviderMeta,
   type TopBarConfig,
@@ -50,8 +55,12 @@ export function TopBar({
       : `${providerMeta.label}: Click to open AI usage and configure what to display.`;
 
   return (
-    <header className="top-bar" inert={busy}>
-      <div className="top-bar-slot top-bar-left">
+    <header
+      className="top-bar"
+      onMouseDown={handleTitleBarMouseDown}
+      onDoubleClick={handleTitleBarDoubleClick}
+    >
+      <div className="top-bar-slot top-bar-left" inert={busy}>
         {config.showHomeButton && (
           <button
             type="button"
@@ -71,19 +80,20 @@ export function TopBar({
       <button
         type="button"
         className="top-search-btn"
+        inert={busy}
         onClick={onOpenCommandPalette}
         aria-label="Open Quick Command Palette"
         aria-keyshortcuts="Control+K Meta+K Control+P Meta+P"
         title="Quick Command Palette (Ctrl+K / Ctrl+P)"
       >
         <Search size={13} strokeWidth={1.9} className="top-search-icon" />
-        <span className="top-search-text">Search notes, folders, commands…</span>
+        <span className="top-search-text">Search notes, commands…</span>
         <span className="aui-kbd top-search-kbd">Ctrl+K</span>
       </button>
 
       <div className="top-bar-slot top-bar-right">
         {config.showAiUsage && (
-          <div className="top-usage-group">
+          <div className="top-usage-group" inert={busy}>
             <button
               type="button"
               className={`top-usage-chip ${usageError ? "is-error" : badge ? "has-data" : ""}`}
@@ -109,6 +119,7 @@ export function TopBar({
             )}
           </div>
         )}
+        <WindowControls />
       </div>
     </header>
   );

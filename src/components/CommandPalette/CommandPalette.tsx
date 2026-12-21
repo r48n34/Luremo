@@ -4,8 +4,6 @@ import {
   Command,
   FilePlus,
   FileText,
-  FolderOpen,
-  FolderPlus,
   Moon,
   PanelLeft,
   RefreshCw,
@@ -15,18 +13,17 @@ import {
 } from "lucide-react";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { ensureNoteExtension } from "../../lib/noteFormat";
-import type { FolderBookmark, OsKind, ThemeMode, VaultEntry } from "../../types";
+import type { ThemeMode, VaultEntry } from "../../types";
 
 export interface CommandItem {
   id: string;
-  section: "Notes" | "OS Folders" | "Sync & App";
+  section: "Notes" | "Sync & App";
   title: string;
   subtitle?: string;
   shortcut?: string;
   icon: React.ReactNode;
   searchText: string;
-  folderBookmark?: FolderBookmark;
-  run: (mod?: { shift?: boolean; alt?: boolean }) => void;
+  run: () => void;
 }
 
 interface CommandPaletteProps {
@@ -35,16 +32,10 @@ interface CommandPaletteProps {
   extra: CommandItem[];
   open: boolean;
   notes: VaultEntry[];
-  bookmarks: FolderBookmark[];
-  currentOs: OsKind;
   theme: ThemeMode;
   onClose: () => void;
   onOpenNote: (path: string) => void;
   onCreateNote: (title: string) => void;
-  onOpenFolderExplorer: (bookmark: FolderBookmark) => void;
-  onOpenFolderTerminal: (bookmark: FolderBookmark) => void;
-  onOpenFolderEditor: (bookmark: FolderBookmark) => void;
-  onAddFolder: () => void;
   onSyncNow: () => void;
   onOpenSyncPanel: () => void;
   onOpenSettings: () => void;
@@ -71,16 +62,10 @@ export function CommandPalette({
   projects,
   onRun,
   notes,
-  bookmarks,
-  currentOs,
   theme,
   onClose,
   onOpenNote,
   onCreateNote,
-  onOpenFolderExplorer,
-  onOpenFolderTerminal,
-  onOpenFolderEditor,
-  onAddFolder,
   onSyncNow,
   onOpenSyncPanel,
   onOpenSettings,
@@ -121,12 +106,9 @@ export function CommandPalette({
         },
       }));
     }
-    let mode: "all" | "folders" | "commands" | "notes" = "all";
+    let mode: "all" | "commands" | "notes" = "all";
     let query = trimmed;
-    if (trimmed.startsWith("/")) {
-      mode = "folders";
-      query = trimmed.slice(1).trim();
-    } else if (trimmed.startsWith(">")) {
+    if (trimmed.startsWith(">")) {
       mode = "commands";
       query = trimmed.slice(1).trim();
     } else if (trimmed.startsWith("#")) {
@@ -147,33 +129,6 @@ export function CommandPalette({
           searchText: `${n.name} ${n.path}`,
           run: () => {
             onOpenNote(n.path);
-            onClose();
-          },
-        });
-      }
-    }
-
-    if (mode === "all" || mode === "folders") {
-      for (const b of bookmarks) {
-        const osPath =
-          currentOs === "windows" ? b.paths.windows : (b.paths.macos ?? b.paths.windows);
-        candidates.push({
-          id: `folder:${b.id}`,
-          section: "OS Folders",
-          title: b.name,
-          subtitle: osPath ?? `No ${currentOs} path assigned`,
-          shortcut: "Enter: Open · Shift+Enter: Terminal",
-          icon: <FolderOpen size={15} />,
-          searchText: `${b.name} ${b.category} ${osPath ?? ""}`,
-          folderBookmark: b,
-          run: (mod) => {
-            if (mod?.shift) {
-              onOpenFolderTerminal(b);
-            } else if (mod?.alt) {
-              onOpenFolderEditor(b);
-            } else {
-              onOpenFolderExplorer(b);
-            }
             onClose();
           },
         });
@@ -205,18 +160,6 @@ export function CommandPalette({
           run: () => {
             onOpenSyncPanel();
             onClose();
-          },
-        },
-        {
-          id: "cmd:pin-folder",
-          section: "Sync & App",
-          title: "Pin New OS Folder Bookmark",
-          subtitle: "Add a quick-jump folder for Explorer, Terminal, and Editor",
-          icon: <FolderPlus size={15} />,
-          searchText: "pin add new folder bookmark directory os",
-          run: () => {
-            onClose();
-            onAddFolder();
           },
         },
         {
@@ -259,7 +202,7 @@ export function CommandPalette({
           id: "cmd:settings",
           section: "Sync & App",
           title: "Open Settings",
-          subtitle: "Vault folder, default editor, tray behavior, OAuth",
+          subtitle: "Vault folder, tray behavior, OAuth",
           icon: <Settings size={15} />,
           searchText: "settings preferences config vault tray",
           run: () => {
@@ -319,16 +262,10 @@ export function CommandPalette({
     onRun,
     rawQuery,
     flatNotes,
-    bookmarks,
-    currentOs,
     theme,
     onClose,
     onOpenNote,
     onCreateNote,
-    onOpenFolderExplorer,
-    onOpenFolderTerminal,
-    onOpenFolderEditor,
-    onAddFolder,
     onSyncNow,
     onOpenSyncPanel,
     onOpenSettings,
@@ -362,7 +299,7 @@ export function CommandPalette({
       e.preventDefault();
       const target = items[selectedIdx];
       if (target) {
-        target.run({ shift: e.shiftKey, alt: e.altKey });
+        target.run();
       }
     }
   };
@@ -385,7 +322,7 @@ export function CommandPalette({
             className="cmd-input"
             value={rawQuery}
             onChange={(e) => setRawQuery(e.target.value)}
-            placeholder="Note (#), folder (/), action (>) or shell (!command)…"
+            placeholder="Note (#), action (>) or shell (!command)…"
           />
           <span className="aui-kbd">Esc</span>
         </div>
@@ -393,7 +330,7 @@ export function CommandPalette({
         <div className="cmd-list" role="listbox">
           {items.length === 0 ? (
             <div style={{ padding: 28, textAlign: "center", color: "var(--aui-ink-muted)" }}>
-              No matching notes, folders, or commands.
+              No matching notes or commands.
             </div>
           ) : (
             items.map((item, idx) => {
@@ -408,7 +345,7 @@ export function CommandPalette({
                     aria-selected={idx === selectedIdx}
                     className={`cmd-item ${idx === selectedIdx ? "is-selected" : ""}`}
                     onMouseMove={() => setSelectedIdx(idx)}
-                    onClick={(e) => item.run({ shift: e.shiftKey, alt: e.altKey })}
+                    onClick={() => item.run()}
                   >
                     <span className="cmd-item-icon">{item.icon}</span>
                     <div className="cmd-item-body">
@@ -429,21 +366,10 @@ export function CommandPalette({
               <span className="aui-kbd">!</span> Shell
             </span>
             <span>
-              <span className="aui-kbd">/</span> Folders
-            </span>
-            <span>
               <span className="aui-kbd">#</span> Notes
             </span>
             <span>
               <span className="aui-kbd">&gt;</span> Commands
-            </span>
-          </div>
-          <div className="cmd-hints">
-            <span>
-              <span className="aui-kbd">Shift+Enter</span> Terminal
-            </span>
-            <span>
-              <span className="aui-kbd">Alt+Enter</span> Editor
             </span>
           </div>
         </div>

@@ -1,23 +1,18 @@
 import { nextTheme } from "../../lib/appearance";
 import {
-  getActiveRibbonItem,
   RIBBON_ITEMS,
   type RibbonItemId,
   type RibbonMenuItem,
 } from "../../lib/preferences";
 import { Moon, Settings, Sun } from "lucide-react";
-import type { MainView, SidebarView, ThemeMode } from "../../types";
+import type { MainView, ThemeMode } from "../../types";
 
 interface ActivityRibbonProps {
   menuItems: RibbonMenuItem[];
-  sidebarOpen: boolean;
-  sidebarView: SidebarView;
-  foldersFocused: boolean;
   mainView: MainView;
   theme: ThemeMode;
   syncIndicator: "synced" | "pending" | "syncing" | "error" | "disconnected";
   onSelectNotes: () => void;
-  onSelectFolders: () => void;
   onSelectMain: (view: MainView) => void;
   onToggleTheme: () => void;
 }
@@ -26,18 +21,14 @@ const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
 
 export function ActivityRibbon({
   menuItems,
-  sidebarOpen,
-  sidebarView,
-  foldersFocused,
   mainView,
   theme,
   syncIndicator,
   onSelectNotes,
-  onSelectFolders,
   onSelectMain,
   onToggleTheme,
 }: ActivityRibbonProps) {
-  const activeItem = getActiveRibbonItem(mainView, sidebarOpen, sidebarView, foldersFocused);
+  const activeItem = mainView;
 
   const getTitle = (id: RibbonItemId, label: string) => {
     if (id === "notes") return "Notes Vault (Ctrl+B to toggle sidebar)";
@@ -48,8 +39,6 @@ export function ActivityRibbon({
   const handleClick = (id: RibbonItemId) => {
     if (id === "notes") {
       onSelectNotes();
-    } else if (id === "folders") {
-      onSelectFolders();
     } else {
       onSelectMain(id);
     }

@@ -1,16 +1,402 @@
-import { useId, useState } from "react";
-import { Clock3, FolderOpen, Play, Plus, SquareTerminal, Trash2, Pencil } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Clock3,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Pencil,
+  Play,
+  Plus,
+  SquareTerminal,
+  Trash2,
+  X,
+} from "lucide-react";
 import { api } from "../../lib/tauri";
-import { blankPane, type Pane, type Profile, type Workbench, type Job } from "../../lib/workbench";
+import {
+  blankPane,
+  blankStep,
+  clampDelaySecs,
+  getPaneSteps,
+  isAbsolutePath,
+  isLegacyAbsoluteCwd,
+  parseEnvText,
+  pathBaseName,
+  profileHasLegacyAbsoluteCwd,
+  stepsToCommandText,
+  uniquePaths,
+  type CommandAction,
+  type CommandStep,
+  type ExecutionMode,
+  type Job,
+  type Pane,
+  type Profile,
+  type Workbench,
+} from "../../lib/workbench";
+import { ColorSwatches, IconPicker, TermIcon, termColorHex } from "./ProfileMetaControls";
 
-type Props = { work: Workbench; folders: string[]; vault: string };
-function PaneFields({
+type Props = {
+  work: Workbench;
+  vault: string;
+  openNewProfile?: boolean;
+  onConsumeNewProfile?: () => void;
+};
+
+function makeEditablePane(pane: Pane): Pane {
+  const steps = getPaneSteps(pane);
+  return {
+    ...pane,
+    icon: pane.icon ?? "",
+    color: pane.color ?? "",
+    env: pane.env ?? "",
+    executionMode: pane.executionMode === "continue" ? "continue" : "sequential",
+    steps: steps.length > 0 ? steps : [blankStep("")],
+  };
+}
+
+function makeEditableProfile(profile: Profile): Profile {
+  return {
+    ...profile,
+    description: profile.description ?? "",
+    icon: profile.icon ?? "terminal",
+    color: profile.color ?? "",
+    defaultCwd: profile.defaultCwd ?? "",
+    env: profile.env ?? "",
+    panes: profile.panes.map(makeEditablePane),
+  };
+}
+
+function finalizeProfileForSave(draft: Profile): Profile {
+  return {
+    ...draft,
+    name: draft.name.trim(),
+    description: (draft.description ?? "").trim(),
+    icon: draft.icon || "terminal",
+    color: draft.color ?? "",
+    defaultCwd: (draft.defaultCwd ?? "").trim(),
+    env: (draft.env ?? "").replace(/\r\n/g, "\n").trimEnd(),
+    panes: draft.panes.map((pane) => {
+      const cleanedSteps = (pane.steps ?? getPaneSteps(pane))
+        .map((step) => ({
+          id: step.id || crypto.randomUUID(),
+          action: step.action === "type" ? ("type" as const) : ("run" as const),
+          command: step.command,
+          delaySecs: clampDelaySecs(step.delaySecs),
+        }))
+        .filter((step) => step.command.trim().length > 0 || step.delaySecs > 0);
+      return {
+        name: pane.name.trim() || "Shell",
+        cwd: pane.cwd.trim(),
+        shell: pane.shell,
+        command: stepsToCommandText(cleanedSteps),
+        icon: pane.icon ?? "",
+        color: pane.color ?? "",
+        env: (pane.env ?? "").replace(/\r\n/g, "\n").trimEnd(),
+        executionMode: pane.executionMode === "continue" ? "continue" : "sequential",
+        steps: cleanedSteps,
+      };
+    }),
+  };
+}
+
+function freshProfile(): Profile {
+  return {
+    id: crypto.randomUUID(),
+    name: "",
+    description: "",
+    icon: "terminal",
+    color: "blue",
+    split: true,
+    defaultCwd: "",
+    env: "",
+    panes: [
+      {
+        name: "Shell",
+        cwd: "",
+        shell: "",
+        command: "",
+        icon: "",
+        color: "",
+        env: "",
+        executionMode: "sequential",
+        steps: [blankStep("")],
+      },
+    ],
+  };
+}
+
+function shellOptionsForEditor(): { value: string; label: string }[] {
+  const isWin = navigator.userAgent.includes("Windows");
+  const platform = isWin
+    ? [
+        { value: "powershell", label: "PowerShell" },
+        { value: "pwsh", label: "PowerShell 7 (pwsh)" },
+        { value: "cmd", label: "Command Prompt (cmd)" },
+      ]
+    : [
+        { value: "bash", label: "Bash" },
+        { value: "zsh", label: "Zsh" },
+      ];
+  return [{ value: "", label: "Default (OS)" }, ...platform];
+}
+
+function TerminalPaneCard({
+  index,
   pane,
-  folders,
+  profileColor,
+  canRemove,
+  canDuplicate,
+  onChange,
+  onDuplicate,
+  onRemove,
+}: {
+  index: number;
+  pane: Pane;
+  profileColor?: string;
+  canRemove: boolean;
+  canDuplicate: boolean;
+  onChange: (pane: Pane) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const hasLegacyCwd = isLegacyAbsoluteCwd(pane.cwd);
+  const [advancedOpen, setAdvancedOpen] = useState(
+    () => Boolean(hasLegacyCwd || pane.cwd.trim() || pane.env?.trim() || pane.shell),
+  );
+  const steps = pane.steps ?? [blankStep("")];
+  const badgeColor = termColorHex(pane.color || profileColor);
+  const shellOpts = useMemo(shellOptionsForEditor, []);
+  const patch = (data: Partial<Pane>) => onChange({ ...pane, ...data });
+
+  const updateStep = (stepIndex: number, data: Partial<CommandStep>) => {
+    const next = steps.map((s, i) => (i === stepIndex ? { ...s, ...data } : s));
+    patch({ steps: next });
+  };
+
+  const removeStep = (stepIndex: number) => {
+    const next = steps.filter((_, i) => i !== stepIndex);
+    patch({ steps: next.length > 0 ? next : [blankStep("")] });
+  };
+
+  const addStep = () => {
+    patch({ steps: [...steps, blankStep("")] });
+  };
+
+  return (
+    <div className="term-editor-pane-card">
+      <div className="term-editor-pane-head">
+        <span
+          className="term-editor-index"
+          style={
+            badgeColor
+              ? {
+                  backgroundColor: `color-mix(in srgb, ${badgeColor} 20%, transparent)`,
+                  color: badgeColor,
+                  borderColor: `color-mix(in srgb, ${badgeColor} 45%, transparent)`,
+                }
+              : undefined
+          }
+        >
+          {index + 1}
+        </span>
+        <input
+          required
+          className="term-editor-pane-name"
+          aria-label={`Terminal ${index + 1} name`}
+          value={pane.name}
+          placeholder={`Terminal ${index + 1}`}
+          onChange={(e) => patch({ name: e.target.value })}
+        />
+        <select
+          className="term-editor-mode-select"
+          aria-label={`Terminal ${index + 1} execution mode`}
+          value={pane.executionMode === "continue" ? "continue" : "sequential"}
+          onChange={(e) => patch({ executionMode: e.target.value as ExecutionMode })}
+        >
+          <option value="sequential">One by one</option>
+          <option value="continue">Run all</option>
+        </select>
+        <button
+          type="button"
+          className="aui-icon-btn"
+          title="Duplicate terminal"
+          aria-label={`Duplicate ${pane.name || `terminal ${index + 1}`}`}
+          disabled={!canDuplicate}
+          onClick={onDuplicate}
+        >
+          <Copy size={14} />
+        </button>
+        {canRemove && (
+          <button
+            type="button"
+            className="aui-icon-btn danger"
+            title="Remove terminal"
+            aria-label={`Remove ${pane.name || `terminal ${index + 1}`}`}
+            onClick={onRemove}
+          >
+            <X size={15} />
+          </button>
+        )}
+      </div>
+
+      <div className="term-editor-meta-grid">
+        <div className="term-editor-field">
+          <span className="term-editor-label">Terminal icon</span>
+          <IconPicker
+            allowDefault
+            value={pane.icon}
+            ariaLabel={`Terminal ${index + 1} icon`}
+            onChange={(icon) => patch({ icon })}
+          />
+        </div>
+        <div className="term-editor-field">
+          <span className="term-editor-label">Terminal color</span>
+          <ColorSwatches
+            value={pane.color}
+            ariaLabel={`Terminal ${index + 1} color`}
+            onChange={(color) => patch({ color })}
+          />
+        </div>
+      </div>
+
+      <div className="term-editor-commands">
+        <div className="term-editor-commands-head">
+          <span>Commands</span>
+          <span className="apps-count">
+            {steps.filter((s) => s.command.trim().length > 0).length}
+          </span>
+        </div>
+        <div className="term-step-list">
+          {steps.map((step, si) => (
+            <div className="term-step-row" key={step.id}>
+              <select
+                className="term-step-action"
+                aria-label={`Step ${si + 1} action`}
+                value={step.action}
+                onChange={(e) => updateStep(si, { action: e.target.value as CommandAction })}
+              >
+                <option value="run">Run</option>
+                <option value="type">Type</option>
+              </select>
+              <input
+                className="term-step-cmd"
+                spellCheck={false}
+                placeholder={si === 0 ? "cd frontend" : "yarn dev"}
+                value={step.command}
+                onChange={(e) => updateStep(si, { command: e.target.value })}
+              />
+              <div className="term-step-delay-wrap" title="Delay in seconds before this step">
+                <input
+                  type="number"
+                  min={0}
+                  max={3600}
+                  step="any"
+                  aria-label={`Step ${si + 1} delay seconds`}
+                  value={step.delaySecs}
+                  onChange={(e) =>
+                    updateStep(si, {
+                      delaySecs: clampDelaySecs(e.target.value === "" ? 0 : e.target.value),
+                    })
+                  }
+                />
+                <span>s</span>
+              </div>
+              <button
+                type="button"
+                className="aui-icon-btn danger term-step-remove"
+                title="Remove command"
+                aria-label={`Remove step ${si + 1}`}
+                onClick={() => removeStep(si)}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button type="button" className="term-add-step-btn" onClick={addStep}>
+          <Plus size={14} />
+          Add command
+        </button>
+      </div>
+
+      <button
+        type="button"
+        className="term-advanced-toggle"
+        aria-expanded={advancedOpen}
+        onClick={() => setAdvancedOpen((v) => !v)}
+      >
+        {advancedOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+        <span>Advanced: working directory, environment, shell</span>
+      </button>
+
+      {advancedOpen && (
+        <div className="term-advanced-body">
+          <div className="term-editor-two-col">
+            <label>
+              Working directory
+              <input
+                value={pane.cwd}
+                placeholder="${workspaceFolder}/frontend"
+                onChange={(e) => patch({ cwd: e.target.value })}
+              />
+              {hasLegacyCwd ? (
+                <div className="term-legacy-hint">
+                  <span>Legacy absolute path is overridden by the selected root.</span>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => patch({ cwd: "" })}
+                  >
+                    Clear path
+                  </button>
+                </div>
+              ) : (
+                <small>
+                  Overrides profile working directory. Use <code>{"${workspaceFolder}"}</code> or a
+                  relative path.
+                </small>
+              )}
+            </label>
+            <label>
+              Shell
+              <select value={pane.shell} onChange={(e) => patch({ shell: e.target.value })}>
+                {shellOpts.map((opt) => (
+                  <option key={opt.value || "default"} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+                {pane.shell && !shellOpts.some((opt) => opt.value === pane.shell) && (
+                  <option value={pane.shell}>{pane.shell}</option>
+                )}
+              </select>
+              <small>Default (OS) adapts automatically across synced machines.</small>
+            </label>
+          </div>
+          <label>
+            Environment
+            <textarea
+              rows={3}
+              spellCheck={false}
+              placeholder="KEY=value, one per line"
+              value={pane.env ?? ""}
+              onChange={(e) => patch({ env: e.target.value })}
+            />
+            <small>Per-terminal values override profile environment variables.</small>
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function JobPaneFields({
+  pane,
+  suggestions,
   change,
 }: {
   pane: Pane;
-  folders: string[];
+  suggestions: string[];
   change: (pane: Pane) => void;
 }) {
   const list = useId();
@@ -57,8 +443,8 @@ function PaneFields({
         </div>
       </label>
       <datalist id={list}>
-        {folders.map((f) => (
-          <option key={f} value={f} />
+        {suggestions.map((dir) => (
+          <option key={dir} value={dir} />
         ))}
       </datalist>
       <label>
@@ -74,87 +460,256 @@ function PaneFields({
     </div>
   );
 }
-export function Projects({ work, folders, vault }: Props) {
-  const { start, profiles, setProfiles } = work;
+
+export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile }: Props) {
+  const { start, startOnRoot, profiles, setProfiles, selectedRoot, addRoot } = work;
   const [draft, set] = useState<Profile | null>(null);
-  const fresh = (): Profile => ({
-    id: crypto.randomUUID(),
-    name: "Project",
-    split: true,
-    panes: [blankPane(folders[0] || vault)],
-  });
+  const [inlineRoot, setInlineRoot] = useState("");
+
+  useEffect(() => {
+    if (openNewProfile) {
+      set(freshProfile());
+      onConsumeNewProfile?.();
+    }
+  }, [openNewProfile, onConsumeNewProfile]);
+
+  const submitInlineRoot = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addRoot(inlineRoot)) return;
+    setInlineRoot("");
+  };
+
+  const launchQuickShell = (root: string) => {
+    start({
+      id: crypto.randomUUID(),
+      name: pathBaseName(root) || root,
+      split: false,
+      root,
+      panes: [blankPane(root)],
+    });
+  };
+
+  const duplicateProfile = (profile: Profile) => {
+    const copy: Profile = {
+      ...profile,
+      id: crypto.randomUUID(),
+      name: `${profile.name} (copy)`,
+      panes: profile.panes.map((pane) => ({
+        ...pane,
+        steps: pane.steps?.map((s) => ({ ...s, id: crypto.randomUUID() })),
+      })),
+    };
+    setProfiles((prev) => [copy, ...prev]);
+  };
+
+  const draftHasLegacyDefaultCwd = Boolean(draft && isLegacyAbsoluteCwd(draft.defaultCwd));
+
   return (
     <div className="tools panel-scroll">
       <div className="tool-page">
         <header>
           <div>
             <h1>Terminals</h1>
-            <p>Start a saved layout, or type !command in Quick Command to choose a project.</p>
+            <p>
+              Save reusable terminal profiles (synced via GitHub), then pick a local directory on
+              the left to run them inside that root.
+            </p>
           </div>
-          <button className="aui-btn aui-btn-primary" onClick={() => set(fresh())}>
+          <button className="aui-btn aui-btn-primary" onClick={() => set(freshProfile())}>
             <Plus size={15} />
             New profile
           </button>
         </header>
-        {draft && (
-          <form
-            className="tool-card"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setProfiles((prev) => [draft, ...prev.filter((p) => p.id !== draft.id)]);
-              set(null);
-            }}
-          >
-            <div className="tool-row">
-              <label>
-                Profile name
-                <input
-                  required
-                  value={draft.name}
-                  onChange={(e) => set({ ...draft, name: e.target.value })}
-                />
-              </label>
-              <label>
-                Layout
-                <select
-                  value={draft.split ? "Split" : "Tabs"}
-                  onChange={(e) => set({ ...draft, split: e.target.value === "Split" })}
-                >
-                  <option>Split</option>
-                  <option>Tabs</option>
-                </select>
-              </label>
+
+        {selectedRoot ? (
+          <div className="tool-card term-root-banner">
+            <div className="term-root-banner-info">
+              <FolderOpen size={18} className="term-root-banner-icon" />
+              <div className="grow">
+                <div className="term-root-banner-kicker">Target directory · local only</div>
+                <strong>{pathBaseName(selectedRoot)}</strong>
+                <small title={selectedRoot}>{selectedRoot}</small>
+              </div>
             </div>
-            {draft.panes.map((p, i) => (
-              <section key={i}>
-                <div className="tool-row">
-                  <strong>Terminal {i + 1}</strong>
-                  {draft.panes.length > 1 && (
-                    <button
-                      type="button"
-                      className="aui-icon-btn"
-                      title="Remove pane"
-                      onClick={() =>
-                        set({ ...draft, panes: draft.panes.filter((_, n) => n !== i) })
-                      }
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
-                <PaneFields
-                  pane={p}
-                  folders={folders}
-                  change={(updated) =>
-                    set({ ...draft, panes: draft.panes.map((x, n) => (n === i ? updated : x)) })
-                  }
-                />
-              </section>
-            ))}
-            <div className="tool-row">
+            <div className="term-root-banner-actions">
               <button
                 type="button"
                 className="aui-btn"
+                title="Open in Explorer"
+                onClick={() => void api.openFolderInExplorer(selectedRoot)}
+              >
+                <ExternalLink size={14} />
+                Open folder
+              </button>
+              <button
+                type="button"
+                className="aui-btn aui-btn-primary"
+                onClick={() => launchQuickShell(selectedRoot)}
+              >
+                <SquareTerminal size={14} />
+                Quick shell
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="tool-card term-root-banner is-empty">
+            <div className="grow">
+              <strong>No target directory selected</strong>
+              <small>
+                Add a local project root here or from the left panel (directories are never synced
+                between PCs).
+              </small>
+            </div>
+            <form className="term-root-inline-form" onSubmit={submitInlineRoot}>
+              <input
+                placeholder="D:\path\to\project"
+                value={inlineRoot}
+                onChange={(e) => setInlineRoot(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="aui-btn aui-btn-primary"
+                disabled={!inlineRoot.trim()}
+              >
+                Add
+              </button>
+              <button
+                type="button"
+                className="aui-btn"
+                onClick={async () => {
+                  const picked = await api.pickFolder("Add project root directory");
+                  if (picked) addRoot(picked);
+                }}
+              >
+                <FolderOpen size={14} />
+                Browse
+              </button>
+              {vault && (
+                <button type="button" className="aui-btn" onClick={() => addRoot(vault)}>
+                  Add Vault
+                </button>
+              )}
+            </form>
+          </div>
+        )}
+
+        {draft && (
+          <form
+            className="term-editor-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const finalized = finalizeProfileForSave(draft);
+              if (!finalized.name) return;
+              setProfiles((prev) => [finalized, ...prev.filter((p) => p.id !== finalized.id)]);
+              set(null);
+            }}
+          >
+            <div className="tool-card term-editor-card">
+              <div className="term-editor-two-col">
+                <label>
+                  <span>
+                    Name <span className="term-req">*</span>
+                  </span>
+                  <input
+                    required
+                    placeholder="Open Frontend and Backend"
+                    value={draft.name}
+                    onChange={(e) => set({ ...draft, name: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Description
+                  <input
+                    placeholder="Optional short description"
+                    value={draft.description ?? ""}
+                    onChange={(e) => set({ ...draft, description: e.target.value })}
+                  />
+                </label>
+              </div>
+
+              <div className="term-editor-meta-grid">
+                <div className="term-editor-field">
+                  <span className="term-editor-label">Profile icon</span>
+                  <IconPicker
+                    value={draft.icon}
+                    ariaLabel="Profile icon"
+                    onChange={(icon) => set({ ...draft, icon })}
+                  />
+                </div>
+                <div className="term-editor-field">
+                  <span className="term-editor-label">Profile color</span>
+                  <ColorSwatches
+                    value={draft.color}
+                    ariaLabel="Profile color"
+                    onChange={(color) => set({ ...draft, color })}
+                  />
+                </div>
+              </div>
+
+              <div className="term-editor-two-col">
+                <label>
+                  Layout
+                  <select
+                    value={draft.split ? "Split" : "Tabs"}
+                    onChange={(e) => set({ ...draft, split: e.target.value === "Split" })}
+                  >
+                    <option value="Split">Split layout</option>
+                    <option value="Tabs">Tabs layout</option>
+                  </select>
+                  <small>How terminals open when this profile runs.</small>
+                </label>
+                <label>
+                  Working directory
+                  <input
+                    placeholder="${workspaceFolder}"
+                    value={draft.defaultCwd ?? ""}
+                    onChange={(e) => set({ ...draft, defaultCwd: e.target.value })}
+                  />
+                  {draftHasLegacyDefaultCwd ? (
+                    <div className="term-legacy-hint">
+                      <span>Legacy absolute path is overridden by the selected root.</span>
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm"
+                        onClick={() => set({ ...draft, defaultCwd: "" })}
+                      >
+                        Clear path
+                      </button>
+                    </div>
+                  ) : (
+                    <small>
+                      Default folder for every terminal. Supports <code>{"${workspaceFolder}"}</code>.
+                    </small>
+                  )}
+                </label>
+              </div>
+
+              <label>
+                Environment
+                <textarea
+                  rows={3}
+                  spellCheck={false}
+                  placeholder="KEY=value, one per line"
+                  value={draft.env ?? ""}
+                  onChange={(e) => set({ ...draft, env: e.target.value })}
+                />
+                <small>Applied to every terminal; per-terminal values win.</small>
+              </label>
+            </div>
+
+            <div className="term-editor-section-head">
+              <div className="term-editor-section-title">
+                <span className="term-editor-section-icon">
+                  <SquareTerminal size={15} />
+                </span>
+                <div>
+                  <h2>Terminals</h2>
+                  <p>Each terminal runs its own commands. In split layout they open side by side.</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="aui-btn aui-btn-sm"
                 disabled={draft.panes.length >= 4}
                 onClick={() =>
                   set({
@@ -162,70 +717,192 @@ export function Projects({ work, folders, vault }: Props) {
                     panes: [
                       ...draft.panes,
                       {
-                        ...blankPane(draft.panes[0].cwd),
                         name: "Shell " + (draft.panes.length + 1),
+                        cwd: "",
+                        shell: "",
+                        command: "",
+                        icon: "",
+                        color: "",
+                        env: "",
+                        executionMode: "sequential",
+                        steps: [blankStep("")],
                       },
                     ],
                   })
                 }
               >
+                <Plus size={14} />
                 Add terminal
               </button>
+            </div>
+
+            <div className="term-editor-pane-list">
+              {draft.panes.map((pane, i) => (
+                <TerminalPaneCard
+                  key={i}
+                  index={i}
+                  pane={pane}
+                  profileColor={draft.color}
+                  canRemove={draft.panes.length > 1}
+                  canDuplicate={draft.panes.length < 4}
+                  onChange={(updated) =>
+                    set({ ...draft, panes: draft.panes.map((x, n) => (n === i ? updated : x)) })
+                  }
+                  onDuplicate={() => {
+                    if (draft.panes.length >= 4) return;
+                    const copy: Pane = {
+                      ...pane,
+                      name: `${pane.name || `Shell ${i + 1}`} copy`,
+                      steps: (pane.steps ?? getPaneSteps(pane)).map((s) => ({
+                        ...s,
+                        id: crypto.randomUUID(),
+                      })),
+                    };
+                    const nextPanes = [...draft.panes];
+                    nextPanes.splice(i + 1, 0, copy);
+                    set({ ...draft, panes: nextPanes });
+                  }}
+                  onRemove={() =>
+                    set({ ...draft, panes: draft.panes.filter((_, n) => n !== i) })
+                  }
+                />
+              ))}
+            </div>
+
+            <div className="term-editor-footer">
               <button type="button" className="aui-btn" onClick={() => set(null)}>
                 Cancel
               </button>
-              <button className="aui-btn aui-btn-primary">Save profile</button>
+              <button type="submit" className="aui-btn aui-btn-primary">
+                Save profile
+              </button>
             </div>
           </form>
         )}
-        {profiles.length > 0 && <h2>Saved profiles</h2>}
-        {profiles.map((p) => (
-          <div className="tool-card tool-row" key={p.id}>
+
+        <div className="apps-section-head">
+          <h2>Saved profiles</h2>
+          {profiles.length > 0 && <span className="apps-count">{profiles.length}</span>}
+        </div>
+
+        {profiles.length === 0 && !draft && (
+          <div className="tool-card term-empty-profiles">
             <SquareTerminal size={20} />
-            <div className="grow">
-              <strong>{p.name}</strong>
-              <small>
-                {p.panes.map((t) => t.name).join(" · ")} · {p.split ? "Split" : "Tabs"}
-              </small>
-            </div>
-            <button className="aui-icon-btn" title="Edit profile" onClick={() => set(p)}>
-              <Pencil size={14} />
-            </button>
+            <strong>No saved profiles yet</strong>
+            <small>
+              Create a reusable preset with custom icons, colors, env vars, and command steps, then
+              run it on any directory.
+            </small>
             <button
-              className="aui-icon-btn"
-              title="Remove profile"
-              onClick={() => {
-                if (confirm("Delete profile " + p.name + "?"))
-                  setProfiles((prev) => prev.filter((x) => x.id !== p.id));
-              }}
+              type="button"
+              className="aui-btn aui-btn-primary aui-btn-sm"
+              onClick={() => set(freshProfile())}
             >
-              <Trash2 size={14} />
-            </button>
-            <button className="aui-btn" onClick={() => start(p)}>
-              <Play size={14} />
-              Start
+              <Plus size={14} />
+              New profile
             </button>
           </div>
-        ))}
-        <h2>Quick shell</h2>
-        <div className="tool-grid">
-          {Array.from(new Set([...folders, vault]))
-            .filter(Boolean)
-            .map((f) => (
-              <button
-                className="tool-card quick-shell"
-                key={f}
-                title={f}
-                onClick={() =>
-                  start({ ...fresh(), name: f.split(/[\\/]/).pop() || f, panes: [blankPane(f)] })
+        )}
+
+        {profiles.map((p) => {
+          const hasLegacy = profileHasLegacyAbsoluteCwd(p);
+          const colorHex = termColorHex(p.color);
+          const envCount = Object.keys(parseEnvText(p.env)).length;
+          const stepCount = p.panes.reduce(
+            (sum, t) => sum + getPaneSteps(t).filter((s) => s.command.trim().length > 0).length,
+            0,
+          );
+          const subpaths = p.panes
+            .map((t) => t.cwd.trim())
+            .filter((cwd) => cwd && (cwd.includes("${workspaceFolder}") || !isAbsolutePath(cwd)));
+          return (
+            <div
+              className="tool-card tool-row term-profile-card"
+              key={p.id}
+              style={colorHex ? { borderLeftWidth: 3, borderLeftColor: colorHex } : undefined}
+            >
+              <span
+                className="term-profile-badge-icon"
+                style={
+                  colorHex
+                    ? {
+                        backgroundColor: `color-mix(in srgb, ${colorHex} 16%, transparent)`,
+                        borderColor: `color-mix(in srgb, ${colorHex} 40%, transparent)`,
+                        color: colorHex,
+                      }
+                    : undefined
                 }
               >
-                <SquareTerminal size={18} />
-                <strong>{f.split(/[\\/]/).pop() || f}</strong>
-                <small>{f}</small>
+                <TermIcon name={p.icon} size={18} color={p.color} />
+              </span>
+              <div className="grow">
+                <div className="term-profile-title-row">
+                  <strong>{p.name}</strong>
+                  {hasLegacy && (
+                    <span
+                      className="term-badge is-warn"
+                      title="Contains a legacy absolute path. Edit to clear it; launching runs in the selected directory instead."
+                    >
+                      Legacy path
+                    </span>
+                  )}
+                  {envCount > 0 && <span className="term-badge">{envCount} env</span>}
+                  {stepCount > 0 && (
+                    <span className="term-badge">
+                      {stepCount} cmd{stepCount === 1 ? "" : "s"}
+                    </span>
+                  )}
+                </div>
+                {p.description && <small className="term-profile-desc">{p.description}</small>}
+                <small>
+                  {p.panes.map((t) => t.name).join(" · ")} · {p.split ? "Split" : "Tabs"}
+                  {subpaths.length > 0
+                    ? ` · ${subpaths.join(", ")}`
+                    : p.defaultCwd?.trim()
+                      ? ` · ${p.defaultCwd.trim()}`
+                      : " · Runs at root"}
+                </small>
+              </div>
+              <button
+                className="aui-icon-btn"
+                title="Duplicate profile"
+                onClick={() => duplicateProfile(p)}
+              >
+                <Copy size={14} />
               </button>
-            ))}
-        </div>
+              <button
+                className="aui-icon-btn"
+                title="Edit profile"
+                onClick={() => set(makeEditableProfile(p))}
+              >
+                <Pencil size={14} />
+              </button>
+              <button
+                className="aui-icon-btn danger"
+                title="Remove profile"
+                onClick={() => {
+                  if (confirm("Delete profile " + p.name + "?"))
+                    setProfiles((prev) => prev.filter((x) => x.id !== p.id));
+                }}
+              >
+                <Trash2 size={14} />
+              </button>
+              <button
+                className="aui-btn aui-btn-primary"
+                disabled={!selectedRoot}
+                title={
+                  selectedRoot
+                    ? `Run in ${selectedRoot}`
+                    : "Add or select a directory on the left first"
+                }
+                onClick={() => startOnRoot(p, selectedRoot)}
+              >
+                <Play size={14} />
+                Run
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -235,9 +912,11 @@ function dateField(value: number) {
   const d = new Date(value);
   return new Date(value - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
-export function Jobs({ work, folders, vault }: Props) {
-  const { jobs, setJobs, sessions, run } = work;
+
+export function Jobs({ work, vault }: Props) {
+  const { jobs, setJobs, sessions, run, roots, selectedRoot } = work;
   const [job, set] = useState<Job | null>(null);
+  const suggestions = useMemo(() => uniquePaths([...roots, vault]), [roots, vault]);
   return (
     <div className="tools panel-scroll">
       <div className="tool-page">
@@ -254,7 +933,7 @@ export function Jobs({ work, folders, vault }: Props) {
             onClick={() =>
               set({
                 id: crypto.randomUUID(),
-                pane: blankPane(folders[0] || vault),
+                pane: blankPane(selectedRoot || vault),
                 mode: "once",
                 next: Math.floor(Date.now() / 60000) * 60000 + 300000,
                 minutes: 30,
@@ -287,8 +966,8 @@ export function Jobs({ work, folders, vault }: Props) {
                 onChange={(e) => set({ ...job, name: e.target.value })}
               />
             </label>
-            <PaneFields
-              folders={folders}
+            <JobPaneFields
+              suggestions={suggestions}
               pane={job.pane}
               change={(pane) => set({ ...job, pane })}
             />

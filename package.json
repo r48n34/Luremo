@@ -2,7 +2,7 @@
   "name": "dev-rbox",
   "private": true,
   "version": "0.1.0",
-  "description": "Fast, lightweight Rust + Tauri desktop workspace for Markdown notes, OS folder navigation, Quick Command, and GitHub sync.",
+  "description": "Fast, lightweight Rust + Tauri desktop workspace for Markdown notes, Quick Command, and GitHub sync.",
   "type": "module",
   "scripts": {
     "dev": "vite",

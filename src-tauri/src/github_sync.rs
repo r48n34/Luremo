@@ -3,7 +3,7 @@ use crate::models::{
     AppSettings, CommitSettingsPreview, ConflictItem, ConflictResolution, GitBranchInfo,
     GitCommitInfo, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport, SyncStep,
 };
-use crate::storage::{sha256_hex, StorageManager};
+use crate::storage::{is_seeded_default_note, sha256_hex, StorageManager};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
@@ -114,7 +114,48 @@ pub fn compute_sync_plan(
 pub fn is_managed_repo_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     path == "settings/app-settings.json"
+        || path == "settings/terminal-profiles.json"
         || (path.starts_with("notes/") && (lower.ends_with(".md") || lower.ends_with(".mdx")))
+}
+
+/// On the very first sync against an existing remote repository, untouched fresh-install
+/// defaults should yield to the remote repository instead of triggering conflict prompts
+/// or resurrecting deleted starter notes.
+pub fn resolve_initial_sync_action(
+    path: &str,
+    action: SyncAction,
+    local_bytes: Option<&[u8]>,
+    remote_has_notes: bool,
+    local_settings_are_default: bool,
+) -> SyncAction {
+    if path == "settings/app-settings.json"
+        && action == SyncAction::CheckContentConflict
+        && local_settings_are_default
+    {
+        return SyncAction::PullRemote;
+    }
+
+    if path == "settings/terminal-profiles.json" && action == SyncAction::CheckContentConflict {
+        let local_empty = local_bytes
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            .and_then(|v| v.as_array().map(|arr| arr.is_empty()))
+            .unwrap_or(false);
+        if local_empty {
+            return SyncAction::PullRemote;
+        }
+    }
+
+    if let Some(bytes) = local_bytes {
+        if is_seeded_default_note(path, bytes) {
+            match action {
+                SyncAction::CheckContentConflict => return SyncAction::PullRemote,
+                SyncAction::PushLocal if remote_has_notes => return SyncAction::DeleteLocal,
+                _ => {}
+            }
+        }
+    }
+
+    action
 }
 
 pub fn count_pending_local_changes(storage: &StorageManager) -> usize {
@@ -395,14 +436,32 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
     let mut to_delete_remote: Vec<String> = Vec::new();
     let mut conflicts: Vec<ConflictItem> = Vec::new();
 
-    let sync_strategy = storage
-        .get_settings()
+    let local_settings = storage.get_settings().ok();
+    let sync_strategy = local_settings
+        .as_ref()
         .map(|s| s.effective_sync_strategy().to_string())
-        .unwrap_or_else(|_| "ask".to_string());
+        .unwrap_or_else(|| "ask".to_string());
+    let is_initial_sync = state.synced_hashes.is_empty() && state.synced_remote_shas.is_empty();
+    let remote_has_notes = remote_shas.keys().any(|p| p.starts_with("notes/"));
+    let local_settings_are_default = local_settings
+        .as_ref()
+        .map(|s| s.is_default_syncable_settings())
+        .unwrap_or(false);
 
     // Resolve CheckContentConflict by fetching remote blobs & comparing actual content hashes
     let mut fetched_remote_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for (path, action) in &plan.actions {
+    for (path, planned_action) in &plan.actions {
+        let action = if is_initial_sync && !remote_shas.is_empty() {
+            resolve_initial_sync_action(
+                path,
+                planned_action.clone(),
+                local_files.get(path).map(|v| v.as_slice()),
+                remote_has_notes,
+                local_settings_are_default,
+            )
+        } else {
+            planned_action.clone()
+        };
         match action {
             SyncAction::Noop => {}
             SyncAction::PushLocal => to_push.push(path.clone()),
@@ -1288,7 +1347,9 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
 
 fn display_name_for_repo_path(repo_path: &str) -> String {
     if repo_path == "settings/app-settings.json" {
-        "App Settings & Folder Bookmarks".to_string()
+        "App Settings".to_string()
+    } else if repo_path == "settings/terminal-profiles.json" {
+        "Terminal Profiles".to_string()
     } else if let Some(rel) = repo_path.strip_prefix("notes/") {
         rel.to_string()
     } else {
@@ -1381,5 +1442,123 @@ mod tests {
             Some(&SyncAction::PullRemote)
         );
         assert!(!plan.actions.contains_key("README.md"));
+    }
+
+    #[test]
+    fn initial_sync_prefers_remote_over_untouched_defaults() {
+        let welcome = crate::storage::WELCOME_NOTE.as_bytes();
+        let welcome_crlf = crate::storage::WELCOME_NOTE.replace('\n', "\r\n");
+
+        // Fresh default settings yield to remote settings on conflict
+        assert_eq!(
+            resolve_initial_sync_action(
+                "settings/app-settings.json",
+                SyncAction::CheckContentConflict,
+                None,
+                true,
+                true,
+            ),
+            SyncAction::PullRemote
+        );
+        // Customized local settings still check conflicts
+        assert_eq!(
+            resolve_initial_sync_action(
+                "settings/app-settings.json",
+                SyncAction::CheckContentConflict,
+                None,
+                true,
+                false,
+            ),
+            SyncAction::CheckContentConflict
+        );
+        // Untouched seeded Welcome.md pulls remote version on conflict (LF or CRLF)
+        assert_eq!(
+            resolve_initial_sync_action(
+                "notes/Welcome.md",
+                SyncAction::CheckContentConflict,
+                Some(welcome),
+                true,
+                true,
+            ),
+            SyncAction::PullRemote
+        );
+        assert_eq!(
+            resolve_initial_sync_action(
+                "notes/Welcome.md",
+                SyncAction::CheckContentConflict,
+                Some(welcome_crlf.as_bytes()),
+                true,
+                true,
+            ),
+            SyncAction::PullRemote
+        );
+        // Untouched seeded Welcome.md is not pushed back if remote already has notes
+        assert_eq!(
+            resolve_initial_sync_action(
+                "notes/Welcome.md",
+                SyncAction::PushLocal,
+                Some(welcome),
+                true,
+                true,
+            ),
+            SyncAction::DeleteLocal
+        );
+        // Untouched seeded Welcome.md is kept/pushed if remote has no notes yet
+        assert_eq!(
+            resolve_initial_sync_action(
+                "notes/Welcome.md",
+                SyncAction::PushLocal,
+                Some(welcome),
+                false,
+                true,
+            ),
+            SyncAction::PushLocal
+        );
+        // User-edited Welcome.md is never silently overwritten or deleted
+        assert_eq!(
+            resolve_initial_sync_action(
+                "notes/Welcome.md",
+                SyncAction::CheckContentConflict,
+                Some(b"# My custom welcome note\n"),
+                true,
+                true,
+            ),
+            SyncAction::CheckContentConflict
+        );
+        assert_eq!(
+            resolve_initial_sync_action(
+                "notes/Welcome.md",
+                SyncAction::PushLocal,
+                Some(b"# My custom welcome note\n"),
+                true,
+                true,
+            ),
+            SyncAction::PushLocal
+        );
+        assert!(is_managed_repo_path("settings/terminal-profiles.json"));
+        assert_eq!(
+            display_name_for_repo_path("settings/terminal-profiles.json"),
+            "Terminal Profiles"
+        );
+        assert_eq!(
+            resolve_initial_sync_action(
+                "settings/terminal-profiles.json",
+                SyncAction::CheckContentConflict,
+                Some(b"[]"),
+                true,
+                false,
+            ),
+            SyncAction::PullRemote
+        );
+        assert_eq!(
+            resolve_initial_sync_action(
+                "settings/terminal-profiles.json",
+                SyncAction::CheckContentConflict,
+                Some(br#"[{"id":"p1","name":"Dev","split":true,"panes":[]}]"#),
+                true,
+                false,
+            ),
+            SyncAction::CheckContentConflict
+        );
     }
 }

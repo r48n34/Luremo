@@ -4,6 +4,7 @@ export type MdTokenKind =
   | "heading"
   | "bold"
   | "italic"
+  | "underline"
   | "strike"
   | "highlight"
   | "code"
@@ -30,7 +31,7 @@ export interface MdToken {
 }
 
 const INLINE_RE =
-  /(`[^`\n]+`)|(\[\[[^\]\n]+\]\])|(\[[^\]\n]+\]\([^)\n]+\))|(==[^=\n]+==)|(~~[^~\n]+~~)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\*[^*\s][^*\n]*\*|\*[^*\s]\*)|(<\/?[A-Z][A-Za-z0-9]*(?:\s[^>\n]*)?\/?>)|(\{[^{}\n]+\})|(^|\s)(#[a-zA-Z][\w/-]*)/g;
+  /(`[^`\n]+`)|(\[\[[^\]\n]+\]\])|(\[[^\]\n]+\]\([^)\n]+\))|(==[^=\n]+==)|(~~[^~\n]+~~)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\*[^*\s][^*\n]*\*|\*[^*\s]\*)|(<u>[^<\n]+<\/u>)|(<\/?[A-Z][A-Za-z0-9]*(?:\s[^>\n]*)?\/?>)|(\{[^{}\n]+\})|(^|\s)(#[a-zA-Z][\w/-]*)/g;
 
 function tokenizeInline(text: string, defaultKind: MdTokenKind = "plain"): MdToken[] {
   if (!text) return [];
@@ -67,13 +68,15 @@ function tokenizeInline(text: string, defaultKind: MdTokenKind = "plain"): MdTok
     } else if (match[7]) {
       out.push({ kind: "italic", text: match[7] });
     } else if (match[8]) {
-      out.push({ kind: "mdx-tag", text: match[8] });
+      out.push({ kind: "underline", text: match[8] });
     } else if (match[9]) {
-      out.push({ kind: "mdx-expr", text: match[9] });
-    } else if (match[11]) {
-      const lead = match[10] ?? "";
+      out.push({ kind: "mdx-tag", text: match[9] });
+    } else if (match[10]) {
+      out.push({ kind: "mdx-expr", text: match[10] });
+    } else if (match[12]) {
+      const lead = match[11] ?? "";
       if (lead) out.push({ kind: defaultKind, text: lead });
-      out.push({ kind: "tag", text: match[11] });
+      out.push({ kind: "tag", text: match[12] });
     }
 
     lastIndex = INLINE_RE.lastIndex;

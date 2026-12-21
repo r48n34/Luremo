@@ -1,5 +1,6 @@
+import { EditorContextMenu, type EditorMenuRequest } from "./EditorContextMenu";
 import { FindBar } from "./FindBar";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Bold,
@@ -23,6 +24,18 @@ import { listEdit } from "../../lib/listEditing";
 import { renderMarkdown } from "../../lib/markdown";
 import { tokenizeMarkdown } from "../../lib/mdHighlight";
 import { isMdxPath } from "../../lib/noteFormat";
+import {
+  applyCodeBlockFormat,
+  applyInlineFormat,
+  applyLineBlock,
+  applyLinkFormat,
+  clearInlineFormatting,
+  transformTextCase,
+  type InlineFormatKind,
+  type LineBlockKind,
+  type TextCaseMode,
+  type TextEditResult,
+} from "../../lib/textFormat";
 import { useLocal } from "../../lib/workbench";
 import type { EditorMode, OpenTab } from "../../types";
 
@@ -132,6 +145,12 @@ export function NoteEditor({
 }: NoteEditorProps) {
   const [finding, find] = useState(false);
   const [insertOpen, setInsertOpen] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<EditorMenuRequest | null>(null);
+  const [ctxSelection, setCtxSelection] = useState<{ start: number; end: number }>({
+    start: 0,
+    end: 0,
+  });
+  const ctxSeqRef = useRef(0);
   const [highlightEnabled, setHighlightEnabled] = useLocal("editorHighlight", true);
   const [proseWidth, setProseWidth] = useLocal<ProseWidth>("editorProseWidth", "standard");
   const safeProseWidth: ProseWidth = PROSE_WIDTH_ORDER.includes(proseWidth) ? proseWidth : "standard";
@@ -143,6 +162,14 @@ export function NoteEditor({
   const dragRatioRef = useRef(splitRatio);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const highlightRef = useRef<HTMLPreElement | null>(null);
+
+  const closeCtxMenu = useCallback(() => {
+    setCtxMenu(null);
+  }, []);
+
+  useEffect(() => {
+    setCtxMenu(null);
+  }, [tab?.path, editorMode]);
 
   useEffect(() => {
     if (!insertOpen) return;
@@ -290,6 +317,125 @@ export function NoteEditor({
       onChangeContent(tab!.path, el.value);
     }
   }
+
+  const applyEdit = (edit: TextEditResult) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(edit.replaceStart, edit.replaceEnd);
+    insertText(el, edit.insert);
+    el.setSelectionRange(edit.selectStart, edit.selectEnd);
+    setCtxSelection({ start: edit.selectStart, end: edit.selectEnd });
+  };
+
+  const handleTextareaContextMenu = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    const el = e.currentTarget;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === end) {
+      // Keep the native context menu when no text is highlighted.
+      setCtxMenu(null);
+      return;
+    }
+    e.preventDefault();
+    const viaKeyboard = e.button === 0 && e.clientX === 0 && e.clientY === 0;
+    const rect = el.getBoundingClientRect();
+    const x = viaKeyboard ? rect.left + Math.min(120, rect.width / 3) : e.clientX;
+    const y = viaKeyboard ? rect.top + Math.min(120, rect.height / 3) : e.clientY;
+    ctxSeqRef.current += 1;
+    setCtxSelection({ start, end });
+    setCtxMenu({ x, y, viaKeyboard, seq: ctxSeqRef.current });
+  };
+
+  const handleToggleInline = (kind: InlineFormatKind) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    applyEdit(applyInlineFormat(el.value, el.selectionStart, el.selectionEnd, kind));
+  };
+
+  const handleClearFormatting = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    applyEdit(clearInlineFormatting(el.value, el.selectionStart, el.selectionEnd));
+  };
+
+  const handleToggleLineBlock = (kind: LineBlockKind) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    applyEdit(applyLineBlock(el.value, el.selectionStart, el.selectionEnd, kind));
+  };
+
+  const handleInsertLink = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    applyEdit(applyLinkFormat(el.value, el.selectionStart, el.selectionEnd));
+  };
+
+  const handleToggleCodeBlock = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    applyEdit(applyCodeBlockFormat(el.value, el.selectionStart, el.selectionEnd));
+  };
+
+  const handleTransformCase = (mode: TextCaseMode) => {
+    const el = textareaRef.current;
+    if (!el) return;
+    applyEdit(transformTextCase(el.value, el.selectionStart, el.selectionEnd, mode));
+  };
+
+  const handleCopySelection = async (): Promise<boolean> => {
+    const el = textareaRef.current;
+    if (!el) return false;
+    const selected = el.value.slice(el.selectionStart, el.selectionEnd);
+    if (!selected) return false;
+    try {
+      await navigator.clipboard.writeText(selected);
+      el.focus();
+      return true;
+    } catch {
+      el.focus();
+      return document.execCommand("copy");
+    }
+  };
+
+  const handleCutSelection = async (): Promise<boolean> => {
+    const el = textareaRef.current;
+    if (!el) return false;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const selected = el.value.slice(start, end);
+    if (!selected) return false;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(selected);
+      copied = true;
+    } catch {
+      el.focus();
+      copied = document.execCommand("copy");
+    }
+    if (!copied) return false;
+    el.focus();
+    el.setSelectionRange(start, end);
+    insertText(el, "");
+    return true;
+  };
+
+  const handlePasteClipboard = async (): Promise<boolean> => {
+    const el = textareaRef.current;
+    if (!el) return false;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    try {
+      const clip = await navigator.clipboard.readText();
+      el.focus();
+      el.setSelectionRange(start, end);
+      insertText(el, clip);
+      return true;
+    } catch {
+      el.focus();
+      return document.execCommand("paste");
+    }
+  };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.altKey) return;
@@ -573,6 +719,7 @@ export function NoteEditor({
               key={tab.path}
               aria-label="Markdown editor"
               onKeyDown={handleKeyDown}
+              onContextMenu={handleTextareaContextMenu}
               onScroll={(e) => {
                 const pre = highlightRef.current;
                 if (pre) {
@@ -624,6 +771,25 @@ export function NoteEditor({
           </div>
         )}
       </div>
+
+      {editorMode !== "preview" && (
+        <EditorContextMenu
+          request={ctxMenu}
+          content={tab.content}
+          selectionStart={ctxSelection.start}
+          selectionEnd={ctxSelection.end}
+          onClose={closeCtxMenu}
+          onToggleInline={handleToggleInline}
+          onClearFormatting={handleClearFormatting}
+          onToggleLineBlock={handleToggleLineBlock}
+          onInsertLink={handleInsertLink}
+          onToggleCodeBlock={handleToggleCodeBlock}
+          onTransformCase={handleTransformCase}
+          onCut={handleCutSelection}
+          onCopy={handleCopySelection}
+          onPaste={handlePasteClipboard}
+        />
+      )}
     </div>
   );
 }

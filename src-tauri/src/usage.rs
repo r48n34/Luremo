@@ -1,5 +1,8 @@
 use serde_json::{json, Value};
-use std::{process::Stdio, time::Duration};
+use std::time::Duration;
+#[cfg(not(windows))]
+use std::process::Stdio;
+#[cfg(not(windows))]
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -38,16 +41,384 @@ pub async fn set_usage_key(provider: String, key: Option<String>) -> Result<(), 
     .map_err(|_| "Could not update the OS credential store".into())
 }
 
+#[cfg(not(windows))]
 fn cli(name: &str) -> Command {
     let mut cmd = Command::new(name);
     cmd.kill_on_drop(true)
+        .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
-    #[cfg(windows)]
-    cmd.creation_flags(0x08000000);
     cmd
 }
 
+#[cfg(windows)]
+mod win_cli {
+    use std::{
+        fs::File,
+        io::{BufRead, BufReader, Read, Write},
+        os::windows::io::FromRawHandle,
+        path::{Path, PathBuf},
+        ptr::{null, null_mut},
+        sync::{Arc, Mutex},
+    };
+    use windows_sys::Win32::{
+        Foundation::{
+            CloseHandle, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+            WAIT_OBJECT_0,
+        },
+        Security::SECURITY_ATTRIBUTES,
+        Storage::FileSystem::{
+            CreateFileW, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+            OPEN_EXISTING,
+        },
+        System::{
+            Pipes::CreatePipe,
+            Threading::{
+                CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
+                CREATE_NO_WINDOW, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES,
+                STARTUPINFOW,
+            },
+        },
+        UI::WindowsAndMessaging::SW_HIDE,
+    };
+
+    struct ProcessGuard(Arc<Mutex<Option<usize>>>);
+
+    impl ProcessGuard {
+        fn new(handle: HANDLE) -> Self {
+            Self(Arc::new(Mutex::new(Some(handle as usize))))
+        }
+
+        fn wait_exit_code(&self, timeout_ms: u32) -> Option<u32> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64);
+            loop {
+                let guard = self.0.lock().ok()?;
+                let raw = (*guard)? as HANDLE;
+                let waited = unsafe { WaitForSingleObject(raw, 0) };
+                if waited == WAIT_OBJECT_0 {
+                    let mut code: u32 = 1;
+                    let ok = unsafe { GetExitCodeProcess(raw, &mut code) };
+                    return (ok != 0).then_some(code);
+                }
+                drop(guard);
+                if std::time::Instant::now() >= deadline {
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        }
+
+        fn kill_and_close(&self) {
+            if let Ok(mut guard) = self.0.lock() {
+                if let Some(raw) = guard.take() {
+                    let h = raw as HANDLE;
+                    unsafe {
+                        TerminateProcess(h, 1);
+                        CloseHandle(h);
+                    }
+                }
+            }
+        }
+
+        fn handle_clone(&self) -> Self {
+            Self(self.0.clone())
+        }
+    }
+
+    impl Drop for ProcessGuard {
+        fn drop(&mut self) {
+            if Arc::strong_count(&self.0) == 1 {
+                self.kill_and_close();
+            }
+        }
+    }
+
+    struct RawHandleGuard(HANDLE);
+
+    impl Drop for RawHandleGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn quote_arg(arg: &str) -> String {
+        if !arg.is_empty() && !arg.chars().any(|c| matches!(c, ' ' | '\t' | '"')) {
+            return arg.to_string();
+        }
+        let mut out = String::from("\"");
+        let mut backslashes = 0usize;
+        for ch in arg.chars() {
+            match ch {
+                '\\' => {
+                    backslashes += 1;
+                    out.push('\\');
+                }
+                '"' => {
+                    out.extend(std::iter::repeat_n('\\', backslashes + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                _ => {
+                    backslashes = 0;
+                    out.push(ch);
+                }
+            }
+        }
+        out.extend(std::iter::repeat_n('\\', backslashes));
+        out.push('"');
+        out
+    }
+
+    fn resolve_program(name: &str) -> Option<PathBuf> {
+        let candidate = Path::new(name);
+        if candidate.is_absolute() || name.contains(['\\', '/']) {
+            return candidate.is_file().then(|| candidate.to_path_buf());
+        }
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+        let exts: Vec<String> = pathext
+            .split(';')
+            .map(|e| e.trim().to_ascii_lowercase())
+            .filter(|e| !e.is_empty())
+            .collect();
+        let has_ext = candidate.extension().is_some();
+        let path_var = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&path_var) {
+            if has_ext {
+                let p = dir.join(name);
+                if p.is_file() {
+                    return Some(p);
+                }
+            } else {
+                for ext in &exts {
+                    let p = dir.join(format!("{name}{ext}"));
+                    if p.is_file() {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn build_invocation(name: &str, args: &[&str]) -> Option<(Vec<u16>, Vec<u16>)> {
+        let resolved = resolve_program(name)?;
+        let ext = resolved
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "cmd" || ext == "bat" {
+            let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
+            let mut inner = quote_arg(&resolved.to_string_lossy());
+            for arg in args {
+                inner.push(' ');
+                inner.push_str(&quote_arg(arg));
+            }
+            let cmdline = format!("{} /d /s /c \"{inner}\"", quote_arg(&comspec));
+            Some((to_wide(&comspec), to_wide(&cmdline)))
+        } else {
+            let resolved_str = resolved.to_string_lossy().into_owned();
+            let mut cmdline = quote_arg(&resolved_str);
+            for arg in args {
+                cmdline.push(' ');
+                cmdline.push_str(&quote_arg(arg));
+            }
+            Some((to_wide(&resolved_str), to_wide(&cmdline)))
+        }
+    }
+
+    struct SpawnedHidden {
+        process: ProcessGuard,
+        stdout: File,
+        stdin: Option<File>,
+    }
+
+    fn spawn_hidden(name: &str, args: &[&str], pipe_stdin: bool) -> Result<SpawnedHidden, String> {
+        let (app_w, mut cmd_w) = build_invocation(name, args).ok_or_else(|| "Not found".to_string())?;
+        let mut sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: null_mut(),
+            bInheritHandle: 1,
+        };
+
+        let nul_path = to_wide("NUL");
+        let nul_raw = unsafe {
+            CreateFileW(
+                nul_path.as_ptr(),
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                &sa,
+                OPEN_EXISTING,
+                0,
+                null_mut(),
+            )
+        };
+        if nul_raw == INVALID_HANDLE_VALUE {
+            return Err("Could not open NUL device".into());
+        }
+        let nul_guard = RawHandleGuard(nul_raw);
+
+        let mut stdout_read: HANDLE = null_mut();
+        let mut stdout_write: HANDLE = null_mut();
+        if unsafe { CreatePipe(&mut stdout_read, &mut stdout_write, &mut sa, 0) } == 0 {
+            return Err("Could not create stdout pipe".into());
+        }
+        let stdout_read_guard = RawHandleGuard(stdout_read);
+        let stdout_write_guard = RawHandleGuard(stdout_write);
+        unsafe { SetHandleInformation(stdout_read, HANDLE_FLAG_INHERIT, 0) };
+
+        let (stdin_read_guard, stdin_write_guard) = if pipe_stdin {
+            let mut r: HANDLE = null_mut();
+            let mut w: HANDLE = null_mut();
+            if unsafe { CreatePipe(&mut r, &mut w, &mut sa, 0) } == 0 {
+                return Err("Could not create stdin pipe".into());
+            }
+            let rg = RawHandleGuard(r);
+            let wg = RawHandleGuard(w);
+            unsafe { SetHandleInformation(w, HANDLE_FLAG_INHERIT, 0) };
+            (Some(rg), Some(wg))
+        } else {
+            (None, None)
+        };
+
+        let mut si = STARTUPINFOW::default();
+        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+        si.wShowWindow = SW_HIDE as u16;
+        si.hStdInput = stdin_read_guard.as_ref().map_or(nul_guard.0, |g| g.0);
+        si.hStdOutput = stdout_write_guard.0;
+        si.hStdError = nul_guard.0;
+
+        let mut pi = PROCESS_INFORMATION::default();
+        let ok = unsafe {
+            CreateProcessW(
+                app_w.as_ptr(),
+                cmd_w.as_mut_ptr(),
+                null(),
+                null(),
+                1,
+                CREATE_NO_WINDOW,
+                null(),
+                null(),
+                &si,
+                &mut pi,
+            )
+        };
+        if ok == 0 {
+            return Err("Could not start process".into());
+        }
+        unsafe { CloseHandle(pi.hThread) };
+
+        // Parent closes child-side pipe ends so reads reach EOF when child exits.
+        drop(stdout_write_guard);
+        drop(stdin_read_guard);
+        drop(nul_guard);
+
+        let stdout_handle = stdout_read_guard.0;
+        std::mem::forget(stdout_read_guard);
+        let stdout = unsafe { File::from_raw_handle(stdout_handle as _) };
+
+        let stdin = stdin_write_guard.map(|g| {
+            let h = g.0;
+            std::mem::forget(g);
+            unsafe { File::from_raw_handle(h as _) }
+        });
+
+        Ok(SpawnedHidden {
+            process: ProcessGuard::new(pi.hProcess),
+            stdout,
+            stdin,
+        })
+    }
+
+    pub async fn run_capture(name: &'static str, args: &'static [&'static str]) -> Result<(bool, Vec<u8>), String> {
+        let proc = spawn_hidden(name, args, false)?;
+        let killer = proc.process.handle_clone();
+        struct KillOnCancel(Option<ProcessGuard>);
+        impl Drop for KillOnCancel {
+            fn drop(&mut self) {
+                if let Some(g) = self.0.take() {
+                    g.kill_and_close();
+                }
+            }
+        }
+        let mut cancel_guard = KillOnCancel(Some(killer));
+        let result = tokio::task::spawn_blocking(move || {
+            let mut stdout = proc.stdout;
+            let mut buf = Vec::new();
+            let _ = stdout.read_to_end(&mut buf);
+            let code = proc.process.wait_exit_code(5000).unwrap_or(1);
+            (code == 0, buf)
+        })
+        .await
+        .map_err(|_| "CLI task failed".to_string())?;
+        cancel_guard.0.take();
+        Ok(result)
+    }
+
+    pub async fn run_codex_rpc() -> Result<serde_json::Value, String> {
+        let proc = spawn_hidden("codex", &["app-server"], true)?;
+        let killer = proc.process.handle_clone();
+        struct KillOnCancel(Option<ProcessGuard>);
+        impl Drop for KillOnCancel {
+            fn drop(&mut self) {
+                if let Some(g) = self.0.take() {
+                    g.kill_and_close();
+                }
+            }
+        }
+        let mut cancel_guard = KillOnCancel(Some(killer));
+        let result = tokio::task::spawn_blocking(move || {
+            let mut input = proc.stdin.ok_or_else(|| "Missing stdin".to_string())?;
+            let reader = BufReader::new(proc.stdout);
+            input
+                .write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"dev-rbox\",\"version\":\"1\"}}}\n")
+                .map_err(|_| "Codex initialization failed".to_string())?;
+            let _ = input.flush();
+            for line in reader.lines().map_while(Result::ok) {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if v["id"] == 1 {
+                    input
+                        .write_all(b"{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n")
+                        .map_err(|_| "Could not request rate limits".to_string())?;
+                    let _ = input.flush();
+                } else if v["id"] == 2 {
+                    proc.process.kill_and_close();
+                    return Ok(v["result"]["rateLimits"].clone());
+                }
+            }
+            proc.process.kill_and_close();
+            Err("Sign in with the Codex CLI to view limits".into())
+        })
+        .await
+        .map_err(|_| "Codex task failed".to_string())?;
+        cancel_guard.0.take();
+        result
+    }
+}
+
+#[cfg(windows)]
+async fn codex() -> Result<Value, String> {
+    win_cli::run_codex_rpc()
+        .await
+        .map_err(|e| {
+            if e == "Not found" {
+                "Install Codex CLI and sign in first".into()
+            } else {
+                e
+            }
+        })
+}
+
+#[cfg(not(windows))]
 async fn codex() -> Result<Value, String> {
     let mut child = cli("codex")
         .arg("app-server")
@@ -70,21 +441,41 @@ async fn codex() -> Result<Value, String> {
     Err("Sign in with the Codex CLI to view limits".into())
 }
 
+async fn run_agy() -> Result<Value, String> {
+    #[cfg(windows)]
+    let (ok, stdout) = win_cli::run_capture("agy", &["usage", "--json"])
+        .await
+        .map_err(|_| "Install Antigravity CLI to view quota")?;
+    #[cfg(not(windows))]
+    let (ok, stdout) = {
+        use tokio::io::AsyncReadExt;
+        let mut child = cli("agy")
+            .args(["usage", "--json"])
+            .spawn()
+            .map_err(|_| "Install Antigravity CLI to view quota")?;
+        let mut buf = Vec::new();
+        if let Some(mut out) = child.stdout.take() {
+            let _ = out.read_to_end(&mut buf).await;
+        }
+        let status = child
+            .wait()
+            .await
+            .map_err(|_| "Install Antigravity CLI to view quota")?;
+        (status.success(), buf)
+    };
+    if !ok {
+        return Err("Sign in with agy and try again".into());
+    }
+    serde_json::from_slice(&stdout)
+        .map_err(|_| "Update agy to a version supporting usage --json".into())
+}
+
 async fn fetch(provider: &str) -> Result<Value, String> {
     if provider == "codex" {
         return codex().await;
     }
     if provider == "agy" {
-        let out = cli("agy")
-            .args(["usage", "--json"])
-            .output()
-            .await
-            .map_err(|_| "Install Antigravity CLI to view quota")?;
-        if !out.status.success() {
-            return Err("Sign in with agy and try again".into());
-        }
-        return serde_json::from_slice(&out.stdout)
-            .map_err(|_| "Update agy to a version supporting usage --json".into());
+        return run_agy().await;
     }
     let key = entry(provider)?
         .get_password()
@@ -262,6 +653,16 @@ mod tests {
         assert_eq!(listed, ["go"]);
         assert_eq!(stored.unwrap(), token);
         assert!(usage_keys().await.is_empty());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn hidden_cli_capture_works() {
+        let (ok, out) = win_cli::run_capture("cmd", &["/c", "echo", "rbox-ok"])
+            .await
+            .unwrap();
+        assert!(ok);
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "rbox-ok");
     }
 
     #[test]

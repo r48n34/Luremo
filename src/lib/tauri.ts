@@ -6,14 +6,15 @@ import type {
   ConflictResolution,
   DeviceCodeStart,
   DevicePollResult,
-  FolderBookmark,
-  FolderBookmarkStatus,
   GitBranchInfo,
   GitCommitInfo,
   GitHubRepo,
   GitHubUser,
   CommitSettingsPreview,
   NoteDocument,
+  PillAiUsageSummary,
+  PillConfig,
+  PillWeatherSnapshot,
   SyncRepoTarget,
   SyncReport,
   SyncStatusSummary,
@@ -37,20 +38,36 @@ export const api = {
     invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),
   confirmExitApp: () => invoke<void>("confirm_exit_app"),
 
-  // Settings
+  // Settings & Synced Terminal Profiles (local directories stay excluded)
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) =>
     invoke<AppSettings>("save_settings", { settings }),
+  getTerminalProfiles: () => invoke<unknown[] | null>("get_terminal_profiles"),
+  saveTerminalProfiles: (profiles: unknown[]) =>
+    invoke<unknown[]>("save_terminal_profiles", { profiles }),
 
-  // OS Folder Navigation
+  // Startup & Desktop Pill
+  getAutostart: () => invoke<boolean>("get_autostart"),
+  setAutostart: (enabled: boolean) => invoke<boolean>("set_autostart", { enabled }),
+  getPillConfig: () => invoke<PillConfig>("get_pill_config"),
+  savePillConfig: (config: PillConfig) => invoke<PillConfig>("save_pill_config", { config }),
+  resetPillPosition: () => invoke<PillConfig>("reset_pill_position"),
+  getPillPanelPlacement: (panelHeight: number) =>
+    invoke<"above" | "below">("get_pill_panel_placement", { panelHeight }),
+  resizePillWindow: (width: number, height: number, anchor: "top" | "bottom" | "center" = "center") =>
+    invoke<void>("resize_pill_window", { width, height, anchor }),
+  getPillWeather: () => invoke<PillWeatherSnapshot>("get_pill_weather"),
+  refreshPillWeather: () => invoke<PillWeatherSnapshot>("refresh_pill_weather"),
+  publishAiUsageSummary: (summary: PillAiUsageSummary | null) =>
+    invoke<void>("publish_ai_usage_summary", { summary }),
+  getAiUsageSummary: () => invoke<PillAiUsageSummary | null>("get_ai_usage_summary"),
+  openMainWindow: (view?: string) => invoke<void>("open_main_window", { view: view ?? null }),
+  showPillContextMenu: () => invoke<void>("show_pill_context_menu"),
+  setWindowZoom: (scaleFactor: number) => invoke<void>("set_window_zoom", { scaleFactor }),
+
+  // File Manager
   openFolderInExplorer: (path: string) =>
     invoke<void>("open_folder_in_explorer", { path }),
-  openFolderInTerminal: (path: string) =>
-    invoke<void>("open_folder_in_terminal", { path }),
-  openFolderInEditor: (path: string, editorCmd: string) =>
-    invoke<void>("open_folder_in_editor", { path, editorCmd }),
-  checkBookmarkPaths: (bookmarks: FolderBookmark[]) =>
-    invoke<FolderBookmarkStatus[]>("check_bookmark_paths", { bookmarks }),
 
   // Native Dialog & External URLs
   pickFolder: async (title = "Select Folder"): Promise<string | null> => {

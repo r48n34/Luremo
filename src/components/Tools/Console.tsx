@@ -3,15 +3,23 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Square, X, Columns2 } from "lucide-react";
-import type { Pane, Session, Workbench } from "../../lib/workbench";
+import { Columns2, FolderOpen, Plus, Square, SquareTerminal, X } from "lucide-react";
+import {
+  blankPane,
+  pathBaseName,
+  toTerminalPayload,
+  type Session,
+  type SessionPane,
+  type Workbench,
+} from "../../lib/workbench";
+import { TermIcon, termColorHex } from "./ProfileMetaControls";
 
 const Screen = memo(function Screen({
   pane,
   job,
   onEnd,
 }: {
-  pane: Pane;
+  pane: SessionPane;
   job: boolean;
   onEnd: (code: number) => void;
 }) {
@@ -75,7 +83,7 @@ const Screen = memo(function Screen({
       resize();
       try {
         const key = await invoke<string>("start_terminal", {
-          pane,
+          pane: toTerminalPayload(pane),
           job,
           cols: term.cols,
           rows: term.rows,
@@ -107,9 +115,11 @@ const Screen = memo(function Screen({
       id.current = "";
     };
   }, [pane, job]);
+  const accentHex = termColorHex(pane.color);
   return (
     <div className="screen">
-      <header>
+      <header style={accentHex ? { borderTop: `2px solid ${accentHex}` } : undefined}>
+        <TermIcon name={pane.icon} size={13} color={pane.color} />
         <strong>{pane.name}</strong>
         <small title={pane.cwd}>{pane.cwd}</small>
         {code === null ? (
@@ -183,31 +193,154 @@ const Group = memo(function Group({
   );
 });
 
-export default function Console({ work, visible }: { work: Workbench; visible: boolean }) {
-  const { active, setActive, sessions, setSessions, finish } = work;
+export default function Console({
+  work,
+  visible,
+  onCloseSession,
+}: {
+  work: Workbench;
+  visible: boolean;
+  onCloseSession?: (session: Session) => void;
+}) {
+  const { active, setActive, sessions, setSessions, finish, profiles, selectedRoot, startOnRoot, start } =
+    work;
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const activeSession = sessions.find((s) => s.id === active);
+  const targetRoot = (!activeSession?.jobId && activeSession?.root) || selectedRoot || "";
+
+  useEffect(() => {
+    if (!menuPos) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (menuRef.current?.contains(target) || target?.closest(".console-run-menu-btn")) return;
+      setMenuPos(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuPos(null);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuPos]);
+
   function close(s: Session) {
+    if (onCloseSession) {
+      onCloseSession(s);
+      return;
+    }
     if (!s.ended && !window.confirm("Close this session and stop its terminals?")) return;
     if (!s.ended) finish(s.id, s.jobId, -1);
     setSessions((prev) => prev.filter((x) => x.id !== s.id));
     if (active === s.id) setActive("");
   }
+
+  const toggleRunMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    if (!targetRoot) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 224;
+    const left = Math.min(Math.max(8, rect.right - menuWidth), window.innerWidth - menuWidth - 8);
+    setMenuPos((prev) => (prev ? null : { top: rect.bottom + 4, left }));
+  };
+
   return (
     <div className="console" hidden={!visible}>
       <div className="session-strip">
         <button className="aui-btn aui-btn-sm" onClick={() => setActive("")}>
           Profiles
         </button>
-        {sessions.map((s) => (
-          <div key={s.id} className={"session-tab " + (s.id === active ? "selected" : "")}>
-            <button onClick={() => setActive(s.id)}>
-              {s.ended ? "○" : "●"} {s.name}
-            </button>
-            <button title="Close session" onClick={() => close(s)}>
-              <X size={14} />
-            </button>
-          </div>
-        ))}
+        {targetRoot && (
+          <span className="session-root-chip" title={targetRoot}>
+            <FolderOpen size={12} />
+            {pathBaseName(targetRoot)}
+          </span>
+        )}
+        <div className="session-tabs-scroll">
+          {sessions.map((s) => (
+            <div key={s.id} className={"session-tab " + (s.id === active ? "selected" : "")}>
+              <button onClick={() => setActive(s.id)} title={s.root || undefined}>
+                <span className={`term-status-dot ${s.ended ? "is-ended" : "is-running"}`} />
+                {s.name}
+              </button>
+              <button title="Close session" onClick={() => close(s)}>
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+        {targetRoot && (
+          <button
+            type="button"
+            className="aui-btn aui-btn-sm console-run-menu-btn"
+            title={`Run another profile in ${targetRoot}`}
+            onClick={toggleRunMenu}
+          >
+            <Plus size={13} />
+            Run
+          </button>
+        )}
       </div>
+      {menuPos && targetRoot && (
+        <div
+          ref={menuRef}
+          className="term-menu-popover"
+          role="menu"
+          style={{ top: menuPos.top, left: menuPos.left }}
+        >
+          <div className="term-menu-header" title={targetRoot}>
+            Run in {pathBaseName(targetRoot)}
+          </div>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              start({
+                id: crypto.randomUUID(),
+                name: pathBaseName(targetRoot) || targetRoot,
+                split: false,
+                root: targetRoot,
+                panes: [blankPane(targetRoot)],
+              });
+              setMenuPos(null);
+            }}
+          >
+            <SquareTerminal size={14} />
+            <span className="term-menu-item-body">
+              <strong>Quick shell</strong>
+              <small>Blank terminal at root</small>
+            </span>
+          </button>
+          {profiles.length > 0 && <div className="term-menu-divider" />}
+          {profiles.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onClick={() => {
+                startOnRoot(p, targetRoot);
+                setMenuPos(null);
+              }}
+            >
+              <TermIcon name={p.icon} size={14} color={p.color} />
+              <span className="term-menu-item-body">
+                <strong>{p.name}</strong>
+                <small>
+                  {p.description ||
+                    `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`}
+                </small>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
       {sessions.map((s) => (
         <div className="session" key={s.id} hidden={active !== s.id}>
           <Group session={s} finish={finish} />

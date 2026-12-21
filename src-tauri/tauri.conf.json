@@ -20,6 +20,8 @@
         "minHeight": 540,
         "center": true,
         "resizable": true,
+        "decorations": false,
+        "visible": false,
         "backgroundColor": "#101012",
         "additionalBrowserArgs": "--enable-logging=stderr --v=1 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection"
       }
