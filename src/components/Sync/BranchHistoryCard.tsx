@@ -186,12 +186,12 @@ export function BranchHistoryCard({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "dev-rbox-settings.json";
+    a.download = "luremo-settings.json";
     document.body.appendChild(a);
     a.click();
     a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify("success", "Exported options to dev-rbox-settings.json");
+    onNotify("success", "Exported options to luremo-settings.json");
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {

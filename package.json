@@ -1,5 +1,5 @@
 {
-  "name": "dev-rbox",
+  "name": "luremo",
   "private": true,
   "version": "0.1.0",
   "description": "Fast, lightweight Rust + Tauri desktop workspace for Markdown notes, Quick Command, and GitHub sync.",

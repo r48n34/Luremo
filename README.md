@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./assets/banner.svg" alt="Dev-RBox — Fast, lightweight Rust + Tauri v2 desktop workspace" width="100%" />
+<img src="./assets/banner.svg" alt="Luremo — Fast, lightweight Rust + Tauri v2 desktop workspace" width="100%" />
 
 <br />
 
@@ -32,12 +32,12 @@
 ---
 
 <p align="center">
-  <img src="./assets/showcase.svg" alt="Dev-RBox Affect UI Workspace Preview" width="100%" />
+  <img src="./assets/showcase.svg" alt="Luremo Affect UI Workspace Preview" width="100%" />
 </p>
 
-## ⚡ Why Dev-RBox?
+## ⚡ Why Luremo?
 
-Most developer knowledge tools are either **heavy Electron apps** that take seconds to open, or **cloud-locked SaaS** that bury your notes behind proprietary formats. **Dev-RBox** takes the opposite route:
+Most developer knowledge tools are either **heavy Electron apps** that take seconds to open, or **cloud-locked SaaS** that bury your notes behind proprietary formats. **Luremo** takes the opposite route:
 
 - **Local-first plain Markdown & MDX** — your notes stay as real `.md` and `.mdx` files you own forever.
 - **Native speed & lean footprint** — powered by **Rust + Tauri v2** (WebView2 on Windows) with code-split lazy loading (`~87 kB` gzipped entry bundle; heavy views like terminals load on demand), optional **Launch at Login**, and **Minimize to System Tray**.
@@ -173,7 +173,7 @@ Open **AI usage** and choose **Check** for a signed-in [Codex CLI](https://learn
   <img src="./assets/sync-flow.svg" alt="Pure-Rust 3-Way GitHub Sync Architecture" width="100%" />
 </p>
 
-Dev-RBox includes a built-in **pure-Rust** sync engine (`reqwest` + `rustls` + `sha2` + `keyring`) that talks directly to the GitHub API — syncing your Markdown/MDX notes, app settings (`settings/app-settings.json`), and terminal profiles (`settings/terminal-profiles.json`) without requiring Git on your machine.
+Luremo includes a built-in **pure-Rust** sync engine (`reqwest` + `rustls` + `sha2` + `keyring`) that talks directly to the GitHub API — syncing your Markdown/MDX notes, app settings (`settings/app-settings.json`), and terminal profiles (`settings/terminal-profiles.json`) without requiring Git on your machine.
 
 - **Auto-sync & conflict control:** Enable auto-sync on app launch and/or on a custom interval, and choose a default conflict strategy (`ask`, `preferLocal`, or `preferRemote`).
 - **Branch & Commit History:** Browse branches, inspect recent commits, preview the settings snapshot stored at a commit, and push local settings on demand.
@@ -194,7 +194,7 @@ Dev-RBox includes a built-in **pure-Rust** sync engine (`reqwest` + `rustls` + `
 ## 🏗 Architecture
 
 ```text
-dev-rbox/
+luremo/
 ├── assets/                          # README banners & visual diagrams
 ├── src/                             # React 19 + TypeScript + Vite frontend
 │   ├── components/
@@ -242,7 +242,7 @@ dev-rbox/
 # Install frontend dependencies
 bun install
 
-# Launch Dev-RBox in development mode (hot reload)
+# Launch Luremo in development mode (hot reload)
 bun run tauri dev
 ```
 
@@ -283,6 +283,6 @@ bun run tauri build
 
 Built with **Rust**, **Tauri v2**, **React 19**, and calm **Affect UI** tokens.
 
-If you find Dev-RBox useful, consider giving it a ⭐ on GitHub!
+If you find Luremo useful, consider giving it a ⭐ on GitHub!
 
 </div>

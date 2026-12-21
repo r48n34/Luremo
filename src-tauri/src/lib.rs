@@ -252,7 +252,7 @@ async fn open_note_window(
     );
 
     let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
-        .title(format!("{} — Dev-RBox", doc.name))
+        .title(format!("{} — Luremo", doc.name))
         .inner_size(760.0, 620.0)
         .min_inner_size(420.0, 320.0)
         .resizable(true)
@@ -636,7 +636,7 @@ async fn get_sync_status(
 }
 
 fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, "open", "Open Dev-RBox", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "open", "Open Luremo", true, None::<&str>)?;
     let toggle_pill_item = CheckMenuItem::with_id(
         app,
         "toggle_pill",
@@ -654,7 +654,7 @@ fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
 
     let mut builder = TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("Dev-RBox")
+        .tooltip("Luremo")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => {
                 let _ = pill::focus_main_window(app, None);
@@ -734,7 +734,7 @@ pub fn run() {
                 .app_data_dir()
                 .expect("failed to resolve application data directory");
             let storage =
-                StorageManager::new(data_dir).expect("failed to initialize Dev-RBox local storage");
+                StorageManager::new(data_dir).expect("failed to initialize Luremo local storage");
             let pill_cfg = storage.get_pill_config().unwrap_or_default();
 
             app.manage(AppState {
@@ -877,5 +877,5 @@ pub fn run() {
             get_sync_status,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Dev-RBox");
+        .expect("error while running Luremo");
 }

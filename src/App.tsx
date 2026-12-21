@@ -824,8 +824,8 @@ export function App() {
         notify(
           "success",
           actual
-            ? "Dev-RBox will start quietly in the system tray on PC login"
-            : "Removed Dev-RBox from PC startup",
+            ? "Luremo will start quietly in the system tray on PC login"
+            : "Removed Luremo from PC startup",
         );
       } catch (err) {
         notify("error", `Could not update startup setting: ${String(err)}`);

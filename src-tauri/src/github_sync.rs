@@ -353,7 +353,7 @@ pub async fn create_sync_repo(
     let desc = description
         .map(|d| d.trim())
         .filter(|d| !d.is_empty())
-        .unwrap_or("Personal notes and settings synced by Dev-RBox");
+        .unwrap_or("Personal notes and settings synced by Luremo");
 
     let resp = client
         .post(format!("{}/user/repos", API_BASE))
@@ -762,7 +762,7 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
         let new_tree_sha =
             create_tree(client, &token, &target, &base_tree_sha, tree_entries).await?;
         let commit_msg = format!(
-            "Dev-RBox sync ({} updated, {} removed)",
+            "Luremo sync ({} updated, {} removed)",
             pushed_count, deleted_remote_count
         );
         let new_commit_sha = create_commit(
@@ -991,7 +991,7 @@ async fn ensure_remote_branch_head(
     if resp.status().as_u16() == 404 || resp.status().as_u16() == 409 {
         // Initialize an empty repository automatically so non-developers never hit empty-repo errors
         let readme_b64 =
-            BASE64.encode(b"# Dev-RBox Sync Repository\n\nManaged automatically by Dev-RBox.\n");
+            BASE64.encode(b"# Luremo Sync Repository\n\nManaged automatically by Luremo.\n");
         let init_resp = client
             .put(format!(
                 "{}/repos/{}/{}/contents/README.md",
@@ -1001,7 +1001,7 @@ async fn ensure_remote_branch_head(
             .header(AUTHORIZATION, format!("Bearer {}", token))
             .header(USER_AGENT, APP_USER_AGENT)
             .json(&serde_json::json!({
-                "message": "Initialize Dev-RBox sync repository",
+                "message": "Initialize Luremo sync repository",
                 "content": readme_b64,
                 "branch": target.branch
             }))
@@ -1542,7 +1542,7 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
         client,
         &token,
         &target,
-        "Dev-RBox settings sync",
+        "Luremo settings sync",
         &new_tree_sha,
         &head_commit_sha,
     )

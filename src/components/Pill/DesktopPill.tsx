@@ -608,8 +608,8 @@ export function DesktopPill() {
         ref={pillRef}
         className="desktop-pill"
         role="region"
-        aria-label="Dev-RBox PC info pill"
-        title="Hover for details · Drag to move · Double-click to open Dev-RBox · Right-click for menu"
+        aria-label="Luremo PC info pill"
+        title="Hover for details · Drag to move · Double-click to open Luremo · Right-click for menu"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishPointerDrag}
@@ -621,7 +621,7 @@ export function DesktopPill() {
           void api.openMainWindow("monitor");
         }}
       >
-        {!layout.hasAnyVisible && <span className="pill-empty-dot">Dev-RBox</span>}
+        {!layout.hasAnyVisible && <span className="pill-empty-dot">Luremo</span>}
 
         {items.clock && <span className="pill-clock">{formatPillTime(now, config.use24Hour)}</span>}
 

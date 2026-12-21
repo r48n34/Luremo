@@ -147,7 +147,7 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
 
     let mut builder =
         WebviewWindowBuilder::new(app, PILL_LABEL, WebviewUrl::App("index.html".into()))
-            .title("Dev-RBox Pill")
+            .title("Luremo Pill")
             .inner_size(DEFAULT_PILL_WIDTH, DEFAULT_PILL_HEIGHT)
             .decorations(false)
             .transparent(true)
@@ -1071,7 +1071,7 @@ pub fn show_pill_context_menu(
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
         return Ok(());
     };
-    let open_item = MenuItem::with_id(&app, "pill_open_app", "Open Dev-RBox", true, None::<&str>)
+    let open_item = MenuItem::with_id(&app, "pill_open_app", "Open Luremo", true, None::<&str>)
         .map_err(|e| e.to_string())?;
     let config_item = MenuItem::with_id(
         &app,

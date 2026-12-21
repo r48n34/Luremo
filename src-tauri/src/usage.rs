@@ -563,7 +563,7 @@ mod win_cli {
             let mut input = proc.stdin.ok_or_else(|| "Missing stdin".to_string())?;
             let reader = BufReader::new(proc.stdout.take(super::MAX_CLI_OUTPUT_BYTES));
             input
-                .write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"dev-rbox\",\"version\":\"1\"}}}\n")
+                .write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"luremo\",\"version\":\"1\"}}}\n")
                 .map_err(|_| "Codex initialization failed".to_string())?;
             let _ = input.flush();
             for line in reader.lines().map_while(Result::ok) {
@@ -618,7 +618,7 @@ async fn codex() -> Result<Value, String> {
             .take(MAX_CLI_OUTPUT_BYTES),
     )
     .lines();
-    input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"dev-rbox\",\"version\":\"1\"}}}\n").await.map_err(|_|"Codex initialization failed")?;
+    input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"luremo\",\"version\":\"1\"}}}\n").await.map_err(|_|"Codex initialization failed")?;
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;

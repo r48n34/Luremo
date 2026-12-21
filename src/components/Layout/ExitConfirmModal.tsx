@@ -67,7 +67,7 @@ export function ExitConfirmModal({
               Unsaved changes before exit
             </h2>
             <p className="exit-modal-subtitle">
-              Some notes or settings have updates that are not saved yet. Save all changes before leaving Dev-RBox?
+              Some notes or settings have updates that are not saved yet. Save all changes before leaving Luremo?
             </p>
           </div>
         </div>

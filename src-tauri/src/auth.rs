@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 const KEYRING_SERVICE: &str = "dev-rbox";
 const KEYRING_USER: &str = "github_access_token";
-pub const APP_USER_AGENT: &str = "Dev-RBox/0.1.0";
+pub const APP_USER_AGENT: &str = "Luremo/0.1.0";
 
 pub fn http_client() -> Result<&'static reqwest::Client, String> {
     static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =

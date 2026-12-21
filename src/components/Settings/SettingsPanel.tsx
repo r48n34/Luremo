@@ -97,7 +97,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: "Desktop Pill",
     title: "Desktop Pill",
     description:
-      "A floating, always-on-top capsule next to the Windows system tray displaying live PC info. Drag to move anywhere, double-click to open Dev-RBox, or right-click for quick actions.",
+      "A floating, always-on-top capsule next to the Windows system tray displaying live PC info. Drag to move anywhere, double-click to open Luremo, or right-click for quick actions.",
     icon: Activity,
     scope: "Saved on this device.",
   },
@@ -528,7 +528,7 @@ export function SettingsPanel({
                 <div className="settings-row-info">
                   <div className="settings-row-title">Show Home Button (Top Left)</div>
                   <div className="settings-row-desc">
-                    Display the Dev-RBox home button in the top-left corner of the toolbar.
+                    Display the Luremo home button in the top-left corner of the toolbar.
                   </div>
                 </div>
                 <button
@@ -547,7 +547,7 @@ export function SettingsPanel({
                 <div className="settings-row-info">
                   <div className="settings-row-title">Top-Left Home Button Target</div>
                   <div className="settings-row-desc">
-                    Select which page opens when you click the Dev-RBox button in the top-left
+                    Select which page opens when you click the Luremo button in the top-left
                     corner.
                   </div>
                 </div>
@@ -764,7 +764,7 @@ export function SettingsPanel({
                   <div className="settings-row-title">Show Desktop Pill</div>
                   <div className="settings-row-desc">
                     Turn the floating desktop PC info pill on or off. Stays visible even when
-                    Dev-RBox is closed to the system tray.
+                    Luremo is closed to the system tray.
                   </div>
                 </div>
                 <button
@@ -1035,7 +1035,7 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Start on PC Login</div>
                     <div className="settings-row-desc">
-                      Launch Dev-RBox automatically when you sign in to your PC. Starts quietly in the
+                      Launch Luremo automatically when you sign in to your PC. Starts quietly in the
                       system tray (and keeps the desktop pill visible if enabled).
                     </div>
                   </div>
@@ -1043,7 +1043,7 @@ export function SettingsPanel({
                     type="button"
                     role="switch"
                     aria-checked={autostartEnabled}
-                    aria-label="Start Dev-RBox on PC login"
+                    aria-label="Start Luremo on PC login"
                     disabled={autostartBusy}
                     className={`aui-switch ${autostartEnabled ? "is-on" : ""}`}
                     onClick={() => void onToggleAutostart(!autostartEnabled)}
@@ -1195,7 +1195,7 @@ export function SettingsPanel({
                 <div className="settings-row-info">
                   <div className="settings-row-title">Auto-Sync on App Launch</div>
                   <div className="settings-row-desc">
-                    Automatically pull latest notes and settings when Dev-RBox starts.
+                    Automatically pull latest notes and settings when Luremo starts.
                   </div>
                 </div>
                 <button
@@ -1221,7 +1221,7 @@ export function SettingsPanel({
                       <div className="settings-row-info">
                         <div className="settings-row-title">Scheduled Auto-Sync</div>
                         <div className="settings-row-desc">
-                          Allow Dev-RBox to sync with your GitHub repository every X interval (
+                          Allow Luremo to sync with your GitHub repository every X interval (
                           {formatSyncInterval(settings.autoSyncIntervalSecs)}).
                         </div>
                       </div>

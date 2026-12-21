@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "note-window",
-  "description": "Capabilities for detached Dev-RBox note windows",
+  "description": "Capabilities for detached Luremo note windows",
   "windows": ["note-*"],
   "permissions": [
     "core:default",

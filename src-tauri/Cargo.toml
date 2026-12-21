@@ -1,12 +1,12 @@
 [package]
-name = "dev-rbox"
+name = "luremo"
 version = "0.1.0"
 description = "Fast, lightweight Rust desktop workspace for Markdown notes, Quick Command, and GitHub sync."
-authors = ["Dev-RBox"]
+authors = ["Luremo"]
 edition = "2021"
 
 [lib]
-name = "dev_rbox_lib"
+name = "luremo_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

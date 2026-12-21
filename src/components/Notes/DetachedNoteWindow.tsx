@@ -90,7 +90,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
           savedContent: doc.content,
           modifiedAt: doc.modifiedAt,
         });
-        document.title = `${doc.name} — Dev-RBox`;
+        document.title = `${doc.name} — Luremo`;
       } catch (err) {
         if (active) setError(String(err));
       } finally {

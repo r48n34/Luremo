@@ -70,9 +70,9 @@ export function TopBar({
             aria-label={`Home — go to ${homeLabel}`}
           >
             <span className="top-bar-mark" aria-hidden="true">
-              RB
+              LR
             </span>
-            <span className="top-bar-name">Dev-RBox</span>
+            <span className="top-bar-name">Luremo</span>
           </button>
         )}
       </div>

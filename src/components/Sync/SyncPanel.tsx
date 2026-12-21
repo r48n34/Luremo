@@ -82,7 +82,7 @@ export function SyncPanel({
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [repoSearch, setRepoSearch] = useState("");
-  const [newRepoName, setNewRepoName] = useState("dev-rbox-sync");
+  const [newRepoName, setNewRepoName] = useState("luremo-sync");
   const [newRepoPrivate, setNewRepoPrivate] = useState(true);
   const [creatingRepo, setCreatingRepo] = useState(false);
   const [connectingRepoId, setConnectingRepoId] = useState<number | null>(null);
@@ -255,7 +255,7 @@ export function SyncPanel({
       const target = await api.githubCreateSyncRepo(
         newRepoName.trim(),
         newRepoPrivate,
-        "Personal notes and settings synced by Dev-RBox"
+        "Personal notes and settings synced by Luremo"
       );
       setShowRepoPicker(false);
       onNotify("success", `Created & connected ${target.owner}/${target.repo}`);
@@ -453,10 +453,10 @@ export function SyncPanel({
                     </p>
                     <ol className="token-guide-steps">
                       <li>
-                        Create a private notes repo first (for example <code>dev-rbox-notes</code>), if you do not have one yet.
+                        Create a private notes repo first (for example <code>luremo-notes</code>), if you do not have one yet.
                       </li>
                       <li>
-                        Open <strong>Fine-grained personal access tokens</strong> and name it <code>Dev-RBox Notes Sync</code> with an expiration (for example 90 days).
+                        Open <strong>Fine-grained personal access tokens</strong> and name it <code>Luremo Notes Sync</code> with an expiration (for example 90 days).
                       </li>
                       <li>
                         Under <strong>Repository access</strong>, select <strong>Only select repositories</strong> and pick only your notes repo.
@@ -634,7 +634,7 @@ export function SyncPanel({
                     style={{ fontFamily: "var(--aui-font-mono)" }}
                     value={newRepoName}
                     onChange={(e) => setNewRepoName(e.target.value)}
-                    placeholder="dev-rbox-sync"
+                    placeholder="luremo-sync"
                   />
                 </div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10 }}>

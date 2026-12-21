@@ -34,7 +34,7 @@ pub enum StorageError {
 
 pub type StorageResult<T> = Result<T, StorageError>;
 
-pub const WELCOME_NOTE: &str = r#"# Welcome to Dev-RBox
+pub const WELCOME_NOTE: &str = r#"# Welcome to Luremo
 
 A fast, lightweight workspace for **Markdown notes**, **Quick Command**, and **GitHub Sync**.
 

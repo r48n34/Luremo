@@ -1065,7 +1065,7 @@ export function Jobs({ work, vault }: Props) {
           <div>
             <h1>Scheduled jobs</h1>
             <p>
-              Runs locally while Dev-RBox is open, including in the tray. Missed runs resume once on
+              Runs locally while Luremo is open, including in the tray. Missed runs resume once on
               launch.
             </p>
           </div>

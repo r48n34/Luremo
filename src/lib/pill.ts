@@ -85,7 +85,7 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
   {
     id: "theme",
     label: "App Theme",
-    description: "Matches Dev-RBox active theme",
+    description: "Matches Luremo active theme",
     swatchBg: "linear-gradient(125deg, var(--aui-surface) 0%, var(--aui-inset) 100%)",
     swatchBorder: "var(--aui-accent-border)",
     swatchInk: "var(--aui-ink)",
