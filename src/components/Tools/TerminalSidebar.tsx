@@ -22,7 +22,11 @@ import type { IdeEntry } from "../../lib/ides";
 import { api } from "../../lib/tauri";
 import {
   blankPane,
+  findBlockedEnvKeys,
+  getPaneSteps,
   isRootPinned,
+  mergeEnv,
+  parseEnvText,
   pathBaseName,
   pathParentLabel,
   resolveRootDropSlot,
@@ -987,28 +991,52 @@ export function TerminalSidebar({
             </span>
           </button>
           {profiles.length > 0 && <div className="term-menu-divider" />}
-          {profiles.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className="term-menu-item"
-              role="menuitem"
-              onClick={() => {
-                work.startOnRoot(p, menu.root);
-                setMenu(null);
-              }}
-            >
-              <TermIcon name={p.icon} size={14} color={p.color} />
-              <span className="term-menu-item-body">
-                <strong>{p.name}</strong>
-                <small>
-                  {p.description ||
-                    `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`}
-                </small>
-              </span>
-              {p.pinned && <Pin size={11} className="term-menu-pin" aria-label="Pinned" />}
-            </button>
-          ))}
+          {profiles.map((p) => {
+            const allEnv = p.panes.reduce<Record<string, string>>(
+              (acc, t) => ({ ...acc, ...mergeEnv(p.env, t.env) }),
+              parseEnvText(p.env),
+            );
+            const envKeys = Object.keys(allEnv);
+            const blockedKeys = findBlockedEnvKeys(allEnv);
+            const cmdCount = p.panes.reduce(
+              (sum, t) => sum + getPaneSteps(t).filter((s) => s.command.trim().length > 0).length,
+              0,
+            );
+            const metaParts = [
+              p.description || `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`,
+              cmdCount > 0 ? `${cmdCount} cmd${cmdCount === 1 ? "" : "s"}` : "",
+              envKeys.length > 0 ? `env: ${envKeys.slice(0, 3).join(", ")}${envKeys.length > 3 ? "…" : ""}` : "",
+              blockedKeys.length > 0 ? "blocked env" : "",
+            ].filter(Boolean);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                title={[
+                  cmdCount > 0
+                    ? `Commands:\n${p.panes.flatMap((t) => getPaneSteps(t).filter((s) => s.command.trim()).map((s) => `[${s.action}] ${s.command.trim()}`)).join("\n")}`
+                    : "",
+                  envKeys.length > 0 ? `Env keys: ${envKeys.join(", ")}` : "",
+                  blockedKeys.length > 0 ? `Blocked env: ${blockedKeys.join(", ")}` : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+                onClick={() => {
+                  work.startOnRoot(p, menu.root);
+                  setMenu(null);
+                }}
+              >
+                <TermIcon name={p.icon} size={14} color={p.color} />
+                <span className="term-menu-item-body">
+                  <strong>{p.name}</strong>
+                  <small>{metaParts.join(" · ")}</small>
+                </span>
+                {p.pinned && <Pin size={11} className="term-menu-pin" aria-label="Pinned" />}
+              </button>
+            );
+          })}
           <div className="term-menu-divider" />
           <button
             type="button"

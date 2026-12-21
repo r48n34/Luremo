@@ -8,6 +8,8 @@ use std::{
 
 const ICON_SIZE: u32 = 64;
 const MAX_BATCH_PATHS: usize = 64;
+const MAX_CACHE_ENTRIES: usize = 512;
+const MAX_BITMAP_DIM: u32 = 1024;
 
 #[derive(Clone)]
 struct CacheEntry {
@@ -21,7 +23,16 @@ fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+pub fn is_unc_or_device_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+}
+
 pub fn is_allowed_app_path(path: &Path) -> bool {
+    let raw = path.to_string_lossy();
+    if is_unc_or_device_path(&raw) {
+        return false;
+    }
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
@@ -41,10 +52,11 @@ fn file_modified_nanos(path: &Path) -> Option<u128> {
 }
 
 fn cache_key(path: &str) -> String {
+    let trimmed = path.trim().replace('/', if cfg!(windows) { "\\" } else { "/" });
     if cfg!(windows) {
-        path.to_ascii_lowercase()
+        trimmed.to_ascii_lowercase()
     } else {
-        path.to_string()
+        trimmed
     }
 }
 
@@ -74,6 +86,9 @@ fn extract_icon_cached(path_str: &str) -> Option<String> {
     let extracted = extract_icon_data_url(path);
 
     if let Ok(mut guard) = cache().lock() {
+        if !guard.contains_key(&key) && guard.len() >= MAX_CACHE_ENTRIES {
+            guard.clear();
+        }
         guard.insert(
             key,
             CacheEntry {
@@ -88,7 +103,11 @@ fn extract_icon_cached(path_str: &str) -> Option<String> {
 
 fn extract_icon_data_url(path: &Path) -> Option<String> {
     let (rgba, width, height) = extract_rgba(path)?;
-    if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
+    if width == 0 || height == 0 || width > MAX_BITMAP_DIM || height > MAX_BITMAP_DIM {
+        return None;
+    }
+    let expected_len = width.checked_mul(height)?.checked_mul(4)? as usize;
+    if rgba.len() != expected_len {
         return None;
     }
     let (final_rgba, final_w, final_h) = if width > ICON_SIZE || height > ICON_SIZE {
@@ -297,6 +316,10 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
         }
         let width = bm.bmWidth as u32;
         let height = bm.bmHeight as u32;
+        if width > MAX_BITMAP_DIM || height > MAX_BITMAP_DIM {
+            return None;
+        }
+        let byte_len = width.checked_mul(height)?.checked_mul(4)? as usize;
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -309,7 +332,7 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
             },
             ..Default::default()
         };
-        let mut bgra = vec![0u8; (width * height * 4) as usize];
+        let mut bgra = vec![0u8; byte_len];
         let lines = unsafe {
             GetDIBits(
                 hdc,
@@ -484,7 +507,10 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
             let expanded = expand_env_wide(&icon_buf);
             let icon_str = wide_buf_to_string(&expanded);
             let icon_path = icon_str.trim();
-            if !icon_path.is_empty() && Path::new(icon_path).is_file() {
+            if !icon_path.is_empty()
+                && !is_unc_or_device_path(icon_path)
+                && Path::new(icon_path).is_file()
+            {
                 if let Some(img) = extract_via_private_extract_icons(hdc, &expanded, icon_idx) {
                     return Some(img);
                 }
@@ -503,7 +529,10 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
             let expanded = expand_env_wide(&target_buf);
             let target_str = wide_buf_to_string(&expanded);
             let target_path = target_str.trim();
-            if !target_path.is_empty() && Path::new(target_path).is_file() {
+            if !target_path.is_empty()
+                && !is_unc_or_device_path(target_path)
+                && Path::new(target_path).is_file()
+            {
                 if let Some(img) = extract_via_private_extract_icons(hdc, &expanded, 0) {
                     return Some(img);
                 }
@@ -547,8 +576,12 @@ fn extract_rgba(_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 #[tauri::command]
-pub async fn app_icons(paths: Vec<String>) -> HashMap<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+pub async fn app_icons(
+    window: tauri::WebviewWindow,
+    paths: Vec<String>,
+) -> Result<HashMap<String, String>, String> {
+    crate::require_main_window(&window)?;
+    Ok(tauri::async_runtime::spawn_blocking(move || {
         let mut out = HashMap::new();
         let mut seen = HashSet::new();
         for raw in paths.into_iter().take(MAX_BATCH_PATHS) {
@@ -563,12 +596,14 @@ pub async fn app_icons(paths: Vec<String>) -> HashMap<String, String> {
         out
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or_default())
 }
 
 #[tauri::command]
-pub fn clear_app_icon_cache() {
+pub fn clear_app_icon_cache(window: tauri::WebviewWindow) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     clear_cache();
+    Ok(())
 }
 
 #[cfg(test)]
@@ -584,6 +619,10 @@ mod tests {
         std::fs::write(&txt, "hi").expect("write");
         assert!(!is_allowed_app_path(&txt));
         assert!(extract_icon_cached(&txt.to_string_lossy()).is_none());
+        assert!(is_unc_or_device_path(r"\\server\share\app.exe"));
+        assert!(is_unc_or_device_path(r"\\?\UNC\server\share\app.exe"));
+        assert!(is_unc_or_device_path("//server/share/app.exe"));
+        assert!(!is_allowed_app_path(Path::new(r"\\server\share\app.exe")));
     }
 
     #[cfg(windows)]

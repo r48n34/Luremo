@@ -604,16 +604,22 @@ fn do_reset_pill_position(app: &AppHandle) -> Result<PillConfig, String> {
 }
 
 #[tauri::command]
-pub fn get_pill_config(state: State<'_, AppState>) -> Result<PillConfig, String> {
+pub fn get_pill_config(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<PillConfig, String> {
+    crate::require_main_or_pill_window(&window)?;
     state.storage.get_pill_config().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn save_pill_config(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     config: PillConfig,
 ) -> Result<PillConfig, String> {
+    crate::require_main_window(&window)?;
     let storage = state.storage.clone();
     let (prev, saved) = tauri::async_runtime::spawn_blocking(move || {
         let prev = storage.get_pill_config().unwrap_or_default();
@@ -641,12 +647,21 @@ pub async fn save_pill_config(
 }
 
 #[tauri::command]
-pub fn reset_pill_position(app: AppHandle) -> Result<PillConfig, String> {
+pub fn reset_pill_position(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<PillConfig, String> {
+    crate::require_main_window(&window)?;
     do_reset_pill_position(&app)
 }
 
 #[tauri::command]
-pub fn get_pill_panel_placement(app: AppHandle, panel_height: f64) -> Result<String, String> {
+pub fn get_pill_panel_placement(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    panel_height: f64,
+) -> Result<String, String> {
+    crate::require_pill_window(&window)?;
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
         return Ok("above".to_string());
     };
@@ -681,11 +696,13 @@ pub fn get_pill_panel_placement(app: AppHandle, panel_height: f64) -> Result<Str
 
 #[tauri::command]
 pub fn resize_pill_window(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     width: f64,
     height: f64,
     anchor: Option<String>,
 ) -> Result<(), String> {
+    crate::require_pill_window(&window)?;
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
         return Ok(());
     };
@@ -797,10 +814,12 @@ pub fn resize_pill_window(
 
 #[tauri::command]
 pub async fn get_pill_weather(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     weather_state: State<'_, WeatherState>,
 ) -> Result<PillWeatherSnapshot, String> {
+    crate::require_main_or_pill_window(&window)?;
     let storage = state.storage.clone();
     let cfg = tauri::async_runtime::spawn_blocking(move || {
         storage.get_pill_config().map_err(|e| e.to_string())
@@ -814,10 +833,12 @@ pub async fn get_pill_weather(
 
 #[tauri::command]
 pub async fn refresh_pill_weather(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     state: State<'_, AppState>,
     weather_state: State<'_, WeatherState>,
 ) -> Result<PillWeatherSnapshot, String> {
+    crate::require_main_window(&window)?;
     let storage = state.storage.clone();
     let cfg = tauri::async_runtime::spawn_blocking(move || {
         storage.get_pill_config().map_err(|e| e.to_string())
@@ -831,10 +852,12 @@ pub async fn refresh_pill_weather(
 
 #[tauri::command]
 pub fn publish_ai_usage_summary(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     runtime: State<'_, PillRuntime>,
     summary: Option<PillAiUsageSummary>,
 ) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     if let Ok(mut guard) = runtime.usage_summary.lock() {
         *guard = summary.clone();
     }
@@ -844,13 +867,20 @@ pub fn publish_ai_usage_summary(
 
 #[tauri::command]
 pub fn get_ai_usage_summary(
+    window: tauri::WebviewWindow,
     runtime: State<'_, PillRuntime>,
 ) -> Result<Option<PillAiUsageSummary>, String> {
+    crate::require_main_or_pill_window(&window)?;
     Ok(runtime.usage_summary.lock().ok().and_then(|g| g.clone()))
 }
 
 #[tauri::command]
-pub fn open_main_window(app: AppHandle, view: Option<String>) -> Result<(), String> {
+pub fn open_main_window(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    view: Option<String>,
+) -> Result<(), String> {
+    crate::require_main_or_pill_window(&window)?;
     focus_main_window(&app, view)
 }
 
@@ -954,12 +984,14 @@ fn apply_drag_position_win(
 
 #[tauri::command]
 pub fn drag_pill_window(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     offset_x: f64,
     offset_y: f64,
     width: Option<f64>,
     height: Option<f64>,
 ) -> Result<(), String> {
+    crate::require_pill_window(&window)?;
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
         return Ok(());
     };
@@ -981,10 +1013,12 @@ pub fn drag_pill_window(
 
 #[tauri::command]
 pub fn end_pill_drag(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     offset_x: Option<f64>,
     offset_y: Option<f64>,
 ) -> Result<(), String> {
+    crate::require_pill_window(&window)?;
     let runtime = app.state::<PillRuntime>();
     runtime.set_anchored_right(None);
     runtime.suppress_move_events(Duration::from_millis(250));
@@ -1029,7 +1063,11 @@ pub fn end_pill_drag(
 }
 
 #[tauri::command]
-pub fn show_pill_context_menu(app: AppHandle) -> Result<(), String> {
+pub fn show_pill_context_menu(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<(), String> {
+    crate::require_pill_window(&window)?;
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
         return Ok(());
     };

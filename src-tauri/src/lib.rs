@@ -33,22 +33,76 @@ struct AppState {
     sync_lock: tokio::sync::Mutex<()>,
 }
 
+pub(crate) fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" {
+        Ok(())
+    } else {
+        Err("Command is only permitted from the main window.".to_string())
+    }
+}
+
+pub(crate) fn require_main_or_note_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if label == "main" || label.starts_with("note-") {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
+pub(crate) fn require_main_or_pill_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if label == "main" || label == pill::PILL_LABEL {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
+pub(crate) fn require_pill_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == pill::PILL_LABEL {
+        Ok(())
+    } else {
+        Err("Command is only permitted from the desktop pill window.".to_string())
+    }
+}
+
+fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if label == "main" || label == pill::PILL_LABEL || label.starts_with("note-") {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
 #[tauri::command]
-fn get_vault_tree(state: State<'_, AppState>) -> Result<Vec<VaultEntry>, String> {
+fn get_vault_tree(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<VaultEntry>, String> {
+    require_main_or_note_window(&window)?;
     state.storage.list_vault_tree().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn read_note(state: State<'_, AppState>, path: String) -> Result<NoteDocument, String> {
+fn read_note(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<NoteDocument, String> {
+    require_main_or_note_window(&window)?;
     state.storage.read_note(&path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn save_note(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     path: String,
     content: String,
 ) -> Result<NoteDocument, String> {
+    require_main_or_note_window(&window)?;
     state
         .storage
         .save_note(&path, &content)
@@ -57,10 +111,12 @@ fn save_note(
 
 #[tauri::command]
 fn create_note(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     path: String,
     content: Option<String>,
 ) -> Result<NoteDocument, String> {
+    require_main_window(&window)?;
     state
         .storage
         .create_note(&path, content.as_deref())
@@ -68,7 +124,12 @@ fn create_note(
 }
 
 #[tauri::command]
-fn create_note_folder(state: State<'_, AppState>, path: String) -> Result<String, String> {
+fn create_note_folder(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<String, String> {
+    require_main_window(&window)?;
     state
         .storage
         .create_folder(&path)
@@ -77,10 +138,12 @@ fn create_note_folder(state: State<'_, AppState>, path: String) -> Result<String
 
 #[tauri::command]
 fn rename_note_entry(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     old_path: String,
     new_path: String,
 ) -> Result<String, String> {
+    require_main_window(&window)?;
     state
         .storage
         .rename_entry(&old_path, &new_path)
@@ -88,15 +151,22 @@ fn rename_note_entry(
 }
 
 #[tauri::command]
-fn delete_note_entry(state: State<'_, AppState>, path: String) -> Result<(), String> {
+fn delete_note_entry(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
     state.storage.delete_entry(&path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn search_notes(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     request: NoteSearchRequest,
 ) -> Result<Vec<NoteSearchResult>, String> {
+    require_main_window(&window)?;
     let storage = state.storage.clone();
     tauri::async_runtime::spawn_blocking(move || {
         storage.search_notes(&request).map_err(|e| e.to_string())
@@ -106,7 +176,12 @@ async fn search_notes(
 }
 
 #[tauri::command]
-fn reveal_note_in_os(state: State<'_, AppState>, path: String) -> Result<(), String> {
+fn reveal_note_in_os(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(), String> {
+    require_main_or_note_window(&window)?;
     let full = state
         .storage
         .resolve_vault_path(&path)
@@ -129,15 +204,15 @@ fn shutdown_app(app: &tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn confirm_exit_app(app: tauri::AppHandle) {
+fn confirm_exit_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+    require_main_window(&window)?;
     shutdown_app(&app);
+    Ok(())
 }
 
 #[tauri::command]
 fn set_window_zoom(window: tauri::WebviewWindow, scale_factor: f64) -> Result<(), String> {
-    if window.label() == pill::PILL_LABEL {
-        return Err("Desktop pill does not support zoom.".to_string());
-    }
+    require_main_or_note_window(&window)?;
     if !scale_factor.is_finite() {
         return Err("Invalid zoom factor.".to_string());
     }
@@ -148,12 +223,14 @@ fn set_window_zoom(window: tauri::WebviewWindow, scale_factor: f64) -> Result<()
 
 #[tauri::command]
 async fn open_note_window(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
     x: Option<f64>,
     y: Option<f64>,
 ) -> Result<(), String> {
+    require_main_or_note_window(&window)?;
     let storage = state.storage.clone();
     let doc = tauri::async_runtime::spawn_blocking(move || {
         storage.read_note(&path).map_err(|e| e.to_string())
@@ -207,16 +284,22 @@ async fn open_note_window(
 }
 
 #[tauri::command]
-fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+fn get_settings(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<AppSettings, String> {
+    require_any_known_window(&window)?;
     state.storage.get_settings().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn save_settings(
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
+    require_main_window(&window)?;
     let saved = state
         .storage
         .save_settings(&settings)
@@ -226,7 +309,11 @@ fn save_settings(
 }
 
 #[tauri::command]
-fn get_terminal_profiles(state: State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
+fn get_terminal_profiles(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    require_main_window(&window)?;
     state
         .storage
         .get_terminal_profiles()
@@ -235,9 +322,11 @@ fn get_terminal_profiles(state: State<'_, AppState>) -> Result<Option<serde_json
 
 #[tauri::command]
 fn save_terminal_profiles(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     profiles: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    require_main_window(&window)?;
     state
         .storage
         .save_terminal_profiles(&profiles)
@@ -245,7 +334,8 @@ fn save_terminal_profiles(
 }
 
 #[tauri::command]
-fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
+fn get_autostart(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<bool, String> {
+    require_main_window(&window)?;
     #[cfg(desktop)]
     {
         use tauri_plugin_autostart::ManagerExt;
@@ -259,7 +349,12 @@ fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+fn set_autostart(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    enabled: bool,
+) -> Result<bool, String> {
+    require_main_window(&window)?;
     #[cfg(desktop)]
     {
         use tauri_plugin_autostart::ManagerExt;
@@ -279,23 +374,29 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn open_folder_in_explorer(path: String) -> Result<(), String> {
+fn open_folder_in_explorer(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
+    require_main_window(&window)?;
     os_nav::open_folder_in_explorer(&path)
 }
 
 #[tauri::command]
-async fn detect_installed_ides() -> Vec<os_nav::DetectedIde> {
-    tauri::async_runtime::spawn_blocking(os_nav::detect_installed_ides)
+async fn detect_installed_ides(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<os_nav::DetectedIde>, String> {
+    require_main_window(&window)?;
+    Ok(tauri::async_runtime::spawn_blocking(os_nav::detect_installed_ides)
         .await
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 #[tauri::command]
 async fn open_folder_in_ide(
+    window: tauri::WebviewWindow,
     folder: String,
     command: String,
     args: Option<String>,
 ) -> Result<(), String> {
+    require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         os_nav::open_folder_in_ide(&folder, &command, args.as_deref())
     })
@@ -304,7 +405,12 @@ async fn open_folder_in_ide(
 }
 
 #[tauri::command]
-async fn open_external_terminal(path: String, shell: Option<String>) -> Result<(), String> {
+async fn open_external_terminal(
+    window: tauri::WebviewWindow,
+    path: String,
+    shell: Option<String>,
+) -> Result<(), String> {
+    require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         os_nav::open_external_terminal(&path, shell.as_deref())
     })
@@ -318,7 +424,11 @@ const GITHUB_BROWSER_SIGN_IN_DISABLED_MSG: &str =
     "GitHub browser sign-in is temporarily disabled. Please connect with a GitHub personal access token instead.";
 
 #[tauri::command]
-async fn github_device_flow_start(client_id: String) -> Result<DeviceCodeStart, String> {
+async fn github_device_flow_start(
+    window: tauri::WebviewWindow,
+    client_id: String,
+) -> Result<DeviceCodeStart, String> {
+    require_main_window(&window)?;
     if !GITHUB_BROWSER_SIGN_IN_ENABLED {
         return Err(GITHUB_BROWSER_SIGN_IN_DISABLED_MSG.to_string());
     }
@@ -327,10 +437,12 @@ async fn github_device_flow_start(client_id: String) -> Result<DeviceCodeStart, 
 
 #[tauri::command]
 async fn github_device_flow_poll(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     client_id: String,
     device_code: String,
 ) -> Result<DevicePollResult, String> {
+    require_main_window(&window)?;
     if !GITHUB_BROWSER_SIGN_IN_ENABLED {
         return Err(GITHUB_BROWSER_SIGN_IN_DISABLED_MSG.to_string());
     }
@@ -346,9 +458,11 @@ async fn github_device_flow_poll(
 
 #[tauri::command]
 async fn github_login_with_token(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     token: String,
 ) -> Result<GitHubUser, String> {
+    require_main_window(&window)?;
     let user = auth::login_with_token(&token).await?;
     state.auth_gen.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut guard) = state.cached_user.lock() {
@@ -358,7 +472,11 @@ async fn github_login_with_token(
 }
 
 #[tauri::command]
-async fn github_logout(state: State<'_, AppState>) -> Result<(), String> {
+async fn github_logout(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    require_main_window(&window)?;
     state.auth_gen.fetch_add(1, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(auth::delete_token)
         .await
@@ -370,76 +488,103 @@ async fn github_logout(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn github_list_repos() -> Result<Vec<GitHubRepo>, String> {
+async fn github_list_repos(window: tauri::WebviewWindow) -> Result<Vec<GitHubRepo>, String> {
+    require_main_window(&window)?;
     github_sync::list_repos().await
 }
 
 #[tauri::command]
 async fn github_create_sync_repo(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     name: String,
     is_private: bool,
     description: Option<String>,
 ) -> Result<SyncRepoTarget, String> {
+    require_main_window(&window)?;
     let _guard = state.sync_lock.lock().await;
     github_sync::create_sync_repo(&state.storage, &name, is_private, description.as_deref()).await
 }
 
 #[tauri::command]
 async fn github_select_sync_repo(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     target: SyncRepoTarget,
 ) -> Result<SyncRepoTarget, String> {
+    require_main_window(&window)?;
     let _guard = state.sync_lock.lock().await;
     github_sync::select_sync_repo(&state.storage, target)
 }
 
 #[tauri::command]
-async fn sync_now(state: State<'_, AppState>) -> Result<SyncReport, String> {
+async fn sync_now(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<SyncReport, String> {
+    require_main_window(&window)?;
     let _guard = state.sync_lock.lock().await;
     github_sync::sync_now(&state.storage).await
 }
 
 #[tauri::command]
-async fn github_list_branches(state: State<'_, AppState>) -> Result<Vec<GitBranchInfo>, String> {
+async fn github_list_branches(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Vec<GitBranchInfo>, String> {
+    require_main_window(&window)?;
     github_sync::list_branches(&state.storage).await
 }
 
 #[tauri::command]
 async fn github_list_commits(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     branch: Option<String>,
 ) -> Result<Vec<GitCommitInfo>, String> {
+    require_main_window(&window)?;
     github_sync::list_commits(&state.storage, branch.as_deref()).await
 }
 
 #[tauri::command]
 async fn github_preview_commit_settings(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     commit_sha: String,
 ) -> Result<CommitSettingsPreview, String> {
+    require_main_window(&window)?;
     github_sync::preview_commit_settings(&state.storage, &commit_sha).await
 }
 
 #[tauri::command]
-async fn github_push_settings_now(state: State<'_, AppState>) -> Result<String, String> {
+async fn github_push_settings_now(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    require_main_window(&window)?;
     let _guard = state.sync_lock.lock().await;
     github_sync::push_settings_now(&state.storage).await
 }
 
 #[tauri::command]
 async fn resolve_sync_conflict(
+    window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     repo_path: String,
     resolution: ConflictResolution,
     remote_content: String,
 ) -> Result<(), String> {
+    require_main_window(&window)?;
     let _guard = state.sync_lock.lock().await;
     github_sync::resolve_conflict(&state.storage, &repo_path, resolution, &remote_content).await
 }
 
 #[tauri::command]
-async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusSummary, String> {
+async fn get_sync_status(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<SyncStatusSummary, String> {
+    require_main_window(&window)?;
     let storage = state.storage.clone();
     let (sync_state, token, pending, vault_dir) = tauri::async_runtime::spawn_blocking(move || {
         let sync_state = storage.load_sync_state().map_err(|e| e.to_string())?;

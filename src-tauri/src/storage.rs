@@ -14,6 +14,9 @@ use thiserror::Error;
 use walkdir::WalkDir;
 
 const MAX_TREE_DEPTH: usize = 32;
+const MAX_TERMINAL_PROFILES: usize = 200;
+const MAX_PANES_PER_PROFILE: usize = 16;
+const MAX_STEPS_PER_PANE: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -87,8 +90,53 @@ pub struct StorageManager {
     config_lock: Arc<Mutex<()>>,
 }
 
+fn set_owner_only_file_permissions(file: &fs::File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = file;
+    }
+    Ok(())
+}
+
+fn set_owner_only_dir_permissions(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+}
+
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 // Stage on the same filesystem so readers never see a partial note.
-fn write_atomic(path: &Path, bytes: &[u8], create_only: bool) -> StorageResult<()> {
+fn write_atomic(
+    path: &Path,
+    bytes: &[u8],
+    create_only: bool,
+    owner_only: bool,
+) -> StorageResult<()> {
     let parent = path
         .parent()
         .ok_or_else(|| StorageError::InvalidPath(path.display().to_string()))?;
@@ -97,6 +145,9 @@ fn write_atomic(path: &Path, bytes: &[u8], create_only: bool) -> StorageResult<(
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     if create_only {
+        if owner_only {
+            set_owner_only_file_permissions(tmp.as_file())?;
+        }
         tmp.persist_noclobber(path).map_err(|e| e.error)?;
     } else {
         if let Ok(meta) = fs::metadata(path) {
@@ -104,7 +155,12 @@ fn write_atomic(path: &Path, bytes: &[u8], create_only: bool) -> StorageResult<(
             if permissions.readonly() {
                 return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied).into());
             }
-            tmp.as_file().set_permissions(permissions)?;
+            if !owner_only {
+                tmp.as_file().set_permissions(permissions)?;
+            }
+        }
+        if owner_only {
+            set_owner_only_file_permissions(tmp.as_file())?;
         }
         tmp.persist(path).map_err(|e| e.error)?;
     }
@@ -158,7 +214,9 @@ impl StorageManager {
     }
 
     fn ensure_initialized(&self) -> StorageResult<()> {
-        fs::create_dir_all(self.meta_dir())?;
+        let meta = self.meta_dir();
+        fs::create_dir_all(&meta)?;
+        set_owner_only_dir_permissions(&meta);
 
         if !self.settings_file().exists() {
             let defaults = AppSettings::default();
@@ -259,11 +317,7 @@ impl StorageManager {
         }
         let raw = fs::read_to_string(path)?;
         let value: serde_json::Value = serde_json::from_str(&raw)?;
-        if !value.is_array() {
-            return Err(StorageError::InvalidPath(
-                "Terminal profiles file must be a JSON array.".to_string(),
-            ));
-        }
+        validate_terminal_profiles_value(&value)?;
         Ok(Some(value))
     }
 
@@ -271,11 +325,7 @@ impl StorageManager {
         &self,
         profiles: &serde_json::Value,
     ) -> StorageResult<serde_json::Value> {
-        if !profiles.is_array() {
-            return Err(StorageError::InvalidPath(
-                "Terminal profiles must be a JSON array.".to_string(),
-            ));
-        }
+        validate_terminal_profiles_value(profiles)?;
         let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.terminal_profiles_file(), profiles)?;
         Ok(profiles.clone())
@@ -296,7 +346,7 @@ impl StorageManager {
     }
 
     fn write_json_atomic<T: Serialize>(&self, path: &Path, value: &T) -> StorageResult<()> {
-        write_atomic(path, &serde_json::to_vec_pretty(value)?, false)
+        write_atomic(path, &serde_json::to_vec_pretty(value)?, false, true)
     }
 
     pub fn resolve_vault_path(&self, rel_path: &str) -> StorageResult<PathBuf> {
@@ -344,7 +394,7 @@ impl StorageManager {
         if !full.is_file() {
             return Err(StorageError::NotFound(clean_rel));
         }
-        write_atomic(&full, content.as_bytes(), false)?;
+        write_atomic(&full, content.as_bytes(), false, false)?;
         let meta = fs::metadata(&full)?;
         Ok(NoteDocument {
             path: clean_rel.clone(),
@@ -368,7 +418,7 @@ impl StorageManager {
         let body = initial_content
             .map(|s| s.to_string())
             .unwrap_or_else(|| format!("# {}\n\n", title));
-        write_atomic(&full, body.as_bytes(), true)?;
+        write_atomic(&full, body.as_bytes(), true, false)?;
         let meta = fs::metadata(&full)?;
         Ok(NoteDocument {
             path: clean_rel,
@@ -595,6 +645,7 @@ impl StorageManager {
     pub fn synced_settings_bytes(&self) -> StorageResult<Vec<u8>> {
         let mut synced_settings = self.get_settings()?;
         synced_settings.vault_path = None;
+        synced_settings.github_client_id.clear();
         Ok(serde_json::to_string_pretty(&synced_settings)?.into_bytes())
     }
 
@@ -622,26 +673,26 @@ impl StorageManager {
         if repo_path == "settings/app-settings.json" {
             let mut incoming: AppSettings = serde_json::from_slice(bytes)?;
             let current = self.get_settings().unwrap_or_default();
-            // Preserve machine-local vault_path and local OAuth client_id if incoming is empty
+            // Always preserve machine-local and security-relevant preferences on sync pull
             incoming.vault_path = current.vault_path;
-            if incoming.github_client_id.trim().is_empty()
-                && !current.github_client_id.trim().is_empty()
-            {
-                incoming.github_client_id = current.github_client_id;
-            }
+            incoming.github_client_id = current.github_client_id;
+            incoming.sync_conflict_strategy = current.sync_conflict_strategy;
+            incoming.close_behavior = current.close_behavior;
+            incoming.minimize_to_tray = current.minimize_to_tray;
             self.save_settings(&incoming)?;
             return Ok(());
         }
 
         if repo_path == "settings/terminal-profiles.json" {
             let incoming: serde_json::Value = serde_json::from_slice(bytes)?;
+            validate_terminal_profiles_value(&incoming)?;
             self.save_terminal_profiles(&incoming)?;
             return Ok(());
         }
 
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
-            write_atomic(&full, bytes, false)?;
+            write_atomic(&full, bytes, false, false)?;
         }
         Ok(())
     }
@@ -676,17 +727,120 @@ pub fn has_hidden_component(path: &Path) -> bool {
     })
 }
 
+pub fn validate_terminal_profiles_value(value: &serde_json::Value) -> StorageResult<()> {
+    let arr = value.as_array().ok_or_else(|| {
+        StorageError::InvalidPath("Terminal profiles must be a JSON array.".to_string())
+    })?;
+    if arr.len() > MAX_TERMINAL_PROFILES {
+        return Err(StorageError::InvalidPath(format!(
+            "Too many terminal profiles (max {}).",
+            MAX_TERMINAL_PROFILES
+        )));
+    }
+    for (idx, item) in arr.iter().enumerate() {
+        let obj = item.as_object().ok_or_else(|| {
+            StorageError::InvalidPath(format!("Terminal profile at index {} must be an object.", idx))
+        })?;
+        let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if id.is_empty() || name.is_empty() {
+            return Err(StorageError::InvalidPath(format!(
+                "Terminal profile at index {} requires non-empty string 'id' and 'name'.",
+                idx
+            )));
+        }
+        let panes = obj
+            .get("panes")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| {
+                StorageError::InvalidPath(format!(
+                    "Terminal profile '{}' must contain a 'panes' array.",
+                    name
+                ))
+            })?;
+        if panes.len() > MAX_PANES_PER_PROFILE {
+            return Err(StorageError::InvalidPath(format!(
+                "Terminal profile '{}' has too many panes (max {}).",
+                name, MAX_PANES_PER_PROFILE
+            )));
+        }
+        for pane in panes {
+            let pobj = pane.as_object().ok_or_else(|| {
+                StorageError::InvalidPath(format!(
+                    "Pane entry in profile '{}' must be an object.",
+                    name
+                ))
+            })?;
+            if let Some(steps) = pobj.get("steps") {
+                let sarr = steps.as_array().ok_or_else(|| {
+                    StorageError::InvalidPath(format!(
+                        "Pane 'steps' in profile '{}' must be an array.",
+                        name
+                    ))
+                })?;
+                if sarr.len() > MAX_STEPS_PER_PANE {
+                    return Err(StorageError::InvalidPath(format!(
+                        "Pane in profile '{}' has too many steps (max {}).",
+                        name, MAX_STEPS_PER_PANE
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Forces `askBeforeRun = true` and `askBeforeRunOnStartup = true` on any profile
+/// that is newly added or changed compared to the existing local profiles.
+pub fn enforce_confirm_on_changed_profiles(
+    current: Option<&serde_json::Value>,
+    incoming: &serde_json::Value,
+) -> StorageResult<serde_json::Value> {
+    validate_terminal_profiles_value(incoming)?;
+    let mut existing_by_id: BTreeMap<String, &serde_json::Value> = BTreeMap::new();
+    if let Some(serde_json::Value::Array(curr_arr)) = current {
+        for item in curr_arr {
+            if let Some(id) = item.get("id").and_then(|v| v.as_str()) {
+                existing_by_id.insert(id.to_string(), item);
+            }
+        }
+    }
+
+    let arr = incoming.as_array().unwrap();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let mut cloned = item.clone();
+        let id = cloned
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let unchanged = existing_by_id.get(id).is_some_and(|prev| *prev == item);
+        if !unchanged {
+            if let Some(obj) = cloned.as_object_mut() {
+                obj.insert("askBeforeRun".to_string(), serde_json::Value::Bool(true));
+                obj.insert(
+                    "askBeforeRunOnStartup".to_string(),
+                    serde_json::Value::Bool(true),
+                );
+            }
+        }
+        out.push(cloned);
+    }
+    Ok(serde_json::Value::Array(out))
+}
+
 fn ensure_within_vault(vault: &Path, candidate: &Path) -> StorageResult<()> {
-    let Ok(vault_canon) = fs::canonicalize(vault) else {
-        return Ok(());
-    };
+    let vault_canon = fs::canonicalize(vault).map_err(|_| {
+        StorageError::InvalidPath("Vault directory is unavailable or invalid".to_string())
+    })?;
     let mut probe = candidate;
     loop {
         if let Ok(meta) = fs::symlink_metadata(probe) {
-            if meta.file_type().is_symlink() {
+            if is_reparse_or_symlink(&meta) {
                 let target_canon = fs::canonicalize(probe).map_err(|_| {
                     StorageError::InvalidPath(
-                        "Path traversal via symlink outside vault is forbidden".to_string(),
+                        "Path traversal via symlink or junction outside vault is forbidden"
+                            .to_string(),
                     )
                 })?;
                 if !target_canon.starts_with(&vault_canon) {
@@ -695,14 +849,17 @@ fn ensure_within_vault(vault: &Path, candidate: &Path) -> StorageResult<()> {
                     ));
                 }
             }
-            if let Ok(probe_canon) = fs::canonicalize(probe) {
-                if !probe_canon.starts_with(&vault_canon) {
-                    return Err(StorageError::InvalidPath(
-                        "Path traversal outside vault is forbidden".to_string(),
-                    ));
-                }
-                break;
+            let probe_canon = fs::canonicalize(probe).map_err(|_| {
+                StorageError::InvalidPath(
+                    "Unable to verify path containment within vault".to_string(),
+                )
+            })?;
+            if !probe_canon.starts_with(&vault_canon) {
+                return Err(StorageError::InvalidPath(
+                    "Path traversal outside vault is forbidden".to_string(),
+                ));
             }
+            break;
         }
         match probe.parent() {
             Some(parent) if parent != probe => probe = parent,
@@ -914,9 +1071,12 @@ fn build_tree(root: &Path, current: &Path, depth: usize) -> StorageResult<Vec<Va
         if file_name.starts_with('.') {
             continue;
         }
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
+        if is_reparse_or_symlink(&meta) {
+            continue;
+        }
         let rel = path
             .strip_prefix(root)
             .map(path_to_unix_string)
@@ -1155,5 +1315,62 @@ mod tests {
             mgr.read_synced_file_text("notes/Work/Public.md").unwrap(),
             "hello"
         );
+    }
+
+    #[test]
+    fn synced_settings_preserve_local_security_fields_and_profiles_require_confirm() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+        let mut local = mgr.get_settings().unwrap();
+        local.github_client_id = "local-client".to_string();
+        local.sync_conflict_strategy = Some("ask".to_string());
+        local.close_behavior = Some("saveAndClose".to_string());
+        local.minimize_to_tray = false;
+        mgr.save_settings(&local).unwrap();
+
+        let exported = mgr.synced_settings_bytes().unwrap();
+        let exported_val: serde_json::Value = serde_json::from_slice(&exported).unwrap();
+        assert_eq!(exported_val["githubClientId"], "");
+
+        let incoming = serde_json::json!({
+            "theme": "ocean",
+            "editorMode": "preview",
+            "fontSize": 16,
+            "minimizeToTray": true,
+            "closeBehavior": "closeWithoutSaving",
+            "syncConflictStrategy": "preferRemote",
+            "githubClientId": "attacker-client"
+        });
+        mgr.write_synced_file(
+            "settings/app-settings.json",
+            serde_json::to_vec(&incoming).unwrap().as_slice(),
+        )
+        .unwrap();
+        let after = mgr.get_settings().unwrap();
+        assert_eq!(after.theme, "ocean");
+        assert_eq!(after.github_client_id, "local-client");
+        assert_eq!(after.sync_conflict_strategy.as_deref(), Some("ask"));
+        assert_eq!(after.close_behavior.as_deref(), Some("saveAndClose"));
+        assert!(!after.minimize_to_tray);
+
+        let curr_profiles = serde_json::json!([
+            { "id": "p1", "name": "Same", "askBeforeRun": false, "panes": [] }
+        ]);
+        let next_profiles = serde_json::json!([
+            { "id": "p1", "name": "Same", "askBeforeRun": false, "panes": [] },
+            { "id": "p2", "name": "New", "askBeforeRun": false, "askBeforeRunOnStartup": false, "panes": [] }
+        ]);
+        let hardened = enforce_confirm_on_changed_profiles(Some(&curr_profiles), &next_profiles)
+            .unwrap();
+        assert_eq!(hardened[0]["askBeforeRun"], false);
+        assert_eq!(hardened[1]["askBeforeRun"], true);
+        assert_eq!(hardened[1]["askBeforeRunOnStartup"], true);
+
+        let bad_profile = serde_json::json!([{ "id": "x" }]);
+        assert!(validate_terminal_profiles_value(&bad_profile).is_err());
+
+        // Missing vault directory must fail closed in ensure_within_vault
+        let missing = tmp.path().join("missing-vault");
+        assert!(ensure_within_vault(&missing, &tmp.path().join("outside.md")).is_err());
     }
 }

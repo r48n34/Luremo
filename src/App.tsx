@@ -1133,17 +1133,29 @@ export function App() {
   const handleResolveAllConflicts = useCallback(
     (resolution: "keepLocal" | "keepRemote") =>
       withSavedNotes(async () => {
-        for (const item of conflicts) {
+        const targets =
+          resolution === "keepRemote"
+            ? conflicts.filter((c) => c.repoPath !== "settings/terminal-profiles.json")
+            : conflicts;
+        const skipped = conflicts.filter((c) => !targets.includes(c));
+        for (const item of targets) {
           await api.resolveSyncConflict(item.repoPath, resolution, item.remoteContent);
         }
-        if (resolution !== "keepLocal") await reloadVault();
-        setConflicts([]);
-        setConflictModalOpen(false);
-        notify(
-          "success",
-          `Resolved all conflicts using ${resolution === "keepLocal" ? "local" : "cloud"} versions`,
-        );
-        await syncVault();
+        if (resolution !== "keepLocal" && targets.length > 0) await reloadVault();
+        setConflicts(skipped);
+        if (skipped.length === 0) {
+          setConflictModalOpen(false);
+          notify(
+            "success",
+            `Resolved all conflicts using ${resolution === "keepLocal" ? "local" : "cloud"} versions`,
+          );
+          await syncVault();
+        } else {
+          notify(
+            "info",
+            "Resolved eligible conflicts. Please review Terminal Profiles individually before accepting.",
+          );
+        }
       }),
     [conflicts, notify, reloadVault, syncVault, withSavedNotes],
   );

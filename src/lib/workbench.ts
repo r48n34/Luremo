@@ -35,6 +35,7 @@ export type Pane = {
   executionMode?: ExecutionMode;
 };
 export type SessionPane = Pane & {
+  root?: string;
   resolvedEnv?: Record<string, string>;
   resolvedSteps?: CommandStep[];
 };
@@ -54,6 +55,7 @@ export type Profile = {
 };
 export type TerminalPanePayload = {
   cwd: string;
+  root?: string;
   shell: string;
   command: string;
   env: Record<string, string>;
@@ -109,6 +111,48 @@ export function blankPane(cwd = ""): Pane {
     command: "",
   };
 }
+export const BLOCKED_ENV_KEYS = new Set([
+  "PATH",
+  "PATHEXT",
+  "COMSPEC",
+  "SYSTEMROOT",
+  "WINDIR",
+  "PSMODULEPATH",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH",
+  "LD_AUDIT",
+  "DYLD_INSERT_LIBRARIES",
+  "DYLD_LIBRARY_PATH",
+  "DYLD_FRAMEWORK_PATH",
+  "NODE_OPTIONS",
+  "PYTHONPATH",
+  "PYTHONSTARTUP",
+  "RUBYOPT",
+  "PERL5OPT",
+  "BASH_ENV",
+  "ENV",
+  "PROMPT_COMMAND",
+  "IFS",
+  "GIT_SSH_COMMAND",
+  "GIT_EXEC_PATH",
+  "SHELL",
+  "ZDOTDIR",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "XDG_CONFIG_HOME",
+  "TERM",
+]);
+
+export function findBlockedEnvKeys(env: Record<string, string>): string[] {
+  return Object.keys(env).filter((k) => BLOCKED_ENV_KEYS.has(k.trim().toUpperCase()));
+}
+
+export function sanitizeTypeCommand(command: string): string {
+  return command.replace(/[\r\n\0]+/g, "");
+}
+
 export function parseEnvText(text?: string): Record<string, string> {
   const out: Record<string, string> = {};
   if (!text) return out;
@@ -142,7 +186,12 @@ export function getPaneSteps(pane: Pane): CommandStep[] {
       .map((step, i) => ({
         id: typeof step.id === "string" && step.id ? step.id : `step-${i}`,
         action: step.action === "type" ? "type" : "run",
-        command: typeof step.command === "string" ? step.command : "",
+        command:
+          typeof step.command === "string"
+            ? step.action === "type"
+              ? sanitizeTypeCommand(step.command)
+              : step.command
+            : "",
         delaySecs: clampDelaySecs(step.delaySecs),
       }));
   }
@@ -195,7 +244,12 @@ export function normalizeProfiles(raw: unknown): Profile[] {
                     .map((s, si) => ({
                       id: typeof s.id === "string" && s.id ? s.id : `step-${si}`,
                       action: s.action === "type" ? ("type" as const) : ("run" as const),
-                      command: typeof s.command === "string" ? s.command : "",
+                      command:
+                        typeof s.command === "string"
+                          ? s.action === "type"
+                            ? sanitizeTypeCommand(s.command)
+                            : s.command
+                          : "",
                       delaySecs: clampDelaySecs(s.delaySecs),
                     })),
                 }
@@ -470,24 +524,43 @@ export function resolvePaneCwd(root: string, paneCwd: string): string {
   const useBackslash = base.includes("\\") || isWindowsPath(base);
   const sep = useBackslash ? "\\" : "/";
   if (!sub) return base;
-  if (sub.includes("${workspaceFolder}")) {
-    const expanded = sub.replace(/\$\{workspaceFolder\}/g, () => base);
-    const normalized = useBackslash
-      ? expanded.replace(/[\\/]+/g, "\\")
-      : expanded.replace(/[\\/]+/g, "/");
-    return normalizeRootPath(
-      isWindowsPath(base) && expanded.startsWith("\\\\")
+
+  let rel = sub;
+  if (rel.includes("${workspaceFolder}")) {
+    const expanded = rel.replace(/\$\{workspaceFolder\}/g, () => base);
+    const normalizedExpanded = useBackslash
+      ? expanded.startsWith("\\\\")
         ? `\\\\${expanded.slice(2).replace(/[\\/]+/g, "\\")}`
-        : normalized,
-    );
+        : expanded.replace(/[\\/]+/g, "\\")
+      : expanded.replace(/[\\/]+/g, "/");
+    const basePrefix = useBackslash
+      ? (base.startsWith("\\\\")
+          ? `\\\\${base.slice(2).replace(/[\\/]+/g, "\\")}`
+          : base.replace(/[\\/]+/g, "\\")
+        ).replace(/\\+$/, "")
+      : base.replace(/[\\/]+/g, "/").replace(/\/+$/, "");
+    const cmpExp = isWindowsPath(base) ? normalizedExpanded.toLowerCase() : normalizedExpanded;
+    const cmpBase = isWindowsPath(base) ? basePrefix.toLowerCase() : basePrefix;
+    if (cmpExp === cmpBase) return base;
+    if (cmpExp.startsWith(cmpBase + sep)) {
+      rel = normalizedExpanded.slice(basePrefix.length + 1);
+    } else {
+      return base;
+    }
+  } else if (isAbsolutePath(rel)) {
+    return base;
   }
-  if (isAbsolutePath(sub)) return base;
-  const cleaned = sub
-    .replace(/[\\/]+/g, "/")
-    .replace(/^(\.\/)+/, "")
-    .replace(/\/+$/, "");
-  if (!cleaned || cleaned === ".") return base;
-  const joinedSub = useBackslash ? cleaned.replace(/\//g, "\\") : cleaned;
+
+  const rawSegments = rel.replace(/[\\/]+/g, "/").split("/");
+  const safeSegments: string[] = [];
+  for (const seg of rawSegments) {
+    if (!seg || seg === ".") continue;
+    // Block parent-directory traversal outside the selected project root
+    if (seg === "..") return base;
+    safeSegments.push(seg);
+  }
+  if (safeSegments.length === 0) return base;
+  const joinedSub = safeSegments.join(sep);
   return base.endsWith(sep) ? `${base}${joinedSub}` : `${base}${sep}${joinedSub}`;
 }
 
@@ -514,6 +587,7 @@ export function materializeProfile(
       );
       return {
         ...pane,
+        root: normalizedRoot,
         cwd: resolveWorkingDirectory(normalizedRoot, profile.defaultCwd ?? "", pane.cwd),
         shell: resolveShell(pane.shell),
         command: stepsToCommandText(resolvedSteps),
@@ -530,12 +604,13 @@ export function toTerminalPayload(pane: SessionPane): TerminalPanePayload {
   const steps = pane.resolvedSteps ?? getPaneSteps(pane);
   return {
     cwd: pane.cwd,
+    ...(pane.root ? { root: pane.root } : {}),
     shell: resolveShell(pane.shell),
     command: pane.command,
     env: pane.resolvedEnv ?? parseEnvText(pane.env),
     steps: steps.map((s) => ({
       action: s.action,
-      command: s.command,
+      command: s.action === "type" ? sanitizeTypeCommand(s.command) : s.command,
       delaySecs: clampDelaySecs(s.delaySecs),
     })),
     executionMode: pane.executionMode === "continue" ? "continue" : "sequential",
@@ -771,10 +846,35 @@ export function useWorkbench(
           ? Boolean(profile.askBeforeRunOnStartup)
           : Boolean(profile.askBeforeRun);
         if (shouldAsk) {
-          const prompt = opts?.isStartup
-            ? `Run "${profile.name}" in ${pathBaseName(target) || target} on startup?`
-            : `Run "${profile.name}" in ${pathBaseName(target) || target}?`;
-          if (!window.confirm(prompt)) return null;
+          const envKeys = Array.from(
+            new Set([
+              ...Object.keys(parseEnvText(profile.env)),
+              ...profile.panes.flatMap((p) => Object.keys(parseEnvText(p.env))),
+            ]),
+          );
+          const blockedKeys = envKeys.filter((k) => BLOCKED_ENV_KEYS.has(k.trim().toUpperCase()));
+          const cmdLines = profile.panes
+            .flatMap((p) =>
+              getPaneSteps(p)
+                .filter((s) => s.command.trim().length > 0)
+                .map((s) => `  [${s.action}] ${s.command.trim()}`),
+            )
+            .slice(0, 8);
+          const lines = [
+            opts?.isStartup
+              ? `Run "${profile.name}" in ${target} on startup?`
+              : `Run "${profile.name}" in ${target}?`,
+          ];
+          if (cmdLines.length > 0) {
+            lines.push("", "Commands:", ...cmdLines);
+          }
+          if (envKeys.length > 0) {
+            lines.push("", `Env vars: ${envKeys.join(", ")}`);
+          }
+          if (blockedKeys.length > 0) {
+            lines.push("", `Blocked env vars detected: ${blockedKeys.join(", ")}`);
+          }
+          if (!window.confirm(lines.join("\n"))) return null;
         }
       }
 

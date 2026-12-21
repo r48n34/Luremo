@@ -8,9 +8,14 @@ use sysinfo::{Disks, Networks, System};
 use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
-pub fn launch_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
+pub fn launch_app(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     if !crate::app_icons::is_allowed_app_path(Path::new(&path)) {
-        return Err("Choose an existing application or shortcut.".into());
+        return Err("Choose an existing local application or shortcut.".into());
     }
     app.opener()
         .open_path(path, None::<String>)
@@ -18,8 +23,9 @@ pub fn launch_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn installed_apps() -> Vec<(String, String)> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn installed_apps(window: tauri::WebviewWindow) -> Result<Vec<(String, String)>, String> {
+    crate::require_main_window(&window)?;
+    Ok(tauri::async_runtime::spawn_blocking(|| {
         let mut apps = Vec::new();
         let mut roots = Vec::new();
         for key in ["ProgramData", "APPDATA"] {
@@ -54,7 +60,7 @@ pub async fn installed_apps() -> Vec<(String, String)> {
         apps
     })
     .await
-    .unwrap_or_default()
+    .unwrap_or_default())
 }
 
 #[cfg(windows)]
@@ -255,7 +261,11 @@ impl Sampler {
 }
 
 #[tauri::command]
-pub async fn machine_stats(state: tauri::State<'_, Monitor>) -> Result<Value, String> {
+pub async fn machine_stats(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Monitor>,
+) -> Result<Value, String> {
+    crate::require_main_window(&window)?;
     let monitor = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || monitor.sample_stats())
         .await

@@ -30,6 +30,8 @@ pub struct CommandStep {
 #[serde(rename_all = "camelCase")]
 pub struct Pane {
     cwd: String,
+    #[serde(default)]
+    root: Option<String>,
     shell: String,
     command: String,
     #[serde(default)]
@@ -38,6 +40,52 @@ pub struct Pane {
     steps: Vec<CommandStep>,
     #[serde(default)]
     execution_mode: String,
+}
+
+const BLOCKED_ENV_KEYS: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "COMSPEC",
+    "SYSTEMROOT",
+    "WINDIR",
+    "PSMODULEPATH",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "LD_AUDIT",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "DYLD_FRAMEWORK_PATH",
+    "NODE_OPTIONS",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "RUBYOPT",
+    "PERL5OPT",
+    "BASH_ENV",
+    "ENV",
+    "PROMPT_COMMAND",
+    "IFS",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "SHELL",
+    "ZDOTDIR",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CONFIG_HOME",
+    "TERM",
+];
+
+fn is_blocked_env_key(key: &str) -> bool {
+    let upper = key.trim().to_ascii_uppercase();
+    BLOCKED_ENV_KEYS.contains(&upper.as_str())
+}
+
+fn sanitize_type_step(input: &str) -> String {
+    input
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '\0'))
+        .collect()
 }
 
 struct Session {
@@ -152,8 +200,29 @@ fn shell_command(
     job: bool,
     interactive_steps: bool,
 ) -> Result<CommandBuilder, String> {
-    if !std::path::Path::new(&pane.cwd).is_dir() {
+    let cwd_path = std::path::Path::new(&pane.cwd);
+    if cwd_path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("Working directory cannot contain parent traversal ('..').".into());
+    }
+    if !cwd_path.is_dir() {
         return Err("Choose an existing project folder.".into());
+    }
+    if let Some(ref root) = pane.root {
+        let trimmed_root = root.trim();
+        if !trimmed_root.is_empty() {
+            let root_canon = std::fs::canonicalize(trimmed_root)
+                .map_err(|_| "Selected project root folder does not exist.".to_string())?;
+            let cwd_canon = std::fs::canonicalize(cwd_path)
+                .map_err(|_| "Working directory cannot be resolved.".to_string())?;
+            if !cwd_canon.starts_with(&root_canon) {
+                return Err(
+                    "Working directory must stay inside the selected project root.".into(),
+                );
+            }
+        }
     }
     let mut cmd = CommandBuilder::new(match pane.shell.as_str() {
         "powershell" => "powershell.exe",
@@ -167,9 +236,21 @@ fn shell_command(
     cmd.env("TERM", "xterm-256color");
     for (key, value) in &pane.env {
         let trimmed = key.trim();
-        if !trimmed.is_empty() {
-            cmd.env(trimmed, value);
+        if trimmed.is_empty() {
+            continue;
         }
+        if trimmed.contains(['=', '\0'])
+            || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(format!("Invalid environment variable name '{}'.", trimmed));
+        }
+        if is_blocked_env_key(trimmed) {
+            return Err(format!(
+                "Environment variable '{}' is blocked for security.",
+                trimmed
+            ));
+        }
+        cmd.env(trimmed, value);
     }
     if interactive_steps {
         return Ok(cmd);
@@ -220,6 +301,7 @@ fn shell_command(
 
 #[tauri::command]
 pub async fn start_terminal(
+    window: tauri::WebviewWindow,
     state: State<'_, Sessions>,
     pane: Pane,
     job: bool,
@@ -228,6 +310,7 @@ pub async fn start_terminal(
     output: Channel<Response>,
     exit: Channel<u32>,
 ) -> Result<String, String> {
+    crate::require_main_window(&window)?;
     let sessions = state.inner().clone();
     spawn(sessions, pane, job, cols, rows, output, exit).await
 }
@@ -343,7 +426,11 @@ async fn spawn(
                         continue;
                     }
                     let payload = if step.action == "type" {
-                        step.command
+                        let clean = sanitize_type_step(&step.command);
+                        if clean.is_empty() {
+                            continue;
+                        }
+                        clean
                     } else {
                         format!("{}\r", step.command)
                     };
@@ -371,7 +458,13 @@ async fn spawn(
 }
 
 #[tauri::command]
-pub fn terminal_input(state: State<'_, Sessions>, id: String, data: String) -> Result<(), String> {
+pub fn terminal_input(
+    window: tauri::WebviewWindow,
+    state: State<'_, Sessions>,
+    id: String,
+    data: String,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     let mut sessions = state
         .0
         .lock()
@@ -381,15 +474,28 @@ pub fn terminal_input(state: State<'_, Sessions>, id: String, data: String) -> R
 }
 
 #[tauri::command]
-pub fn resize_terminal(state: State<'_, Sessions>, id: String, cols: u16, rows: u16) {
+pub fn resize_terminal(
+    window: tauri::WebviewWindow,
+    state: State<'_, Sessions>,
+    id: String,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(session) = sessions.get_mut(&id) {
         let _ = session.master.resize(size(cols, rows));
     }
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn close_terminal(state: State<'_, Sessions>, id: String) -> Result<(), String> {
+pub async fn close_terminal(
+    window: tauri::WebviewWindow,
+    state: State<'_, Sessions>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
     let session = state
         .0
         .lock()
@@ -416,6 +522,7 @@ mod tests {
             let (tx, rx) = mpsc::channel();
             let pane = Pane {
                 cwd: std::env::current_dir().unwrap().display().to_string(),
+                root: None,
                 shell: "powershell".into(),
                 command: "Write-Output firststep\nWrite-Output secondstep".into(),
                 env: HashMap::from([("RBOX_TEST_ENV".to_string(), "hello-rbox".to_string())]),
@@ -496,6 +603,7 @@ mod tests {
     fn shell_guardrails() {
         let mut pane = Pane {
             cwd: ".".into(),
+            root: None,
             shell: "invalid".into(),
             command: "echo 1".into(),
             env: HashMap::new(),
@@ -544,5 +652,47 @@ mod tests {
 
         let bash_cont = build_script_from_steps("bash", &steps, "continue");
         assert_eq!(bash_cont, "cd frontend\nsleep 1.5\nyarn dev");
+    }
+
+    #[test]
+    fn shell_command_blocks_traversal_dangerous_env_and_type_newlines() {
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        let pane_trav = Pane {
+            cwd: format!("{}/..", sub.to_string_lossy()),
+            root: Some(dir.path().to_string_lossy().into_owned()),
+            shell: "powershell".into(),
+            command: String::new(),
+            env: HashMap::new(),
+            steps: Vec::new(),
+            execution_mode: String::new(),
+        };
+        assert!(shell_command(&pane_trav, false, false).is_err());
+
+        let sibling = tempfile::tempdir().unwrap();
+        let pane_outside = Pane {
+            cwd: sibling.path().to_string_lossy().into_owned(),
+            root: Some(dir.path().to_string_lossy().into_owned()),
+            shell: "powershell".into(),
+            command: String::new(),
+            env: HashMap::new(),
+            steps: Vec::new(),
+            execution_mode: String::new(),
+        };
+        assert!(shell_command(&pane_outside, false, false).is_err());
+
+        let pane_bad_env = Pane {
+            cwd: dir.path().to_string_lossy().into_owned(),
+            root: Some(dir.path().to_string_lossy().into_owned()),
+            shell: "powershell".into(),
+            command: String::new(),
+            env: HashMap::from([("NODE_OPTIONS".to_string(), "--inspect".to_string())]),
+            steps: Vec::new(),
+            execution_mode: String::new(),
+        };
+        assert!(shell_command(&pane_bad_env, false, false).is_err());
+
+        assert_eq!(sanitize_type_step("echo hi\r\nwhoami\0"), "echo hiwhoami");
     }
 }

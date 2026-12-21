@@ -3,7 +3,10 @@ use crate::models::{
     AppSettings, CommitSettingsPreview, ConflictItem, ConflictResolution, GitBranchInfo,
     GitCommitInfo, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport, SyncStep,
 };
-use crate::storage::{has_hidden_component, is_seeded_default_note, sha256_hex, StorageManager};
+use crate::storage::{
+    enforce_confirm_on_changed_profiles, has_hidden_component, is_seeded_default_note, sha256_hex,
+    validate_terminal_profiles_value, StorageManager,
+};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::Utc;
@@ -558,7 +561,45 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
         match action {
             SyncAction::Noop => {}
             SyncAction::PushLocal => to_push.push(path.clone()),
-            SyncAction::PullRemote => to_pull.push(path.clone()),
+            SyncAction::PullRemote => {
+                if path == "settings/terminal-profiles.json" {
+                    if let Some(remote_sha) = remote_shas.get(path) {
+                        let remote_bytes =
+                            fetch_blob_bytes(client, &token, &target, remote_sha).await?;
+                        let remote_val: serde_json::Value = serde_json::from_slice(&remote_bytes)
+                            .map_err(|_| {
+                                "Remote terminal-profiles.json is invalid JSON.".to_string()
+                            })?;
+                        validate_terminal_profiles_value(&remote_val).map_err(|e| e.to_string())?;
+                        let local_bytes = local_files.get(path).map(|v| v.as_slice());
+                        let local_text = local_bytes
+                            .map(|b| String::from_utf8_lossy(b).to_string())
+                            .unwrap_or_else(|| "[]".to_string());
+                        let remote_pretty = serde_json::to_string_pretty(&remote_val)
+                            .unwrap_or_else(|_| String::from_utf8_lossy(&remote_bytes).to_string());
+                        let lh = local_bytes.map(sha256_hex).unwrap_or_default();
+                        let rh = sha256_hex(&remote_bytes);
+                        if local_bytes.is_some() && lh == rh {
+                            state.synced_hashes.insert(path.clone(), lh);
+                            state
+                                .synced_remote_shas
+                                .insert(path.clone(), remote_sha.clone());
+                        } else {
+                            conflicts.push(ConflictItem {
+                                repo_path: path.clone(),
+                                display_name: "Terminal Profiles (Review Remote Update)"
+                                    .to_string(),
+                                local_content: local_text,
+                                remote_content: remote_pretty,
+                                local_hash: lh,
+                                remote_hash: rh,
+                            });
+                        }
+                    }
+                } else {
+                    to_pull.push(path.clone());
+                }
+            }
             SyncAction::DeleteLocal => to_delete_local.push(path.clone()),
             SyncAction::DeleteRemote => to_delete_remote.push(path.clone()),
             SyncAction::CheckContentConflict => {
@@ -575,6 +616,23 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
                         state
                             .synced_remote_shas
                             .insert(path.clone(), remote_sha.clone());
+                    } else if path == "settings/terminal-profiles.json" {
+                        let remote_val: serde_json::Value = serde_json::from_slice(&remote_bytes)
+                            .map_err(|_| {
+                                "Remote terminal-profiles.json is invalid JSON.".to_string()
+                            })?;
+                        validate_terminal_profiles_value(&remote_val).map_err(|e| e.to_string())?;
+                        let remote_pretty = serde_json::to_string_pretty(&remote_val)
+                            .unwrap_or_else(|_| String::from_utf8_lossy(&remote_bytes).to_string());
+                        // Always require explicit user review before applying remote terminal profiles
+                        conflicts.push(ConflictItem {
+                            repo_path: path.clone(),
+                            display_name: "Terminal Profiles (Review Remote Update)".to_string(),
+                            local_content: String::from_utf8_lossy(local_bytes).to_string(),
+                            remote_content: remote_pretty,
+                            local_hash: lh,
+                            remote_hash: rh,
+                        });
                     } else if sync_strategy == "preferLocal" {
                         to_push.push(path.clone());
                     } else if sync_strategy == "preferRemote" {
@@ -849,9 +907,20 @@ pub async fn resolve_conflict(
                     .to_string()
             })?;
             let bytes = fetch_blob_bytes(client, &token, &target, &rsha).await?;
-            storage
-                .write_synced_file(repo_path, &bytes)
-                .map_err(|e| e.to_string())?;
+            if repo_path == "settings/terminal-profiles.json" {
+                let incoming: serde_json::Value = serde_json::from_slice(&bytes)
+                    .map_err(|_| "Remote terminal-profiles.json is invalid JSON.".to_string())?;
+                let current = storage.get_terminal_profiles().ok().flatten();
+                let hardened = enforce_confirm_on_changed_profiles(current.as_ref(), &incoming)
+                    .map_err(|e| e.to_string())?;
+                storage
+                    .save_terminal_profiles(&hardened)
+                    .map_err(|e| e.to_string())?;
+            } else {
+                storage
+                    .write_synced_file(repo_path, &bytes)
+                    .map_err(|e| e.to_string())?;
+            }
             let local_hash = compute_written_hash(storage, repo_path, &bytes);
             state
                 .synced_hashes

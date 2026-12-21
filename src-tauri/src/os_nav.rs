@@ -136,6 +136,9 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
+        if target.contains(['"', ',', '\r', '\n']) {
+            return Err("Path contains characters unsupported by Explorer /select.".to_string());
+        }
         Command::new("explorer.exe")
             .arg(format!("/select,{}", target))
             .spawn()
@@ -175,6 +178,15 @@ pub fn open_folder_in_ide(folder: &str, command: &str, args: Option<&str>) -> Re
     let cleaned_cmd = strip_outer_quotes(command.trim());
     if cleaned_cmd.is_empty() {
         return Err("IDE command or executable path is empty.".to_string());
+    }
+    if crate::app_icons::is_unc_or_device_path(cleaned_cmd) {
+        return Err("Network/UNC IDE executable paths are not allowed.".to_string());
+    }
+    if is_disallowed_ide_command(cleaned_cmd) {
+        return Err(format!(
+            "Refusing to launch shell or scripting host '{}' as an IDE.",
+            cleaned_cmd
+        ));
     }
 
     let parsed_args = args.map(split_args).unwrap_or_default();
@@ -468,6 +480,35 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
     found
 }
 
+fn is_disallowed_ide_command(command: &str) -> bool {
+    let base = Path::new(command)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(command)
+        .to_ascii_lowercase();
+    let stem = base
+        .strip_suffix(".exe")
+        .or_else(|| base.strip_suffix(".cmd"))
+        .or_else(|| base.strip_suffix(".bat"))
+        .or_else(|| base.strip_suffix(".com"))
+        .unwrap_or(&base);
+    matches!(
+        stem,
+        "cmd"
+            | "powershell"
+            | "pwsh"
+            | "bash"
+            | "sh"
+            | "zsh"
+            | "fish"
+            | "wscript"
+            | "cscript"
+            | "mshta"
+            | "rundll32"
+            | "regsvr32"
+    )
+}
+
 fn strip_outer_quotes(raw: &str) -> &str {
     if raw.len() >= 2
         && ((raw.starts_with('"') && raw.ends_with('"'))
@@ -528,6 +569,9 @@ fn resolve_command_path(command: &str) -> Option<PathBuf> {
     };
 
     for dir in std::env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() || !dir.is_absolute() {
+            continue;
+        }
         #[cfg(target_os = "windows")]
         {
             if candidate.extension().is_none() {
@@ -560,7 +604,13 @@ fn validate_existing_path(path: &str) -> Result<String, String> {
     if trimmed.is_empty() {
         return Err("Folder path is empty.".to_string());
     }
+    if crate::app_icons::is_unc_or_device_path(trimmed) {
+        return Err("Network/UNC paths are not allowed.".to_string());
+    }
     let p = Path::new(trimmed);
+    if !p.is_absolute() {
+        return Err("Path must be absolute.".to_string());
+    }
     if !p.exists() {
         return Err(format!("Path does not exist on this machine: {}", trimmed));
     }
@@ -604,5 +654,8 @@ mod tests {
         let file = dir.path().join("note.md");
         std::fs::write(&file, "hi").expect("write file");
         assert!(open_external_terminal(&file.to_string_lossy(), None).is_err());
+        assert!(open_external_terminal(".", None).is_err());
+        assert!(open_folder_in_ide(&dir.path().to_string_lossy(), "powershell.exe", None).is_err());
+        assert!(open_folder_in_ide(&dir.path().to_string_lossy(), r"\\server\share\ide.exe", None).is_err());
     }
 }

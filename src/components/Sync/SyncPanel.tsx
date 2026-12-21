@@ -242,6 +242,14 @@ export function SyncPanel({
   const handleCreateRepo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRepoName.trim()) return;
+    if (
+      !newRepoPrivate &&
+      !window.confirm(
+        "Create a PUBLIC sync repository?\n\nAnyone on the internet will be able to read your synced notes, settings, terminal commands, and environment variables (including deleted items in Git history).",
+      )
+    ) {
+      return;
+    }
     setCreatingRepo(true);
     try {
       const target = await api.githubCreateSyncRepo(
@@ -261,6 +269,25 @@ export function SyncPanel({
   };
 
   const handleSelectRepo = async (repo: GitHubRepo) => {
+    const isSharedRepo =
+      Boolean(syncStatus?.user?.login) &&
+      repo.ownerLogin.toLowerCase() !== syncStatus!.user!.login.toLowerCase();
+    if (!repo.private || isSharedRepo) {
+      const reasons: string[] = [];
+      if (!repo.private) {
+        reasons.push(
+          "This repository is PUBLIC. Anyone on the internet can read your synced notes, settings, terminal commands, and environment variables.",
+        );
+      }
+      if (isSharedRepo) {
+        reasons.push(
+          `This repository is owned by @${repo.ownerLogin} rather than your account. Collaborators with write access can read your synced data and propose changes to synced terminal profiles.`,
+        );
+      }
+      if (!window.confirm(`${reasons.join("\n\n")}\n\nConnect ${repo.fullName} anyway?`)) {
+        return;
+      }
+    }
     const branch = repo.defaultBranch || "main";
     setConnectingRepoId(repo.id);
     try {
@@ -317,7 +344,7 @@ export function SyncPanel({
               <div>
                 <h2 className="aui-card-title">Step 1 · Sign in to GitHub</h2>
                 <p className="aui-card-desc">
-                  Your credentials are encrypted in your OS Credential Manager (Windows Credential Manager / macOS Keychain).
+                  Your credentials are stored in your OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service).
                 </p>
               </div>
               <span className="aui-badge accent">Secure</span>
@@ -531,6 +558,9 @@ export function SyncPanel({
                         {syncStatus.repo.owner}/{syncStatus.repo.repo} ({syncStatus.repo.branch})
                       </span>
                     )}
+                    {syncStatus.repo && !syncStatus.repo.private && (
+                      <span className="aui-badge warning">Public repo</span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -628,6 +658,14 @@ export function SyncPanel({
                     {creatingRepo ? "Creating..." : "Create & Sync"}
                   </button>
                 </div>
+                {!newRepoPrivate && (
+                  <div className="token-kind-hint is-warn" role="alert" style={{ marginTop: 10 }}>
+                    <AlertTriangle size={13} />
+                    <span>
+                      Public repositories expose all synced notes, settings, terminal commands, and environment variables (and deleted items remain in Git history).
+                    </span>
+                  </div>
+                )}
               </form>
             </div>
 
@@ -688,7 +726,15 @@ export function SyncPanel({
                       )}
                       <span className="tree-item-label">{r.fullName}</span>
                       <span className="aui-badge">{r.defaultBranch || "main"}</span>
-                      {r.private && <span className="aui-badge">Private</span>}
+                      {r.private ? (
+                        <span className="aui-badge">Private</span>
+                      ) : (
+                        <span className="aui-badge warning">Public</span>
+                      )}
+                      {syncStatus?.user?.login &&
+                        r.ownerLogin.toLowerCase() !== syncStatus.user.login.toLowerCase() && (
+                          <span className="aui-badge warning">Shared</span>
+                        )}
                     </button>
                   ))
                 )}
@@ -710,7 +756,9 @@ export function SyncPanel({
                         Conflict in {item.displayName}
                       </h3>
                       <p className="aui-card-desc">
-                        This file was edited both on this device and on GitHub. Choose which version to keep:
+                        {item.repoPath === "settings/terminal-profiles.json"
+                          ? "Remote terminal profiles changed. Review commands, working directories, and environment variables before accepting—new or changed profiles will require confirmation before running."
+                          : "This file was edited both on this device and on GitHub. Choose which version to keep:"}
                       </p>
                     </div>
                   </div>
@@ -733,7 +781,9 @@ export function SyncPanel({
                       GitHub (Remote)
                     </div>
                     <div className="decision-diff-box">
-                      {expandedConflicts.has(item.repoPath) || item.remoteContent.length <= 800
+                      {item.repoPath === "settings/terminal-profiles.json" ||
+                      expandedConflicts.has(item.repoPath) ||
+                      item.remoteContent.length <= 800
                         ? item.remoteContent
                         : `${item.remoteContent.slice(0, 800)}\n… (showing first 800 of ${item.remoteContent.length} chars)`}
                     </div>

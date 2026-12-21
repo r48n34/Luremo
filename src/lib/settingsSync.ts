@@ -164,8 +164,8 @@ export function mergeSelectedSettings(
   if (selection.syncOptions) {
     next.autoSyncOnStart = incoming.autoSyncOnStart;
     next.autoSyncIntervalSecs = incoming.autoSyncIntervalSecs;
-    next.syncConflictStrategy = resolveSyncStrategy(incoming);
-    if (incoming.githubClientId.trim()) {
+    // Keep security-relevant local sync/OAuth preferences unchanged unless already unset
+    if (!current.githubClientId.trim() && incoming.githubClientId.trim()) {
       next.githubClientId = incoming.githubClientId;
     }
   }

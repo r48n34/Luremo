@@ -22,7 +22,12 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
 }
 
 #[tauri::command]
-pub async fn usage_keys() -> Vec<String> {
+pub async fn usage_keys(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
+    crate::require_main_window(&window)?;
+    Ok(usage_keys_inner().await)
+}
+
+async fn usage_keys_inner() -> Vec<String> {
     tauri::async_runtime::spawn_blocking(|| {
         PROVIDERS
             .iter()
@@ -35,7 +40,16 @@ pub async fn usage_keys() -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn set_usage_key(provider: String, key: Option<String>) -> Result<(), String> {
+pub async fn set_usage_key(
+    window: tauri::WebviewWindow,
+    provider: String,
+    key: Option<String>,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
+    set_usage_key_inner(provider, key).await
+}
+
+async fn set_usage_key_inner(provider: String, key: Option<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let store = entry(&provider)?;
         match key {
@@ -104,9 +118,12 @@ mod win_cli {
             },
             Pipes::CreatePipe,
             Threading::{
-                CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess,
-                WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, PROCESS_INFORMATION,
-                STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
+                CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+                InitializeProcThreadAttributeList, ResumeThread, TerminateProcess,
+                UpdateProcThreadAttribute, WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+                EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, STARTUPINFOW,
             },
         },
         UI::WindowsAndMessaging::SW_HIDE,
@@ -241,6 +258,33 @@ mod win_cli {
         out
     }
 
+    pub(super) fn quote_cmd_arg(arg: &str) -> Result<String, String> {
+        if arg.contains(['\r', '\n', '\0', '%', '!']) {
+            return Err("Unsafe characters in command invocation".into());
+        }
+        if !arg.is_empty()
+            && !arg.chars().any(|c| {
+                matches!(
+                    c,
+                    ' ' | '\t' | '"' | '&' | '|' | '<' | '>' | '^' | '(' | ')'
+                )
+            })
+        {
+            return Ok(arg.to_string());
+        }
+        Ok(quote_arg(arg))
+    }
+
+    fn trusted_cmd_exe() -> String {
+        if let Some(sysroot) = std::env::var_os("SystemRoot") {
+            let candidate = PathBuf::from(sysroot).join(r"System32\cmd.exe");
+            if candidate.is_file() {
+                return candidate.to_string_lossy().into_owned();
+            }
+        }
+        std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into())
+    }
+
     fn resolve_program(name: &str) -> Option<PathBuf> {
         let candidate = Path::new(name);
         if candidate.is_absolute() || name.contains(['\\', '/']) {
@@ -255,6 +299,9 @@ mod win_cli {
         let has_ext = candidate.extension().is_some();
         let path_var = std::env::var_os("PATH")?;
         for dir in std::env::split_paths(&path_var) {
+            if dir.as_os_str().is_empty() || !dir.is_absolute() {
+                continue;
+            }
             if has_ext {
                 let p = dir.join(name);
                 if p.is_file() {
@@ -274,24 +321,30 @@ mod win_cli {
 
     fn build_invocation(name: &str, args: &[&str]) -> Option<(Vec<u16>, Vec<u16>)> {
         let resolved = resolve_program(name)?;
+        let resolved_str = resolved.to_string_lossy().into_owned();
+        if resolved_str.contains(['\r', '\n', '\0']) {
+            return None;
+        }
         let ext = resolved
             .extension()
             .and_then(|e| e.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
         if ext == "cmd" || ext == "bat" {
-            let comspec = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into());
-            let mut inner = quote_arg(&resolved.to_string_lossy());
+            let comspec = trusted_cmd_exe();
+            let mut inner = quote_cmd_arg(&resolved_str).ok()?;
             for arg in args {
                 inner.push(' ');
-                inner.push_str(&quote_arg(arg));
+                inner.push_str(&quote_cmd_arg(arg).ok()?);
             }
             let cmdline = format!("{} /d /s /c \"{inner}\"", quote_arg(&comspec));
             Some((to_wide(&comspec), to_wide(&cmdline)))
         } else {
-            let resolved_str = resolved.to_string_lossy().into_owned();
             let mut cmdline = quote_arg(&resolved_str);
             for arg in args {
+                if arg.contains(['\r', '\n', '\0']) {
+                    return None;
+                }
                 cmdline.push(' ');
                 cmdline.push_str(&quote_arg(arg));
             }
@@ -354,14 +407,60 @@ mod win_cli {
             (None, None)
         };
 
-        let si = STARTUPINFOW {
-            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-            dwFlags: STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
-            wShowWindow: SW_HIDE as u16,
-            hStdInput: stdin_read_guard.as_ref().map_or(nul_guard.0, |g| g.0),
-            hStdOutput: stdout_write_guard.0,
-            hStdError: nul_guard.0,
-            ..Default::default()
+        let h_stdin = stdin_read_guard.as_ref().map_or(nul_guard.0, |g| g.0);
+        let h_stdout = stdout_write_guard.0;
+        let h_stderr = nul_guard.0;
+        let mut inherit_list: Vec<HANDLE> = vec![h_stdout];
+        if !inherit_list.contains(&h_stdin) {
+            inherit_list.push(h_stdin);
+        }
+        if !inherit_list.contains(&h_stderr) {
+            inherit_list.push(h_stderr);
+        }
+
+        let mut attr_size: usize = 0;
+        unsafe {
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut attr_size);
+        }
+        let mut attr_buf = vec![0u64; attr_size.div_ceil(std::mem::size_of::<u64>())];
+        let attr_list = attr_buf.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
+        if unsafe { InitializeProcThreadAttributeList(attr_list, 1, 0, &mut attr_size) } == 0 {
+            return Err("Could not initialize process attribute list".into());
+        }
+        struct AttrListGuard(LPPROC_THREAD_ATTRIBUTE_LIST);
+        impl Drop for AttrListGuard {
+            fn drop(&mut self) {
+                unsafe { DeleteProcThreadAttributeList(self.0) };
+            }
+        }
+        let _attr_guard = AttrListGuard(attr_list);
+
+        if unsafe {
+            UpdateProcThreadAttribute(
+                attr_list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                inherit_list.as_mut_ptr() as *mut std::ffi::c_void,
+                std::mem::size_of_val(inherit_list.as_slice()),
+                null_mut(),
+                null_mut(),
+            )
+        } == 0
+        {
+            return Err("Could not configure inherited handles".into());
+        }
+
+        let si = STARTUPINFOEXW {
+            StartupInfo: STARTUPINFOW {
+                cb: std::mem::size_of::<STARTUPINFOEXW>() as u32,
+                dwFlags: STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
+                wShowWindow: SW_HIDE as u16,
+                hStdInput: h_stdin,
+                hStdOutput: h_stdout,
+                hStdError: h_stderr,
+                ..Default::default()
+            },
+            lpAttributeList: attr_list,
         };
 
         let mut pi = PROCESS_INFORMATION::default();
@@ -372,10 +471,10 @@ mod win_cli {
                 null(),
                 null(),
                 1,
-                CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
                 null(),
                 null(),
-                &si,
+                &si.StartupInfo,
                 &mut pi,
             )
         };
@@ -504,13 +603,21 @@ async fn codex() -> Result<Value, String> {
 
 #[cfg(not(windows))]
 async fn codex() -> Result<Value, String> {
+    use tokio::io::AsyncReadExt;
     let mut child = cli("codex")
         .arg("app-server")
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|_| "Install Codex CLI and sign in first")?;
     let mut input = child.stdin.take().ok_or("Missing stdin")?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or("Missing stdout")?).lines();
+    let mut lines = BufReader::new(
+        child
+            .stdout
+            .take()
+            .ok_or("Missing stdout")?
+            .take(MAX_CLI_OUTPUT_BYTES),
+    )
+    .lines();
     input.write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"dev-rbox\",\"version\":\"1\"}}}\n").await.map_err(|_|"Codex initialization failed")?;
     while let Ok(Some(line)) = lines.next_line().await {
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
@@ -519,9 +626,11 @@ async fn codex() -> Result<Value, String> {
         if v["id"] == 1 {
             input.write_all(b"{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"account/rateLimits/read\"}\n").await.map_err(|_|"Could not request rate limits")?;
         } else if v["id"] == 2 {
+            let _ = child.start_kill();
             return Ok(v["result"]["rateLimits"].clone());
         }
     }
+    let _ = child.start_kill();
     Err("Sign in with the Codex CLI to view limits".into())
 }
 
@@ -717,7 +826,15 @@ fn metrics(p: &str, v: &Value) -> Vec<Value> {
 }
 
 #[tauri::command]
-pub async fn read_usage(provider: String) -> Result<Vec<Value>, String> {
+pub async fn read_usage(
+    window: tauri::WebviewWindow,
+    provider: String,
+) -> Result<Vec<Value>, String> {
+    crate::require_main_window(&window)?;
+    read_usage_inner(provider).await
+}
+
+async fn read_usage_inner(provider: String) -> Result<Vec<Value>, String> {
     let data = tokio::time::timeout(Duration::from_secs(20), fetch(&provider))
         .await
         .map_err(|_| "Usage request timed out")??;
@@ -735,15 +852,15 @@ mod tests {
     #[tokio::test]
     async fn local_credential_lifecycle() {
         let token = uuid::Uuid::new_v4().to_string();
-        set_usage_key("go".into(), Some(token.clone()))
+        set_usage_key_inner("go".into(), Some(token.clone()))
             .await
             .unwrap();
-        let listed = usage_keys().await;
+        let listed = usage_keys_inner().await;
         let stored = entry("go").unwrap().get_password();
-        set_usage_key("go".into(), None).await.unwrap();
+        set_usage_key_inner("go".into(), None).await.unwrap();
         assert_eq!(listed, ["go"]);
         assert_eq!(stored.unwrap(), token);
-        assert!(usage_keys().await.is_empty());
+        assert!(usage_keys_inner().await.is_empty());
     }
 
     #[cfg(windows)]
@@ -780,12 +897,19 @@ mod tests {
             );
         }
         assert!(entry("github").is_err());
+        #[cfg(windows)]
+        {
+            assert!(win_cli::quote_cmd_arg("safe-arg").is_ok());
+            assert!(win_cli::quote_cmd_arg("%COMSPEC%").is_err());
+            assert!(win_cli::quote_cmd_arg("a!b").is_err());
+            assert!(win_cli::quote_cmd_arg("a\nb").is_err());
+        }
     }
     #[tokio::test]
     #[ignore = "requires local CLI sign-in"]
     async fn live_cli() {
         for p in ["agy", "codex"] {
-            let rows = read_usage(p.into()).await.unwrap();
+            let rows = read_usage_inner(p.into()).await.unwrap();
             assert!(!rows.is_empty());
             println!("{p}: {} usage windows", rows.len());
         }

@@ -20,9 +20,11 @@ import {
   blankStep,
   clampDelaySecs,
   filterProfiles,
+  findBlockedEnvKeys,
   getPaneSteps,
   isAbsolutePath,
   isLegacyAbsoluteCwd,
+  mergeEnv,
   parseEnvText,
   profileHasLegacyAbsoluteCwd,
   stepsToCommandText,
@@ -274,6 +276,9 @@ function TerminalPaneCard({
             {steps.filter((s) => s.command.trim().length > 0).length}
           </span>
         </div>
+        <small style={{ display: "block", marginBottom: 6, color: "var(--aui-ink-muted)" }}>
+          Commands are synced in plaintext with GitHub and stored unencrypted locally. Keep secrets out of commands.
+        </small>
         <div className="term-step-list">
           {steps.map((step, si) => (
             <div className="term-step-row" key={step.id}>
@@ -389,7 +394,9 @@ function TerminalPaneCard({
               value={pane.env ?? ""}
               onChange={(e) => patch({ env: e.target.value })}
             />
-            <small>Per-terminal values override profile environment variables.</small>
+            <small>
+              Per-terminal values override profile environment variables. Synced in plaintext with GitHub and stored unencrypted locally—do not put API keys, tokens, or passwords here.
+            </small>
           </label>
         </div>
       )}
@@ -517,7 +524,12 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   const renderProfileCard = (p: Profile) => {
     const hasLegacy = profileHasLegacyAbsoluteCwd(p);
     const colorHex = termColorHex(p.color);
-    const envCount = Object.keys(parseEnvText(p.env)).length;
+    const allEnv = p.panes.reduce<Record<string, string>>(
+      (acc, t) => ({ ...acc, ...mergeEnv(p.env, t.env) }),
+      parseEnvText(p.env),
+    );
+    const envKeys = Object.keys(allEnv);
+    const blockedEnvKeys = findBlockedEnvKeys(allEnv);
     const stepCount = p.panes.reduce(
       (sum, t) => sum + getPaneSteps(t).filter((s) => s.command.trim().length > 0).length,
       0,
@@ -557,7 +569,27 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                 Legacy path
               </span>
             )}
-            {envCount > 0 && <span className="term-badge">{envCount} env</span>}
+            {envKeys.length > 0 && (
+              <span
+                className={`term-badge ${blockedEnvKeys.length > 0 ? "is-warn" : ""}`}
+                title={
+                  blockedEnvKeys.length > 0
+                    ? `Env keys: ${envKeys.join(", ")}\nBlocked for security: ${blockedEnvKeys.join(", ")}`
+                    : `Env keys: ${envKeys.join(", ")}`
+                }
+              >
+                {envKeys.length} env ({envKeys.slice(0, 3).join(", ")}
+                {envKeys.length > 3 ? "…" : ""})
+              </span>
+            )}
+            {blockedEnvKeys.length > 0 && (
+              <span
+                className="term-badge is-warn"
+                title={`Blocked environment override(s): ${blockedEnvKeys.join(", ")}`}
+              >
+                Blocked env
+              </span>
+            )}
             {stepCount > 0 && (
               <span className="term-badge">
                 {stepCount} cmd{stepCount === 1 ? "" : "s"}
@@ -790,7 +822,9 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                   value={draft.env ?? ""}
                   onChange={(e) => set({ ...draft, env: e.target.value })}
                 />
-                <small>Applied to every terminal; per-terminal values win.</small>
+                <small>
+                  Applied to every terminal; per-terminal values win. Synced in plaintext with GitHub and stored unencrypted locally—do not put API keys, tokens, or passwords here.
+                </small>
               </label>
             </div>
 

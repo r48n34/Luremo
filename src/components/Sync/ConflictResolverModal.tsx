@@ -78,7 +78,11 @@ export function ConflictResolverModal({
 
         {conflicts.length > 1 && (
           <div className="conflict-batch-bar">
-            <span className="conflict-batch-label">Apply to all {conflicts.length} files:</span>
+            <span className="conflict-batch-label">
+              {conflicts.some((c) => c.repoPath === "settings/terminal-profiles.json")
+                ? "Apply to all eligible files (Terminal Profiles require individual review):"
+                : `Apply to all ${conflicts.length} files:`}
+            </span>
             <div className="conflict-batch-actions">
               <button
                 type="button"
@@ -91,7 +95,10 @@ export function ConflictResolverModal({
               <button
                 type="button"
                 className="aui-btn aui-btn-sm"
-                disabled={resolving}
+                disabled={
+                  resolving ||
+                  conflicts.every((c) => c.repoPath === "settings/terminal-profiles.json")
+                }
                 onClick={() => onResolveAll("keepRemote")}
               >
                 Use Cloud for All
@@ -107,6 +114,15 @@ export function ConflictResolverModal({
                 <strong>{item.displayName}</strong>
                 <span className="conflict-item-path">{item.repoPath}</span>
               </div>
+
+              {item.repoPath === "settings/terminal-profiles.json" && (
+                <div className="token-kind-hint is-warn" role="alert">
+                  <AlertTriangle size={13} />
+                  <span>
+                    Review all commands, working directories, and environment variables before accepting. Newly added or changed profiles will require confirmation before running.
+                  </span>
+                </div>
+              )}
 
               <div className="decision-diff-grid">
                 <div>
@@ -126,7 +142,9 @@ export function ConflictResolverModal({
                     <span className="conflict-col-meta">{countLines(item.remoteContent)} lines</span>
                   </div>
                   <div className="decision-diff-box">
-                    {expanded.has(item.repoPath) || item.remoteContent.length <= 600
+                    {item.repoPath === "settings/terminal-profiles.json" ||
+                    expanded.has(item.repoPath) ||
+                    item.remoteContent.length <= 600
                       ? item.remoteContent
                       : `${item.remoteContent.slice(0, 600)}\n… (showing first 600 of ${item.remoteContent.length} chars)`}
                   </div>

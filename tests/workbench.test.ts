@@ -946,3 +946,61 @@ test("regression guards: Unicode find/replace, fuzzy long strings, $ in cwd, NaN
   expect(stats.find((s) => s.id === "memory")?.value).toBe("100%");
   expect(stats.find((s) => s.id === "networkDown")?.value).toBe("0K/s");
 });
+
+test("security hardening blocks cwd traversal, strips type CR/LF, detects blocked env keys, and preserves local OAuth/sync options", () => {
+  expect(resolvePaneCwd("C:\\Projects\\app", "${workspaceFolder}/../../Windows/System32")).toBe(
+    "C:\\Projects\\app",
+  );
+  expect(resolvePaneCwd("C:\\Projects\\app", "../../outside")).toBe("C:\\Projects\\app");
+  expect(resolvePaneCwd("/home/user/proj", "${workspaceFolder}/../../etc")).toBe("/home/user/proj");
+  expect(resolvePaneCwd("/home/user/proj", "apps/web/../api")).toBe("/home/user/proj");
+
+  const [sanitized] = normalizeProfiles([
+    {
+      id: "sec-1",
+      name: "Sec",
+      split: false,
+      env: "NODE_OPTIONS=--inspect\nAPP_ENV=dev",
+      panes: [
+        {
+          name: "Shell",
+          cwd: "",
+          shell: "powershell",
+          command: "",
+          steps: [{ id: "s1", action: "type", command: "hello\r\nworld\0!", delaySecs: 0 }],
+        },
+      ],
+    },
+  ]);
+  expect(sanitized.panes[0].steps?.[0].command).toBe("helloworld!");
+
+  const restored = mergeSelectedSettings(
+    {
+      theme: "dark",
+      editorMode: "split",
+      fontSize: 15,
+      vaultPath: "D:\\Vault",
+      minimizeToTray: false,
+      closeBehavior: "saveAndClose",
+      autoSyncOnStart: false,
+      autoSyncIntervalSecs: 0,
+      syncConflictStrategy: "ask",
+      githubClientId: "LOCAL_ID",
+    },
+    {
+      theme: "light",
+      editorMode: "preview",
+      fontSize: 16,
+      vaultPath: "C:\\Other",
+      minimizeToTray: true,
+      closeBehavior: "closeWithoutSaving",
+      autoSyncOnStart: true,
+      autoSyncIntervalSecs: 120,
+      syncConflictStrategy: "preferRemote",
+      githubClientId: "REMOTE_ID",
+    },
+    { appearance: false, workspace: true, syncOptions: true },
+  );
+  expect(restored.githubClientId).toBe("LOCAL_ID");
+  expect(restored.syncConflictStrategy).toBe("ask");
+});
