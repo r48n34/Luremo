@@ -1,6 +1,6 @@
 // Return the text range to replace. Leave normal Enter behavior to the editor.
 export function listEdit(text: string, cursor: number, toggle: boolean) {
-  const start = text.lastIndexOf("\n", cursor - 1) + 1;
+  const start = cursor <= 0 ? 0 : text.lastIndexOf("\n", cursor - 1) + 1;
   const end = text.indexOf("\n", cursor);
   const line = text.slice(start, end < 0 ? undefined : end);
   const match = /^(\s*)([-+*]|(\d{1,9})[.)])([ \t]+)(?:\[([ xX])\]([ \t]+|$))?/.exec(line);

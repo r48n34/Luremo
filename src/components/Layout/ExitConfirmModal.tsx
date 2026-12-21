@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CloudUpload, FileText, Save, Settings } from "lucide-react";
 import type { ExitPendingSummary } from "../../lib/exitGuard";
 
@@ -20,20 +20,28 @@ export function ExitConfirmModal({
   onCancel,
 }: ExitConfirmModalProps) {
   const [alsoSync, setAlsoSync] = useState(pending.unsyncedChanges > 0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     setAlsoSync(pending.unsyncedChanges > 0);
   }, [pending.unsyncedChanges]);
 
   useEffect(() => {
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape" && !saving) {
         e.preventDefault();
         onCancel();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus?.();
+    };
   }, [onCancel, saving]);
 
   const previewNotes = pending.unsavedNotes.slice(0, 5);
@@ -49,7 +57,7 @@ export function ExitConfirmModal({
         if (e.target === e.currentTarget && !saving) onCancel();
       }}
     >
-      <div className="modal-card exit-modal-card">
+      <div ref={dialogRef} tabIndex={-1} className="modal-card exit-modal-card">
         <div className="exit-modal-header">
           <div className="exit-modal-icon" aria-hidden="true">
             <AlertTriangle size={18} />

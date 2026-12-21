@@ -994,7 +994,7 @@ select:focus-visible {
 }
 
 .md-prose.is-width-standard {
-  max-width: 74ch;
+  max-width: var(--reading-width, 74ch);
 }
 
 .md-prose.is-width-wide {

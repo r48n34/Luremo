@@ -77,12 +77,18 @@ export function CommandPalette({
   const [selectedIdx, setSelectedIdx] = useState(0);
   const selectedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const pointerMovedRef = useRef(false);
 
   useEffect(() => {
     if (open) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
       setRawQuery("");
       setSelectedIdx(0);
       requestAnimationFrame(() => inputRef.current?.focus());
+    } else if (previousFocusRef.current) {
+      previousFocusRef.current.focus?.();
+      previousFocusRef.current = null;
     }
   }, [open]);
 
@@ -279,7 +285,14 @@ export function CommandPalette({
   }, [rawQuery]);
 
   useEffect(() => {
-    if (open) selectedRef.current?.scrollIntoView({ block: "nearest" });
+    setSelectedIdx((prev) => (items.length === 0 ? 0 : Math.min(prev, items.length - 1)));
+  }, [items.length]);
+
+  useEffect(() => {
+    if (open && !pointerMovedRef.current) {
+      selectedRef.current?.scrollIntoView({ block: "nearest" });
+    }
+    pointerMovedRef.current = false;
   }, [open, selectedIdx, rawQuery]);
 
   if (!open) return null;
@@ -320,6 +333,10 @@ export function CommandPalette({
           <input
             ref={inputRef}
             className="cmd-input"
+            role="combobox"
+            aria-expanded="true"
+            aria-label="Search notes, commands, or run shell command"
+            aria-autocomplete="list"
             value={rawQuery}
             onChange={(e) => setRawQuery(e.target.value)}
             placeholder="Note (#), action (>) or shell (!command)…"
@@ -344,7 +361,10 @@ export function CommandPalette({
                     role="option"
                     aria-selected={idx === selectedIdx}
                     className={`cmd-item ${idx === selectedIdx ? "is-selected" : ""}`}
-                    onMouseMove={() => setSelectedIdx(idx)}
+                    onMouseEnter={() => {
+                      pointerMovedRef.current = true;
+                      setSelectedIdx(idx);
+                    }}
                     onClick={() => item.run()}
                   >
                     <span className="cmd-item-icon">{item.icon}</span>

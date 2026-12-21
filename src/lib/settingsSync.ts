@@ -205,8 +205,10 @@ export function parseImportedSettings(raw: string): AppSettings | null {
       }),
       autoSyncOnStart: Boolean(parsed.autoSyncOnStart),
       autoSyncIntervalSecs:
-        typeof parsed.autoSyncIntervalSecs === "number" && parsed.autoSyncIntervalSecs >= 0
-          ? parsed.autoSyncIntervalSecs
+        typeof parsed.autoSyncIntervalSecs === "number" &&
+        Number.isFinite(parsed.autoSyncIntervalSecs) &&
+        parsed.autoSyncIntervalSecs >= 0
+          ? Math.min(86400, Math.round(parsed.autoSyncIntervalSecs))
           : 0,
       syncConflictStrategy: resolveSyncStrategy({
         syncConflictStrategy: parsed.syncConflictStrategy,

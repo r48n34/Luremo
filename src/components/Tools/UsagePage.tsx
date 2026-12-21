@@ -67,6 +67,9 @@ function ProviderCard({
 }: ProviderCardProps) {
   const { id: provider, label: title, hint, cli } = item;
   const [saved, setSaved] = useState(connected);
+  useEffect(() => {
+    setSaved(connected);
+  }, [connected]);
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState("");
   const [localData, setLocalData] = useState<UsageMetric[]>(cachedMetrics ?? []);
@@ -118,7 +121,7 @@ function ProviderCard({
   const ready = cli || saved;
   const busy = localBusy || Boolean(externalLoading);
   const sourceMetrics = cachedMetrics ?? localData;
-  const error = localError || externalError || "";
+  const error = externalError !== undefined ? externalError || localError : localError;
   const updated = externalUpdated || localUpdated;
   const shownMetrics = filterUsageMetrics(sourceMetrics, visibleFields);
   const statusText = cli ? "Local CLI" : saved ? "Connected" : "Needs API key";

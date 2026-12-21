@@ -465,3 +465,28 @@ test("textFormat applies line blocks, links, code blocks, case transforms, and c
   expect(flipped.left).toBe(952);
   expect(flipped.top).toBe(474);
 });
+
+test("cursor at index 0 with leading newline stays on line 1, and bare tasks/CRLF work", () => {
+  expect(listEdit("\n- [ ] task", 0, true)).toBeNull();
+  expect(applyLineBlock("\nhello", 0, 0, "h1").insert).toBe("");
+  expect(applyLineBlock("- [ ]", 0, 5, "task").insert).toBe("");
+  expect(applyCodeBlockFormat("```ts\r\nconst x = 1;\r\n```", 0, 24).insert).toBe("const x = 1;");
+  expect(applyCodeBlockFormat("```ts\nconst x = 1;\n```", 6, 18)).toMatchObject({
+    replaceStart: 0,
+    replaceEnd: 22,
+    insert: "const x = 1;",
+  });
+  expect(clearInlineFormatting("plain", 2, 2).insert).toBe("");
+  expect(renamedPath("Work\\a.md", "Work/", "Archive/")).toBe("Archive/a.md");
+  expect(moveNoteTargetPath("", "Docs")).toBeNull();
+  expect(stripNoteExtension("  Note.mdx  ")).toBe("Note");
+  expect(formatByteSize(1023.9 * 1024)).toBe("1.0 MB");
+
+  const tokens = tokenizeMarkdown("import A from 'a';\r\n- [ ]\r\n---\r\nbody");
+  expect(tokens.map((t) => t.text).join("")).toBe("import A from 'a';\r\n- [ ]\r\n---\r\nbody");
+  expect(tokens.some((t) => t.kind === "mdx-import")).toBe(true);
+  expect(tokens.some((t) => t.kind === "task-open")).toBe(true);
+
+  const mdx = parseMdxDocument("```\n~~~\nimport NotAnImport from 'x';\n```\nbody");
+  expect(mdx.imports).toEqual([]);
+});

@@ -85,9 +85,10 @@ export function Apps({ work }: { work: Workbench }) {
   }, [loadCatalog]);
 
   function add(name: string, path: string) {
+    const key = path.toLowerCase();
     work.setApps((prev) => [
       { id: crypto.randomUUID(), name, path },
-      ...prev.filter((a) => a.path !== path),
+      ...prev.filter((a) => a.path.toLowerCase() !== key),
     ]);
   }
 

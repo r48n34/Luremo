@@ -1,6 +1,6 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use tauri::AppHandle;
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -13,47 +13,101 @@ pub struct PillAudioSample {
 }
 
 #[derive(Default)]
+struct WakeState {
+    mutex: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl WakeState {
+    fn notify(&self) {
+        if let Ok(mut flag) = self.mutex.lock() {
+            *flag = true;
+            self.cv.notify_all();
+        }
+    }
+
+    fn wait_timeout(&self, dur: std::time::Duration) {
+        if let Ok(mut flag) = self.mutex.lock() {
+            if !*flag {
+                if let Ok((guard, _)) = self.cv.wait_timeout(flag, dur) {
+                    flag = guard;
+                } else {
+                    return;
+                }
+            }
+            *flag = false;
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct AudioMeterHandle {
     generation: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+    wake: Arc<WakeState>,
 }
 
 impl AudioMeterHandle {
     pub fn set_enabled(&self, app: &AppHandle, enabled: bool) {
-        let next_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
-        if !enabled {
-            return;
-        }
-        #[cfg(windows)]
-        {
-            let gen_ref = Arc::clone(&self.generation);
-            let app_handle = app.clone();
-            std::thread::spawn(move || {
-                run_windows_meter(app_handle, gen_ref, next_gen);
-            });
-        }
-        #[cfg(not(windows))]
-        {
-            use tauri::Emitter;
-            let _ = app.emit_to(
-                "pill",
-                "pill-audio",
-                PillAudioSample {
-                    active: false,
-                    left: 0.0,
-                    right: 0.0,
-                    peak: 0.0,
-                },
-            );
+        if enabled {
+            if self.running.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let next_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+            #[cfg(windows)]
+            {
+                let gen_ref = Arc::clone(&self.generation);
+                let running_ref = Arc::clone(&self.running);
+                let wake_ref = Arc::clone(&self.wake);
+                let app_handle = app.clone();
+                std::thread::spawn(move || {
+                    run_windows_meter(app_handle, gen_ref, running_ref, wake_ref, next_gen);
+                });
+            }
+            #[cfg(not(windows))]
+            {
+                use tauri::Emitter;
+                let _ = app.emit_to(
+                    "pill",
+                    "pill-audio",
+                    PillAudioSample {
+                        active: false,
+                        left: 0.0,
+                        right: 0.0,
+                        peak: 0.0,
+                    },
+                );
+                self.running.store(false, Ordering::SeqCst);
+                let _ = next_gen;
+            }
+        } else {
+            self.stop();
         }
     }
 
     pub fn stop(&self) {
+        self.running.store(false, Ordering::SeqCst);
         self.generation.fetch_add(1, Ordering::SeqCst);
+        self.wake.notify();
+    }
+}
+
+fn finite_unit(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
 #[cfg(windows)]
-fn run_windows_meter(app: AppHandle, generation: Arc<AtomicU64>, my_gen: u64) {
+fn run_windows_meter(
+    app: AppHandle,
+    generation: Arc<AtomicU64>,
+    running: Arc<AtomicBool>,
+    wake: Arc<WakeState>,
+    my_gen: u64,
+) {
     use std::time::Duration;
     use tauri::Emitter;
     use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
@@ -79,7 +133,9 @@ fn run_windows_meter(app: AppHandle, generation: Arc<AtomicU64>, my_gen: u64) {
     let _guard = ComGuard(hr.is_ok());
 
     let mut meter: Option<IAudioMeterInformation> = None;
+    let mut channel_buf: Vec<f32> = Vec::new();
     let mut last_emit_inactive = false;
+    let mut last_emit_silent = false;
 
     while generation.load(Ordering::SeqCst) == my_gen {
         if meter.is_none() {
@@ -93,6 +149,7 @@ fn run_windows_meter(app: AppHandle, generation: Arc<AtomicU64>, my_gen: u64) {
                 Ok(m) => {
                     meter = Some(m);
                     last_emit_inactive = false;
+                    last_emit_silent = false;
                 }
                 Err(_) => {
                     if !last_emit_inactive {
@@ -108,19 +165,21 @@ fn run_windows_meter(app: AppHandle, generation: Arc<AtomicU64>, my_gen: u64) {
                         );
                         last_emit_inactive = true;
                     }
-                    std::thread::sleep(Duration::from_secs(2));
+                    wake.wait_timeout(Duration::from_secs(2));
                     continue;
                 }
             }
         }
 
         let sample = meter.as_ref().and_then(|m| unsafe {
-            let peak = m.GetPeakValue().ok()?.clamp(0.0, 1.0);
-            let channels = m.GetMeteringChannelCount().unwrap_or(0);
-            let (left, right) = if channels >= 2 {
-                let mut values = [0.0f32; 2];
-                if m.GetChannelsPeakValues(&mut values).is_ok() {
-                    (values[0].clamp(0.0, 1.0), values[1].clamp(0.0, 1.0))
+            let peak = finite_unit(m.GetPeakValue().ok()?);
+            let channels = m.GetMeteringChannelCount().unwrap_or(0) as usize;
+            let (left, right) = if (2..=32).contains(&channels) {
+                if channel_buf.len() != channels {
+                    channel_buf.resize(channels, 0.0);
+                }
+                if m.GetChannelsPeakValues(&mut channel_buf).is_ok() {
+                    (finite_unit(channel_buf[0]), finite_unit(channel_buf[1]))
                 } else {
                     (peak, peak)
                 }
@@ -137,8 +196,12 @@ fn run_windows_meter(app: AppHandle, generation: Arc<AtomicU64>, my_gen: u64) {
 
         match sample {
             Some(s) => {
-                let _ = app.emit_to("pill", "pill-audio", s);
-                std::thread::sleep(Duration::from_millis(100));
+                let is_silent = s.peak <= 0.0005 && s.left <= 0.0005 && s.right <= 0.0005;
+                if !is_silent || !last_emit_silent {
+                    let _ = app.emit_to("pill", "pill-audio", s);
+                    last_emit_silent = is_silent;
+                }
+                wake.wait_timeout(Duration::from_millis(100));
             }
             None => {
                 // Device likely disconnected or invalidated; re-acquire next loop
@@ -154,8 +217,13 @@ fn run_windows_meter(app: AppHandle, generation: Arc<AtomicU64>, my_gen: u64) {
                     },
                 );
                 last_emit_inactive = true;
-                std::thread::sleep(Duration::from_secs(2));
+                last_emit_silent = false;
+                wake.wait_timeout(Duration::from_secs(2));
             }
         }
+    }
+
+    if generation.load(Ordering::SeqCst) == my_gen {
+        running.store(false, Ordering::SeqCst);
     }
 }

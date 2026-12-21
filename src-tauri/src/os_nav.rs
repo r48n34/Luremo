@@ -18,7 +18,7 @@ pub fn open_folder_in_explorer(path: &str) -> Result<(), String> {
             .arg(&target)
             .spawn()
             .map_err(|e| format!("Failed to open Windows Explorer: {}", e))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
@@ -40,6 +40,97 @@ pub fn open_folder_in_explorer(path: &str) -> Result<(), String> {
     }
 }
 
+pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), String> {
+    let target = validate_existing_path(path)?;
+    if !Path::new(&target).is_dir() {
+        return Err(format!("Path is not a directory: {}", target));
+    }
+
+    let requested = shell
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        // Skip wt.exe when the directory path contains ';', since Windows Terminal
+        // re-parses semicolons as subcommand separators even within a single argv entry.
+        if !target.contains(';') {
+            if let Some(wt) = resolve_command_path("wt.exe") {
+                let mut cmd = Command::new(wt);
+                cmd.arg("-w").arg("new").arg("-d").arg(&target);
+                match requested.as_str() {
+                    "cmd" => {
+                        cmd.arg("cmd.exe");
+                    }
+                    "pwsh" => {
+                        cmd.arg("pwsh.exe");
+                    }
+                    "powershell" => {
+                        cmd.arg("powershell.exe");
+                    }
+                    _ => {}
+                }
+                cmd.creation_flags(CREATE_NO_WINDOW);
+                if cmd.spawn().is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+
+        let (exe, args): (&str, &[&str]) = match requested.as_str() {
+            "cmd" => ("cmd.exe", &[]),
+            "pwsh" if resolve_command_path("pwsh.exe").is_some() => ("pwsh.exe", &["-NoExit"]),
+            _ => ("powershell.exe", &["-NoExit"]),
+        };
+        Command::new(exe)
+            .args(args)
+            .current_dir(&target)
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .spawn()
+            .map_err(|e| format!("Failed to open external terminal ({}): {}", exe, e))?;
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = requested;
+        Command::new("open")
+            .arg("-a")
+            .arg("Terminal")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| format!("Failed to open Terminal: {}", e))?;
+        return Ok(());
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    {
+        let _ = requested;
+        let candidates: &[(&str, &[&str])] = &[
+            ("x-terminal-emulator", &[]),
+            ("gnome-terminal", &[]),
+            ("konsole", &[]),
+            ("alacritty", &[]),
+            ("kitty", &[]),
+            ("xterm", &[]),
+        ];
+        for (term, base_args) in candidates {
+            if let Some(bin) = resolve_command_path(term) {
+                let mut cmd = Command::new(bin);
+                cmd.args(*base_args).current_dir(&target);
+                if cmd.spawn().is_ok() {
+                    return Ok(());
+                }
+            }
+        }
+        Err("No supported terminal emulator found on PATH.".to_string())
+    }
+}
+
 pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
     let target = validate_existing_path(path)?;
 
@@ -49,7 +140,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
             .arg(format!("/select,{}", target))
             .spawn()
             .map_err(|e| format!("Failed to reveal item in Explorer: {}", e))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
@@ -75,11 +166,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
     }
 }
 
-pub fn open_folder_in_ide(
-    folder: &str,
-    command: &str,
-    args: Option<&str>,
-) -> Result<(), String> {
+pub fn open_folder_in_ide(folder: &str, command: &str, args: Option<&str>) -> Result<(), String> {
     let target = validate_existing_path(folder)?;
     if !Path::new(&target).is_dir() {
         return Err(format!("Path is not a directory: {}", target));
@@ -91,8 +178,7 @@ pub fn open_folder_in_ide(
     }
 
     let parsed_args = args.map(split_args).unwrap_or_default();
-    let resolved = resolve_command_path(cleaned_cmd)
-        .unwrap_or_else(|| PathBuf::from(cleaned_cmd));
+    let resolved = resolve_command_path(cleaned_cmd).unwrap_or_else(|| PathBuf::from(cleaned_cmd));
 
     #[cfg(target_os = "macos")]
     {
@@ -151,8 +237,12 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "VS Code",
                 [
-                    local_app.as_ref().map(|p| p.join(r"Programs\Microsoft VS Code\Code.exe")),
-                    program_files.as_ref().map(|p| p.join(r"Microsoft VS Code\Code.exe")),
+                    local_app
+                        .as_ref()
+                        .map(|p| p.join(r"Programs\Microsoft VS Code\Code.exe")),
+                    program_files
+                        .as_ref()
+                        .map(|p| p.join(r"Microsoft VS Code\Code.exe")),
                 ]
                 .into_iter()
                 .flatten()
@@ -162,9 +252,9 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "VS Code Insiders",
                 [
-                    local_app
-                        .as_ref()
-                        .map(|p| p.join(r"Programs\Microsoft VS Code Insiders\Code - Insiders.exe")),
+                    local_app.as_ref().map(|p| {
+                        p.join(r"Programs\Microsoft VS Code Insiders\Code - Insiders.exe")
+                    }),
                     program_files
                         .as_ref()
                         .map(|p| p.join(r"Microsoft VS Code Insiders\Code - Insiders.exe")),
@@ -177,7 +267,9 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "Cursor",
                 [
-                    local_app.as_ref().map(|p| p.join(r"Programs\cursor\Cursor.exe")),
+                    local_app
+                        .as_ref()
+                        .map(|p| p.join(r"Programs\cursor\Cursor.exe")),
                     program_files.as_ref().map(|p| p.join(r"Cursor\Cursor.exe")),
                 ]
                 .into_iter()
@@ -188,8 +280,12 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "Windsurf",
                 [
-                    local_app.as_ref().map(|p| p.join(r"Programs\Windsurf\Windsurf.exe")),
-                    program_files.as_ref().map(|p| p.join(r"Windsurf\Windsurf.exe")),
+                    local_app
+                        .as_ref()
+                        .map(|p| p.join(r"Programs\Windsurf\Windsurf.exe")),
+                    program_files
+                        .as_ref()
+                        .map(|p| p.join(r"Windsurf\Windsurf.exe")),
                 ]
                 .into_iter()
                 .flatten()
@@ -199,8 +295,12 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "Antigravity",
                 [
-                    local_app.as_ref().map(|p| p.join(r"Programs\Antigravity\Antigravity.exe")),
-                    program_files.as_ref().map(|p| p.join(r"Antigravity\Antigravity.exe")),
+                    local_app
+                        .as_ref()
+                        .map(|p| p.join(r"Programs\Antigravity\Antigravity.exe")),
+                    program_files
+                        .as_ref()
+                        .map(|p| p.join(r"Antigravity\Antigravity.exe")),
                 ]
                 .into_iter()
                 .flatten()
@@ -221,8 +321,12 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "VSCodium",
                 [
-                    local_app.as_ref().map(|p| p.join(r"Programs\VSCodium\VSCodium.exe")),
-                    program_files.as_ref().map(|p| p.join(r"VSCodium\VSCodium.exe")),
+                    local_app
+                        .as_ref()
+                        .map(|p| p.join(r"Programs\VSCodium\VSCodium.exe")),
+                    program_files
+                        .as_ref()
+                        .map(|p| p.join(r"VSCodium\VSCodium.exe")),
                 ]
                 .into_iter()
                 .flatten()
@@ -232,7 +336,9 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
             (
                 "Sublime Text",
                 [
-                    program_files.as_ref().map(|p| p.join(r"Sublime Text\sublime_text.exe")),
+                    program_files
+                        .as_ref()
+                        .map(|p| p.join(r"Sublime Text\sublime_text.exe")),
                     program_files_x86
                         .as_ref()
                         .map(|p| p.join(r"Sublime Text\sublime_text.exe")),
@@ -298,14 +404,26 @@ pub fn detect_installed_ides() -> Vec<DetectedIde> {
     {
         let apps: &[(&str, &str, &[&str])] = &[
             ("VS Code", "/Applications/Visual Studio Code.app", &["code"]),
-            ("VS Code Insiders", "/Applications/Visual Studio Code - Insiders.app", &["code-insiders"]),
+            (
+                "VS Code Insiders",
+                "/Applications/Visual Studio Code - Insiders.app",
+                &["code-insiders"],
+            ),
             ("Cursor", "/Applications/Cursor.app", &["cursor"]),
             ("Windsurf", "/Applications/Windsurf.app", &["windsurf"]),
-            ("Antigravity", "/Applications/Antigravity.app", &["antigravity", "agy"]),
+            (
+                "Antigravity",
+                "/Applications/Antigravity.app",
+                &["antigravity", "agy"],
+            ),
             ("Zed", "/Applications/Zed.app", &["zed"]),
             ("VSCodium", "/Applications/VSCodium.app", &["codium"]),
             ("Sublime Text", "/Applications/Sublime Text.app", &["subl"]),
-            ("IntelliJ IDEA", "/Applications/IntelliJ IDEA.app", &["idea"]),
+            (
+                "IntelliJ IDEA",
+                "/Applications/IntelliJ IDEA.app",
+                &["idea"],
+            ),
             ("WebStorm", "/Applications/WebStorm.app", &["webstorm"]),
             ("PyCharm", "/Applications/PyCharm.app", &["pycharm"]),
             ("RustRover", "/Applications/RustRover.app", &["rustrover"]),
@@ -410,17 +528,27 @@ fn resolve_command_path(command: &str) -> Option<PathBuf> {
     };
 
     for dir in std::env::split_paths(&path_var) {
-        let direct = dir.join(command);
-        if direct.is_file() {
-            return Some(direct);
-        }
         #[cfg(target_os = "windows")]
-        if candidate.extension().is_none() {
-            for ext in &exts {
-                let with_ext = dir.join(format!("{}{}", command, ext));
-                if with_ext.is_file() {
-                    return Some(with_ext);
+        {
+            if candidate.extension().is_none() {
+                for ext in &exts {
+                    let with_ext = dir.join(format!("{}{}", command, ext));
+                    if with_ext.is_file() {
+                        return Some(with_ext);
+                    }
                 }
+            } else {
+                let direct = dir.join(command);
+                if direct.is_file() {
+                    return Some(direct);
+                }
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let direct = dir.join(command);
+            if direct.is_file() {
+                return Some(direct);
             }
         }
     }
@@ -467,5 +595,14 @@ mod tests {
         let file = dir.path().join("note.md");
         std::fs::write(&file, "hi").expect("write file");
         assert!(open_folder_in_ide(&file.to_string_lossy(), "code", None).is_err());
+    }
+
+    #[test]
+    fn open_external_terminal_rejects_empty_and_file_targets() {
+        assert!(open_external_terminal("", None).is_err());
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("note.md");
+        std::fs::write(&file, "hi").expect("write file");
+        assert!(open_external_terminal(&file.to_string_lossy(), None).is_err());
     }
 }

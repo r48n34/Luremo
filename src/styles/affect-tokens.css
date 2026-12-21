@@ -60,6 +60,7 @@
 
   /* Subtle elevation (prefer luminance, minimal shadow) */
   --aui-shadow-overlay: 0 20px 50px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--aui-border-strong);
+  --aui-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--aui-border-strong);
   --aui-shadow-card: 0 2px 10px rgba(0, 0, 0, 0.2);
 }
 
@@ -97,6 +98,7 @@
   --aui-danger-soft: rgba(196, 50, 10, 0.1);
 
   --aui-shadow-overlay: 0 20px 50px rgba(15, 15, 25, 0.16), 0 0 0 1px var(--aui-border-strong);
+  --aui-shadow-popover: 0 12px 28px rgba(15, 15, 25, 0.14), 0 0 0 1px var(--aui-border-strong);
   --aui-shadow-card: 0 1px 4px rgba(0, 0, 0, 0.04);
 }
 

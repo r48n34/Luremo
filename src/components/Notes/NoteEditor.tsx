@@ -246,7 +246,7 @@ export function NoteEditor({
   const previewHtml = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
   const highlightTokens = useMemo(
     () => (highlightEnabled && editorMode !== "preview" && tab ? tokenizeMarkdown(tab.content) : []),
-    [highlightEnabled, editorMode, tab],
+    [highlightEnabled, editorMode, tab?.content],
   );
 
   useEffect(() => {
@@ -410,10 +410,11 @@ export function NoteEditor({
       await navigator.clipboard.writeText(selected);
       copied = true;
     } catch {
+      if (!el.isConnected || textareaRef.current !== el) return false;
       el.focus();
       copied = document.execCommand("copy");
     }
-    if (!copied) return false;
+    if (!copied || !el.isConnected || textareaRef.current !== el) return false;
     el.focus();
     el.setSelectionRange(start, end);
     insertText(el, "");
@@ -427,11 +428,13 @@ export function NoteEditor({
     const end = el.selectionEnd;
     try {
       const clip = await navigator.clipboard.readText();
+      if (!el.isConnected || textareaRef.current !== el) return false;
       el.focus();
       el.setSelectionRange(start, end);
       insertText(el, clip);
       return true;
     } catch {
+      if (!el.isConnected || textareaRef.current !== el) return false;
       el.focus();
       return document.execCommand("paste");
     }
@@ -486,9 +489,11 @@ export function NoteEditor({
       return;
     }
     const href = anchor.getAttribute("href");
-    if (href && /^https?:\/\//i.test(href)) {
+    if (href) {
       e.preventDefault();
-      onExternalLinkClick(href);
+      if (/^https?:\/\//i.test(href)) {
+        onExternalLinkClick(href);
+      }
     }
   };
 
@@ -499,8 +504,15 @@ export function NoteEditor({
         if (editorMode !== "preview" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
           e.preventDefault();
           find(true);
-          e.currentTarget.querySelector<HTMLInputElement>(".find-bar input")?.focus();
-        } else if (e.key === "Escape" && finding) {
+          requestAnimationFrame(() => {
+            textareaRef.current
+              ?.closest(".editor-shell")
+              ?.querySelector<HTMLInputElement>(".find-bar input")
+              ?.focus();
+          });
+        } else if (e.key === "Escape" && finding && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.stopPropagation();
           find(false);
           textareaRef.current?.focus();
         }

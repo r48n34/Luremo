@@ -44,16 +44,30 @@ struct Session {
     writer: mpsc::SyncSender<String>,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    cancel_steps: Option<mpsc::SyncSender<()>>,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        if let Some(tx) = self.cancel_steps.take() {
+            let _ = tx.try_send(());
+        }
         let _ = self.killer.kill();
     }
 }
 
 #[derive(Clone, Default)]
 pub struct Sessions(Arc<Mutex<HashMap<String, Session>>>);
+
+impl Sessions {
+    pub fn close_all(&self) {
+        let sessions: Vec<Session> = {
+            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            guard.drain().map(|(_, s)| s).collect()
+        };
+        drop(sessions);
+    }
+}
 
 fn size(cols: u16, rows: u16) -> PtySize {
     PtySize {
@@ -133,7 +147,11 @@ fn build_script_from_steps(shell: &str, steps: &[CommandStep], execution_mode: &
     }
 }
 
-fn shell_command(pane: &Pane, job: bool, interactive_steps: bool) -> Result<CommandBuilder, String> {
+fn shell_command(
+    pane: &Pane,
+    job: bool,
+    interactive_steps: bool,
+) -> Result<CommandBuilder, String> {
     if !std::path::Path::new(&pane.cwd).is_dir() {
         return Err("Choose an existing project folder.".into());
     }
@@ -192,7 +210,7 @@ fn shell_command(pane: &Pane, job: bool, interactive_steps: bool) -> Result<Comm
                 cmd.arg(if job {
                     script
                 } else {
-                    format!("{{ {}; }}\nexec /bin/{} -i", script, pane.shell)
+                    format!("{{\n{}\n}}\nexec /bin/{} -i", script, pane.shell)
                 });
             }
         }
@@ -255,17 +273,29 @@ async fn spawn(
         } else {
             (None, None)
         };
+        let (cancel_tx, cancel_rx) = if interactive_steps {
+            let (tx, rx) = mpsc::sync_channel::<()>(1);
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
         let id = uuid::Uuid::new_v4().to_string();
         let step_writer = writer.clone();
-        sessions.0.lock().unwrap().insert(
-            id.clone(),
-            Session {
-                writer,
-                master: pair.master,
-                killer: child.clone_killer(),
-            },
-        );
+        {
+            let mut guard = sessions.0.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(
+                id.clone(),
+                Session {
+                    writer,
+                    master: pair.master,
+                    killer: child.clone_killer(),
+                    cancel_steps: cancel_tx,
+                },
+            );
+        }
         let key = id.clone();
+        let stream_sessions = sessions.clone();
+        let stream_key = key.clone();
         let stream = std::thread::spawn(move || {
             let mut buf = [0u8; 16384];
             let mut signaled = false;
@@ -280,18 +310,34 @@ async fn spawn(
                     }
                 }
                 if output.send(Response::new(buf[..n].to_vec())).is_err() {
+                    let session = stream_sessions
+                        .0
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&stream_key);
+                    drop(session);
                     break;
                 }
             }
         });
-        if let Some(rx) = ready_rx {
+        if let (Some(rx), Some(cancel_rx)) = (ready_rx, cancel_rx) {
             std::thread::spawn(move || {
                 let _ = rx.recv_timeout(Duration::from_millis(700));
-                std::thread::sleep(Duration::from_millis(150));
+                if !matches!(
+                    cancel_rx.recv_timeout(Duration::from_millis(150)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    return;
+                }
                 for step in steps_to_play {
                     let delay = normalize_delay(step.delay_secs);
-                    if delay > 0.0 {
-                        std::thread::sleep(Duration::from_secs_f64(delay));
+                    if delay > 0.0
+                        && !matches!(
+                            cancel_rx.recv_timeout(Duration::from_secs_f64(delay)),
+                            Err(mpsc::RecvTimeoutError::Timeout)
+                        )
+                    {
+                        break;
                     }
                     if step.command.is_empty() {
                         continue;
@@ -309,7 +355,11 @@ async fn spawn(
         }
         std::thread::spawn(move || {
             let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
-            let session = sessions.0.lock().unwrap().remove(&key);
+            let session = sessions
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
             drop(session);
             let _ = stream.join();
             let _ = exit.send(code);
@@ -322,22 +372,32 @@ async fn spawn(
 
 #[tauri::command]
 pub fn terminal_input(state: State<'_, Sessions>, id: String, data: String) -> Result<(), String> {
-    let mut sessions = state.0.lock().unwrap();
+    let mut sessions = state
+        .0
+        .lock()
+        .map_err(|_| "Terminal state unavailable".to_string())?;
     let session = sessions.get_mut(&id).ok_or("Session ended")?;
     session.writer.try_send(data).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn resize_terminal(state: State<'_, Sessions>, id: String, cols: u16, rows: u16) {
-    if let Some(session) = state.0.lock().unwrap().get(&id) {
+    let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(session) = sessions.get_mut(&id) {
         let _ = session.master.resize(size(cols, rows));
     }
 }
 
 #[tauri::command]
 pub async fn close_terminal(state: State<'_, Sessions>, id: String) -> Result<(), String> {
-    let session = state.0.lock().unwrap().remove(&id);
-    drop(session);
+    let session = state
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&id);
+    if let Some(session) = session {
+        let _ = tauri::async_runtime::spawn_blocking(move || drop(session)).await;
+    }
     Ok(())
 }
 
@@ -477,7 +537,10 @@ mod tests {
         assert!(!ps_cont.contains("throw 'Previous command failed'"));
 
         let cmd_seq = build_script_from_steps("cmd", &steps, "sequential");
-        assert_eq!(cmd_seq, "cd frontend && ping -n 3 127.0.0.1 >nul && yarn dev");
+        assert_eq!(
+            cmd_seq,
+            "cd frontend && ping -n 3 127.0.0.1 >nul && yarn dev"
+        );
 
         let bash_cont = build_script_from_steps("bash", &steps, "continue");
         assert_eq!(bash_cont, "cd frontend\nsleep 1.5\nyarn dev");

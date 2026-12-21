@@ -44,7 +44,19 @@ export interface NoteTemplate {
 }
 
 function todayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function yamlScalar(value: string): string {
+  const single = value.replace(/\r?\n/g, " ").trim();
+  if (/[:#[\]{}&*!|>'"%@`]|^\s|\s$/.test(single)) {
+    return JSON.stringify(single);
+  }
+  return single;
 }
 
 export const NOTE_TEMPLATES: readonly NoteTemplate[] = [
@@ -79,14 +91,14 @@ export const NOTE_TEMPLATES: readonly NoteTemplate[] = [
     id: "blank-mdx",
     label: "Blank MDX (.mdx)",
     ext: "mdx",
-    build: (title) => `---\ntitle: ${title}\ndate: ${todayIsoDate()}\n---\n\n# ${title}\n\n`,
+    build: (title) => `---\ntitle: ${yamlScalar(title)}\ndate: ${todayIsoDate()}\n---\n\n# ${title}\n\n`,
   },
   {
     id: "doc-mdx",
     label: "MDX Doc (.mdx)",
     ext: "mdx",
     build: (title) =>
-      `---\ntitle: ${title}\ndate: ${todayIsoDate()}\ntags: docs\n---\n\n# ${title} <Badge label="Draft" />\n\n<Callout type="info" title="Summary">\nAdd a concise overview here.\n</Callout>\n\n## Details\n\n<Details title="Implementation notes">\n- Add details or ==highlighted== points.\n</Details>\n`,
+      `---\ntitle: ${yamlScalar(title)}\ndate: ${todayIsoDate()}\ntags: docs\n---\n\n# ${title} <Badge label="Draft" />\n\n<Callout type="info" title="Summary">\nAdd a concise overview here.\n</Callout>\n\n## Details\n\n<Details title="Implementation notes">\n- Add details or ==highlighted== points.\n</Details>\n`,
   },
 ];
 
@@ -238,8 +250,8 @@ export function formatRelativeDate(iso: string, now = Date.now()): string {
 
 export function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
   const kb = bytes / 1024;
-  if (kb < 1024) return `${kb >= 10 ? Math.round(kb) : kb.toFixed(1)} KB`;
+  if (kb < 1023.5) return `${kb >= 10 ? Math.round(kb) : kb.toFixed(1)} KB`;
   return `${(kb / 1024).toFixed(1)} MB`;
 }

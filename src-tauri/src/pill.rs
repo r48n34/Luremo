@@ -1,18 +1,17 @@
 use crate::audio::AudioMeterHandle;
 use crate::desktop::Monitor;
-use crate::models::{
-    PillAiUsageSummary, PillConfig, PillVisualizerSource, PillWeatherSnapshot,
-};
+use crate::models::{PillAiUsageSummary, PillConfig, PillVisualizerSource, PillWeatherSnapshot};
 use crate::weather::WeatherState;
 use crate::AppState;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
+use tokio::sync::Notify;
 
 pub const PILL_LABEL: &str = "pill";
 const DEFAULT_PILL_WIDTH: f64 = 380.0;
@@ -26,6 +25,8 @@ const MAX_PILL_HEIGHT: f64 = 520.0;
 pub struct PillRuntime {
     loop_gen: AtomicU64,
     move_seq: AtomicU64,
+    opening: AtomicBool,
+    wake_loops: Arc<Notify>,
     audio: AudioMeterHandle,
     usage_summary: Mutex<Option<PillAiUsageSummary>>,
     tray_toggle_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
@@ -76,6 +77,7 @@ impl PillRuntime {
 
     pub fn stop_all(&self) {
         self.loop_gen.fetch_add(1, Ordering::SeqCst);
+        self.wake_loops.notify_waiters();
         self.audio.stop();
     }
 }
@@ -109,11 +111,39 @@ pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), Str
     Ok(())
 }
 
+fn needs_stats(config: &PillConfig) -> bool {
+    let items = &config.items;
+    items.cpu
+        || items.gpu
+        || items.memory
+        || items.network_up
+        || items.network_down
+        || items.storage
+        || items.uptime
+        || (items.visualizer && config.visualizer_source == PillVisualizerSource::Activity)
+}
+
 pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
     if let Some(win) = app.get_webview_window(PILL_LABEL) {
         let _ = win.show();
         return Ok(());
     }
+
+    let runtime = app.state::<PillRuntime>();
+    if runtime
+        .opening
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(());
+    }
+    struct OpenGuard<'a>(&'a AtomicBool);
+    impl Drop for OpenGuard<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _open_guard = OpenGuard(&runtime.opening);
 
     let mut builder =
         WebviewWindowBuilder::new(app, PILL_LABEL, WebviewUrl::App("index.html".into()))
@@ -146,73 +176,124 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
         .map_err(|e| format!("Failed to create desktop pill window: {e}"))?;
 
     #[cfg(windows)]
-    apply_tool_window_styles(&win);
+    apply_tool_window_styles(app, &win);
 
-    let runtime = app.state::<PillRuntime>();
     runtime.suppress_move_events(Duration::from_millis(600));
     position_pill_window(app, &win, config);
 
     let _ = win.show();
     #[cfg(windows)]
-    ensure_win_topmost(&win);
+    ensure_win_topmost(app, &win);
 
     // Start background emitter loops scoped to this pill lifetime
     let gen = runtime.loop_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let wake = Arc::clone(&runtime.wake_loops);
+    wake.notify_waiters();
     runtime.audio.set_enabled(app, should_run_audio(config));
 
     let app_for_stats = app.clone();
+    let wake_for_stats = Arc::clone(&wake);
     tauri::async_runtime::spawn(async move {
         // Send an early sample once the webview finishes attaching listeners
-        tokio::time::sleep(Duration::from_millis(350)).await;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(350)) => {}
+            _ = wake_for_stats.notified() => {}
+        }
         loop {
-            if app_for_stats.state::<PillRuntime>().loop_gen.load(Ordering::SeqCst) != gen {
+            if app_for_stats
+                .state::<PillRuntime>()
+                .loop_gen
+                .load(Ordering::SeqCst)
+                != gen
+            {
                 break;
             }
             if app_for_stats.get_webview_window(PILL_LABEL).is_none() {
                 break;
             }
-            if let Ok(stats) = app_for_stats.state::<Monitor>().sample_stats() {
+            let storage = app_for_stats.state::<AppState>().storage.clone();
+            let monitor = app_for_stats.state::<Monitor>().inner().clone();
+            let sampled = tauri::async_runtime::spawn_blocking(move || {
+                let cfg = storage.get_pill_config().ok()?;
+                if !cfg.enabled || !needs_stats(&cfg) {
+                    return None;
+                }
+                monitor.sample_stats().ok()
+            })
+            .await
+            .ok()
+            .flatten();
+            if let Some(stats) = sampled {
                 let _ = app_for_stats.emit_to(PILL_LABEL, "pill-stats", stats);
             }
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = wake_for_stats.notified() => {}
+            }
         }
     });
 
     let app_for_weather = app.clone();
+    let wake_for_weather = Arc::clone(&wake);
     tauri::async_runtime::spawn(async move {
         loop {
-            if app_for_weather.state::<PillRuntime>().loop_gen.load(Ordering::SeqCst) != gen {
+            if app_for_weather
+                .state::<PillRuntime>()
+                .loop_gen
+                .load(Ordering::SeqCst)
+                != gen
+            {
                 break;
             }
-            let current_cfg = app_for_weather
-                .state::<AppState>()
-                .storage
-                .get_pill_config()
-                .ok();
+            let storage = app_for_weather.state::<AppState>().storage.clone();
+            let current_cfg =
+                tauri::async_runtime::spawn_blocking(move || storage.get_pill_config().ok())
+                    .await
+                    .ok()
+                    .flatten();
             if let Some(cfg) = current_cfg {
                 if cfg.enabled && cfg.items.weather {
                     let snap = app_for_weather
                         .state::<WeatherState>()
                         .fetch(&cfg.weather_city, false)
                         .await;
-                    let _ = app_for_weather.emit_to(PILL_LABEL, "pill-weather", snap);
+                    if app_for_weather
+                        .state::<PillRuntime>()
+                        .loop_gen
+                        .load(Ordering::SeqCst)
+                        == gen
+                    {
+                        let _ = app_for_weather.emit_to(PILL_LABEL, "pill-weather", snap);
+                    }
                 }
             }
-            tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(15 * 60)) => {}
+                _ = wake_for_weather.notified() => {}
+            }
         }
     });
 
     #[cfg(windows)]
     {
         let app_for_z = app.clone();
+        let wake_for_z = Arc::clone(&wake);
         tauri::async_runtime::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-                if app_for_z.state::<PillRuntime>().loop_gen.load(Ordering::SeqCst) != gen {
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_millis(1500)) => {}
+                    _ = wake_for_z.notified() => {}
+                }
+                if app_for_z
+                    .state::<PillRuntime>()
+                    .loop_gen
+                    .load(Ordering::SeqCst)
+                    != gen
+                {
                     break;
                 }
                 if let Some(w) = app_for_z.get_webview_window(PILL_LABEL) {
-                    ensure_win_topmost(&w);
+                    ensure_win_topmost(&app_for_z, &w);
                 } else {
                     break;
                 }
@@ -294,52 +375,69 @@ fn default_pill_position(app: &AppHandle, width_px: i32, height_px: i32) -> Opti
 }
 
 #[cfg(windows)]
-fn apply_tool_window_styles(win: &WebviewWindow) {
+fn apply_tool_window_styles(app: &AppHandle, win: &WebviewWindow) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_FRAMECHANGED,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, SWP_ASYNCWINDOWPOS,
+        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW,
     };
 
     if let Ok(raw_hwnd) = win.hwnd() {
-        let hwnd = raw_hwnd.0 as HWND;
-        unsafe {
-            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let next = ex_style | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
-            SetWindowPos(
-                hwnd,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
-            );
-        }
+        let hwnd_val = raw_hwnd.0 as usize;
+        let _ = app.run_on_main_thread(move || {
+            let hwnd = hwnd_val as HWND;
+            unsafe {
+                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let next = ex_style | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+                SetWindowPos(
+                    hwnd,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED
+                        | SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOACTIVATE
+                        | SWP_NOZORDER
+                        | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        });
     }
 }
 
 #[cfg(windows)]
-fn ensure_win_topmost(win: &WebviewWindow) {
+fn ensure_win_topmost(app: &AppHandle, win: &WebviewWindow) {
     use windows_sys::Win32::Foundation::HWND;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+        SetWindowPos, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOOWNERZORDER, SWP_NOSIZE,
     };
 
     if let Ok(raw_hwnd) = win.hwnd() {
-        let hwnd = raw_hwnd.0 as HWND;
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
-        }
+        let hwnd_val = raw_hwnd.0 as usize;
+        let _ = app.run_on_main_thread(move || {
+            let hwnd = hwnd_val as HWND;
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOACTIVATE
+                        | SWP_NOOWNERZORDER
+                        | SWP_ASYNCWINDOWPOS,
+                );
+            }
+        });
     }
 }
 
@@ -360,7 +458,8 @@ fn windows_tray_adjacent_position(width_px: i32, height_px: i32) -> Option<(i32,
         if !taskbar.is_null() {
             let mut tb_rect = RECT::default();
             if GetWindowRect(taskbar, &mut tb_rect) != 0 {
-                let tray = FindWindowExW(taskbar, null_mut(), tray_class.as_ptr(), std::ptr::null());
+                let tray =
+                    FindWindowExW(taskbar, null_mut(), tray_class.as_ptr(), std::ptr::null());
                 let mut tray_rect = RECT::default();
                 let gap = 8;
                 let right_edge = if !tray.is_null() && GetWindowRect(tray, &mut tray_rect) != 0 {
@@ -401,20 +500,34 @@ pub fn handle_pill_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(350)).await;
-        if app_clone.state::<PillRuntime>().move_seq.load(Ordering::SeqCst) != seq {
+        if app_clone
+            .state::<PillRuntime>()
+            .move_seq
+            .load(Ordering::SeqCst)
+            != seq
+        {
             return;
         }
-        let state = app_clone.state::<AppState>();
-        if let Ok(mut cfg) = state.storage.get_pill_config() {
-            if cfg.x == Some(pos.x) && cfg.y == Some(pos.y) {
-                return;
-            }
-            cfg.x = Some(pos.x);
-            cfg.y = Some(pos.y);
+        let storage = app_clone.state::<AppState>().storage.clone();
+        let updated = tauri::async_runtime::spawn_blocking(move || {
+            storage
+                .update_pill_config(|cfg| {
+                    if cfg.x == Some(pos.x) && cfg.y == Some(pos.y) {
+                        return false;
+                    }
+                    cfg.x = Some(pos.x);
+                    cfg.y = Some(pos.y);
+                    true
+                })
+                .ok()
+                .flatten()
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(cfg) = updated {
             app_clone.state::<PillRuntime>().set_anchored_right(None);
-            if state.storage.save_pill_config(&cfg).is_ok() {
-                let _ = app_clone.emit("pill-config-updated", &cfg);
-            }
+            let _ = app_clone.emit("pill-config-updated", &cfg);
         }
     });
 }
@@ -433,13 +546,22 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
         "pill_hide" => {
             let app_clone = app.clone();
             tauri::async_runtime::spawn(async move {
-                let state = app_clone.state::<AppState>();
-                if let Ok(mut cfg) = state.storage.get_pill_config() {
-                    cfg.enabled = false;
-                    if let Ok(saved) = state.storage.save_pill_config(&cfg) {
-                        let _ = apply_pill_config(&app_clone, &saved);
-                        let _ = app_clone.emit("pill-config-updated", &saved);
-                    }
+                let storage = app_clone.state::<AppState>().storage.clone();
+                let updated = tauri::async_runtime::spawn_blocking(move || {
+                    storage
+                        .update_pill_config(|cfg| {
+                            cfg.enabled = false;
+                            true
+                        })
+                        .ok()
+                        .flatten()
+                })
+                .await
+                .ok()
+                .flatten();
+                if let Some(saved) = updated {
+                    let _ = apply_pill_config(&app_clone, &saved);
+                    let _ = app_clone.emit("pill-config-updated", &saved);
                 }
             });
         }
@@ -461,19 +583,21 @@ pub fn focus_main_window(app: &AppHandle, view: Option<String>) -> Result<(), St
 
 fn do_reset_pill_position(app: &AppHandle) -> Result<PillConfig, String> {
     let state = app.state::<AppState>();
-    let mut cfg = state.storage.get_pill_config().map_err(|e| e.to_string())?;
-    cfg.x = None;
-    cfg.y = None;
     let saved = state
         .storage
-        .save_pill_config(&cfg)
-        .map_err(|e| e.to_string())?;
+        .update_pill_config(|cfg| {
+            cfg.x = None;
+            cfg.y = None;
+            true
+        })
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
     if let Some(win) = app.get_webview_window(PILL_LABEL) {
         let runtime = app.state::<PillRuntime>();
         runtime.suppress_move_events(Duration::from_millis(600));
         position_pill_window(app, &win, &saved);
         #[cfg(windows)]
-        ensure_win_topmost(&win);
+        ensure_win_topmost(app, &win);
     }
     let _ = app.emit("pill-config-updated", &saved);
     Ok(saved)
@@ -490,11 +614,16 @@ pub async fn save_pill_config(
     state: State<'_, AppState>,
     config: PillConfig,
 ) -> Result<PillConfig, String> {
-    let prev = state.storage.get_pill_config().unwrap_or_default();
-    let saved = state
-        .storage
-        .save_pill_config(&config)
-        .map_err(|e| e.to_string())?;
+    let storage = state.storage.clone();
+    let (prev, saved) = tauri::async_runtime::spawn_blocking(move || {
+        let prev = storage.get_pill_config().unwrap_or_default();
+        let saved = storage
+            .save_pill_config(&config)
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((prev, saved))
+    })
+    .await
+    .map_err(|_| "Failed saving pill config".to_string())??;
 
     apply_pill_config(&app, &saved)?;
     let _ = app.emit("pill-config-updated", &saved);
@@ -503,10 +632,7 @@ pub async fn save_pill_config(
         let app_clone = app.clone();
         let city = saved.weather_city.clone();
         tauri::async_runtime::spawn(async move {
-            let snap = app_clone
-                .state::<WeatherState>()
-                .fetch(&city, true)
-                .await;
+            let snap = app_clone.state::<WeatherState>().fetch(&city, true).await;
             let _ = app_clone.emit_to(PILL_LABEL, "pill-weather", snap);
         });
     }
@@ -663,7 +789,7 @@ pub fn resize_pill_window(
         win.set_size(PhysicalSize::new(target_w, target_h))
             .map_err(|e| e.to_string())?;
         #[cfg(windows)]
-        ensure_win_topmost(&win);
+        ensure_win_topmost(&app, &win);
     }
 
     Ok(())
@@ -675,7 +801,12 @@ pub async fn get_pill_weather(
     state: State<'_, AppState>,
     weather_state: State<'_, WeatherState>,
 ) -> Result<PillWeatherSnapshot, String> {
-    let cfg = state.storage.get_pill_config().map_err(|e| e.to_string())?;
+    let storage = state.storage.clone();
+    let cfg = tauri::async_runtime::spawn_blocking(move || {
+        storage.get_pill_config().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed reading pill config".to_string())??;
     let snap = weather_state.fetch(&cfg.weather_city, false).await;
     let _ = app.emit_to(PILL_LABEL, "pill-weather", &snap);
     Ok(snap)
@@ -687,7 +818,12 @@ pub async fn refresh_pill_weather(
     state: State<'_, AppState>,
     weather_state: State<'_, WeatherState>,
 ) -> Result<PillWeatherSnapshot, String> {
-    let cfg = state.storage.get_pill_config().map_err(|e| e.to_string())?;
+    let storage = state.storage.clone();
+    let cfg = tauri::async_runtime::spawn_blocking(move || {
+        storage.get_pill_config().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed reading pill config".to_string())??;
     let snap = weather_state.fetch(&cfg.weather_city, true).await;
     let _ = app.emit_to(PILL_LABEL, "pill-weather", &snap);
     Ok(snap)
@@ -743,16 +879,20 @@ fn compute_drag_position_impl(
         1.0
     };
     let ox = if offset_x.is_finite() {
-        (offset_x * s).round() as i32
+        (offset_x * s)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i32
     } else {
         0
     };
     let oy = if offset_y.is_finite() {
-        (offset_y * s).round() as i32
+        (offset_y * s)
+            .round()
+            .clamp(i32::MIN as f64, i32::MAX as f64) as i32
     } else {
         0
     };
-    (cursor_x - ox, cursor_y - oy)
+    (cursor_x.saturating_sub(ox), cursor_y.saturating_sub(oy))
 }
 
 #[cfg(windows)]
@@ -779,8 +919,10 @@ fn apply_drag_position_win(
         let hwnd = raw_hwnd.0 as HWND;
         match (width, height) {
             (Some(w), Some(h)) if w.is_finite() && h.is_finite() => {
-                let target_w = (w.clamp(MIN_PILL_WIDTH, MAX_PILL_WIDTH).ceil() * scale).round() as i32;
-                let target_h = (h.clamp(MIN_PILL_HEIGHT, MAX_PILL_HEIGHT).ceil() * scale).round() as i32;
+                let target_w =
+                    (w.clamp(MIN_PILL_WIDTH, MAX_PILL_WIDTH).ceil() * scale).round() as i32;
+                let target_h =
+                    (h.clamp(MIN_PILL_HEIGHT, MAX_PILL_HEIGHT).ceil() * scale).round() as i32;
                 unsafe {
                     SetWindowPos(
                         hwnd,
@@ -872,14 +1014,15 @@ pub fn end_pill_drag(
 
     if let Some(pos) = final_pos {
         let state = app.state::<AppState>();
-        if let Ok(mut cfg) = state.storage.get_pill_config() {
-            if cfg.x != Some(pos.x) || cfg.y != Some(pos.y) {
-                cfg.x = Some(pos.x);
-                cfg.y = Some(pos.y);
-                if state.storage.save_pill_config(&cfg).is_ok() {
-                    let _ = app.emit("pill-config-updated", &cfg);
-                }
+        if let Ok(Some(cfg)) = state.storage.update_pill_config(|cfg| {
+            if cfg.x == Some(pos.x) && cfg.y == Some(pos.y) {
+                return false;
             }
+            cfg.x = Some(pos.x);
+            cfg.y = Some(pos.y);
+            true
+        }) {
+            let _ = app.emit("pill-config-updated", &cfg);
         }
     }
     Ok(())
@@ -892,9 +1035,14 @@ pub fn show_pill_context_menu(app: AppHandle) -> Result<(), String> {
     };
     let open_item = MenuItem::with_id(&app, "pill_open_app", "Open Dev-RBox", true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let config_item =
-        MenuItem::with_id(&app, "pill_configure", "Configure Pill Items…", true, None::<&str>)
-            .map_err(|e| e.to_string())?;
+    let config_item = MenuItem::with_id(
+        &app,
+        "pill_configure",
+        "Configure Pill Items…",
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let reset_item =
         MenuItem::with_id(&app, "pill_reset_pos", "Reset Position", true, None::<&str>)
             .map_err(|e| e.to_string())?;
@@ -902,8 +1050,11 @@ pub fn show_pill_context_menu(app: AppHandle) -> Result<(), String> {
     let hide_item = MenuItem::with_id(&app, "pill_hide", "Hide Pill", true, None::<&str>)
         .map_err(|e| e.to_string())?;
 
-    let menu = Menu::with_items(&app, &[&open_item, &config_item, &reset_item, &sep, &hide_item])
-        .map_err(|e| e.to_string())?;
+    let menu = Menu::with_items(
+        &app,
+        &[&open_item, &config_item, &reset_item, &sep, &hide_item],
+    )
+    .map_err(|e| e.to_string())?;
     win.popup_menu(&menu).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -914,12 +1065,27 @@ mod tests {
 
     #[test]
     fn drag_position_keeps_cursor_anchored_across_dpi_and_monitors() {
-        assert_eq!(compute_drag_position(1000, 500, 120.0, 20.0, 1.0), (880, 480));
-        assert_eq!(compute_drag_position(1000, 500, 120.0, 20.0, 1.5), (820, 470));
-        assert_eq!(compute_drag_position(1000, 500, 120.0, 20.0, 2.0), (760, 460));
+        assert_eq!(
+            compute_drag_position(1000, 500, 120.0, 20.0, 1.0),
+            (880, 480)
+        );
+        assert_eq!(
+            compute_drag_position(1000, 500, 120.0, 20.0, 1.5),
+            (820, 470)
+        );
+        assert_eq!(
+            compute_drag_position(1000, 500, 120.0, 20.0, 2.0),
+            (760, 460)
+        );
         // Negative secondary monitor coordinates
-        assert_eq!(compute_drag_position(-400, 100, 50.0, 18.0, 1.25), (-463, 77));
+        assert_eq!(
+            compute_drag_position(-400, 100, 50.0, 18.0, 1.25),
+            (-463, 77)
+        );
         // Invalid scale/offset fall back cleanly
-        assert_eq!(compute_drag_position(300, 200, f64::NAN, 10.0, 0.0), (300, 190));
+        assert_eq!(
+            compute_drag_position(300, 200, f64::NAN, 10.0, 0.0),
+            (300, 190)
+        );
     }
 }

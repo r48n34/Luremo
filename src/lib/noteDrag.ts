@@ -6,18 +6,21 @@ export const NOTE_DRAG_MIME = "application/x-rbox-note";
 export function findNoteByTarget(entries: readonly VaultEntry[], target: string): VaultEntry | null {
   const norm = stripNoteExtension(target.trim().replace(/\\/g, "/")).toLowerCase();
   if (!norm) return null;
-  for (const e of entries) {
-    if (e.isDir) {
-      const hit = findNoteByTarget(e.children, target);
-      if (hit) return hit;
-    } else {
-      const pathNoExt = stripNoteExtension(e.path.replace(/\\/g, "/")).toLowerCase();
-      if (e.name.toLowerCase() === norm || pathNoExt === norm) {
-        return e;
+  const search = (list: readonly VaultEntry[]): VaultEntry | null => {
+    for (const e of list) {
+      if (e.isDir) {
+        const hit = search(e.children);
+        if (hit) return hit;
+      } else {
+        const pathNoExt = stripNoteExtension(e.path.replace(/\\/g, "/")).toLowerCase();
+        if (e.name.toLowerCase() === norm || pathNoExt === norm) {
+          return e;
+        }
       }
     }
-  }
-  return null;
+    return null;
+  };
+  return search(entries);
 }
 
 export function noteParentDir(path: string): string {
@@ -34,11 +37,12 @@ export function noteFileName(path: string): string {
 
 export function moveNoteTargetPath(notePath: string, targetDir: string): string | null {
   const cleanTarget = targetDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const fileName = noteFileName(notePath);
+  if (!fileName) return null;
   const currentParent = noteParentDir(notePath);
   if (currentParent.toLowerCase() === cleanTarget.toLowerCase()) {
     return null;
   }
-  const fileName = noteFileName(notePath);
   return cleanTarget ? `${cleanTarget}/${fileName}` : fileName;
 }
 

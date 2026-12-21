@@ -30,17 +30,15 @@ export interface MdToken {
   text: string;
 }
 
-const INLINE_RE =
-  /(`[^`\n]+`)|(\[\[[^\]\n]+\]\])|(\[[^\]\n]+\]\([^)\n]+\))|(==[^=\n]+==)|(~~[^~\n]+~~)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\*[^*\s][^*\n]*\*|\*[^*\s]\*)|(<u>[^<\n]+<\/u>)|(<\/?[A-Z][A-Za-z0-9]*(?:\s[^>\n]*)?\/?>)|(\{[^{}\n]+\})|(^|\s)(#[a-zA-Z][\w/-]*)/g;
-
 function tokenizeInline(text: string, defaultKind: MdTokenKind = "plain"): MdToken[] {
   if (!text) return [];
   const out: MdToken[] = [];
   let lastIndex = 0;
-  INLINE_RE.lastIndex = 0;
+  const inlineRe =
+    /(`[^`\n]+`)|(\[\[[^\]\n]+\]\])|(\[[^\]\n]+\]\([^)\n]+\))|(==[^=\n]+==)|(~~[^~\n]+~~)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\*[^*\s][^*\n]*\*|\*[^*\s]\*)|(<u>[^<\n]+<\/u>)|(<\/?[A-Z][A-Za-z0-9]*(?:\s[^>\n]*)?\/?>)|(\{[^{}\n]+\})|(^|\s)(#[a-zA-Z][\w/-]*)/g;
   let match: RegExpExecArray | null;
 
-  while ((match = INLINE_RE.exec(text)) !== null) {
+  while ((match = inlineRe.exec(text)) !== null) {
     const start = match.index;
     if (start > lastIndex) {
       out.push({ kind: defaultKind, text: text.slice(lastIndex, start) });
@@ -79,7 +77,7 @@ function tokenizeInline(text: string, defaultKind: MdTokenKind = "plain"): MdTok
       out.push({ kind: "tag", text: match[12] });
     }
 
-    lastIndex = INLINE_RE.lastIndex;
+    lastIndex = inlineRe.lastIndex;
   }
 
   if (lastIndex < text.length) {
@@ -102,8 +100,8 @@ export function tokenizeMarkdown(source: string): MdToken[] {
 
   // Detect optional YAML frontmatter block at start of file
   let startLine = 0;
-  if (lines[0]?.trim() === "---") {
-    const closeIdx = lines.findIndex((l, idx) => idx > 0 && l.trim() === "---");
+  if (lines[0]?.replace(/\r$/, "") === "---") {
+    const closeIdx = lines.findIndex((l, idx) => idx > 0 && l.replace(/\r$/, "") === "---");
     if (closeIdx !== -1) {
       for (let i = 0; i <= closeIdx; i++) {
         tokens.push({ kind: "frontmatter", text: lines[i] });
@@ -116,7 +114,7 @@ export function tokenizeMarkdown(source: string): MdToken[] {
   for (let i = startLine; i < lines.length; i++) {
     const line = lines[i];
 
-    const fenceMatch = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
+    const fenceMatch = line.match(/^( {0,3})(`{3,}|~{3,})(.*)$/);
     if (fenceMatch) {
       const [, indent, ticks, rest] = fenceMatch;
       if (!inFence) {
@@ -135,11 +133,11 @@ export function tokenizeMarkdown(source: string): MdToken[] {
     } else if (inFence) {
       tokens.push({ kind: "code-block", text: line });
     } else {
-      const mdxImportMatch = line.match(/^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)$/);
+      const mdxImportMatch = line.match(/^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)\r?$/);
       const headingMatch = line.match(/^(\s*#{1,6}\s+)(.*)$/);
       const hrMatch = line.match(/^\s*(?:---+|\*\*\*+|___+)\s*$/);
       const quoteMatch = line.match(/^(\s*(?:>\s*)+)(.*)$/);
-      const taskMatch = line.match(/^(\s*[-*+]\s+)(\[[ xX]\])(\s+.*)$/);
+      const taskMatch = line.match(/^(\s*[-*+]\s+)(\[[ xX]\])([ \t]+.*|\r?)$/);
       const listMatch = line.match(/^(\s*(?:[-*+]|\d+[.)])\s+)(.*)$/);
 
       if (mdxImportMatch) {

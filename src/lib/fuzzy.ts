@@ -3,6 +3,8 @@ export interface FuzzyResult<T> {
   score: number;
 }
 
+const BOUNDARY_RE = /[\s/\\_-]/;
+
 /**
  * Lightweight, allocation-minimal fuzzy matcher prioritizing prefix matches,
  * word boundary hits, and contiguous character runs.
@@ -13,13 +15,13 @@ export function fuzzyScore(query: string, target: string): number {
   const t = target.toLowerCase();
 
   if (t === q) return 1000;
-  if (t.startsWith(q)) return 600 - (t.length - q.length);
+  if (t.startsWith(q)) return Math.max(1, 600 - (t.length - q.length));
 
   const subIdx = t.indexOf(q);
   if (subIdx !== -1) {
     const boundaryBonus =
-      subIdx === 0 || /[\s/\\_-]/.test(t[subIdx - 1]) ? 120 : 0;
-    return 350 + boundaryBonus - subIdx * 2;
+      subIdx === 0 || BOUNDARY_RE.test(t[subIdx - 1]) ? 120 : 0;
+    return Math.max(1, 350 + boundaryBonus - subIdx * 2);
   }
 
   let qi = 0;
@@ -29,7 +31,7 @@ export function fuzzyScore(query: string, target: string): number {
   for (let ti = 0; ti < t.length && qi < q.length; ti++) {
     if (t[ti] === q[qi]) {
       consecutive++;
-      const boundary = ti === 0 || /[\s/\\_-]/.test(t[ti - 1]) ? 18 : 0;
+      const boundary = ti === 0 || BOUNDARY_RE.test(t[ti - 1]) ? 18 : 0;
       score += 10 + consecutive * 7 + boundary;
       qi++;
     } else {
@@ -37,7 +39,7 @@ export function fuzzyScore(query: string, target: string): number {
     }
   }
 
-  return qi === q.length ? score - t.length * 0.25 : 0;
+  return qi === q.length ? Math.max(1, score - t.length * 0.25) : 0;
 }
 
 export function fuzzyFilter<T>(

@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import type { ConflictItem, ConflictResolution } from "../../types";
 
@@ -23,16 +23,27 @@ export function ConflictResolverModal({
   onOpenSyncPanel,
   onDismiss,
 }: ConflictResolverModalProps) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
+    if (conflicts.length === 0) return;
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape" && !resolving) {
         e.preventDefault();
         onDismiss();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onDismiss, resolving]);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus?.();
+    };
+  }, [conflicts.length > 0, onDismiss, resolving]);
 
   if (conflicts.length === 0) return null;
 
@@ -46,7 +57,11 @@ export function ConflictResolverModal({
         if (e.target === e.currentTarget && !resolving) onDismiss();
       }}
     >
-      <div className="modal-card conflict-modal-card">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="modal-card conflict-modal-card"
+      >
         <div className="exit-modal-header">
           <div className="exit-modal-icon" aria-hidden="true">
             <AlertTriangle size={18} />
@@ -99,16 +114,42 @@ export function ConflictResolverModal({
                     <span>This Device (Local)</span>
                     <span className="conflict-col-meta">{countLines(item.localContent)} lines</span>
                   </div>
-                  <div className="decision-diff-box">{item.localContent.slice(0, 600)}</div>
+                  <div className="decision-diff-box">
+                    {expanded.has(item.repoPath) || item.localContent.length <= 600
+                      ? item.localContent
+                      : `${item.localContent.slice(0, 600)}\n… (showing first 600 of ${item.localContent.length} chars)`}
+                  </div>
                 </div>
                 <div>
                   <div className="form-label conflict-col-label">
                     <span>GitHub (Cloud)</span>
                     <span className="conflict-col-meta">{countLines(item.remoteContent)} lines</span>
                   </div>
-                  <div className="decision-diff-box">{item.remoteContent.slice(0, 600)}</div>
+                  <div className="decision-diff-box">
+                    {expanded.has(item.repoPath) || item.remoteContent.length <= 600
+                      ? item.remoteContent
+                      : `${item.remoteContent.slice(0, 600)}\n… (showing first 600 of ${item.remoteContent.length} chars)`}
+                  </div>
                 </div>
               </div>
+              {(item.localContent.length > 600 || item.remoteContent.length > 600) && (
+                <div>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() =>
+                      setExpanded((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(item.repoPath)) next.delete(item.repoPath);
+                        else next.add(item.repoPath);
+                        return next;
+                      })
+                    }
+                  >
+                    {expanded.has(item.repoPath) ? "Show preview" : "Show full content"}
+                  </button>
+                </div>
+              )}
 
               <div className="conflict-item-actions">
                 <button

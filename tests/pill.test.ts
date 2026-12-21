@@ -197,3 +197,42 @@ test("buildPillLayout collapses stacks and detects empty pill state", () => {
     hasAnyVisible: true,
   });
 });
+
+test("pill helpers stay bounded for NaN, Infinity, negative, and boundary inputs", () => {
+  expect(weatherKindFromWmo(Number.NaN, true).kind).toBe("unknown");
+  expect(
+    busiestDiskPercent({
+      cpu: 0,
+      gpu: null,
+      used: 0,
+      total: 0,
+      cores: 4,
+      up: 0,
+      down: 0,
+      uptime: 0,
+      disks: [{ name: "C:", total: Number.POSITIVE_INFINITY, free: 0 }],
+    }),
+  ).toBeNull();
+  const actBars = computeActivityBars(
+    {
+      cpu: Number.NaN,
+      gpu: null,
+      used: 0,
+      total: 0,
+      cores: 4,
+      up: -5000,
+      down: Number.NaN,
+      uptime: 0,
+      disks: [],
+    },
+    Number.NaN,
+  );
+  expect(actBars.every((v) => Number.isFinite(v) && v >= 0.16 && v <= 1)).toBe(true);
+  const audBars = computeAudioBars(
+    { active: true, left: Number.NaN, right: -1, peak: Number.POSITIVE_INFINITY },
+    [Number.NaN, 0.5],
+    Number.NaN,
+  );
+  expect(audBars.every((v) => Number.isFinite(v) && v >= 0.16 && v <= 1)).toBe(true);
+  expect(formatPillSpeed(999.96 * 1024)).toBe("1.0 MB/s");
+});

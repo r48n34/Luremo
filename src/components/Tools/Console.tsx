@@ -62,7 +62,9 @@ const Screen = memo(function Screen({
       else if (!disposed && !ended) pending += data;
     });
     term.onResize(({ cols, rows }) => {
-      if (id.current) void invoke("resize_terminal", { id: id.current, cols, rows });
+      if (id.current) {
+        void invoke("resize_terminal", { id: id.current, cols, rows }).catch(() => undefined);
+      }
     });
     const output = new Channel<ArrayBuffer>();
     output.onmessage = (data) => {
@@ -91,7 +93,7 @@ const Screen = memo(function Screen({
           exit,
         });
         if (disposed) {
-          void invoke("close_terminal", { id: key });
+          void invoke("close_terminal", { id: key }).catch(() => undefined);
           return;
         }
         if (ended) return;
@@ -102,6 +104,7 @@ const Screen = memo(function Screen({
         }
         if (el.clientWidth) term.focus();
       } catch (e) {
+        if (disposed) return;
         term.writeln(String(e));
         done(1);
       }
@@ -111,7 +114,7 @@ const Screen = memo(function Screen({
       clearTimeout(timer);
       observer.disconnect();
       term.dispose();
-      if (id.current) void invoke("close_terminal", { id: id.current });
+      if (id.current) void invoke("close_terminal", { id: id.current }).catch(() => undefined);
       id.current = "";
     };
   }, [pane, job]);
@@ -134,7 +137,7 @@ const Screen = memo(function Screen({
         className="screen-host"
         ref={host}
         onKeyDown={(e) => {
-          if (e.key !== "`") e.stopPropagation();
+          if (!((e.ctrlKey || e.metaKey) && e.key === "`")) e.stopPropagation();
         }}
       />
     </div>

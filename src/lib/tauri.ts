@@ -21,6 +21,15 @@ import type {
   VaultEntry,
 } from "../types";
 
+export function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export const api = {
   // Vault & Notes
   getVaultTree: () => invoke<VaultEntry[]>("get_vault_tree"),
@@ -88,6 +97,11 @@ export const api = {
       command,
       args: args?.trim() ? args : null,
     }),
+  openExternalTerminal: (path: string, shell?: string) =>
+    invoke<void>("open_external_terminal", {
+      path,
+      shell: shell?.trim() ? shell : null,
+    }),
 
   // Native Dialog & External URLs
   pickFolder: async (title = "Select Folder"): Promise<string | null> => {
@@ -110,7 +124,12 @@ export const api = {
     });
     return typeof selected === "string" ? selected : null;
   },
-  openExternalUrl: (url: string) => openerOpenUrl(url),
+  openExternalUrl: async (url: string) => {
+    if (!isSafeHttpUrl(url)) {
+      throw new Error("Blocked non-HTTP(S) URL.");
+    }
+    return openerOpenUrl(url.trim());
+  },
 
   // GitHub Auth & Sync
   githubDeviceFlowStart: (clientId: string) =>

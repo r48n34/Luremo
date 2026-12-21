@@ -245,6 +245,7 @@ pub struct ConflictItem {
     pub remote_hash: String,
 }
 
+#[allow(clippy::enum_variant_names)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConflictResolution {

@@ -327,6 +327,7 @@ export function useAiUsagePrefs() {
 }
 
 export function formatCompactNumber(value: number): string {
+  if (!Number.isFinite(value)) return "0";
   const abs = Math.abs(value);
   if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
   if (abs >= 1_000) return `${(value / 1_000).toFixed(abs >= 10_000 ? 0 : 1)}k`;
@@ -345,13 +346,19 @@ export function formatUsageBadge(
   const showReset = fields ? fields.reset : true;
   const title = visible
     .map((m) => {
-      const num = m.value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+      const safeVal = Number.isFinite(m.value) ? m.value : 0;
+      const num = safeVal.toLocaleString(undefined, { maximumFractionDigits: 3 });
       const base = `${m.label}: ${num} ${m.unit}${m.unit === "%" ? " used" : ""}`;
       if (showReset && m.reset) {
-        const when = new Date(
-          typeof m.reset === "number" ? m.reset * 1000 : m.reset,
-        ).toLocaleString();
-        return `${base} (resets ${when})`;
+        const ms =
+          typeof m.reset === "number"
+            ? m.reset > 1e12
+              ? m.reset
+              : m.reset * 1000
+            : Date.parse(m.reset);
+        if (Number.isFinite(ms)) {
+          return `${base} (resets ${new Date(ms).toLocaleString()})`;
+        }
       }
       return base;
     })
@@ -511,9 +518,13 @@ export interface StatusBarStatItem {
   warn: boolean;
 }
 
-const formatGiB = (n: number) => `${(n / 1073741824).toFixed(1)} GiB`;
-const formatShortSpeed = (n: number) =>
-  n >= 1048576 ? `${(n / 1048576).toFixed(1)}M/s` : `${(n / 1024).toFixed(0)}K/s`;
+const formatGiB = (n: number) => `${(Number.isFinite(n) && n > 0 ? n / 1073741824 : 0).toFixed(1)} GiB`;
+const formatShortSpeed = (n: number) => {
+  const safe = Number.isFinite(n) && n > 0 ? n : 0;
+  return safe >= 1048576 ? `${(safe / 1048576).toFixed(1)}M/s` : `${(safe / 1024).toFixed(0)}K/s`;
+};
+
+const clampPct = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0);
 
 export function formatStatusBarStats(
   stats: MachineStats | undefined,
@@ -523,27 +534,29 @@ export function formatStatusBarStats(
   const items: StatusBarStatItem[] = [];
 
   if (visibility.cpu) {
+    const cpu = clampPct(stats.cpu);
     items.push({
       id: "cpu",
       label: "CPU",
-      value: `${Math.round(stats.cpu)}%`,
-      title: `CPU usage: ${stats.cpu.toFixed(1)}% (${stats.cores} logical CPUs)`,
-      warn: stats.cpu > 90,
+      value: `${Math.round(cpu)}%`,
+      title: `CPU usage: ${cpu.toFixed(1)}% (${stats.cores} logical CPUs)`,
+      warn: cpu > 90,
     });
   }
 
-  if (visibility.gpu && stats.gpu !== null) {
+  if (visibility.gpu && stats.gpu !== null && Number.isFinite(stats.gpu)) {
+    const gpu = clampPct(stats.gpu);
     items.push({
       id: "gpu",
       label: "GPU",
-      value: `${Math.round(stats.gpu)}%`,
-      title: `GPU (busiest engine): ${stats.gpu.toFixed(1)}%`,
-      warn: stats.gpu > 90,
+      value: `${Math.round(gpu)}%`,
+      title: `GPU (busiest engine): ${gpu.toFixed(1)}%`,
+      warn: gpu > 90,
     });
   }
 
-  if (visibility.memory && stats.total > 0) {
-    const pct = (stats.used / stats.total) * 100;
+  if (visibility.memory && Number.isFinite(stats.total) && stats.total > 0) {
+    const pct = clampPct((stats.used / stats.total) * 100);
     items.push({
       id: "memory",
       label: "RAM",

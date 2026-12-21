@@ -1,9 +1,42 @@
-import React, { lazy, Suspense } from "react";
+import React, { Component, lazy, Suspense, type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/affect-tokens.css";
 import "./styles/app.css";
 import "./styles/tools.css";
 import "./styles/pill.css";
+
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div
+          style={{
+            padding: 24,
+            fontFamily: "system-ui, sans-serif",
+            color: "var(--aui-ink, #ededed)",
+            background: "var(--aui-canvas, #101012)",
+            minHeight: "100vh",
+          }}
+        >
+          <h2 style={{ margin: "0 0 8px", fontSize: 16 }}>Something went wrong</h2>
+          <p style={{ margin: "0 0 16px", fontSize: 13, opacity: 0.8 }}>
+            {this.state.error.message}
+          </p>
+          <button type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
 const DetachedNoteWindow = lazy(() =>
@@ -27,14 +60,16 @@ const detachedNotePath = injectedNote || queryNote || null;
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <Suspense fallback={null}>
-      {isPillWindow ? (
-        <DesktopPill />
-      ) : detachedNotePath ? (
-        <DetachedNoteWindow notePath={detachedNotePath} />
-      ) : (
-        <App />
-      )}
-    </Suspense>
+    <AppErrorBoundary>
+      <Suspense fallback={null}>
+        {isPillWindow ? (
+          <DesktopPill />
+        ) : detachedNotePath ? (
+          <DetachedNoteWindow notePath={detachedNotePath} />
+        ) : (
+          <App />
+        )}
+      </Suspense>
+    </AppErrorBoundary>
   </React.StrictMode>,
 );

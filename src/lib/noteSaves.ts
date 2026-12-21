@@ -20,7 +20,10 @@ export function createNoteSaves(
     // Later edits wait for the previous write, even if it failed.
     const previous = draft.previous;
     draft.writing = (async () => {
-      await previous;
+      if (previous) {
+        await previous;
+        if (drafts.get(path) !== draft) return true;
+      }
       try {
         await write(path, draft.content);
         if (drafts.get(path) === draft) drafts.delete(path);
@@ -56,5 +59,11 @@ export function createNoteSaves(
 }
 
 export function renamedPath(path: string, from: string, to: string) {
-  return path === from || path.startsWith(from + "/") ? to + path.slice(from.length) : path;
+  const normPath = path.replace(/\\/g, "/");
+  const normFrom = from.replace(/\\/g, "/").replace(/\/+$/, "");
+  const normTo = to.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!normFrom) return path;
+  return normPath === normFrom || normPath.startsWith(normFrom + "/")
+    ? normTo + normPath.slice(normFrom.length)
+    : path;
 }

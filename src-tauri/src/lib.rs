@@ -17,7 +17,7 @@ use crate::models::{
 };
 use crate::storage::StorageManager;
 use sha2::{Digest, Sha256};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -28,6 +28,8 @@ static EXIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
 struct AppState {
     storage: StorageManager,
     cached_user: Mutex<Option<GitHubUser>>,
+    auth_gen: AtomicU64,
+    sync_lock: tokio::sync::Mutex<()>,
 }
 
 #[tauri::command]
@@ -66,7 +68,10 @@ fn create_note(
 
 #[tauri::command]
 fn create_note_folder(state: State<'_, AppState>, path: String) -> Result<String, String> {
-    state.storage.create_folder(&path).map_err(|e| e.to_string())
+    state
+        .storage
+        .create_folder(&path)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -102,11 +107,16 @@ fn note_window_label(rel_path: &str) -> String {
     format!("note-{}", &digest[..12])
 }
 
-#[tauri::command]
-fn confirm_exit_app(app: tauri::AppHandle) {
+fn shutdown_app(app: &tauri::AppHandle) {
     EXIT_CONFIRMED.store(true, Ordering::SeqCst);
     app.state::<pill::PillRuntime>().stop_all();
+    app.state::<terminal::Sessions>().close_all();
     app.exit(0);
+}
+
+#[tauri::command]
+fn confirm_exit_app(app: tauri::AppHandle) {
+    shutdown_app(&app);
 }
 
 #[tauri::command]
@@ -130,7 +140,12 @@ async fn open_note_window(
     x: Option<f64>,
     y: Option<f64>,
 ) -> Result<(), String> {
-    let doc = state.storage.read_note(&path).map_err(|e| e.to_string())?;
+    let storage = state.storage.clone();
+    let doc = tauri::async_runtime::spawn_blocking(move || {
+        storage.read_note(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed reading note".to_string())??;
     let label = note_window_label(&doc.path);
 
     if let Some(existing) = app.get_webview_window(&label) {
@@ -145,17 +160,13 @@ async fn open_note_window(
         serde_json::to_string(&doc.path).map_err(|e| e.to_string())?
     );
 
-    let mut builder = WebviewWindowBuilder::new(
-        &app,
-        label,
-        WebviewUrl::App("index.html".into()),
-    )
-    .title(format!("{} — Dev-RBox", doc.name))
-    .inner_size(760.0, 620.0)
-    .min_inner_size(420.0, 320.0)
-    .resizable(true)
-    .decorations(false)
-    .initialization_script(&init_script);
+    let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
+        .title(format!("{} — Dev-RBox", doc.name))
+        .inner_size(760.0, 620.0)
+        .min_inner_size(420.0, 320.0)
+        .resizable(true)
+        .decorations(false)
+        .initialization_script(&init_script);
 
     if let Some(args) = app
         .config()
@@ -169,7 +180,7 @@ async fn open_note_window(
 
     if let (Some(px), Some(py)) = (x, y) {
         if px.is_finite() && py.is_finite() {
-            builder = builder.position((px - 120.0).max(0.0), (py - 24.0).max(0.0));
+            builder = builder.position(px - 120.0, py - 24.0);
         } else {
             builder = builder.center();
         }
@@ -224,7 +235,7 @@ fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
     #[cfg(desktop)]
     {
         use tauri_plugin_autostart::ManagerExt;
-        return app.autolaunch().is_enabled().map_err(|e| e.to_string());
+        app.autolaunch().is_enabled().map_err(|e| e.to_string())
     }
     #[cfg(not(desktop))]
     {
@@ -244,7 +255,7 @@ fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
         } else {
             manager.disable().map_err(|e| e.to_string())?;
         }
-        return manager.is_enabled().map_err(|e| e.to_string());
+        manager.is_enabled().map_err(|e| e.to_string())
     }
     #[cfg(not(desktop))]
     {
@@ -259,17 +270,32 @@ fn open_folder_in_explorer(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn detect_installed_ides() -> Vec<os_nav::DetectedIde> {
-    os_nav::detect_installed_ides()
+async fn detect_installed_ides() -> Vec<os_nav::DetectedIde> {
+    tauri::async_runtime::spawn_blocking(os_nav::detect_installed_ides)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
-fn open_folder_in_ide(
+async fn open_folder_in_ide(
     folder: String,
     command: String,
     args: Option<String>,
 ) -> Result<(), String> {
-    os_nav::open_folder_in_ide(&folder, &command, args.as_deref())
+    tauri::async_runtime::spawn_blocking(move || {
+        os_nav::open_folder_in_ide(&folder, &command, args.as_deref())
+    })
+    .await
+    .map_err(|_| "Failed to launch IDE".to_string())?
+}
+
+#[tauri::command]
+async fn open_external_terminal(path: String, shell: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        os_nav::open_external_terminal(&path, shell.as_deref())
+    })
+    .await
+    .map_err(|_| "Failed to open external terminal".to_string())?
 }
 
 // Temporarily disable GitHub browser (Device Flow OAuth) sign-in.
@@ -296,6 +322,7 @@ async fn github_device_flow_poll(
     }
     let res = auth::device_flow_poll(&client_id, &device_code).await?;
     if let Some(ref user) = res.user {
+        state.auth_gen.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = state.cached_user.lock() {
             *guard = Some(user.clone());
         }
@@ -309,6 +336,7 @@ async fn github_login_with_token(
     token: String,
 ) -> Result<GitHubUser, String> {
     let user = auth::login_with_token(&token).await?;
+    state.auth_gen.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut guard) = state.cached_user.lock() {
         *guard = Some(user.clone());
     }
@@ -316,8 +344,11 @@ async fn github_login_with_token(
 }
 
 #[tauri::command]
-fn github_logout(state: State<'_, AppState>) -> Result<(), String> {
-    auth::delete_token()?;
+async fn github_logout(state: State<'_, AppState>) -> Result<(), String> {
+    state.auth_gen.fetch_add(1, Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(auth::delete_token)
+        .await
+        .map_err(|_| "Failed clearing token".to_string())??;
     if let Ok(mut guard) = state.cached_user.lock() {
         *guard = None;
     }
@@ -336,19 +367,22 @@ async fn github_create_sync_repo(
     is_private: bool,
     description: Option<String>,
 ) -> Result<SyncRepoTarget, String> {
+    let _guard = state.sync_lock.lock().await;
     github_sync::create_sync_repo(&state.storage, &name, is_private, description.as_deref()).await
 }
 
 #[tauri::command]
-fn github_select_sync_repo(
+async fn github_select_sync_repo(
     state: State<'_, AppState>,
     target: SyncRepoTarget,
 ) -> Result<SyncRepoTarget, String> {
+    let _guard = state.sync_lock.lock().await;
     github_sync::select_sync_repo(&state.storage, target)
 }
 
 #[tauri::command]
 async fn sync_now(state: State<'_, AppState>) -> Result<SyncReport, String> {
+    let _guard = state.sync_lock.lock().await;
     github_sync::sync_now(&state.storage).await
 }
 
@@ -375,6 +409,7 @@ async fn github_preview_commit_settings(
 
 #[tauri::command]
 async fn github_push_settings_now(state: State<'_, AppState>) -> Result<String, String> {
+    let _guard = state.sync_lock.lock().await;
     github_sync::push_settings_now(&state.storage).await
 }
 
@@ -385,14 +420,24 @@ async fn resolve_sync_conflict(
     resolution: ConflictResolution,
     remote_content: String,
 ) -> Result<(), String> {
+    let _guard = state.sync_lock.lock().await;
     github_sync::resolve_conflict(&state.storage, &repo_path, resolution, &remote_content).await
 }
 
 #[tauri::command]
 async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusSummary, String> {
-    let sync_state = state.storage.load_sync_state().map_err(|e| e.to_string())?;
-    let token = auth::load_token().unwrap_or(None);
+    let storage = state.storage.clone();
+    let (sync_state, token, pending, vault_dir) = tauri::async_runtime::spawn_blocking(move || {
+        let sync_state = storage.load_sync_state().map_err(|e| e.to_string())?;
+        let token = auth::load_token().unwrap_or(None);
+        let pending = github_sync::count_pending_local_changes(&storage);
+        let vault_dir = storage.active_vault_dir().to_string_lossy().to_string();
+        Ok::<_, String>((sync_state, token, pending, vault_dir))
+    })
+    .await
+    .map_err(|_| "Failed reading sync status".to_string())??;
 
+    let req_auth_gen = state.auth_gen.load(Ordering::SeqCst);
     let user = if let Some(tok) = token {
         let cached = state.cached_user.lock().ok().and_then(|g| g.clone());
         if cached.is_some() {
@@ -400,10 +445,14 @@ async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusSummary
         } else {
             match auth::fetch_authenticated_user(&tok).await {
                 Ok(u) => {
-                    if let Ok(mut guard) = state.cached_user.lock() {
-                        *guard = Some(u.clone());
+                    if state.auth_gen.load(Ordering::SeqCst) == req_auth_gen {
+                        if let Ok(mut guard) = state.cached_user.lock() {
+                            *guard = Some(u.clone());
+                        }
+                        Some(u)
+                    } else {
+                        None
                     }
-                    Some(u)
                 }
                 Err(_) => None,
             }
@@ -413,7 +462,6 @@ async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusSummary
     };
 
     let os = OsKind::current();
-    let pending = github_sync::count_pending_local_changes(&state.storage);
 
     Ok(SyncStatusSummary {
         connected: user.is_some(),
@@ -424,7 +472,7 @@ async fn get_sync_status(state: State<'_, AppState>) -> Result<SyncStatusSummary
         history: sync_state.history,
         current_os: os,
         current_os_label: os.label().to_string(),
-        vault_dir: state.storage.active_vault_dir().to_string_lossy().to_string(),
+        vault_dir,
     })
 }
 
@@ -455,20 +503,27 @@ fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
             "toggle_pill" => {
                 let app_clone = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let state = app_clone.state::<AppState>();
-                    if let Ok(mut cfg) = state.storage.get_pill_config() {
-                        cfg.enabled = !cfg.enabled;
-                        if let Ok(saved) = state.storage.save_pill_config(&cfg) {
-                            let _ = pill::apply_pill_config(&app_clone, &saved);
-                            let _ = app_clone.emit("pill-config-updated", &saved);
-                        }
+                    let storage = app_clone.state::<AppState>().storage.clone();
+                    let updated = tauri::async_runtime::spawn_blocking(move || {
+                        storage
+                            .update_pill_config(|cfg| {
+                                cfg.enabled = !cfg.enabled;
+                                true
+                            })
+                            .ok()
+                            .flatten()
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    if let Some(saved) = updated {
+                        let _ = pill::apply_pill_config(&app_clone, &saved);
+                        let _ = app_clone.emit("pill-config-updated", &saved);
                     }
                 });
             }
             "quit" => {
-                EXIT_CONFIRMED.store(true, Ordering::SeqCst);
-                app.state::<pill::PillRuntime>().stop_all();
-                app.exit(0);
+                shutdown_app(app);
             }
             _ => {}
         })
@@ -519,13 +574,15 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .expect("failed to resolve application data directory");
-            let storage = StorageManager::new(data_dir)
-                .expect("failed to initialize Dev-RBox local storage");
+            let storage =
+                StorageManager::new(data_dir).expect("failed to initialize Dev-RBox local storage");
             let pill_cfg = storage.get_pill_config().unwrap_or_default();
 
             app.manage(AppState {
                 storage,
                 cached_user: Mutex::new(None),
+                auth_gen: AtomicU64::new(0),
+                sync_lock: tokio::sync::Mutex::new(()),
             });
 
             if let Err(err) = setup_tray(app, pill_cfg.enabled) {
@@ -558,10 +615,10 @@ pub fn run() {
                     WindowEvent::Moved(pos) => {
                         pill::handle_pill_moved(window.app_handle(), *pos);
                     }
-                    WindowEvent::CloseRequested { api, .. } => {
-                        if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
-                            api.prevent_close();
-                        }
+                    WindowEvent::CloseRequested { api, .. }
+                        if !EXIT_CONFIRMED.load(Ordering::SeqCst) =>
+                    {
+                        api.prevent_close();
                     }
                     _ => {}
                 }
@@ -592,9 +649,7 @@ pub fn run() {
                     }
                     _ => {
                         // "closeWithoutSaving": exit entire app cleanly including any pill window
-                        EXIT_CONFIRMED.store(true, Ordering::SeqCst);
-                        window.app_handle().state::<pill::PillRuntime>().stop_all();
-                        window.app_handle().exit(0);
+                        shutdown_app(window.app_handle());
                     }
                 }
             }
@@ -643,6 +698,7 @@ pub fn run() {
             open_folder_in_explorer,
             detect_installed_ides,
             open_folder_in_ide,
+            open_external_terminal,
             github_device_flow_start,
             github_device_flow_poll,
             github_login_with_token,

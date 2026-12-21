@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::{
     path::Path,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use sysinfo::{Disks, Networks, System};
@@ -73,6 +73,8 @@ mod gpu {
     pub struct Counter {
         query: usize,
         counter: usize,
+        buf: Vec<u64>,
+        engines: HashMap<String, f64>,
     }
     impl Counter {
         pub fn new() -> Option<Self> {
@@ -94,10 +96,12 @@ mod gpu {
             Some(Self {
                 query: query as usize,
                 counter: counter as usize,
+                buf: Vec::new(),
+                engines: HashMap::new(),
             })
         }
         pub fn sample(&mut self) -> Option<f64> {
-            let mut engines = HashMap::new();
+            self.engines.clear();
             unsafe {
                 if PdhCollectQueryData(self.query as _) != 0 {
                     return None;
@@ -116,38 +120,58 @@ mod gpu {
                     return None;
                 }
                 // PDH stores aligned items followed by UTF-16 instance names in the same buffer.
-                let mut buf = vec![
-                    PDH_FMT_COUNTERVALUE_ITEM_W::default();
-                    (bytes as usize)
-                        .div_ceil(std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>())
-                ];
+                // Using Vec<u64> preserves 8-byte alignment while keeping Counter Send.
+                let words = (bytes as usize).div_ceil(std::mem::size_of::<u64>());
+                if self.buf.len() < words {
+                    self.buf.resize(words, 0);
+                }
+                let items_ptr = self.buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
                 if PdhGetFormattedCounterArrayW(
                     handle,
                     PDH_FMT_DOUBLE,
                     &mut bytes,
                     &mut count,
-                    buf.as_mut_ptr(),
+                    items_ptr,
                 ) != 0
                 {
                     return None;
                 }
-                for item in buf.iter().take(count as usize) {
+                let buf_start = self.buf.as_ptr() as usize;
+                let buf_bytes = words * std::mem::size_of::<u64>();
+                let buf_end = buf_start + buf_bytes;
+                let max_items = buf_bytes / std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+                let items = std::slice::from_raw_parts(items_ptr, (count as usize).min(max_items));
+                for item in items {
                     if item.FmtValue.CStatus > 1 || item.szName.is_null() {
                         continue;
                     }
+                    let name_addr = item.szName as usize;
+                    if name_addr < buf_start || name_addr >= buf_end {
+                        continue;
+                    }
+                    let max_u16 = (buf_end - name_addr) / std::mem::size_of::<u16>();
                     let mut n = 0;
-                    while *item.szName.add(n) != 0 {
-                        n += 1
+                    while n < max_u16 && *item.szName.add(n) != 0 {
+                        n += 1;
                     }
                     let name = String::from_utf16_lossy(std::slice::from_raw_parts(item.szName, n));
                     let engine = name.split_once("_luid_").map_or(&*name, |(_, id)| id);
-                    *engines.entry(engine.to_owned()).or_insert(0.0) +=
-                        item.FmtValue.Anonymous.doubleValue;
+                    let val = item.FmtValue.Anonymous.doubleValue;
+                    if !val.is_finite() {
+                        continue;
+                    }
+                    if let Some(entry) = self.engines.get_mut(engine) {
+                        *entry += val;
+                    } else {
+                        self.engines.insert(engine.to_owned(), val);
+                    }
                 }
             }
-            engines
-                .into_values()
+            self.engines
+                .values()
+                .copied()
                 .reduce(f64::max)
+                .filter(|x| x.is_finite())
                 .map(|x| x.clamp(0., 100.))
         }
     }
@@ -162,13 +186,15 @@ mod gpu {
 
 const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(900);
 
-#[derive(Default)]
-pub struct Monitor(Mutex<Option<Sampler>>);
+#[derive(Clone, Default)]
+pub struct Monitor(Arc<Mutex<Option<Sampler>>>);
 
 impl Monitor {
     pub fn sample_stats(&self) -> Result<Value, String> {
         let mut lock = self.0.lock().map_err(|_| "Monitor is unavailable")?;
-        Ok(lock.get_or_insert_with(Sampler::new).sample_cached(MIN_SAMPLE_INTERVAL))
+        Ok(lock
+            .get_or_insert_with(Sampler::new)
+            .sample_cached(MIN_SAMPLE_INTERVAL))
     }
 }
 
@@ -176,7 +202,7 @@ struct Sampler {
     system: System,
     net: Networks,
     disks: Disks,
-    last: Instant,
+    last: Option<Instant>,
     cached: Option<(Instant, Value)>,
     #[cfg(windows)]
     gpu: Option<gpu::Counter>,
@@ -187,7 +213,7 @@ impl Sampler {
             system: System::new(),
             net: Networks::new_with_refreshed_list(),
             disks: Disks::new_with_refreshed_list(),
-            last: Instant::now(),
+            last: None,
             cached: None,
             #[cfg(windows)]
             gpu: gpu::Counter::new(),
@@ -207,13 +233,18 @@ impl Sampler {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
         self.net.refresh(true);
-        let seconds = self.last.elapsed().as_secs_f64().max(0.1);
-        self.last = Instant::now();
-        let (mut down, mut up) = (0, 0);
-        for (_, n) in &self.net {
-            down += n.received();
-            up += n.transmitted();
-        }
+        let now = Instant::now();
+        let (down_rate, up_rate) = if let Some(prev) = self.last.replace(now) {
+            let seconds = now.duration_since(prev).as_secs_f64().max(0.1);
+            let (mut down, mut up) = (0u64, 0u64);
+            for (_, n) in &self.net {
+                down = down.saturating_add(n.received());
+                up = up.saturating_add(n.transmitted());
+            }
+            (down as f64 / seconds, up as f64 / seconds)
+        } else {
+            (0.0, 0.0)
+        };
         let mut disks = Vec::new();
         for d in self.disks.list_mut() {
             if d.is_removable() {
@@ -228,13 +259,16 @@ impl Sampler {
         let gpu = self.gpu.as_mut().and_then(|c| c.sample());
         #[cfg(not(windows))]
         let gpu: Option<f64> = None;
-        json!({"cpu":self.system.global_cpu_usage(),"cores":self.system.cpus().len(),"gpu":gpu,"used":self.system.used_memory(),"total":self.system.total_memory(),"down":down as f64/seconds,"up":up as f64/seconds,"disks":disks,"uptime":System::uptime()})
+        json!({"cpu":self.system.global_cpu_usage(),"cores":self.system.cpus().len(),"gpu":gpu,"used":self.system.used_memory(),"total":self.system.total_memory(),"down":down_rate,"up":up_rate,"disks":disks,"uptime":System::uptime()})
     }
 }
 
 #[tauri::command]
 pub async fn machine_stats(state: tauri::State<'_, Monitor>) -> Result<Value, String> {
-    state.sample_stats()
+    let monitor = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || monitor.sample_stats())
+        .await
+        .map_err(|_| "Monitor task failed".to_string())?
 }
 
 #[test]

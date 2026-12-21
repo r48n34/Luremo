@@ -6,6 +6,43 @@ marked.setOptions({
   breaks: true,
 });
 
+let sanitizeHooksInstalled = false;
+function ensureSanitizeHooks() {
+  if (sanitizeHooksInstalled) return;
+  sanitizeHooksInstalled = true;
+
+  DOMPurify.addHook("uponSanitizeElement", (node, data) => {
+    if (data.tagName === "input") {
+      const el = node as Element;
+      const type = el.getAttribute("type")?.toLowerCase();
+      if (type !== "checkbox") {
+        el.parentNode?.removeChild(el);
+      } else {
+        el.setAttribute("disabled", "");
+      }
+    }
+  });
+
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.tagName === "A") {
+      const target = node.getAttribute("target");
+      if (target) {
+        if (target === "_blank") {
+          node.setAttribute("rel", "noopener noreferrer");
+        } else {
+          node.removeAttribute("target");
+        }
+      }
+    }
+  });
+}
+
+function isOpenFenceLine(line: string): { char: string; len: number; rest: string } | null {
+  const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (!m) return null;
+  return { char: m[1][0], len: m[1].length, rest: m[2] };
+}
+
 export interface FrontmatterEntry {
   key: string;
   value: string;
@@ -44,13 +81,22 @@ export function parseMdxDocument(source: string): ParsedMdxDocument {
   const lines = rest.split("\n");
   const bodyLines: string[] = [];
   let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
   for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-      inFence = !inFence;
+    const fence = isOpenFenceLine(line);
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fence.char;
+        fenceLen = fence.len;
+      } else if (fence.char === fenceChar && fence.len >= fenceLen && fence.rest.trim() === "") {
+        inFence = false;
+      }
       bodyLines.push(line);
       continue;
     }
+    const trimmed = line.trim();
     if (!inFence && /^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)$/.test(trimmed)) {
       imports.push(trimmed);
       continue;
@@ -90,14 +136,29 @@ export function renderMarkdown(source: string): string {
     parts.push(`<div class="mdx-imports" data-mdx-imports="true">${items}</div>`);
   }
 
-  const transformed = transformMdxBlocks(doc.body);
-  const enhanced = enhanceInline(transformed);
-  const bodyHtml = marked.parse(enhanced, { async: false }) as string;
+  ensureSanitizeHooks();
+  const tokenPrefix = `RBOXMDX${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
+  const blocks: { token: string; html: string }[] = [];
+  const inlines: { token: string; html: string }[] = [];
+
+  const withPlaceholders = transformMdxBlocks(doc.body, tokenPrefix, blocks, inlines);
+  const enhanced = enhanceInline(withPlaceholders);
+  let bodyHtml = marked.parse(enhanced, { async: false }) as string;
+
+  for (const { token, html } of blocks) {
+    bodyHtml = bodyHtml.replace(new RegExp(`<p>\\s*${token}\\s*</p>`, "g"), () => html);
+    bodyHtml = bodyHtml.replaceAll(token, () => html);
+  }
+  for (const { token, html } of inlines) {
+    bodyHtml = bodyHtml.replaceAll(token, () => html);
+  }
   parts.push(bodyHtml);
 
   return DOMPurify.sanitize(parts.join("\n"), {
     ADD_TAGS: ["details", "summary", "mark"],
     ADD_ATTR: ["data-wikilink", "data-mdx-frontmatter", "data-mdx-imports", "data-mdx-component", "open", "target", "rel"],
+    FORBID_TAGS: ["style", "form", "button", "textarea", "select", "dialog", "svg", "math"],
+    FORBID_ATTR: ["style"],
   });
 }
 
@@ -117,7 +178,23 @@ function renderInnerMd(raw: string): string {
   return marked.parse(enhanceInline(raw.trim()), { async: false }) as string;
 }
 
-function transformMdxBlocks(md: string): string {
+function transformMdxBlocks(
+  md: string,
+  tokenPrefix: string,
+  blocks: { token: string; html: string }[],
+  inlines: { token: string; html: string }[],
+): string {
+  const pushBlock = (html: string) => {
+    const token = `${tokenPrefix}BLOCK${blocks.length}END`;
+    blocks.push({ token, html });
+    return `\n\n${token}\n\n`;
+  };
+  const pushInline = (html: string) => {
+    const token = `${tokenPrefix}INLINE${inlines.length}END`;
+    inlines.push({ token, html });
+    return token;
+  };
+
   // Handle paired JSX-style components outside fenced code blocks
   const segments = splitByCodeFences(md);
   return segments
@@ -138,31 +215,44 @@ function transformMdxBlocks(md: string): string {
                 ? rawKind
                 : "info";
             const title = props.title || tag;
-            return `\n<aside class="mdx-callout is-${kind}" data-mdx-component="${escapeAttr(tag)}"><div class="mdx-callout-title">${escapeHtml(title)}</div><div class="mdx-callout-body">${renderInnerMd(inner)}</div></aside>\n`;
+            return pushBlock(
+              `<aside class="mdx-callout is-${kind}" data-mdx-component="${escapeAttr(tag)}"><div class="mdx-callout-title">${escapeHtml(title)}</div><div class="mdx-callout-body">${renderInnerMd(inner)}</div></aside>`,
+            );
           }
 
           if (lower === "details") {
             const title = props.title || "Details";
-            const openAttr = rawAttrs.includes("open") ? " open" : "";
-            return `\n<details class="mdx-details" data-mdx-component="Details"${openAttr}><summary>${escapeHtml(title)}</summary><div class="mdx-details-body">${renderInnerMd(inner)}</div></details>\n`;
+            const isOpen = /(?:^|\s)open(?:\s*=\s*(?:\{\s*true\s*\}|"true"|'true'|""|''))?(?=\s|$)/i.test(
+              rawAttrs,
+            );
+            const openAttr = isOpen ? " open" : "";
+            return pushBlock(
+              `<details class="mdx-details" data-mdx-component="Details"${openAttr}><summary>${escapeHtml(title)}</summary><div class="mdx-details-body">${renderInnerMd(inner)}</div></details>`,
+            );
           }
 
           if (lower === "badge") {
-            return `<span class="mdx-badge" data-mdx-component="Badge">${escapeHtml(inner.trim())}</span>`;
+            return pushInline(
+              `<span class="mdx-badge" data-mdx-component="Badge">${escapeHtml(inner.trim())}</span>`,
+            );
           }
 
           const propSummary = Object.entries(props)
             .map(([k, v]) => `${k}="${v}"`)
             .join(" ");
           const label = propSummary ? `<${tag} ${propSummary}>` : `<${tag}>`;
-          return `\n<div class="mdx-component" data-mdx-component="${escapeAttr(tag)}"><div class="mdx-component-head">${escapeHtml(label)}</div><div class="mdx-component-body">${renderInnerMd(inner)}</div></div>\n`;
+          return pushBlock(
+            `<div class="mdx-component" data-mdx-component="${escapeAttr(tag)}"><div class="mdx-component-head">${escapeHtml(label)}</div><div class="mdx-component-body">${renderInnerMd(inner)}</div></div>`,
+          );
         },
       );
 
       // Self-closing JSX components: <Chart data={...} />
       out = out.replace(/<([A-Z][A-Za-z0-9]*)(\s[^>]*)?\/>/g, (_m, tag: string, rawAttrs = "") => {
         const display = `<${tag}${rawAttrs.trimEnd()} />`;
-        return `<code class="mdx-self-closing" data-mdx-component="${escapeAttr(tag)}">${escapeHtml(display)}</code>`;
+        return pushInline(
+          `<code class="mdx-self-closing" data-mdx-component="${escapeAttr(tag)}">${escapeHtml(display)}</code>`,
+        );
       });
 
       return out;
@@ -186,16 +276,15 @@ function splitByCodeFences(md: string): { isCode: boolean; text: string }[] {
   };
 
   for (const line of lines) {
-    const match = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
-    if (match) {
-      const [, ticks, rest] = match;
+    const fence = isOpenFenceLine(line);
+    if (fence) {
       if (!inFence) {
         flush(false);
         inFence = true;
-        fenceChar = ticks[0];
-        fenceLen = ticks.length;
+        fenceChar = fence.char;
+        fenceLen = fence.len;
         buf.push(line);
-      } else if (ticks[0] === fenceChar && ticks.length >= fenceLen && rest.trim() === "") {
+      } else if (fence.char === fenceChar && fence.len >= fenceLen && fence.rest.trim() === "") {
         buf.push(line);
         flush(true);
         inFence = false;
@@ -213,42 +302,41 @@ function splitByCodeFences(md: string): { isCode: boolean; text: string }[] {
 }
 
 function enhanceInline(md: string): string {
-  const lines = md.split("\n");
-  let inFence = false;
-  return lines
-    .map((line) => {
-      if (line.trim().startsWith("```") || line.trim().startsWith("~~~")) {
-        inFence = !inFence;
-        return line;
-      }
-      if (inFence) return line;
-      return line.replace(
-        /(`[^`]+`)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|==([^=\n]+)==|\{([^{}\n]+)\}/g,
-        (
-          full,
-          code?: string,
-          target?: string,
-          alias?: string,
-          mark?: string,
-          expr?: string,
-        ) => {
-          if (code) return code;
-          if (mark) return `<mark>${escapeHtml(mark)}</mark>`;
-          if (target) {
-            const cleanTarget = target.trim();
-            const label = (alias ?? cleanTarget).trim();
-            const escapedTarget = escapeAttr(cleanTarget);
-            const escapedLabel = escapeHtml(label);
-            return `<a href="#wikilink" class="wikilink" data-wikilink="${escapedTarget}">${escapedLabel}</a>`;
-          }
-          if (expr && !line.trimStart().startsWith("<")) {
-            return `<code class="mdx-expr">{${escapeHtml(expr)}}</code>`;
-          }
-          return full;
-        },
-      );
+  return splitByCodeFences(md)
+    .map(({ isCode, text }) => {
+      if (isCode) return text;
+      return text
+        .split("\n")
+        .map((line) =>
+          line.replace(
+            /(`[^`]+`)|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]|==([^=\n]+)==|\{([^{}\n]+)\}/g,
+            (
+              full,
+              code?: string,
+              target?: string,
+              alias?: string,
+              mark?: string,
+              expr?: string,
+            ) => {
+              if (code) return code;
+              if (mark) return `<mark>${escapeHtml(mark)}</mark>`;
+              if (target) {
+                const cleanTarget = target.trim();
+                const label = alias?.trim() || cleanTarget;
+                const escapedTarget = escapeAttr(cleanTarget);
+                const escapedLabel = escapeHtml(label);
+                return `<a href="#wikilink" class="wikilink" data-wikilink="${escapedTarget}">${escapedLabel}</a>`;
+              }
+              if (expr && !line.trimStart().startsWith("<")) {
+                return `<code class="mdx-expr">{${escapeHtml(expr)}}</code>`;
+              }
+              return full;
+            },
+          ),
+        )
+        .join("\n");
     })
-    .join("\n");
+    .join("");
 }
 
 function escapeAttr(s: string): string {

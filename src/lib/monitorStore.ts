@@ -12,6 +12,7 @@ const MAX_SAMPLES = 40;
 let state: MonitorSnapshot = { samples: [], error: "", paused: false };
 let timer: number | undefined;
 let pollingActive = false;
+let pollGeneration = 0;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -27,12 +28,12 @@ function getSnapshot(): MonitorSnapshot {
   return state;
 }
 
-async function tick() {
-  if (!pollingActive) return;
+async function tick(gen: number) {
+  if (!pollingActive || gen !== pollGeneration) return;
   if (!document.hidden) {
     try {
       const sample = await invoke<MachineStats>("machine_stats");
-      if (!pollingActive) return;
+      if (!pollingActive || gen !== pollGeneration) return;
       state = {
         ...state,
         samples: [...state.samples.slice(-(MAX_SAMPLES - 1)), sample],
@@ -40,13 +41,13 @@ async function tick() {
       };
       emit();
     } catch (err) {
-      if (!pollingActive) return;
+      if (!pollingActive || gen !== pollGeneration) return;
       state = { ...state, error: String(err) };
       emit();
     }
   }
-  if (pollingActive) {
-    timer = window.setTimeout(() => void tick(), 2000);
+  if (pollingActive && gen === pollGeneration) {
+    timer = window.setTimeout(() => void tick(gen), 2000);
   }
 }
 
@@ -54,10 +55,11 @@ export function setMonitorPollingEnabled(enabled: boolean) {
   const shouldPoll = enabled && !state.paused;
   if (shouldPoll === pollingActive) return;
   pollingActive = shouldPoll;
+  pollGeneration += 1;
   window.clearTimeout(timer);
   timer = undefined;
   if (pollingActive) {
-    void tick();
+    void tick(pollGeneration);
   }
 }
 

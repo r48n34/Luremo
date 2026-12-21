@@ -188,10 +188,10 @@ export function formatPillTime(date: Date, use24Hour: boolean): string {
 export function formatPillSpeed(bytesPerSec: number): string {
   if (!Number.isFinite(bytesPerSec) || bytesPerSec < 0) return "0.0 KB/s";
   const kb = bytesPerSec / 1024;
-  if (kb < 1000) return `${kb.toFixed(1)} KB/s`;
+  if (kb < 999.95) return `${kb.toFixed(1)} KB/s`;
   const mb = kb / 1024;
-  if (mb < 100) return `${mb.toFixed(1)} MB/s`;
-  if (mb < 1000) return `${Math.round(mb)} MB/s`;
+  if (mb < 99.95) return `${mb.toFixed(1)} MB/s`;
+  if (mb < 999.5) return `${Math.round(mb)} MB/s`;
   return `${(mb / 1024).toFixed(2)} GB/s`;
 }
 
@@ -227,12 +227,14 @@ export function formatPillGiB(bytes: number): string {
 
 export function busiestDiskPercent(stats: MachineStats | null): number | null {
   if (!stats) return null;
-  const valid = stats.disks.filter((d) => d.total > 0);
+  const valid = stats.disks.filter(
+    (d) => Number.isFinite(d.total) && d.total > 0 && Number.isFinite(d.free),
+  );
   if (valid.length === 0) return null;
   let max = 0;
   for (const d of valid) {
     const pct = (1 - d.free / d.total) * 100;
-    if (pct > max) max = pct;
+    if (Number.isFinite(pct) && pct > max) max = pct;
   }
   return Math.max(0, Math.min(100, max));
 }
@@ -253,7 +255,7 @@ export function weatherKindFromWmo(
   code: number,
   isDay: boolean,
 ): { kind: WeatherIconKind; label: string } {
-  if (code < 0) return { kind: "unknown", label: "Unavailable" };
+  if (!Number.isFinite(code) || code < 0) return { kind: "unknown", label: "Unavailable" };
   if (code === 0) {
     return { kind: isDay ? "clear-day" : "clear-night", label: "Clear sky" };
   }
@@ -278,13 +280,18 @@ export function weatherKindFromWmo(
 const BAR_WEIGHTS = [0.62, 0.88, 1.0, 0.92, 0.78, 0.56] as const;
 
 export function computeActivityBars(stats: MachineStats | null, phase: number): number[] {
-  const cpuLoad = stats ? Math.max(0, Math.min(1, stats.cpu / 100)) : 0.08;
-  const netBytes = stats ? stats.down + stats.up : 0;
-  const netLoad = Math.min(1, Math.log10(1 + netBytes / 1024) / 4);
+  const safePhase = Number.isFinite(phase) ? phase : 0;
+  const cpuRaw = stats && Number.isFinite(stats.cpu) ? stats.cpu : 8;
+  const cpuLoad = Math.max(0, Math.min(1, cpuRaw / 100));
+  const rawNet =
+    stats && Number.isFinite(stats.down) && Number.isFinite(stats.up)
+      ? Math.max(0, stats.down) + Math.max(0, stats.up)
+      : 0;
+  const netLoad = Math.min(1, Math.log10(1 + rawNet / 1024) / 4);
   const energy = Math.min(1, Math.max(0.08, cpuLoad * 0.7 + netLoad * 0.45));
 
   return BAR_WEIGHTS.map((weight, i) => {
-    const wave = 0.55 + 0.45 * Math.sin(phase * 2.2 + i * 1.15);
+    const wave = 0.55 + 0.45 * Math.sin(safePhase * 2.2 + i * 1.15);
     const val = 0.16 + energy * weight * wave * 0.84;
     return Math.max(0.16, Math.min(1, val));
   });
@@ -296,14 +303,19 @@ export function computeAudioBars(
   phase: number,
 ): number[] {
   const decay = 0.76;
+  const safePhase = Number.isFinite(phase) ? phase : 0;
+  const left = Number.isFinite(audio.left) ? Math.max(0, audio.left) : 0;
+  const right = Number.isFinite(audio.right) ? Math.max(0, audio.right) : 0;
+  const peak = Number.isFinite(audio.peak) ? Math.max(0, audio.peak) : 0;
   return BAR_WEIGHTS.map((weight, i) => {
-    const channel = i < 3 ? audio.left : audio.right;
-    const mixed = Math.max(channel, audio.peak * 0.82);
-    const ripple = 0.72 + 0.28 * Math.abs(Math.sin(phase * 3.1 + i * 0.9));
+    const channel = i < 3 ? left : right;
+    const mixed = Math.max(channel, peak * 0.82);
+    const ripple = 0.72 + 0.28 * Math.abs(Math.sin(safePhase * 3.1 + i * 0.9));
     // Boost gentle listening volumes slightly so bars respond cleanly
     const lifted = Math.min(1, Math.pow(Math.max(0, mixed), 0.72) * 1.25);
     const target = Math.max(0.16, Math.min(1, 0.16 + lifted * weight * ripple * 0.84));
-    const old = prev[i] ?? 0.16;
+    const oldRaw = prev[i];
+    const old = typeof oldRaw === "number" && Number.isFinite(oldRaw) ? oldRaw : 0.16;
     return target >= old ? target : Math.max(0.16, old * decay + target * (1 - decay));
   });
 }

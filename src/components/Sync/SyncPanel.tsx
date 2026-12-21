@@ -74,6 +74,9 @@ export function SyncPanel({
   const [tokenInput, setTokenInput] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
+  const pollRunIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  const [expandedConflicts, setExpandedConflicts] = useState<Set<string>>(() => new Set());
 
   // Repo setup state
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
@@ -86,6 +89,7 @@ export function SyncPanel({
   const [showRepoPicker, setShowRepoPicker] = useState(false);
 
   const stopPolling = () => {
+    pollRunIdRef.current += 1;
     if (pollTimerRef.current !== null) {
       window.clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
@@ -93,7 +97,11 @@ export function SyncPanel({
   };
 
   useEffect(() => {
-    return () => stopPolling();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPolling();
+    };
   }, []);
 
   useEffect(() => {
@@ -136,21 +144,28 @@ export function SyncPanel({
 
     setAuthBusy(true);
     stopPolling();
+    const runId = pollRunIdRef.current;
     try {
       const start = await api.githubDeviceFlowStart(cid);
+      if (pollRunIdRef.current !== runId || !mountedRef.current) return;
       setDeviceStart(start);
       setDeviceMessage("Waiting for approval in your browser...");
       try {
         await navigator.clipboard.writeText(start.userCode);
-        onNotify("info", `Code ${start.userCode} copied! Opening GitHub in your browser...`);
+        if (mountedRef.current) {
+          onNotify("info", `Code ${start.userCode} copied! Opening GitHub in your browser...`);
+        }
       } catch {
         // clipboard may be unavailable in restricted contexts
       }
+      if (pollRunIdRef.current !== runId || !mountedRef.current) return;
       await api.openExternalUrl(start.verificationUri);
 
       const pollOnce = async (intervalSec: number) => {
+        if (pollRunIdRef.current !== runId || !mountedRef.current) return;
         try {
           const res = await api.githubDeviceFlowPoll(cid, start.deviceCode);
+          if (pollRunIdRef.current !== runId || !mountedRef.current) return;
           if (res.status === "authorized") {
             setDeviceStart(null);
             setAuthBusy(false);
@@ -174,6 +189,7 @@ export function SyncPanel({
           setAuthBusy(false);
           onNotify("error", res.message ?? "GitHub sign-in was cancelled.");
         } catch (err) {
+          if (pollRunIdRef.current !== runId || !mountedRef.current) return;
           setDeviceStart(null);
           setAuthBusy(false);
           onNotify("error", String(err));
@@ -185,17 +201,20 @@ export function SyncPanel({
         start.interval * 1000
       );
     } catch (e) {
-      setAuthBusy(false);
-      onNotify("error", String(e));
+      if (pollRunIdRef.current === runId && mountedRef.current) {
+        setAuthBusy(false);
+        onNotify("error", String(e));
+      }
     }
   };
 
   const handleTokenLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!tokenInput.trim()) return;
+    const trimmed = tokenInput.trim();
+    if (!trimmed) return;
     setAuthBusy(true);
     try {
-      const user = await api.githubLoginWithToken(tokenInput);
+      const user = await api.githubLoginWithToken(trimmed);
       setTokenInput("");
       onNotify("success", `Signed in to GitHub as @${user.login}`);
       await onRefreshStatus();
@@ -209,6 +228,7 @@ export function SyncPanel({
   const handleLogout = async () => {
     stopPolling();
     setDeviceStart(null);
+    setAuthBusy(false);
     try {
       await api.githubLogout();
       setShowRepoPicker(false);
@@ -347,8 +367,10 @@ export function SyncPanel({
                         type="button"
                         className="aui-btn"
                         onClick={() => {
-                          void navigator.clipboard.writeText(deviceStart.userCode);
-                          onNotify("info", "Code copied to clipboard");
+                          void navigator.clipboard
+                            .writeText(deviceStart.userCode)
+                            .then(() => onNotify("info", "Code copied to clipboard"))
+                            .catch(() => onNotify("error", "Could not copy code to clipboard"));
                         }}
                       >
                         <Copy size={13} />
@@ -357,7 +379,11 @@ export function SyncPanel({
                       <button
                         type="button"
                         className="aui-btn aui-btn-primary"
-                        onClick={() => void api.openExternalUrl(deviceStart.verificationUri)}
+                        onClick={() =>
+                          void api
+                            .openExternalUrl(deviceStart.verificationUri)
+                            .catch((err) => onNotify("error", String(err)))
+                        }
                       >
                         <ExternalLink size={13} />
                         Open GitHub
@@ -515,7 +541,11 @@ export function SyncPanel({
                     <button
                       type="button"
                       className="aui-btn aui-btn-sm"
-                      onClick={() => void api.openExternalUrl(syncStatus.repo!.htmlUrl)}
+                      onClick={() =>
+                        void api
+                          .openExternalUrl(syncStatus.repo!.htmlUrl)
+                          .catch((err) => onNotify("error", String(err)))
+                      }
                     >
                       <ExternalLink size={13} />
                       View on GitHub
@@ -693,7 +723,9 @@ export function SyncPanel({
                       This Device (Local)
                     </div>
                     <div className="decision-diff-box">
-                      {item.localContent.slice(0, 800)}
+                      {expandedConflicts.has(item.repoPath) || item.localContent.length <= 800
+                        ? item.localContent
+                        : `${item.localContent.slice(0, 800)}\n… (showing first 800 of ${item.localContent.length} chars)`}
                     </div>
                   </div>
                   <div>
@@ -701,15 +733,36 @@ export function SyncPanel({
                       GitHub (Remote)
                     </div>
                     <div className="decision-diff-box">
-                      {item.remoteContent.slice(0, 800)}
+                      {expandedConflicts.has(item.repoPath) || item.remoteContent.length <= 800
+                        ? item.remoteContent
+                        : `${item.remoteContent.slice(0, 800)}\n… (showing first 800 of ${item.remoteContent.length} chars)`}
                     </div>
                   </div>
                 </div>
+                {(item.localContent.length > 800 || item.remoteContent.length > 800) && (
+                  <div>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() =>
+                        setExpandedConflicts((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(item.repoPath)) next.delete(item.repoPath);
+                          else next.add(item.repoPath);
+                          return next;
+                        })
+                      }
+                    >
+                      {expandedConflicts.has(item.repoPath) ? "Show preview" : "Show full content"}
+                    </button>
+                  </div>
+                )}
 
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button
                     type="button"
                     className="aui-btn aui-btn-primary aui-btn-sm"
+                    disabled={isSyncing}
                     onClick={() => void onResolveConflict(item, "keepLocal")}
                   >
                     Keep Local Version
@@ -717,6 +770,7 @@ export function SyncPanel({
                   <button
                     type="button"
                     className="aui-btn aui-btn-sm"
+                    disabled={isSyncing}
                     onClick={() => void onResolveConflict(item, "keepRemote")}
                   >
                     Use GitHub Version
@@ -725,6 +779,7 @@ export function SyncPanel({
                     <button
                       type="button"
                       className="aui-btn aui-btn-sm"
+                      disabled={isSyncing}
                       onClick={() => void onResolveConflict(item, "keepBoth")}
                     >
                       Keep Both (Save Copy)
@@ -804,18 +859,32 @@ export function SyncPanel({
               </div>
             ) : (
               <div className="step-trail">
-                {syncStatus.history.slice(0, 8).map((h) => (
-                  <div key={h.id} className="step-row">
-                    <CheckCircle2
-                      size={14}
-                      style={{ color: "var(--aui-success)", flexShrink: 0 }}
-                    />
-                    <span className="step-label">{h.summary}</span>
-                    <span className="step-detail">
-                      {new Date(h.timestamp).toLocaleString()}
-                    </span>
-                  </div>
-                ))}
+                {syncStatus.history.slice(0, 8).map((h) => {
+                  const isWarn = h.status === "conflicts" || h.status === "error";
+                  const ts = Date.parse(h.timestamp);
+                  return (
+                    <div key={h.id} className="step-row">
+                      {isWarn ? (
+                        <AlertTriangle
+                          size={14}
+                          style={{
+                            color: h.status === "error" ? "var(--aui-danger)" : "var(--aui-warning)",
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : (
+                        <CheckCircle2
+                          size={14}
+                          style={{ color: "var(--aui-success)", flexShrink: 0 }}
+                        />
+                      )}
+                      <span className="step-label">{h.summary}</span>
+                      <span className="step-detail">
+                        {Number.isFinite(ts) ? new Date(ts).toLocaleString() : ""}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

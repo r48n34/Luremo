@@ -4,7 +4,22 @@ use serde::Deserialize;
 
 const KEYRING_SERVICE: &str = "dev-rbox";
 const KEYRING_USER: &str = "github_access_token";
-const APP_USER_AGENT: &str = "Dev-RBox/0.1.0";
+pub const APP_USER_AGENT: &str = "Dev-RBox/0.1.0";
+
+pub fn http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(60))
+                .user_agent(APP_USER_AGENT)
+                .build()
+                .map_err(|e| format!("Failed to initialize HTTP client: {}", e))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
 
 pub fn save_token(token: &str) -> Result<(), String> {
     let trimmed = token.trim();
@@ -22,10 +37,19 @@ pub fn load_token() -> Result<Option<String>, String> {
     let entry = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
         .map_err(|e| format!("Failed to access OS credential store: {}", e))?;
     match entry.get_password() {
-        Ok(pw) if !pw.trim().is_empty() => Ok(Some(pw)),
-        Ok(_) => Ok(None),
+        Ok(pw) => {
+            let trimmed = pw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_string()))
+            }
+        }
         Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(format!("Failed to read token from OS credential store: {}", e)),
+        Err(e) => Err(format!(
+            "Failed to read token from OS credential store: {}",
+            e
+        )),
     }
 }
 
@@ -38,14 +62,6 @@ pub fn delete_token() -> Result<(), String> {
     }
 }
 
-pub fn build_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .user_agent(APP_USER_AGENT)
-        .build()
-        .map_err(|e| format!("Failed to initialize HTTP client: {}", e))
-}
-
 #[derive(Debug, Deserialize)]
 struct GitHubUserApi {
     login: String,
@@ -55,7 +71,7 @@ struct GitHubUserApi {
 }
 
 pub async fn fetch_authenticated_user(token: &str) -> Result<GitHubUser, String> {
-    let client = build_http_client()?;
+    let client = http_client()?;
     let resp = client
         .get("https://api.github.com/user")
         .header(ACCEPT, "application/vnd.github+json")
@@ -118,7 +134,7 @@ pub async fn device_flow_start(client_id: &str) -> Result<DeviceCodeStart, Strin
         );
     }
 
-    let client = build_http_client()?;
+    let client = http_client()?;
     let resp = client
         .post("https://github.com/login/device/code")
         .header(ACCEPT, "application/json")
@@ -131,23 +147,38 @@ pub async fn device_flow_start(client_id: &str) -> Result<DeviceCodeStart, Strin
         .await
         .map_err(|e| format!("Failed to reach GitHub login service: {}", e))?;
 
-    let payload: DeviceCodeResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Unexpected response from GitHub Device Flow: {}", e))?;
+    let status = resp.status();
+    let raw = resp.text().await.unwrap_or_default();
+    let payload: DeviceCodeResponse = serde_json::from_str(&raw).map_err(|_| {
+        format!(
+            "Unexpected response from GitHub Device Flow (HTTP {}): {}",
+            status.as_u16(),
+            extract_github_message(&raw)
+        )
+    })?;
+
+    if !status.is_success() && payload.error.is_none() {
+        return Err(format!(
+            "GitHub Device Flow failed (HTTP {}): {}",
+            status.as_u16(),
+            extract_github_message(&raw)
+        ));
+    }
 
     if let Some(err) = payload.error {
         return Err(format!(
             "GitHub Device Flow error ({}): {}",
             err,
-            payload
-                .error_description
-                .unwrap_or_else(|| "Ensure Device Flow is enabled on your GitHub OAuth App.".to_string())
+            payload.error_description.unwrap_or_else(|| {
+                "Ensure Device Flow is enabled on your GitHub OAuth App.".to_string()
+            })
         ));
     }
 
     Ok(DeviceCodeStart {
-        device_code: payload.device_code.ok_or("Missing device_code from GitHub")?,
+        device_code: payload
+            .device_code
+            .ok_or("Missing device_code from GitHub")?,
         user_code: payload.user_code.ok_or("Missing user_code from GitHub")?,
         verification_uri: payload
             .verification_uri
@@ -165,8 +196,11 @@ struct DeviceTokenResponse {
     interval: Option<u64>,
 }
 
-pub async fn device_flow_poll(client_id: &str, device_code: &str) -> Result<DevicePollResult, String> {
-    let client = build_http_client()?;
+pub async fn device_flow_poll(
+    client_id: &str,
+    device_code: &str,
+) -> Result<DevicePollResult, String> {
+    let client = http_client()?;
     let resp = client
         .post("https://github.com/login/oauth/access_token")
         .header(ACCEPT, "application/json")
@@ -180,10 +214,23 @@ pub async fn device_flow_poll(client_id: &str, device_code: &str) -> Result<Devi
         .await
         .map_err(|e| format!("Network error polling GitHub authorization: {}", e))?;
 
-    let payload: DeviceTokenResponse = resp
-        .json()
-        .await
-        .map_err(|e| format!("Invalid GitHub token response: {}", e))?;
+    let status = resp.status();
+    let raw = resp.text().await.unwrap_or_default();
+    let payload: DeviceTokenResponse = serde_json::from_str(&raw).map_err(|_| {
+        format!(
+            "Invalid GitHub token response (HTTP {}): {}",
+            status.as_u16(),
+            extract_github_message(&raw)
+        )
+    })?;
+
+    if !status.is_success() && payload.error.is_none() {
+        return Err(format!(
+            "GitHub authorization error (HTTP {}): {}",
+            status.as_u16(),
+            extract_github_message(&raw)
+        ));
+    }
 
     if let Some(token) = payload.access_token {
         let user = fetch_authenticated_user(&token).await?;
@@ -238,7 +285,11 @@ pub async fn device_flow_poll(client_id: &str, device_code: &str) -> Result<Devi
 pub fn extract_github_message(raw: &str) -> String {
     serde_json::from_str::<serde_json::Value>(raw)
         .ok()
-        .and_then(|v| v.get("message").and_then(|m| m.as_str()).map(|s| s.to_string()))
+        .and_then(|v| {
+            v.get("message")
+                .and_then(|m| m.as_str())
+                .map(|s| s.to_string())
+        })
         .unwrap_or_else(|| {
             if raw.trim().is_empty() {
                 "Unknown GitHub API error".to_string()

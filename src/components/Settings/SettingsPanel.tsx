@@ -201,6 +201,16 @@ export function SettingsPanel({
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
   const [ideDetecting, setIdeDetecting] = useState(false);
   const [ideNotice, setIdeNotice] = useState<string | null>(null);
+  const idesRef = useRef(ides);
+  useEffect(() => {
+    idesRef.current = ides;
+  }, [ides]);
+  const [intervalDraft, setIntervalDraft] = useState(() =>
+    String(splitSyncInterval(settings.autoSyncIntervalSecs).value),
+  );
+  useEffect(() => {
+    setIntervalDraft(String(splitSyncInterval(settings.autoSyncIntervalSecs).value));
+  }, [settings.autoSyncIntervalSecs]);
 
   useEffect(() => {
     setCityDraft(pillConfig.weatherCity);
@@ -224,7 +234,7 @@ export function SettingsPanel({
         setIdeNotice("No common IDEs were detected automatically. Add one manually below.");
         return;
       }
-      const merged = mergeDetectedIdes(ides, detected);
+      const merged = mergeDetectedIdes(idesRef.current, detected);
       if (merged.addedCount > 0) {
         onChangeIdes(merged.entries);
         setIdeNotice(
@@ -1248,16 +1258,30 @@ export function SettingsPanel({
                             aria-label="Sync interval value"
                             min={1}
                             max={interval.unit === "hours" ? 24 : 1440}
-                            value={interval.value}
+                            value={intervalDraft}
                             onChange={(e) => {
-                              const nextVal = Number(e.target.value);
-                              void onUpdateSettings({
-                                autoSyncIntervalSecs: combineSyncInterval(
-                                  true,
-                                  nextVal,
-                                  interval.unit,
-                                ),
-                              });
+                              const raw = e.target.value;
+                              setIntervalDraft(raw);
+                              if (!raw.trim()) return;
+                              const nextVal = Number(raw);
+                              if (Number.isFinite(nextVal) && nextVal >= 1) {
+                                void onUpdateSettings({
+                                  autoSyncIntervalSecs: combineSyncInterval(
+                                    true,
+                                    nextVal,
+                                    interval.unit,
+                                  ),
+                                });
+                              }
+                            }}
+                            onBlur={() => {
+                              const nextSecs = combineSyncInterval(
+                                true,
+                                Number(intervalDraft),
+                                interval.unit,
+                              );
+                              setIntervalDraft(String(splitSyncInterval(nextSecs).value));
+                              void onUpdateSettings({ autoSyncIntervalSecs: nextSecs });
                             }}
                           />
                           <select

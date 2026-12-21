@@ -125,9 +125,17 @@ function findFirstNote(entries: VaultEntry[]): VaultEntry | null {
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   const [vaultTree, setVaultTree] = useState<VaultEntry[]>([]);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const tabsRef = useRef<OpenTab[]>([]);
   const [activeNotePath, setActiveNotePath] = useState<string | null>(null);
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+  useEffect(() => {
+    tabsRef.current = tabs;
+  }, [tabs]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [terminalSidebarOpen, setTerminalSidebarOpen] = useState(true);
@@ -158,16 +166,36 @@ export function App() {
   const [autostartEnabled, setAutostartEnabled] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
   const settingsInFlightRef = useRef(0);
+  const settingsSaveSeqRef = useRef(0);
+  const settingsPromisesRef = useRef<Set<Promise<void>>>(new Set());
   const pendingSettingsRef = useRef<AppSettings | null>(null);
+  const pillConfigRef = useRef<PillConfig>(defaultPillConfig());
   const locked = useRef(false);
   const resizingRef = useRef(false);
+  const resizeRafRef = useRef(0);
+  const toastTimersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    pillConfigRef.current = pillConfig;
+  }, [pillConfig]);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+      cancelAnimationFrame(resizeRafRef.current);
+    };
+  }, []);
 
   const notify = useCallback((kind: "info" | "success" | "error", text: string) => {
     const id = crypto.randomUUID();
     setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(timer);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3600);
+    toastTimersRef.current.add(timer);
   }, []);
 
   const zoomToastTimerRef = useRef<number | undefined>(undefined);
@@ -335,7 +363,7 @@ export function App() {
   const extra: CommandItem[] = cmdOpen
     ? [
         ...tools.map(({ id, name, icon: Icon }) => ({
-          id,
+          id: `tool:${id}`,
           section: "Sync & App" as const,
           title: name,
           icon: <Icon size={15} />,
@@ -343,7 +371,7 @@ export function App() {
           run: () => setMainView(id),
         })),
         ...work.apps.map((a) => ({
-          id: a.id,
+          id: `app:${a.id}`,
           section: "Sync & App" as const,
           title: "Launch " + a.name,
           subtitle: a.path,
@@ -355,7 +383,7 @@ export function App() {
           const targetRoot = work.selectedRoot || work.roots[0] || "";
           const paneSummary = p.description?.trim() || p.panes.map((x) => x.name).join(" · ");
           return {
-            id: p.id,
+            id: `profile:${p.id}`,
             section: "Sync & App" as const,
             title: "Start " + p.name,
             subtitle: targetRoot ? `${paneSummary} · in ${pathBaseName(targetRoot)}` : paneSummary,
@@ -365,7 +393,7 @@ export function App() {
           };
         }),
         ...work.jobs.map((j) => ({
-          id: j.id,
+          id: `job:${j.id}`,
           section: "Sync & App" as const,
           title: "Run job " + j.name,
           subtitle: j.pane.command,
@@ -444,6 +472,7 @@ export function App() {
   }, [exitPrompt, settingsSaveFailed, syncStatus, tabs]);
 
   useEffect(() => {
+    let active = true;
     let unlisten: (() => void) | undefined;
     void listen("rbox-close-save-request", async () => {
       const current = closeStateRef.current;
@@ -462,9 +491,14 @@ export function App() {
       setExitError(null);
       setExitPrompt(pending);
     }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
       unlisten = fn;
     });
     return () => {
+      active = false;
       unlisten?.();
     };
   }, []);
@@ -479,27 +513,43 @@ export function App() {
           setExitError("Could not save one or more notes. Fix the error and try again.");
           return;
         }
+        if (settingsPromisesRef.current.size > 0) {
+          await Promise.allSettled(Array.from(settingsPromisesRef.current));
+        }
         if (pendingSettingsRef.current) {
-          await api.saveSettings(pendingSettingsRef.current);
-          setSettings(pendingSettingsRef.current);
+          const toRetry = pendingSettingsRef.current;
+          await api.saveSettings(toRetry);
+          settingsRef.current = toRetry;
+          setSettings(toRetry);
           pendingSettingsRef.current = null;
           setSettingsSaveFailed(false);
         }
         if (alsoSync && syncStatus?.connected) {
-          const report = await api.syncNow();
-          setLastSyncReport(report);
-          setConflicts(report.conflicts);
-          if (report.status === "conflicts") {
-            setExitPrompt(null);
-            setConflictModalOpen(true);
-            notify("info", report.message);
+          if (locked.current || isSyncing) {
+            setExitError("Sync is already in progress. Wait a moment and try again.");
             return;
           }
-          if (report.status === "error") {
-            setExitError(report.message || "GitHub sync failed before closing.");
-            return;
+          locked.current = true;
+          setIsSyncing(true);
+          try {
+            const report = await api.syncNow();
+            setLastSyncReport(report);
+            setConflicts(report.conflicts);
+            if (report.status === "conflicts") {
+              setExitPrompt(null);
+              setConflictModalOpen(true);
+              notify("info", report.message);
+              return;
+            }
+            if (report.status === "error") {
+              setExitError(report.message || "GitHub sync failed before closing.");
+              return;
+            }
+            await refreshSyncStatus();
+          } finally {
+            locked.current = false;
+            setIsSyncing(false);
           }
-          await refreshSyncStatus();
         }
         await api.confirmExitApp();
       } catch (err) {
@@ -508,7 +558,7 @@ export function App() {
         setExitSaving(false);
       }
     },
-    [notify, refreshSyncStatus, saves, syncStatus?.connected],
+    [isSyncing, notify, refreshSyncStatus, saves, syncStatus?.connected],
   );
 
   const withSavedNotes = useCallback(
@@ -561,24 +611,48 @@ export function App() {
   );
 
   const reloadOpenTabsFromDisk = useCallback(async () => {
-    const updated = await Promise.all(
-      tabs.map(async (tab) => {
+    const snapshot = tabsRef.current;
+    const snapshotContentByPath = new Map(snapshot.map((t) => [t.path, t.content]));
+    const results = new Map<string, OpenTab | null>();
+    await Promise.all(
+      snapshot.map(async (tab) => {
         try {
           const fresh = await api.readNote(tab.path);
-          return { ...fresh, savedContent: fresh.content };
+          results.set(tab.path, { ...fresh, savedContent: fresh.content });
         } catch (err) {
-          if (String(err).startsWith("Not found:")) return null;
-          notify("error", String(err));
-          return tab;
+          if (String(err).startsWith("Not found:")) {
+            results.set(tab.path, null);
+          } else {
+            notify("error", String(err));
+          }
         }
       }),
     );
-    const alive = updated.filter((tab) => tab !== null);
-    setTabs(alive);
+    let nextAlive: OpenTab[] = [];
+    setTabs((prev) => {
+      const merged: OpenTab[] = [];
+      for (const tab of prev) {
+        if (!results.has(tab.path)) {
+          merged.push(tab);
+          continue;
+        }
+        const refreshed = results.get(tab.path);
+        if (refreshed === null) {
+          continue;
+        }
+        if (refreshed && tab.content === snapshotContentByPath.get(tab.path)) {
+          merged.push(refreshed);
+        } else {
+          merged.push(tab);
+        }
+      }
+      nextAlive = merged;
+      return merged;
+    });
     setActiveNotePath((path) =>
-      alive.some((t) => t.path === path) ? path : (alive[0]?.path ?? null),
+      nextAlive.some((t) => t.path === path) ? path : (nextAlive[0]?.path ?? null),
     );
-  }, [tabs, notify]);
+  }, [notify]);
 
   const reloadVault = useCallback(async () => {
     await reloadOpenTabsFromDisk();
@@ -587,6 +661,7 @@ export function App() {
       api.getSettings(),
       api.getTerminalProfiles().catch(() => null),
     ]);
+    settingsRef.current = freshSettings;
     setSettings(freshSettings);
     if (Array.isArray(freshProfiles)) {
       const normalized = sortProfilesPinnedFirst(normalizeProfiles(freshProfiles));
@@ -642,54 +717,75 @@ export function App() {
   }, [conflicts.length, exitPrompt, isSyncing, settings.autoSyncIntervalSecs, syncStatus?.connected]);
 
   useEffect(() => {
+    let active = true;
     const unlisteners: (() => void)[] = [];
-    void listen<PillConfig>("pill-config-updated", (e) => {
-      setPillConfig(normalizePillConfig(e.payload));
-    }).then((fn) => unlisteners.push(fn));
+    const register = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (!active) {
+          fn();
+          return;
+        }
+        unlisteners.push(fn);
+      });
+    };
 
-    void listen<string>("rbox-navigate", (e) => {
-      const target = e.payload;
-      const valid: readonly MainView[] = [
-        "notes",
-        "apps",
-        "terminal",
-        "jobs",
-        "usage",
-        "monitor",
-        "sync",
-        "settings",
-      ];
-      if ((valid as readonly string[]).includes(target)) {
-        setMainView(target as MainView);
-      }
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listen<PillConfig>("pill-config-updated", (e) => {
+        setPillConfig(normalizePillConfig(e.payload));
+      }),
+    );
+
+    register(
+      listen<string>("rbox-navigate", (e) => {
+        const target = e.payload;
+        const valid: readonly MainView[] = [
+          "notes",
+          "apps",
+          "terminal",
+          "jobs",
+          "usage",
+          "monitor",
+          "sync",
+          "settings",
+        ];
+        if ((valid as readonly string[]).includes(target)) {
+          setMainView(target as MainView);
+        }
+      }),
+    );
 
     return () => {
+      active = false;
       for (const fn of unlisteners) fn();
     };
   }, []);
 
   const handleUpdatePillConfig = useCallback(
     async (patch: Partial<PillConfig>) => {
+      const prev = pillConfigRef.current;
       const next: PillConfig = {
-        ...pillConfig,
+        ...prev,
         ...patch,
-        items: patch.items ? { ...pillConfig.items, ...patch.items } : pillConfig.items,
+        items: patch.items ? { ...prev.items, ...patch.items } : prev.items,
       };
+      pillConfigRef.current = next;
       setPillConfig(next);
       try {
-        const saved = await api.savePillConfig(next);
-        setPillConfig(normalizePillConfig(saved));
+        const saved = normalizePillConfig(await api.savePillConfig(next));
+        pillConfigRef.current = saved;
+        setPillConfig(saved);
       } catch (err) {
         notify("error", `Could not update desktop pill: ${String(err)}`);
         try {
-          setPillConfig(normalizePillConfig(await api.getPillConfig()));
+          const loaded = normalizePillConfig(await api.getPillConfig());
+          pillConfigRef.current = loaded;
+          setPillConfig(loaded);
         } catch {
           // ignore
         }
       }
     },
-    [notify, pillConfig],
+    [notify],
   );
 
   const handleResetPillPosition = useCallback(async () => {
@@ -751,6 +847,7 @@ export function App() {
             api.getTerminalProfiles().catch(() => null),
           ]);
         if (!active) return;
+        settingsRef.current = loadedSettings;
         setSettings(loadedSettings);
         setVaultTree(tree);
         setSyncStatus(status);
@@ -787,13 +884,13 @@ export function App() {
           setSyncOnBoot(true);
         }
       } catch (err) {
-        notify("error", `Startup error: ${String(err)}`);
+        if (active) notify("error", `Startup error: ${String(err)}`);
       }
     })();
     return () => {
       active = false;
     };
-  }, [notify, refreshSyncStatus, refreshVault]);
+  }, [notify, work.setProfiles]);
 
   useEffect(() => {
     if (!profilesHydratedRef.current) return;
@@ -820,21 +917,37 @@ export function App() {
 
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
-      const next: AppSettings = { ...settings, ...patch };
       const persist = async () => {
+        const next: AppSettings = { ...settingsRef.current, ...patch };
+        const seq = ++settingsSaveSeqRef.current;
+        settingsRef.current = next;
         setSettings(next);
         settingsInFlightRef.current += 1;
+        const writePromise = (async () => {
+          try {
+            await api.saveSettings(next);
+            if (seq === settingsSaveSeqRef.current) {
+              pendingSettingsRef.current = null;
+              setSettingsSaveFailed(false);
+            }
+          } catch (err) {
+            if (seq === settingsSaveSeqRef.current) {
+              pendingSettingsRef.current = next;
+              setSettingsSaveFailed(true);
+            }
+            notify("error", `Failed saving settings: ${String(err)}`);
+            throw err;
+          } finally {
+            settingsInFlightRef.current = Math.max(0, settingsInFlightRef.current - 1);
+          }
+        })();
+        settingsPromisesRef.current.add(writePromise);
         try {
-          await api.saveSettings(next);
-          pendingSettingsRef.current = null;
-          setSettingsSaveFailed(false);
-        } catch (err) {
-          pendingSettingsRef.current = next;
-          setSettingsSaveFailed(true);
-          notify("error", `Failed saving settings: ${String(err)}`);
+          await writePromise;
+        } catch {
           return;
         } finally {
-          settingsInFlightRef.current = Math.max(0, settingsInFlightRef.current - 1);
+          settingsPromisesRef.current.delete(writePromise);
         }
         if (patch.vaultPath !== undefined) {
           setTabs([]);
@@ -847,7 +960,7 @@ export function App() {
       if (patch.vaultPath !== undefined) await withSavedNotes(persist);
       else await persist();
     },
-    [settings, notify, refreshSyncStatus, refreshVault, withSavedNotes],
+    [notify, refreshSyncStatus, refreshVault, withSavedNotes],
   );
 
   const handleNoteContentChange = useCallback(
@@ -928,25 +1041,32 @@ export function App() {
       withSavedNotes(async () => {
         await api.deleteNoteEntry(path);
         const keep = (t: OpenTab) => t.path !== path && !t.path.startsWith(path + "/");
-        const remaining = tabs.filter(keep);
-        setTabs((prev) => prev.filter(keep));
+        let remaining: OpenTab[] = [];
+        setTabs((prev) => {
+          remaining = prev.filter(keep);
+          return remaining;
+        });
         setActiveNotePath((current) =>
           remaining.some((t) => t.path === current) ? current : (remaining[0]?.path ?? null),
         );
         await refreshVault();
         void refreshSyncStatus();
       }),
-    [tabs, withSavedNotes, refreshSyncStatus, refreshVault],
+    [withSavedNotes, refreshSyncStatus, refreshVault],
   );
 
   const closeTab = useCallback(
     async (path: string) => {
       if (!(await saves.flush(path)) || saves.has(path)) return;
-      const fallback = tabs.filter((t) => t.path !== path).at(-1)?.path ?? null;
-      setTabs((prev) => prev.filter((t) => t.path !== path));
+      let fallback: string | null = null;
+      setTabs((prev) => {
+        const remaining = prev.filter((t) => t.path !== path);
+        fallback = remaining.at(-1)?.path ?? null;
+        return remaining;
+      });
       setActiveNotePath((current) => (current === path ? fallback : current));
     },
-    [saves, tabs],
+    [saves],
   );
 
   const handleReorderTabs = useCallback(
@@ -960,8 +1080,12 @@ export function App() {
     (path: string, x?: number, y?: number) => {
       void (async () => {
         try {
-          if (tabs.some((t) => t.path === path)) {
-            await saves.flush(path);
+          if (tabsRef.current.some((t) => t.path === path)) {
+            const flushed = await saves.flush(path);
+            if (!flushed) {
+              notify("error", "Save failed. Resolve the save error before popping out this note.");
+              return;
+            }
           }
           await api.openNoteWindow(path, x, y);
           const name = stripNoteExtension(path.split(/[/\\]/).pop() ?? path);
@@ -1040,8 +1164,9 @@ export function App() {
       }
       const key = e.key.toLowerCase();
       const paletteShortcut = key === "k" || key === "p";
-      if (locked.current || (cmdOpen && !paletteShortcut)) {
-        if (["w", "s", "n", "p", "k"].includes(key)) e.preventDefault();
+      const modalBlocking = Boolean(exitPrompt) || (conflictModalOpen && conflicts.length > 0);
+      if (locked.current || modalBlocking || (cmdOpen && !paletteShortcut)) {
+        if (["w", "s", "n", "p", "k", "e", "b", "`"].includes(key)) e.preventDefault();
         return;
       }
 
@@ -1083,7 +1208,10 @@ export function App() {
     applyZoomAction,
     closeTab,
     cmdOpen,
+    conflictModalOpen,
+    conflicts.length,
     cycleEditorMode,
+    exitPrompt,
     handleCreateNote,
     mainView,
     runSync,
@@ -1095,8 +1223,12 @@ export function App() {
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
       if (!resizingRef.current) return;
-      const next = Math.min(440, Math.max(210, e.clientX - 46));
-      setSidebarWidth(next);
+      const clientX = e.clientX;
+      cancelAnimationFrame(resizeRafRef.current);
+      resizeRafRef.current = requestAnimationFrame(() => {
+        const next = Math.min(440, Math.max(210, clientX - 46));
+        setSidebarWidth(next);
+      });
     };
     const onUp = () => {
       resizingRef.current = false;
@@ -1119,7 +1251,7 @@ export function App() {
 
   const activeStats = useMemo(
     () => (activeTab ? countWords(activeTab.content) : null),
-    [activeTab],
+    [activeTab?.content],
   );
 
   const syncIndicator = useMemo(() => {
@@ -1132,11 +1264,6 @@ export function App() {
 
   return (
     <div className="app-shell" aria-busy={busy}>
-      {busy && (
-        <div className="toast-stack" role="status">
-          <div className="toast-item">{isSyncing ? "Syncing with GitHub…" : "Updating vault…"}</div>
-        </div>
-      )}
       <TopBar
         busy={busy}
         config={topBarConfig}
@@ -1210,6 +1337,11 @@ export function App() {
                   onOpenExplorer={(path) => {
                     void api.openFolderInExplorer(path).catch((err) => notify("error", String(err)));
                   }}
+                  onOpenExternalTerminal={(path) => {
+                    void api
+                      .openExternalTerminal(path)
+                      .catch((err) => notify("error", String(err)));
+                  }}
                   onOpenIde={(path, ide) => {
                     void api
                       .openFolderInIde(path, ide.command, ide.args)
@@ -1231,8 +1363,11 @@ export function App() {
             )}
             <div
               className="sidebar-resizer"
-              onMouseDown={() => {
-                resizingRef.current = true;
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              onMouseDown={(e) => {
+                if (e.button === 0) resizingRef.current = true;
               }}
             />
           </aside>
@@ -1457,8 +1592,11 @@ export function App() {
         </Suspense>
       )}
 
-      {toasts.length > 0 && (
+      {(busy || toasts.length > 0) && (
         <div className="toast-stack" role="status" aria-live="polite">
+          {busy && (
+            <div className="toast-item">{isSyncing ? "Syncing with GitHub…" : "Updating vault…"}</div>
+          )}
           {toasts.map((t) => (
             <div key={t.id} className={`toast-item ${t.kind}`}>
               {t.text}

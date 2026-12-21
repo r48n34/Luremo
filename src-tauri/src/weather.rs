@@ -1,11 +1,27 @@
+use crate::auth::APP_USER_AGENT;
 use crate::models::PillWeatherSnapshot;
 use chrono::Utc;
 use serde_json::Value;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn weather_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(REQUEST_TIMEOUT)
+                .user_agent(APP_USER_AGENT)
+                .build()
+                .map_err(|_| "Could not initialize weather client.".to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
 
 struct CachedWeather {
     fetched_at: Instant,
@@ -16,6 +32,7 @@ struct CachedWeather {
 #[derive(Default)]
 pub struct WeatherState {
     cache: Mutex<Option<CachedWeather>>,
+    request_seq: AtomicU64,
 }
 
 impl WeatherState {
@@ -50,15 +67,18 @@ impl WeatherState {
             }
         }
 
+        let req_id = self.request_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let result = fetch_weather_remote(&trimmed).await;
         match result {
             Ok(snapshot) => {
-                if let Ok(mut guard) = self.cache.lock() {
-                    *guard = Some(CachedWeather {
-                        fetched_at: Instant::now(),
-                        query_key: key,
-                        snapshot: snapshot.clone(),
-                    });
+                if self.request_seq.load(Ordering::SeqCst) == req_id {
+                    if let Ok(mut guard) = self.cache.lock() {
+                        *guard = Some(CachedWeather {
+                            fetched_at: Instant::now(),
+                            query_key: key,
+                            snapshot: snapshot.clone(),
+                        });
+                    }
                 }
                 snapshot
             }
@@ -85,16 +105,12 @@ impl WeatherState {
 }
 
 async fn fetch_weather_remote(city: &str) -> Result<PillWeatherSnapshot, String> {
-    let client = reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .user_agent("Dev-RBox/0.1.0")
-        .build()
-        .map_err(|_| "Could not initialize weather client.".to_string())?;
+    let client = weather_http_client()?;
 
     let (lat, lon, location) = if !city.is_empty() {
-        resolve_city(&client, city).await?
+        resolve_city(client, city).await?
     } else {
-        resolve_ip_location(&client).await?
+        resolve_ip_location(client).await?
     };
 
     let lat_s = format!("{lat:.4}");
@@ -112,7 +128,10 @@ async fn fetch_weather_remote(city: &str) -> Result<PillWeatherSnapshot, String>
         .map_err(|_| "Weather service unreachable.".to_string())?;
 
     if !resp.status().is_success() {
-        return Err(format!("Weather API returned HTTP {}.", resp.status().as_u16()));
+        return Err(format!(
+            "Weather API returned HTTP {}.",
+            resp.status().as_u16()
+        ));
     }
 
     let body: Value = resp
@@ -137,7 +156,10 @@ async fn resolve_city(client: &reqwest::Client, city: &str) -> Result<(f64, f64,
         .map_err(|_| "Could not reach geocoding service.".to_string())?;
 
     if !resp.status().is_success() {
-        return Err(format!("Geocoding returned HTTP {}.", resp.status().as_u16()));
+        return Err(format!(
+            "Geocoding returned HTTP {}.",
+            resp.status().as_u16()
+        ));
     }
 
     let body: Value = resp
@@ -149,7 +171,11 @@ async fn resolve_city(client: &reqwest::Client, city: &str) -> Result<(f64, f64,
 }
 
 async fn resolve_ip_location(client: &reqwest::Client) -> Result<(f64, f64, String), String> {
-    if let Ok(resp) = client.get("https://get.geojs.io/v1/ip/geo.json").send().await {
+    if let Ok(resp) = client
+        .get("https://get.geojs.io/v1/ip/geo.json")
+        .send()
+        .await
+    {
         if resp.status().is_success() {
             if let Ok(body) = resp.json::<Value>().await {
                 if let Ok(coords) = parse_geojs_result(&body) {
@@ -159,11 +185,9 @@ async fn resolve_ip_location(client: &reqwest::Client) -> Result<(f64, f64, Stri
         }
     }
 
-    let resp = client
-        .get("https://ipwho.is/")
-        .send()
-        .await
-        .map_err(|_| "Could not detect location automatically. Set a city in Settings.".to_string())?;
+    let resp = client.get("https://ipwho.is/").send().await.map_err(|_| {
+        "Could not detect location automatically. Set a city in Settings.".to_string()
+    })?;
 
     if !resp.status().is_success() {
         return Err("Could not detect location automatically. Set a city in Settings.".to_string());
@@ -184,9 +208,11 @@ pub fn parse_geocoding_result(body: &Value) -> Result<(f64, f64, String), String
         .ok_or_else(|| "City not found. Try a different spelling.".to_string())?;
     let lat = first["latitude"]
         .as_f64()
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Geocoding response missing latitude.".to_string())?;
     let lon = first["longitude"]
         .as_f64()
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Geocoding response missing longitude.".to_string())?;
     let name = first["name"].as_str().unwrap_or("").trim();
     let country = first["country_code"].as_str().unwrap_or("").trim();
@@ -203,11 +229,13 @@ pub fn parse_geojs_result(body: &Value) -> Result<(f64, f64, String), String> {
         .as_str()
         .and_then(|s| s.parse::<f64>().ok())
         .or_else(|| body["latitude"].as_f64())
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Location response missing latitude.".to_string())?;
     let lon = body["longitude"]
         .as_str()
         .and_then(|s| s.parse::<f64>().ok())
         .or_else(|| body["longitude"].as_f64())
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Location response missing longitude.".to_string())?;
     let city = body["city"].as_str().unwrap_or("").trim();
     let country = body["country_code"].as_str().unwrap_or("").trim();
@@ -226,9 +254,11 @@ pub fn parse_ipwho_result(body: &Value) -> Result<(f64, f64, String), String> {
     }
     let lat = body["latitude"]
         .as_f64()
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Location response missing latitude.".to_string())?;
     let lon = body["longitude"]
         .as_f64()
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Location response missing longitude.".to_string())?;
     let city = body["city"].as_str().unwrap_or("").trim();
     let country = body["country_code"].as_str().unwrap_or("").trim();
@@ -241,10 +271,14 @@ pub fn parse_ipwho_result(body: &Value) -> Result<(f64, f64, String), String> {
     Ok((lat, lon, label))
 }
 
-pub fn parse_open_meteo_current(body: &Value, location: &str) -> Result<PillWeatherSnapshot, String> {
+pub fn parse_open_meteo_current(
+    body: &Value,
+    location: &str,
+) -> Result<PillWeatherSnapshot, String> {
     let current = &body["current"];
     let temp_c = current["temperature_2m"]
         .as_f64()
+        .filter(|v| v.is_finite())
         .ok_or_else(|| "Weather response missing temperature.".to_string())?;
     let weather_code = current["weather_code"].as_i64().unwrap_or(0) as i32;
     let is_day = current["is_day"].as_i64().unwrap_or(1) != 0;

@@ -63,18 +63,22 @@ export function BranchHistoryCard({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<string | null>(syncStatus.lastSyncedAt);
+  const commitReqIdRef = useRef(0);
+  const previewReqIdRef = useRef(0);
   const currentBranch = syncStatus.repo?.branch ?? "main";
 
   const loadCommits = useCallback(
     async (branchName: string) => {
+      const reqId = ++commitReqIdRef.current;
       setLoadingCommits(true);
       try {
         const list = await api.githubListCommits(branchName);
+        if (commitReqIdRef.current !== reqId) return;
         setCommits(list);
       } catch (err) {
-        onNotify("error", String(err));
+        if (commitReqIdRef.current === reqId) onNotify("error", String(err));
       } finally {
-        setLoadingCommits(false);
+        if (commitReqIdRef.current === reqId) setLoadingCommits(false);
       }
     },
     [onNotify],
@@ -122,6 +126,7 @@ export function BranchHistoryCard({
   }, [syncStatus.lastSyncedAt]);
 
   const handleInspectCommit = async (commit: GitCommitInfo) => {
+    const reqId = ++previewReqIdRef.current;
     setSelectedSha(commit.sha);
     setPreviewLabel(`Commit ${commit.shortSha} · ${commit.message}`);
     setLoadingPreview(true);
@@ -129,12 +134,14 @@ export function BranchHistoryCard({
     setSelection(defaultRestoreSelection());
     try {
       const data = await api.githubPreviewCommitSettings(commit.sha);
+      if (previewReqIdRef.current !== reqId) return;
       setPreview(data);
     } catch (err) {
+      if (previewReqIdRef.current !== reqId) return;
       setPreview(null);
       onNotify("error", String(err));
     } finally {
-      setLoadingPreview(false);
+      if (previewReqIdRef.current === reqId) setLoadingPreview(false);
     }
   };
 
@@ -147,6 +154,7 @@ export function BranchHistoryCard({
         branch: selectedBranch,
       });
       await onRefreshStatus();
+      await loadBranchesAndCommits(selectedBranch);
       onNotify("info", `Switched sync branch to "${selectedBranch}". Syncing latest data...`);
       await onSyncNow();
     } catch (err) {
@@ -179,7 +187,9 @@ export function BranchHistoryCard({
     const a = document.createElement("a");
     a.href = url;
     a.download = "dev-rbox-settings.json";
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     onNotify("success", "Exported options to dev-rbox-settings.json");
   };
@@ -360,21 +370,29 @@ export function BranchHistoryCard({
                   <div className="commit-sub">
                     <span className="commit-sha">{commit.shortSha}</span>
                     <span>{commit.author}</span>
-                    {commit.date && <span>{new Date(commit.date).toLocaleString()}</span>}
+                    {commit.date && Number.isFinite(Date.parse(commit.date)) && (
+                      <span>{new Date(commit.date).toLocaleString()}</span>
+                    )}
                   </div>
                 </div>
                 <div className="commit-actions">
-                  <a
-                    href={commit.htmlUrl}
-                    className="aui-icon-btn"
-                    title="Open commit on GitHub"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      void api.openExternalUrl(commit.htmlUrl);
-                    }}
-                  >
-                    <ExternalLink size={13} />
-                  </a>
+                  {/^https?:\/\//i.test(commit.htmlUrl) && (
+                    <a
+                      href={commit.htmlUrl}
+                      className="aui-icon-btn"
+                      title="Open commit on GitHub"
+                      aria-label="Open commit on GitHub"
+                      rel="noopener noreferrer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        void api
+                          .openExternalUrl(commit.htmlUrl)
+                          .catch((err) => onNotify("error", String(err)));
+                      }}
+                    >
+                      <ExternalLink size={13} />
+                    </a>
+                  )}
                   <button
                     type="button"
                     className={`aui-btn aui-btn-sm ${active ? "aui-btn-primary" : ""}`}

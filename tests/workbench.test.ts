@@ -35,8 +35,9 @@ import {
   type Profile,
 } from "../src/lib/workbench";
 import { mergeDetectedIdes, normalizeIdeEntries, splitIdeArgs } from "../src/lib/ides";
-import { findRanges, replaceRanges } from "../src/lib/search";
-import { themes, nextTheme, presets } from "../src/lib/appearance";
+import { findMatches, findRanges, replaceMatches, replaceRanges } from "../src/lib/search";
+import { fuzzyScore } from "../src/lib/fuzzy";
+import { themes, nextTheme, normalizeLook, presets } from "../src/lib/appearance";
 import {
   defaultAiUsagePrefs,
   defaultMonitorVisibility,
@@ -824,4 +825,81 @@ test("IDE config helpers normalize, deduplicate detected IDEs, and split args sa
     "Work Profile",
     "foo bar",
   ]);
+});
+
+test("profile confirmation behaviour fields normalize cleanly", () => {
+  const [norm] = normalizeProfiles([
+    {
+      id: "confirm-1",
+      name: "Auto Dev",
+      split: true,
+      askBeforeRunOnStartup: true,
+      askBeforeRun: false,
+      panes: [{ name: "Dev", cwd: "", shell: "", command: "bun run dev" }],
+    },
+  ]);
+  expect(norm.askBeforeRunOnStartup).toBe(true);
+  expect(norm.askBeforeRun).toBe(false);
+});
+
+test("regression guards: Unicode find/replace, fuzzy long strings, $ in cwd, NaN jobs, settings bounds, initials", () => {
+  const unicodeMatches = findMatches("aſb", "S", false);
+  expect(unicodeMatches).toEqual([{ start: 1, length: 1 }]);
+  expect(replaceMatches("abcdef", [{ start: 1, length: 3 }], "X")).toBe("aXef");
+
+  const longPrefix = "alpha" + "x".repeat(800);
+  expect(fuzzyScore("alpha", longPrefix)).toBeGreaterThan(0);
+  expect(fuzzyScore("needle", "a".repeat(300) + "needle")).toBeGreaterThan(0);
+
+  expect(resolvePaneCwd("\\\\server\\share$", "${workspaceFolder}\\apps\\web")).toBe(
+    "\\\\server\\share$\\apps\\web",
+  );
+  expect(resolvePaneCwd("D:\\$proj", "${workspaceFolder}/sub")).toBe("D:\\$proj\\sub");
+  expect(pathParentLabel("\\\\server\\share")).toBe("");
+
+  const badJob = { ...job, mode: "interval" as const, minutes: Number.NaN, next: Number.NaN };
+  expect(Number.isFinite(nextRun(badJob, start))).toBe(true);
+  const futureInterval = { ...job, mode: "interval" as const, minutes: 10, next: start + 60 * 60000 };
+  expect(nextRun(futureInterval, start)).toBe(start + 10 * 60000);
+
+  const imported = parseImportedSettings(
+    JSON.stringify({ autoSyncIntervalSecs: 1e309, fontSize: 15 }),
+  );
+  expect(imported?.autoSyncIntervalSecs).toBe(0);
+  const importedHuge = parseImportedSettings(
+    JSON.stringify({ autoSyncIntervalSecs: 999999999, fontSize: 15 }),
+  );
+  expect(importedHuge?.autoSyncIntervalSecs).toBe(86400);
+
+  expect(getAppInitials("🚀App")).toBe("🚀A");
+  expect(normalizeLook({ font: "Bogus", leading: Number.NaN, width: 999 })).toEqual({
+    font: "Default",
+    leading: 1.72,
+    width: 140,
+    density: "normal",
+  });
+
+  const [nullStepNorm] = normalizeProfiles([
+    {
+      id: "dup-1",
+      name: "One",
+      split: false,
+      askBeforeRunOnStartup: "yes",
+      panes: [{ name: "Shell", cwd: "", shell: "", command: "", steps: [null] }],
+    },
+    { id: "dup-1", name: "Duplicate", split: false, panes: [] },
+  ] as unknown);
+  expect(nullStepNorm.askBeforeRunOnStartup).toBeUndefined();
+  expect(getPaneSteps(nullStepNorm.panes[0])).toEqual([]);
+
+  const badge = formatUsageBadge([
+    { label: "Bad", value: Number.NaN, unit: "tokens", reset: "not-a-date" },
+  ]);
+  expect(badge?.title).not.toContain("Invalid Date");
+  const stats = formatStatusBarStats(
+    { cpu: Number.NaN, gpu: Number.POSITIVE_INFINITY, used: 10, total: 5, cores: 4, up: -50, down: -10, uptime: 10, disks: [] },
+    defaultMonitorVisibility(),
+  );
+  expect(stats.find((s) => s.id === "memory")?.value).toBe("100%");
+  expect(stats.find((s) => s.id === "networkDown")?.value).toBe("0K/s");
 });

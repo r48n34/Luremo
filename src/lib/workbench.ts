@@ -13,6 +13,10 @@ export type Tool = (typeof tools)[number]["id"];
 export type Shortcut = { id: string; name: string; path: string };
 export type CommandAction = "run" | "type";
 export type ExecutionMode = "sequential" | "continue";
+export type StartProfileOptions = {
+  isStartup?: boolean;
+  skipConfirm?: boolean;
+};
 export type CommandStep = {
   id: string;
   action: CommandAction;
@@ -44,6 +48,8 @@ export type Profile = {
   split: boolean;
   defaultCwd?: string;
   env?: string;
+  askBeforeRunOnStartup?: boolean;
+  askBeforeRun?: boolean;
   panes: Pane[];
 };
 export type TerminalPanePayload = {
@@ -131,12 +137,14 @@ export function clampDelaySecs(value: unknown): number {
 }
 export function getPaneSteps(pane: Pane): CommandStep[] {
   if (Array.isArray(pane.steps)) {
-    return pane.steps.map((step, i) => ({
-      id: typeof step.id === "string" && step.id ? step.id : `step-${i}`,
-      action: step.action === "type" ? "type" : "run",
-      command: typeof step.command === "string" ? step.command : "",
-      delaySecs: clampDelaySecs(step.delaySecs),
-    }));
+    return pane.steps
+      .filter((step): step is CommandStep => Boolean(step && typeof step === "object"))
+      .map((step, i) => ({
+        id: typeof step.id === "string" && step.id ? step.id : `step-${i}`,
+        action: step.action === "type" ? "type" : "run",
+        command: typeof step.command === "string" ? step.command : "",
+        delaySecs: clampDelaySecs(step.delaySecs),
+      }));
   }
   return pane.command
     .split(/\r?\n/)
@@ -162,10 +170,13 @@ export function isLegacyAbsoluteCwd(path?: string): boolean {
 export function normalizeProfiles(raw: unknown): Profile[] {
   if (!Array.isArray(raw)) return [];
   const out: Profile[] = [];
+  const seenIds = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const p = item as Partial<Profile>;
     if (typeof p.id !== "string" || !p.id || typeof p.name !== "string") continue;
+    if (seenIds.has(p.id)) continue;
+    seenIds.add(p.id);
     const panes: Pane[] = Array.isArray(p.panes)
       ? p.panes
           .filter((x): x is Pane => Boolean(x && typeof x === "object"))
@@ -179,12 +190,14 @@ export function normalizeProfiles(raw: unknown): Profile[] {
             ...(typeof pane.env === "string" ? { env: pane.env } : {}),
             ...(Array.isArray(pane.steps)
               ? {
-                  steps: pane.steps.map((s, si) => ({
-                    id: typeof s?.id === "string" && s.id ? s.id : `step-${si}`,
-                    action: s?.action === "type" ? ("type" as const) : ("run" as const),
-                    command: typeof s?.command === "string" ? s.command : "",
-                    delaySecs: clampDelaySecs(s?.delaySecs),
-                  })),
+                  steps: pane.steps
+                    .filter((s): s is CommandStep => Boolean(s && typeof s === "object"))
+                    .map((s, si) => ({
+                      id: typeof s.id === "string" && s.id ? s.id : `step-${si}`,
+                      action: s.action === "type" ? ("type" as const) : ("run" as const),
+                      command: typeof s.command === "string" ? s.command : "",
+                      delaySecs: clampDelaySecs(s.delaySecs),
+                    })),
                 }
               : {}),
             ...(pane.executionMode === "continue" || pane.executionMode === "sequential"
@@ -202,6 +215,10 @@ export function normalizeProfiles(raw: unknown): Profile[] {
       split: Boolean(p.split),
       ...(typeof p.defaultCwd === "string" ? { defaultCwd: p.defaultCwd } : {}),
       ...(typeof p.env === "string" ? { env: p.env } : {}),
+      ...(typeof p.askBeforeRunOnStartup === "boolean"
+        ? { askBeforeRunOnStartup: p.askBeforeRunOnStartup }
+        : {}),
+      ...(typeof p.askBeforeRun === "boolean" ? { askBeforeRun: p.askBeforeRun } : {}),
       panes: panes.length > 0 ? panes : [{ ...blankPane(""), shell: "" }],
     });
   }
@@ -416,6 +433,7 @@ export function pathBaseName(path: string): string {
 export function pathParentLabel(path: string): string {
   const norm = normalizeRootPath(path);
   if (!norm || /^[a-zA-Z]:\\$/.test(norm) || norm === "/") return "";
+  if (/^\\\\[^\\/]+[\\/][^\\/]+$/.test(norm)) return "";
   const idx = Math.max(norm.lastIndexOf("\\"), norm.lastIndexOf("/"));
   if (idx < 0) return "";
   if (idx === 0) return "/";
@@ -453,9 +471,9 @@ export function resolvePaneCwd(root: string, paneCwd: string): string {
   const sep = useBackslash ? "\\" : "/";
   if (!sub) return base;
   if (sub.includes("${workspaceFolder}")) {
-    const expanded = sub.replace(/\$\{workspaceFolder\}/g, base);
+    const expanded = sub.replace(/\$\{workspaceFolder\}/g, () => base);
     const normalized = useBackslash
-      ? expanded.replace(/[\\/]+/g, "\\").replace(/^\\\\/, "\\\\")
+      ? expanded.replace(/[\\/]+/g, "\\")
       : expanded.replace(/[\\/]+/g, "/");
     return normalizeRootPath(
       isWindowsPath(base) && expanded.startsWith("\\\\")
@@ -541,17 +559,59 @@ function loadInitialRoots(): string[] {
   }
   return [];
 }
+function normalizeJobs(raw: unknown): Job[] {
+  if (!Array.isArray(raw)) return [];
+  const out: Job[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const j = item as Partial<Job>;
+    if (typeof j.id !== "string" || !j.id || typeof j.name !== "string") continue;
+    if (!j.pane || typeof j.pane !== "object") continue;
+    const mode = j.mode === "daily" || j.mode === "interval" ? j.mode : "once";
+    const minutes =
+      typeof j.minutes === "number" && Number.isFinite(j.minutes)
+        ? Math.max(1, Math.min(525600, Math.round(j.minutes)))
+        : 15;
+    const next = typeof j.next === "number" && Number.isFinite(j.next) ? j.next : 0;
+    out.push({
+      id: j.id,
+      name: j.name,
+      pane: j.pane,
+      mode,
+      minutes,
+      next,
+      enabled: Boolean(j.enabled) && next > 0,
+      ...(typeof j.last === "string" ? { last: j.last } : {}),
+    });
+  }
+  return out;
+}
+
 export function nextRun(job: Job, now: number) {
   if (job.mode === "once") return null;
+  const safeNow = Number.isFinite(now) ? now : Date.now();
   if (job.mode === "interval") {
-    const step = Math.max(1, job.minutes) * 60000;
-    return job.next + (1 + Math.floor((now - job.next) / step)) * step;
+    const safeMinutes = Number.isFinite(job.minutes) ? Math.max(1, job.minutes) : 1;
+    const step = safeMinutes * 60000;
+    if (!Number.isFinite(job.next) || job.next <= 0 || safeNow < job.next) {
+      return safeNow + step;
+    }
+    return job.next + (1 + Math.floor((safeNow - job.next) / step)) * step;
   }
-  const next = new Date(now);
-  const start = new Date(job.next);
+  const baseMs = Number.isFinite(job.next) && job.next > 0 ? job.next : safeNow;
+  const next = new Date(safeNow);
+  const start = new Date(baseMs);
   next.setHours(start.getHours(), start.getMinutes(), 0, 0);
-  if (+next <= now) next.setDate(next.getDate() + 1);
+  if (+next <= safeNow) next.setDate(next.getDate() + 1);
   return +next;
+}
+
+function safeWriteLocal(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
 }
 
 export function useLocal<T>(key: string, initial: T) {
@@ -563,7 +623,7 @@ export function useLocal<T>(key: string, initial: T) {
     }
   });
   useEffect(() => {
-    localStorage.setItem("rbox." + key, JSON.stringify(value));
+    safeWriteLocal("rbox." + key, value);
   }, [key, value]);
   return [value, set] as const;
 }
@@ -580,14 +640,30 @@ export function useWorkbench(
     },
     [setProfiles],
   );
-  const [jobs, setJobs] = useLocal<Job[]>("jobs", []);
+  const [rawJobs, setRawJobs] = useLocal<Job[]>("jobs", []);
+  const jobs = useMemo(() => normalizeJobs(rawJobs), [rawJobs]);
+  const setJobs = useCallback(
+    (updater: Job[] | ((prev: Job[]) => Job[])) => {
+      setRawJobs((prev) => {
+        const clean = normalizeJobs(prev);
+        return typeof updater === "function" ? updater(clean) : normalizeJobs(updater);
+      });
+    },
+    [setRawJobs],
+  );
   const [roots, setRoots] = useState<string[]>(loadInitialRoots);
   const [pinnedRoots, setPinnedRoots] = useLocal<string[]>("terminalPinnedRoots", []);
   const [rawSelectedRoot, setRawSelectedRoot] = useLocal<string>("terminalSelectedRoot", "");
+  const rootsRef = useRef(roots);
+  const pinnedRootsRef = useRef(pinnedRoots);
+  const selectedRootRef = useRef(rawSelectedRoot);
+  rootsRef.current = roots;
+  pinnedRootsRef.current = pinnedRoots;
+  selectedRootRef.current = rawSelectedRoot;
   useEffect(() => {
-    localStorage.setItem("rbox.terminalRoots", JSON.stringify(roots));
+    safeWriteLocal("rbox.terminalRoots", roots);
   }, [roots]);
-  const orderedRoots = sortRootsPinnedFirst(roots, pinnedRoots);
+  const orderedRoots = useMemo(() => sortRootsPinnedFirst(roots, pinnedRoots), [roots, pinnedRoots]);
   const selectedRoot =
     (rawSelectedRoot && orderedRoots.find((r) => rootKey(r) === rootKey(rawSelectedRoot))) ||
     orderedRoots[0] ||
@@ -600,24 +676,33 @@ export function useWorkbench(
   );
   const addRoot = useCallback(
     (rawPath: string) => {
-      const res = addProjectRoot(roots, rawPath);
+      const res = addProjectRoot(rootsRef.current, rawPath);
+      rootsRef.current = res.roots;
       setRoots(res.roots);
-      if (res.path) setRawSelectedRoot(res.path);
+      if (res.path) {
+        selectedRootRef.current = res.path;
+        setRawSelectedRoot(res.path);
+      }
       return res.path;
     },
-    [roots, setRawSelectedRoot],
+    [setRawSelectedRoot],
   );
   const removeRoot = useCallback(
     (path: string) => {
-      const next = removeProjectRoot(roots, path);
+      const next = removeProjectRoot(rootsRef.current, path);
+      rootsRef.current = next;
       setRoots(next);
-      setPinnedRoots((prev) => removeProjectRoot(prev, path));
-      if (rootKey(rawSelectedRoot) === rootKey(path)) {
-        const nextOrdered = sortRootsPinnedFirst(next, removeProjectRoot(pinnedRoots, path));
-        setRawSelectedRoot(nextOrdered[0] ?? "");
+      const nextPinned = removeProjectRoot(pinnedRootsRef.current, path);
+      pinnedRootsRef.current = nextPinned;
+      setPinnedRoots(nextPinned);
+      if (rootKey(selectedRootRef.current) === rootKey(path)) {
+        const nextOrdered = sortRootsPinnedFirst(next, nextPinned);
+        const fallback = nextOrdered[0] ?? "";
+        selectedRootRef.current = fallback;
+        setRawSelectedRoot(fallback);
       }
     },
-    [roots, pinnedRoots, rawSelectedRoot, setPinnedRoots, setRawSelectedRoot],
+    [setPinnedRoots, setRawSelectedRoot],
   );
   const togglePinRoot = useCallback(
     (path: string) => {
@@ -671,13 +756,28 @@ export function useWorkbench(
     [select, setRawSelectedRoot],
   );
   const startOnRoot = useCallback(
-    (profile: Profile, root: string) => {
+    (profile: Profile, root: string, opts?: StartProfileOptions) => {
       const target = normalizeRootPath(root);
       if (!target) {
-        notify("info", "Add or select a directory first to run this profile.");
-        select("terminal");
+        if (!opts?.isStartup) {
+          notify("info", "Add or select a directory first to run this profile.");
+          select("terminal");
+        }
         return null;
       }
+
+      if (!opts?.skipConfirm) {
+        const shouldAsk = opts?.isStartup
+          ? Boolean(profile.askBeforeRunOnStartup)
+          : Boolean(profile.askBeforeRun);
+        if (shouldAsk) {
+          const prompt = opts?.isStartup
+            ? `Run "${profile.name}" in ${pathBaseName(target) || target} on startup?`
+            : `Run "${profile.name}" in ${pathBaseName(target) || target}?`;
+          if (!window.confirm(prompt)) return null;
+        }
+      }
+
       return start(materializeProfile(profile, target));
     },
     [notify, select, start],
@@ -722,7 +822,10 @@ export function useWorkbench(
   );
   useEffect(() => {
     const due = jobs.reduce<Job | undefined>(
-      (first, job) => (job.enabled && (!first || job.next < first.next) ? job : first),
+      (first, job) =>
+        job.enabled && Number.isFinite(job.next) && job.next > 0 && (!first || job.next < first.next)
+          ? job
+          : first,
       undefined,
     );
     if (!due) return;
@@ -736,7 +839,13 @@ export function useWorkbench(
       const next = nextRun(due, now);
       setJobs((prev) =>
         prev.map((j) =>
-          j.id === due.id ? { ...j, enabled: next !== null, next: next ?? j.next } : j,
+          j.id === due.id
+            ? {
+                ...j,
+                enabled: next !== null && Number.isFinite(next),
+                next: next !== null && Number.isFinite(next) ? next : j.next,
+              }
+            : j,
         ),
       );
       run(due);

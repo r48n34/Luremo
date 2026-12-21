@@ -1472,7 +1472,7 @@ body.is-term-root-dragging * {
   flex-shrink: 0;
 }
 .term-context-menu {
-  width: 232px;
+  width: 248px;
 }
 .term-menu-item-body {
   display: flex;
@@ -1506,30 +1506,6 @@ body.is-term-root-dragging * {
   border-style: dashed;
   border-color: var(--aui-border-strong);
   background: var(--aui-surface);
-}
-.term-root-banner-info {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1 1 260px;
-  min-width: 0;
-}
-.term-root-banner-icon {
-  color: var(--aui-accent);
-  flex-shrink: 0;
-}
-.term-root-banner-kicker {
-  font-size: 10.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--aui-accent);
-}
-.term-root-banner-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 .term-root-inline-form {
   display: flex;
@@ -1891,6 +1867,7 @@ body.is-term-root-dragging * {
   text-align: right;
   font-variant-numeric: tabular-nums;
   -moz-appearance: textfield;
+  appearance: textfield;
 }
 .tools .term-step-delay-wrap input:focus {
   outline: none;
@@ -1954,6 +1931,46 @@ body.is-term-root-dragging * {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+.term-behaviour-card {
+  gap: 14px;
+}
+.term-behaviour-card .term-editor-section-title p {
+  margin-top: 2px;
+}
+.term-behaviour-toggles {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--aui-border);
+  border-radius: 10px;
+  background: var(--aui-inset);
+  overflow: hidden;
+}
+.term-behaviour-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--aui-border-subtle);
+}
+.term-behaviour-toggle-row:last-child {
+  border-bottom: none;
+}
+.term-behaviour-toggle-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.term-behaviour-toggle-info strong {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--aui-ink);
+}
+.term-behaviour-toggle-info small {
+  font-size: 12px;
+  color: var(--aui-ink-secondary);
 }
 .term-profile-badge-icon {
   width: 34px;

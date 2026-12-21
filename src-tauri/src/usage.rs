@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
-use std::time::Duration;
 #[cfg(not(windows))]
 use std::process::Stdio;
+use std::time::Duration;
 #[cfg(not(windows))]
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
@@ -23,22 +23,47 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
 
 #[tauri::command]
 pub async fn usage_keys() -> Vec<String> {
-    PROVIDERS
-        .iter()
-        .filter(|p| entry(p).ok().is_some_and(|e| e.get_password().is_ok()))
-        .map(|s| s.to_string())
-        .collect()
+    tauri::async_runtime::spawn_blocking(|| {
+        PROVIDERS
+            .iter()
+            .filter(|p| entry(p).ok().is_some_and(|e| e.get_password().is_ok()))
+            .map(|s| s.to_string())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
 pub async fn set_usage_key(provider: String, key: Option<String>) -> Result<(), String> {
-    let store = entry(&provider)?;
-    match key {
-        Some(k) if !k.trim().is_empty() => store.set_password(k.trim()),
-        Some(_) => return Err("Enter an API key".into()),
-        None => store.delete_credential(),
-    }
-    .map_err(|_| "Could not update the OS credential store".into())
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = entry(&provider)?;
+        match key {
+            Some(k) if !k.trim().is_empty() => store.set_password(k.trim()),
+            Some(_) => return Err("Enter an API key".into()),
+            None => store.delete_credential(),
+        }
+        .map_err(|_| "Could not update the OS credential store".into())
+    })
+    .await
+    .map_err(|_| "Credential store task failed".to_string())?
+}
+
+const MAX_CLI_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
+
+fn usage_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|_| "Could not initialize client".to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 #[cfg(not(windows))]
@@ -72,6 +97,11 @@ mod win_cli {
             OPEN_EXISTING,
         },
         System::{
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+                SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            },
             Pipes::CreatePipe,
             Threading::{
                 CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
@@ -82,22 +112,32 @@ mod win_cli {
         UI::WindowsAndMessaging::SW_HIDE,
     };
 
-    struct ProcessGuard(Arc<Mutex<Option<usize>>>);
+    struct ProcessHandles {
+        process: usize,
+        job: Option<usize>,
+    }
+
+    struct ProcessGuard(Arc<Mutex<Option<ProcessHandles>>>);
 
     impl ProcessGuard {
-        fn new(handle: HANDLE) -> Self {
-            Self(Arc::new(Mutex::new(Some(handle as usize))))
+        fn new(handle: HANDLE, job: Option<HANDLE>) -> Self {
+            Self(Arc::new(Mutex::new(Some(ProcessHandles {
+                process: handle as usize,
+                job: job.map(|j| j as usize),
+            }))))
         }
 
         fn wait_exit_code(&self, timeout_ms: u32) -> Option<u32> {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64);
+            let deadline =
+                std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms as u64);
             loop {
                 let guard = self.0.lock().ok()?;
-                let raw = (*guard)? as HANDLE;
-                let waited = unsafe { WaitForSingleObject(raw, 0) };
+                let handles = guard.as_ref()?;
+                let h = handles.process as HANDLE;
+                let waited = unsafe { WaitForSingleObject(h, 0) };
                 if waited == WAIT_OBJECT_0 {
                     let mut code: u32 = 1;
-                    let ok = unsafe { GetExitCodeProcess(raw, &mut code) };
+                    let ok = unsafe { GetExitCodeProcess(h, &mut code) };
                     return (ok != 0).then_some(code);
                 }
                 drop(guard);
@@ -110,11 +150,15 @@ mod win_cli {
 
         fn kill_and_close(&self) {
             if let Ok(mut guard) = self.0.lock() {
-                if let Some(raw) = guard.take() {
-                    let h = raw as HANDLE;
+                if let Some(handles) = guard.take() {
                     unsafe {
-                        TerminateProcess(h, 1);
-                        CloseHandle(h);
+                        // Terminate via Job Object first so .cmd/.bat shim child trees cannot leak.
+                        if let Some(j) = handles.job {
+                            TerminateJobObject(j as HANDLE, 1);
+                            CloseHandle(j as HANDLE);
+                        }
+                        TerminateProcess(handles.process as HANDLE, 1);
+                        CloseHandle(handles.process as HANDLE);
                     }
                 }
             }
@@ -122,6 +166,28 @@ mod win_cli {
 
         fn handle_clone(&self) -> Self {
             Self(self.0.clone())
+        }
+    }
+
+    fn create_kill_on_close_job() -> Option<RawHandleGuard> {
+        unsafe {
+            let job = CreateJobObjectW(null(), null());
+            if job.is_null() {
+                return None;
+            }
+            let guard = RawHandleGuard(job);
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                return None;
+            }
+            Some(guard)
         }
     }
 
@@ -240,8 +306,9 @@ mod win_cli {
     }
 
     fn spawn_hidden(name: &str, args: &[&str], pipe_stdin: bool) -> Result<SpawnedHidden, String> {
-        let (app_w, mut cmd_w) = build_invocation(name, args).ok_or_else(|| "Not found".to_string())?;
-        let mut sa = SECURITY_ATTRIBUTES {
+        let (app_w, mut cmd_w) =
+            build_invocation(name, args).ok_or_else(|| "Not found".to_string())?;
+        let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: null_mut(),
             bInheritHandle: 1,
@@ -266,7 +333,7 @@ mod win_cli {
 
         let mut stdout_read: HANDLE = null_mut();
         let mut stdout_write: HANDLE = null_mut();
-        if unsafe { CreatePipe(&mut stdout_read, &mut stdout_write, &mut sa, 0) } == 0 {
+        if unsafe { CreatePipe(&mut stdout_read, &mut stdout_write, &sa, 0) } == 0 {
             return Err("Could not create stdout pipe".into());
         }
         let stdout_read_guard = RawHandleGuard(stdout_read);
@@ -276,7 +343,7 @@ mod win_cli {
         let (stdin_read_guard, stdin_write_guard) = if pipe_stdin {
             let mut r: HANDLE = null_mut();
             let mut w: HANDLE = null_mut();
-            if unsafe { CreatePipe(&mut r, &mut w, &mut sa, 0) } == 0 {
+            if unsafe { CreatePipe(&mut r, &mut w, &sa, 0) } == 0 {
                 return Err("Could not create stdin pipe".into());
             }
             let rg = RawHandleGuard(r);
@@ -287,13 +354,15 @@ mod win_cli {
             (None, None)
         };
 
-        let mut si = STARTUPINFOW::default();
-        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
-        si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
-        si.wShowWindow = SW_HIDE as u16;
-        si.hStdInput = stdin_read_guard.as_ref().map_or(nul_guard.0, |g| g.0);
-        si.hStdOutput = stdout_write_guard.0;
-        si.hStdError = nul_guard.0;
+        let si = STARTUPINFOW {
+            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+            dwFlags: STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES,
+            wShowWindow: SW_HIDE as u16,
+            hStdInput: stdin_read_guard.as_ref().map_or(nul_guard.0, |g| g.0),
+            hStdOutput: stdout_write_guard.0,
+            hStdError: nul_guard.0,
+            ..Default::default()
+        };
 
         let mut pi = PROCESS_INFORMATION::default();
         let ok = unsafe {
@@ -315,6 +384,17 @@ mod win_cli {
         }
         unsafe { CloseHandle(pi.hThread) };
 
+        let job = create_kill_on_close_job().and_then(|g| {
+            let assigned = unsafe { AssignProcessToJobObject(g.0, pi.hProcess) } != 0;
+            if assigned {
+                let h = g.0;
+                std::mem::forget(g);
+                Some(h)
+            } else {
+                None
+            }
+        });
+
         // Parent closes child-side pipe ends so reads reach EOF when child exits.
         drop(stdout_write_guard);
         drop(stdin_read_guard);
@@ -331,13 +411,16 @@ mod win_cli {
         });
 
         Ok(SpawnedHidden {
-            process: ProcessGuard::new(pi.hProcess),
+            process: ProcessGuard::new(pi.hProcess, job),
             stdout,
             stdin,
         })
     }
 
-    pub async fn run_capture(name: &'static str, args: &'static [&'static str]) -> Result<(bool, Vec<u8>), String> {
+    pub async fn run_capture(
+        name: &'static str,
+        args: &'static [&'static str],
+    ) -> Result<(bool, Vec<u8>), String> {
         let proc = spawn_hidden(name, args, false)?;
         let killer = proc.process.handle_clone();
         struct KillOnCancel(Option<ProcessGuard>);
@@ -350,7 +433,7 @@ mod win_cli {
         }
         let mut cancel_guard = KillOnCancel(Some(killer));
         let result = tokio::task::spawn_blocking(move || {
-            let mut stdout = proc.stdout;
+            let mut stdout = proc.stdout.take(super::MAX_CLI_OUTPUT_BYTES);
             let mut buf = Vec::new();
             let _ = stdout.read_to_end(&mut buf);
             let code = proc.process.wait_exit_code(5000).unwrap_or(1);
@@ -376,7 +459,7 @@ mod win_cli {
         let mut cancel_guard = KillOnCancel(Some(killer));
         let result = tokio::task::spawn_blocking(move || {
             let mut input = proc.stdin.ok_or_else(|| "Missing stdin".to_string())?;
-            let reader = BufReader::new(proc.stdout);
+            let reader = BufReader::new(proc.stdout.take(super::MAX_CLI_OUTPUT_BYTES));
             input
                 .write_all(b"{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"dev-rbox\",\"version\":\"1\"}}}\n")
                 .map_err(|_| "Codex initialization failed".to_string())?;
@@ -407,15 +490,13 @@ mod win_cli {
 
 #[cfg(windows)]
 async fn codex() -> Result<Value, String> {
-    win_cli::run_codex_rpc()
-        .await
-        .map_err(|e| {
-            if e == "Not found" {
-                "Install Codex CLI and sign in first".into()
-            } else {
-                e
-            }
-        })
+    win_cli::run_codex_rpc().await.map_err(|e| {
+        if e == "Not found" {
+            "Install Codex CLI and sign in first".into()
+        } else {
+            e
+        }
+    })
 }
 
 #[cfg(not(windows))]
@@ -454,8 +535,8 @@ async fn run_agy() -> Result<Value, String> {
             .spawn()
             .map_err(|_| "Install Antigravity CLI to view quota")?;
         let mut buf = Vec::new();
-        if let Some(mut out) = child.stdout.take() {
-            let _ = out.read_to_end(&mut buf).await;
+        if let Some(out) = child.stdout.take() {
+            let _ = out.take(MAX_CLI_OUTPUT_BYTES).read_to_end(&mut buf).await;
         }
         let status = child
             .wait()
@@ -477,9 +558,16 @@ async fn fetch(provider: &str) -> Result<Value, String> {
     if provider == "agy" {
         return run_agy().await;
     }
-    let key = entry(provider)?
-        .get_password()
-        .map_err(|_| "Save a key to connect this provider")?;
+    let key = tauri::async_runtime::spawn_blocking({
+        let provider = provider.to_string();
+        move || {
+            entry(&provider)?
+                .get_password()
+                .map_err(|_| "Save a key to connect this provider".to_string())
+        }
+    })
+    .await
+    .map_err(|_| "Credential store task failed".to_string())??;
     let today = chrono::Utc::now()
         .date_naive()
         .and_hms_opt(0, 0, 0)
@@ -499,10 +587,7 @@ async fn fetch(provider: &str) -> Result<Value, String> {
         ),
         _ => return Err("Unknown provider".into()),
     };
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| "Could not initialize client")?;
+    let client = usage_http_client()?;
     let req = client.get(url);
     let req = if provider == "claude" {
         req.header("x-api-key", key)
@@ -563,7 +648,10 @@ fn metrics(p: &str, v: &Value) -> Vec<Value> {
                     );
                     add(
                         &label,
-                        b["remaining_fraction"].as_f64().map(|n| 100. * (1. - n)),
+                        b["remaining_fraction"]
+                            .as_f64()
+                            .filter(|n| n.is_finite())
+                            .map(|n| (100. * (1. - n)).clamp(0., 100.)),
                         "%",
                         &b["reset_time"],
                     );

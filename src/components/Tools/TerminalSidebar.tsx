@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AppWindow,
   ChevronDown,
   ChevronRight,
   Clock3,
@@ -38,6 +39,7 @@ interface TerminalSidebarProps {
   ides: IdeEntry[];
   onCloseSession: (session: Session) => void;
   onOpenExplorer: (path: string) => void;
+  onOpenExternalTerminal: (path: string) => void;
   onOpenIde: (path: string, ide: IdeEntry) => void;
   onOpenIdeSettings: () => void;
   onCopyPath: (path: string) => void;
@@ -82,6 +84,7 @@ export function TerminalSidebar({
   ides,
   onCloseSession,
   onOpenExplorer,
+  onOpenExternalTerminal,
   onOpenIde,
   onOpenIdeSettings,
   onCopyPath,
@@ -257,11 +260,11 @@ export function TerminalSidebar({
   const openContextMenu = (e: React.MouseEvent<HTMLDivElement>, root: string) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuWidth = 232;
-    const itemCount = 6 + (validIdes.length > 0 ? validIdes.length + 1 : 1);
+    const menuWidth = 248;
+    const itemCount = 7 + (validIdes.length > 0 ? validIdes.length + 1 : 1);
     const estHeight = Math.min(440, 44 + itemCount * 32);
-    const left = Math.min(Math.max(8, e.clientX), window.innerWidth - menuWidth - 8);
-    const top = Math.min(Math.max(8, e.clientY), window.innerHeight - estHeight - 8);
+    const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+    const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
     setMenu(null);
     setContextMenu({ root, top, left });
   };
@@ -290,6 +293,7 @@ export function TerminalSidebar({
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
             if (targetRoot) setSelectedRoot(targetRoot);
@@ -488,6 +492,7 @@ export function TerminalSidebar({
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
             if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
               e.preventDefault();
               moveRoot(root, e.key === "ArrowUp" ? -1 : 1);
@@ -839,6 +844,21 @@ export function TerminalSidebar({
             <SquareTerminal size={14} />
             <span className="term-menu-item-body">
               <strong>Quick shell</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              onOpenExternalTerminal(target);
+            }}
+          >
+            <AppWindow size={14} />
+            <span className="term-menu-item-body">
+              <strong>Open terminal in new window</strong>
             </span>
           </button>
 

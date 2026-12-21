@@ -15,7 +15,7 @@ export function getNoteExtension(path: string): NoteExtension {
 }
 
 export function stripNoteExtension(path: string): string {
-  return path.replace(NOTE_EXT_RE, "");
+  return path.trim().replace(NOTE_EXT_RE, "");
 }
 
 export function ensureNoteExtension(path: string, fallback: NoteExtension = "md"): string {

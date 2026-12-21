@@ -254,6 +254,15 @@ export function clearInlineFormatting(
   rawStart: number,
   rawEnd: number,
 ): TextEditResult {
+  if (rawStart === rawEnd) {
+    return {
+      replaceStart: rawStart,
+      replaceEnd: rawEnd,
+      insert: "",
+      selectStart: rawStart,
+      selectEnd: rawEnd,
+    };
+  }
   const { start, end } = trimSelectionBounds(text, rawStart, rawEnd);
   const spans = findWrappedSpans(text, rawStart, rawEnd);
 
@@ -276,7 +285,7 @@ export function clearInlineFormatting(
       .replace(/~~([\s\S]+?)~~/g, "$1")
       .replace(/==([\s\S]+?)==/g, "$1")
       .replace(/`([^`\n]+)`/g, "$1")
-      .replace(/\[\[([^\]|\n]+)\|([^\]]+)\]\]/g, "$2")
+      .replace(/\[\[([^\]|\n]+)\|([^\]\n]+)\]\]/g, "$2")
       .replace(/\[\[([^\]\n]+)\]\]/g, "$1")
       .replace(/(^|[^*])\*([^*\s][^*\n]*?|[^*\s])\*(?!\*)/g, "$1$2");
   } while (cleaned !== prev);
@@ -301,7 +310,7 @@ const LINE_PREFIX_MAP: Record<LineBlockKind, string> = {
 
 const HEADING_RE = /^(\s*)#{1,6}[ \t]+/;
 const QUOTE_RE = /^(\s*)>[ \t]?/;
-const TASK_RE = /^(\s*)[-*+][ \t]+\[[ xX]\][ \t]+/;
+const TASK_RE = /^(\s*)[-*+][ \t]+\[[ xX]\]([ \t]+|$)/;
 const BULLET_RE = /^(\s*)[-*+][ \t]+/;
 
 export function applyLineBlock(
@@ -310,7 +319,7 @@ export function applyLineBlock(
   end: number,
   kind: LineBlockKind,
 ): TextEditResult {
-  const lineStart = text.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const lineStart = start <= 0 ? 0 : text.lastIndexOf("\n", start - 1) + 1;
   // If selection ends right at column 0 of the next line, exclude that trailing line.
   const effectiveEnd = end > start && text[end - 1] === "\n" ? end - 1 : end;
   const nextNewline = text.indexOf("\n", effectiveEnd);
@@ -399,21 +408,21 @@ export function applyCodeBlockFormat(
   const fenceOpen = "```\n";
   const fenceClose = "\n```";
 
-  // Toggle off if selection is already fenced.
-  if (
-    start >= fenceOpen.length &&
-    text.slice(start - fenceOpen.length, start) === fenceOpen &&
-    text.slice(end, end + fenceClose.length) === fenceClose
-  ) {
+  // Toggle off if selection is already fenced (supports optional language tag and CRLF).
+  const openBefore = /```[^\r\n]*\r?\n$/.exec(text.slice(0, start));
+  const closeAfter = /^\r?\n```/.exec(text.slice(end));
+  if (openBefore && closeAfter) {
+    const replaceStart = start - openBefore[0].length;
+    const replaceEnd = end + closeAfter[0].length;
     return {
-      replaceStart: start - fenceOpen.length,
-      replaceEnd: end + fenceClose.length,
+      replaceStart,
+      replaceEnd,
       insert: selected,
-      selectStart: start - fenceOpen.length,
-      selectEnd: start - fenceOpen.length + selected.length,
+      selectStart: replaceStart,
+      selectEnd: replaceStart + selected.length,
     };
   }
-  const innerMatch = /^```[^\n]*\n([\s\S]*?)\n```$/.exec(selected);
+  const innerMatch = /^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```$/.exec(selected);
   if (innerMatch) {
     const inner = innerMatch[1];
     return {

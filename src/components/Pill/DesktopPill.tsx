@@ -117,13 +117,9 @@ export function DesktopPill() {
   }, [panelPlacement]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    if (theme === "paper") {
-      document.documentElement.dataset.palette = "paper";
-      document.documentElement.dataset.theme = "light";
-    } else {
-      delete document.documentElement.dataset.palette;
-    }
+    const root = document.documentElement;
+    root.dataset.theme = theme === "paper" ? "light" : theme;
+    root.dataset.palette = theme;
   }, [theme]);
 
   // Initial load + event subscriptions
@@ -156,29 +152,51 @@ export function DesktopPill() {
       }
     })();
 
-    void listen<PillConfig>("pill-config-updated", (e) => {
-      setConfig(normalizePillConfig(e.payload));
-    }).then((fn) => unlisteners.push(fn));
+    const register = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (!active) {
+          fn();
+          return;
+        }
+        unlisteners.push(fn);
+      });
+    };
 
-    void listen<ThemeMode>("rbox-theme-updated", (e) => {
-      setTheme(e.payload);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listen<PillConfig>("pill-config-updated", (e) => {
+        setConfig(normalizePillConfig(e.payload));
+      }),
+    );
 
-    void listen<MachineStats>("pill-stats", (e) => {
-      setStats(e.payload);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listen<ThemeMode>("rbox-theme-updated", (e) => {
+        setTheme(e.payload);
+      }),
+    );
 
-    void listen<PillWeatherSnapshot>("pill-weather", (e) => {
-      setWeather(e.payload);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listen<MachineStats>("pill-stats", (e) => {
+        setStats(e.payload);
+      }),
+    );
 
-    void listen<PillAiUsageSummary | null>("pill-ai-usage-updated", (e) => {
-      setUsage(e.payload);
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listen<PillWeatherSnapshot>("pill-weather", (e) => {
+        setWeather(e.payload);
+      }),
+    );
 
-    void listen<PillAudioSample>("pill-audio", (e) => {
-      audioRef.current = e.payload;
-    }).then((fn) => unlisteners.push(fn));
+    register(
+      listen<PillAiUsageSummary | null>("pill-ai-usage-updated", (e) => {
+        setUsage(e.payload);
+      }),
+    );
+
+    register(
+      listen<PillAudioSample>("pill-audio", (e) => {
+        audioRef.current = e.payload;
+      }),
+    );
 
     return () => {
       active = false;
@@ -206,6 +224,7 @@ export function DesktopPill() {
   useEffect(() => {
     if (!config.items.visualizer) return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       phaseRef.current += 0.16;
       const useAudio = config.visualizerSource === "audio" && audioRef.current.active;
       const next = useAudio
@@ -259,18 +278,23 @@ export function DesktopPill() {
     };
   }, [config.items, config.style, config.use24Hour, panelOpen, panelPlacement]);
 
+  const openSeqRef = useRef(0);
+
   const scheduleOpenPanel = () => {
     window.clearTimeout(closeTimerRef.current);
     if (panelOpenRef.current || dragStateRef.current?.dragging) return;
     window.clearTimeout(openTimerRef.current);
+    const seq = ++openSeqRef.current;
     openTimerRef.current = window.setTimeout(() => {
       void api
         .getPillPanelPlacement(PANEL_ESTIMATED_HEIGHT)
         .then((placement) => {
+          if (openSeqRef.current !== seq || dragStateRef.current?.dragging) return;
           setPanelPlacement(placement);
           setPanelOpen(true);
         })
         .catch(() => {
+          if (openSeqRef.current !== seq || dragStateRef.current?.dragging) return;
           setPanelPlacement("above");
           setPanelOpen(true);
         });
@@ -278,6 +302,7 @@ export function DesktopPill() {
   };
 
   const scheduleClosePanel = () => {
+    openSeqRef.current += 1;
     window.clearTimeout(openTimerRef.current);
     window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(() => {

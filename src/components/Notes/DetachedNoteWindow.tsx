@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Columns2, Eye, FileText, PencilLine } from "lucide-react";
 import { NoteEditor } from "./NoteEditor";
 import {
@@ -29,12 +31,25 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   useLook(theme);
   const { applyAction: applyZoomAction } = useAppZoom();
 
+  const toastTimersRef = useRef<Set<number>>(new Set());
+  const allowCloseRef = useRef(false);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers) window.clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
   const notify = useCallback((kind: "info" | "success" | "error", text: string) => {
     const id = crypto.randomUUID();
     setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(timer);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3200);
+    toastTimersRef.current.add(timer);
   }, []);
 
   const saves = useMemo(
@@ -58,8 +73,11 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
+        await saves.flushAll();
         const [settings, doc] = await Promise.all([api.getSettings(), api.readNote(notePath)]);
         if (!active) return;
         setTheme(settings.theme);
@@ -82,7 +100,47 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
     return () => {
       active = false;
     };
-  }, [notePath]);
+  }, [notePath, saves]);
+
+  useEffect(() => {
+    let active = true;
+    const unlisteners: (() => void)[] = [];
+    const register = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (!active) {
+          fn();
+          return;
+        }
+        unlisteners.push(fn);
+      });
+    };
+
+    register(
+      listen<ThemeMode>("rbox-theme-updated", (e) => {
+        setTheme(e.payload);
+      }),
+    );
+
+    const win = getCurrentWindow();
+    register(
+      win.onCloseRequested(async (event) => {
+        if (allowCloseRef.current) return;
+        event.preventDefault();
+        const ok = await saves.flushAll();
+        if (!ok) {
+          notify("error", "Could not save note before closing. Fix the error and try again.");
+          return;
+        }
+        allowCloseRef.current = true;
+        await win.close();
+      }),
+    );
+
+    return () => {
+      active = false;
+      for (const fn of unlisteners) fn();
+    };
+  }, [notify, saves]);
 
   useEffect(() => {
     const flush = () => void saves.flushAll();
@@ -210,8 +268,12 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
                 }
               })();
             }}
-            onExternalLinkClick={(url) => void api.openExternalUrl(url)}
-            onRevealInOs={(p) => void api.revealNoteInOs(p)}
+            onExternalLinkClick={(url) =>
+              void api.openExternalUrl(url).catch((err) => notify("error", String(err)))
+            }
+            onRevealInOs={(p) =>
+              void api.revealNoteInOs(p).catch((err) => notify("error", String(err)))
+            }
             onCreateFirstNote={() => undefined}
             onOpenCommandPalette={() => undefined}
           />

@@ -18,6 +18,26 @@ export type Look = {
   density: "compact" | "normal";
 };
 const defaults: Look = { font: "Default", leading: 1.72, width: 74, density: "normal" };
+const VALID_FONTS = new Set<string>(Object.keys(faces));
+
+export function normalizeLook(raw: unknown): Look {
+  if (!raw || typeof raw !== "object") return { ...defaults };
+  const obj = raw as Partial<Look>;
+  const font =
+    typeof obj.font === "string" && VALID_FONTS.has(obj.font)
+      ? (obj.font as Look["font"])
+      : defaults.font;
+  const leading =
+    typeof obj.leading === "number" && Number.isFinite(obj.leading)
+      ? Math.min(2.6, Math.max(1.1, obj.leading))
+      : defaults.leading;
+  const width =
+    typeof obj.width === "number" && Number.isFinite(obj.width)
+      ? Math.min(140, Math.max(40, Math.round(obj.width)))
+      : defaults.width;
+  const density = obj.density === "compact" ? "compact" : "normal";
+  return { font, leading, width, density };
+}
 export const presets: {
   name: string;
   theme: ThemeMode;
@@ -49,7 +69,12 @@ export const presets: {
   },
 ];
 export function useLook(theme: ThemeMode) {
-  const [look, setLook] = useLocal("look", defaults);
+  const [rawLook, setRawLook] = useLocal("look", defaults);
+  const look = normalizeLook(rawLook);
+  const setLook = (next: Look | ((prev: Look) => Look)) =>
+    setRawLook((prev) =>
+      normalizeLook(typeof next === "function" ? next(normalizeLook(prev)) : next),
+    );
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme === "paper" ? "light" : theme;

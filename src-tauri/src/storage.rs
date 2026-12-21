@@ -1,12 +1,16 @@
 use crate::models::{AppSettings, NoteDocument, PillConfig, SyncState, VaultEntry};
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use thiserror::Error;
 use walkdir::WalkDir;
+
+const MAX_TREE_DEPTH: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -77,14 +81,18 @@ pub fn is_seeded_default_note(repo_path: &str, bytes: &[u8]) -> bool {
 #[derive(Debug, Clone)]
 pub struct StorageManager {
     app_data_dir: PathBuf,
+    config_lock: Arc<Mutex<()>>,
 }
 
 // Stage on the same filesystem so readers never see a partial note.
 fn write_atomic(path: &Path, bytes: &[u8], create_only: bool) -> StorageResult<()> {
-    let parent = path.parent().ok_or_else(|| StorageError::InvalidPath(path.display().to_string()))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| StorageError::InvalidPath(path.display().to_string()))?;
     fs::create_dir_all(parent)?;
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
     if create_only {
         tmp.persist_noclobber(path).map_err(|e| e.error)?;
     } else {
@@ -102,7 +110,10 @@ fn write_atomic(path: &Path, bytes: &[u8], create_only: bool) -> StorageResult<(
 
 impl StorageManager {
     pub fn new(app_data_dir: PathBuf) -> StorageResult<Self> {
-        let mgr = Self { app_data_dir };
+        let mgr = Self {
+            app_data_dir,
+            config_lock: Arc::new(Mutex::new(())),
+        };
         mgr.ensure_initialized()?;
         Ok(mgr)
     }
@@ -193,6 +204,7 @@ impl StorageManager {
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> StorageResult<AppSettings> {
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref custom) = settings.vault_path {
             let trimmed = custom.trim();
             if !trimmed.is_empty() {
@@ -213,8 +225,28 @@ impl StorageManager {
     }
 
     pub fn save_pill_config(&self, config: &PillConfig) -> StorageResult<PillConfig> {
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.pill_config_file(), config)?;
         Ok(config.clone())
+    }
+
+    pub fn update_pill_config<F>(&self, mutate: F) -> StorageResult<Option<PillConfig>>
+    where
+        F: FnOnce(&mut PillConfig) -> bool,
+    {
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let path = self.pill_config_file();
+        let mut cfg = if path.exists() {
+            let raw = fs::read_to_string(&path)?;
+            serde_json::from_str(&raw)?
+        } else {
+            PillConfig::default()
+        };
+        if !mutate(&mut cfg) {
+            return Ok(None);
+        }
+        self.write_json_atomic(&path, &cfg)?;
+        Ok(Some(cfg))
     }
 
     pub fn get_terminal_profiles(&self) -> StorageResult<Option<serde_json::Value>> {
@@ -241,6 +273,7 @@ impl StorageManager {
                 "Terminal profiles must be a JSON array.".to_string(),
             ));
         }
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.terminal_profiles_file(), profiles)?;
         Ok(profiles.clone())
     }
@@ -255,6 +288,7 @@ impl StorageManager {
     }
 
     pub fn save_sync_state(&self, state: &SyncState) -> StorageResult<()> {
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.sync_state_file(), state)
     }
 
@@ -265,24 +299,32 @@ impl StorageManager {
     pub fn resolve_vault_path(&self, rel_path: &str) -> StorageResult<PathBuf> {
         let normalized = sanitize_rel_path(rel_path)?;
         let vault = self.active_vault_dir();
-        Ok(vault.join(&normalized))
+        let joined = vault.join(&normalized);
+        ensure_within_vault(&vault, &joined)?;
+        Ok(joined)
     }
 
     pub fn list_vault_tree(&self) -> StorageResult<Vec<VaultEntry>> {
         let vault = self.active_vault_dir();
         fs::create_dir_all(&vault)?;
-        build_tree(&vault, &vault)
+        build_tree(&vault, &vault, 0)
     }
 
     pub fn read_note(&self, rel_path: &str) -> StorageResult<NoteDocument> {
-        let full = self.resolve_vault_path(rel_path)?;
-        if !full.is_file() {
-            return Err(StorageError::NotFound(rel_path.to_string()));
+        let clean_rel = sanitize_rel_path(rel_path)?;
+        let full = self.resolve_vault_path(&clean_rel)?;
+        let meta = fs::metadata(&full).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                StorageError::NotFound(clean_rel.clone())
+            } else {
+                StorageError::Io(e)
+            }
+        })?;
+        if !meta.is_file() {
+            return Err(StorageError::NotFound(clean_rel));
         }
         let content = fs::read_to_string(&full)?;
-        let meta = fs::metadata(&full)?;
         let modified_at = format_modified(&meta);
-        let clean_rel = sanitize_rel_path(rel_path)?;
         let name = note_display_name(&clean_rel);
 
         Ok(NoteDocument {
@@ -309,7 +351,11 @@ impl StorageManager {
         })
     }
 
-    pub fn create_note(&self, rel_path: &str, initial_content: Option<&str>) -> StorageResult<NoteDocument> {
+    pub fn create_note(
+        &self,
+        rel_path: &str,
+        initial_content: Option<&str>,
+    ) -> StorageResult<NoteDocument> {
         let clean_rel = ensure_note_extension(&sanitize_rel_path(rel_path)?, "md");
         let full = self.resolve_vault_path(&clean_rel)?;
         if full.exists() {
@@ -352,7 +398,9 @@ impl StorageManager {
             new_clean = ensure_note_extension(&new_clean, fallback_ext);
         }
         let new_full = self.resolve_vault_path(&new_clean)?;
-        if new_full.exists() && old_full != new_full {
+        let is_case_only = cfg!(any(target_os = "windows", target_os = "macos"))
+            && old_clean.eq_ignore_ascii_case(&new_clean);
+        if new_full.exists() && old_full != new_full && !is_case_only {
             return Err(StorageError::AlreadyExists(new_clean));
         }
         if let Some(parent) = new_full.parent() {
@@ -388,8 +436,11 @@ impl StorageManager {
                 let path = entry.path();
                 if entry.file_type().is_file() && is_markdown_path(path) {
                     if let Ok(rel) = path.strip_prefix(&vault) {
+                        if has_hidden_component(rel) {
+                            continue;
+                        }
                         let rel_str = path_to_unix_string(rel);
-                        if !rel_str.starts_with('.') {
+                        if !rel_str.is_empty() {
                             let bytes = fs::read(path)?;
                             files.insert(format!("notes/{}", rel_str), bytes);
                         }
@@ -398,9 +449,7 @@ impl StorageManager {
             }
         }
 
-        let mut synced_settings = self.get_settings()?;
-        synced_settings.vault_path = None;
-        let settings_bytes = serde_json::to_string_pretty(&synced_settings)?.into_bytes();
+        let settings_bytes = self.synced_settings_bytes()?;
         files.insert("settings/app-settings.json".to_string(), settings_bytes);
 
         if let Some(profiles) = self.get_terminal_profiles()? {
@@ -411,13 +460,41 @@ impl StorageManager {
         Ok(files)
     }
 
+    pub fn synced_settings_bytes(&self) -> StorageResult<Vec<u8>> {
+        let mut synced_settings = self.get_settings()?;
+        synced_settings.vault_path = None;
+        Ok(serde_json::to_string_pretty(&synced_settings)?.into_bytes())
+    }
+
+    pub fn read_synced_file_bytes(&self, repo_path: &str) -> StorageResult<Vec<u8>> {
+        if repo_path == "settings/app-settings.json" {
+            return self.synced_settings_bytes();
+        }
+        if repo_path == "settings/terminal-profiles.json" {
+            let profiles = self
+                .get_terminal_profiles()?
+                .ok_or_else(|| StorageError::NotFound(repo_path.to_string()))?;
+            return Ok(serde_json::to_string_pretty(&profiles)?.into_bytes());
+        }
+        if let Some(note_rel) = repo_path.strip_prefix("notes/") {
+            let full = self.resolve_vault_path(note_rel)?;
+            if !full.is_file() {
+                return Err(StorageError::NotFound(repo_path.to_string()));
+            }
+            return Ok(fs::read(full)?);
+        }
+        Err(StorageError::NotFound(repo_path.to_string()))
+    }
+
     pub fn write_synced_file(&self, repo_path: &str, bytes: &[u8]) -> StorageResult<()> {
         if repo_path == "settings/app-settings.json" {
             let mut incoming: AppSettings = serde_json::from_slice(bytes)?;
             let current = self.get_settings().unwrap_or_default();
             // Preserve machine-local vault_path and local OAuth client_id if incoming is empty
             incoming.vault_path = current.vault_path;
-            if incoming.github_client_id.trim().is_empty() && !current.github_client_id.trim().is_empty() {
+            if incoming.github_client_id.trim().is_empty()
+                && !current.github_client_id.trim().is_empty()
+            {
                 incoming.github_client_id = current.github_client_id;
             }
             self.save_settings(&incoming)?;
@@ -455,15 +532,53 @@ impl StorageManager {
     }
 
     pub fn read_synced_file_text(&self, repo_path: &str) -> StorageResult<String> {
-        let files = self.collect_syncable_files()?;
-        let bytes = files
-            .get(repo_path)
-            .ok_or_else(|| StorageError::NotFound(repo_path.to_string()))?;
-        Ok(String::from_utf8_lossy(bytes).to_string())
+        let bytes = self.read_synced_file_bytes(repo_path)?;
+        Ok(String::from_utf8_lossy(&bytes).to_string())
     }
 }
 
-use serde::Serialize;
+pub fn has_hidden_component(path: &Path) -> bool {
+    path.components().any(|c| match c {
+        Component::Normal(s) => s.to_str().is_some_and(|name| name.starts_with('.')),
+        _ => false,
+    })
+}
+
+fn ensure_within_vault(vault: &Path, candidate: &Path) -> StorageResult<()> {
+    let Ok(vault_canon) = fs::canonicalize(vault) else {
+        return Ok(());
+    };
+    let mut probe = candidate;
+    loop {
+        if let Ok(meta) = fs::symlink_metadata(probe) {
+            if meta.file_type().is_symlink() {
+                let target_canon = fs::canonicalize(probe).map_err(|_| {
+                    StorageError::InvalidPath(
+                        "Path traversal via symlink outside vault is forbidden".to_string(),
+                    )
+                })?;
+                if !target_canon.starts_with(&vault_canon) {
+                    return Err(StorageError::InvalidPath(
+                        "Path traversal outside vault is forbidden".to_string(),
+                    ));
+                }
+            }
+            if let Ok(probe_canon) = fs::canonicalize(probe) {
+                if !probe_canon.starts_with(&vault_canon) {
+                    return Err(StorageError::InvalidPath(
+                        "Path traversal outside vault is forbidden".to_string(),
+                    ));
+                }
+                break;
+            }
+        }
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent,
+            _ => break,
+        }
+    }
+    Ok(())
+}
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
@@ -475,7 +590,9 @@ pub fn sanitize_rel_path(input: &str) -> StorageResult<String> {
     let normalized = input.trim().replace('\\', "/");
     let trimmed = normalized.trim_start_matches('/');
     if trimmed.is_empty() || trimmed.contains('\0') {
-        return Err(StorageError::InvalidPath("Path cannot be empty".to_string()));
+        return Err(StorageError::InvalidPath(
+            "Path cannot be empty".to_string(),
+        ));
     }
 
     let path = Path::new(trimmed);
@@ -487,7 +604,9 @@ pub fn sanitize_rel_path(input: &str) -> StorageResult<String> {
                     .to_str()
                     .ok_or_else(|| StorageError::InvalidPath("Invalid UTF-8 path".to_string()))?;
                 if s.contains(':') {
-                    return Err(StorageError::InvalidPath("Drive prefixes are not allowed".to_string()));
+                    return Err(StorageError::InvalidPath(
+                        "Drive prefixes are not allowed".to_string(),
+                    ));
                 }
                 parts.push(s);
             }
@@ -501,7 +620,9 @@ pub fn sanitize_rel_path(input: &str) -> StorageResult<String> {
     }
 
     if parts.is_empty() {
-        return Err(StorageError::InvalidPath("Path cannot be empty".to_string()));
+        return Err(StorageError::InvalidPath(
+            "Path cannot be empty".to_string(),
+        ));
     }
 
     Ok(parts.join("/"))
@@ -559,25 +680,44 @@ fn format_modified(meta: &fs::Metadata) -> String {
         .unwrap_or_else(|| Utc::now().to_rfc3339())
 }
 
-fn build_tree(root: &Path, current: &Path) -> StorageResult<Vec<VaultEntry>> {
+fn build_tree(root: &Path, current: &Path, depth: usize) -> StorageResult<Vec<VaultEntry>> {
+    if depth >= MAX_TREE_DEPTH {
+        return Ok(Vec::new());
+    }
     let mut dirs = Vec::new();
     let mut files = Vec::new();
 
-    for entry in fs::read_dir(current)? {
-        let entry = entry?;
+    let entries = match fs::read_dir(current) {
+        Ok(it) => it,
+        Err(err) if depth > 0 => {
+            eprintln!(
+                "Skipping unreadable vault directory {}: {err}",
+                current.display()
+            );
+            return Ok(Vec::new());
+        }
+        Err(err) => return Err(err.into()),
+    };
+
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
         let path = entry.path();
         let file_name = entry.file_name().to_string_lossy().to_string();
         if file_name.starts_with('.') {
             continue;
         }
-        let meta = entry.metadata()?;
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
         let rel = path
             .strip_prefix(root)
             .map(path_to_unix_string)
             .unwrap_or_else(|_| file_name.clone());
 
         if meta.is_dir() {
-            let children = build_tree(root, &path)?;
+            let children = build_tree(root, &path, depth + 1)?;
             dirs.push(VaultEntry {
                 path: rel,
                 name: file_name,
@@ -615,7 +755,10 @@ mod tests {
         assert!(sanitize_rel_path("notes/../../etc/passwd").is_err());
         assert!(sanitize_rel_path("C:\\Windows\\System32").is_err());
         assert!(sanitize_rel_path("").is_err());
-        assert_eq!(sanitize_rel_path("Work\\Daily.md").unwrap(), "Work/Daily.md");
+        assert_eq!(
+            sanitize_rel_path("Work\\Daily.md").unwrap(),
+            "Work/Daily.md"
+        );
     }
 
     #[test]
@@ -642,13 +785,17 @@ mod tests {
         let tree = mgr.list_vault_tree().unwrap();
         assert!(tree.iter().any(|e| e.path == "Welcome.md"));
 
-        let created = mgr.create_note("Projects/Roadmap", Some("# Roadmap\n- v1")).unwrap();
+        let created = mgr
+            .create_note("Projects/Roadmap", Some("# Roadmap\n- v1"))
+            .unwrap();
         assert_eq!(created.path, "Projects/Roadmap.md");
 
         let read = mgr.read_note("Projects/Roadmap.md").unwrap();
         assert_eq!(read.content, "# Roadmap\n- v1");
 
-        let renamed = mgr.rename_entry("Projects/Roadmap.md", "Projects/Plan").unwrap();
+        let renamed = mgr
+            .rename_entry("Projects/Roadmap.md", "Projects/Plan")
+            .unwrap();
         assert_eq!(renamed, "Projects/Plan.md");
 
         let syncable = mgr.collect_syncable_files().unwrap();
@@ -708,7 +855,9 @@ mod tests {
 
         let syncable = mgr.collect_syncable_files().unwrap();
         assert!(syncable.contains_key("settings/terminal-profiles.json"));
-        assert!(!syncable.keys().any(|k| k.contains("Roots") || k.contains("directories")));
+        assert!(!syncable
+            .keys()
+            .any(|k| k.contains("Roots") || k.contains("directories")));
 
         let remote_profiles = serde_json::json!([
             { "id": "p2", "name": "Remote Stack", "split": false, "panes": [] }
@@ -727,5 +876,23 @@ mod tests {
         mgr.delete_synced_file("settings/terminal-profiles.json")
             .unwrap();
         assert!(mgr.get_terminal_profiles().unwrap().is_none());
+    }
+
+    #[test]
+    fn hidden_nested_files_excluded_and_single_file_read_works() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+        let hidden_dir = mgr.active_vault_dir().join("Work");
+        fs::create_dir_all(&hidden_dir).unwrap();
+        fs::write(hidden_dir.join(".draft.md"), "secret").unwrap();
+        mgr.create_note("Work/Public", Some("hello")).unwrap();
+
+        let syncable = mgr.collect_syncable_files().unwrap();
+        assert!(!syncable.contains_key("notes/Work/.draft.md"));
+        assert!(syncable.contains_key("notes/Work/Public.md"));
+        assert_eq!(
+            mgr.read_synced_file_text("notes/Work/Public.md").unwrap(),
+            "hello"
+        );
     }
 }

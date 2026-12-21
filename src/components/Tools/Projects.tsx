@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Clock3,
   Copy,
-  ExternalLink,
   FolderOpen,
   Pencil,
   Pin,
@@ -25,7 +24,6 @@ import {
   isAbsolutePath,
   isLegacyAbsoluteCwd,
   parseEnvText,
-  pathBaseName,
   profileHasLegacyAbsoluteCwd,
   stepsToCommandText,
   uniquePaths,
@@ -66,6 +64,8 @@ function makeEditableProfile(profile: Profile): Profile {
     color: profile.color ?? "",
     defaultCwd: profile.defaultCwd ?? "",
     env: profile.env ?? "",
+    askBeforeRunOnStartup: Boolean(profile.askBeforeRunOnStartup),
+    askBeforeRun: Boolean(profile.askBeforeRun),
     panes: profile.panes.map(makeEditablePane),
   };
 }
@@ -79,6 +79,8 @@ function finalizeProfileForSave(draft: Profile): Profile {
     color: draft.color ?? "",
     defaultCwd: (draft.defaultCwd ?? "").trim(),
     env: (draft.env ?? "").replace(/\r\n/g, "\n").trimEnd(),
+    askBeforeRunOnStartup: Boolean(draft.askBeforeRunOnStartup),
+    askBeforeRun: Boolean(draft.askBeforeRun),
     panes: draft.panes.map((pane) => {
       const cleanedSteps = (pane.steps ?? getPaneSteps(pane))
         .map((step) => ({
@@ -113,6 +115,8 @@ function freshProfile(): Profile {
     split: true,
     defaultCwd: "",
     env: "",
+    askBeforeRunOnStartup: false,
+    askBeforeRun: false,
     panes: [
       {
         name: "Shell",
@@ -465,8 +469,7 @@ function JobPaneFields({
 }
 
 export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile }: Props) {
-  const { start, startOnRoot, profiles, setProfiles, togglePinProfile, selectedRoot, addRoot } =
-    work;
+  const { startOnRoot, profiles, setProfiles, togglePinProfile, selectedRoot, addRoot } = work;
   const [draft, set] = useState<Profile | null>(null);
   const [inlineRoot, setInlineRoot] = useState("");
   const [profileQuery, setProfileQuery] = useState("");
@@ -495,16 +498,6 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     e.preventDefault();
     if (!addRoot(inlineRoot)) return;
     setInlineRoot("");
-  };
-
-  const launchQuickShell = (root: string) => {
-    start({
-      id: crypto.randomUUID(),
-      name: pathBaseName(root) || root,
-      split: false,
-      root,
-      panes: [blankPane(root)],
-    });
   };
 
   const duplicateProfile = (profile: Profile) => {
@@ -651,37 +644,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           </button>
         </header>
 
-        {selectedRoot ? (
-          <div className="tool-card term-root-banner">
-            <div className="term-root-banner-info">
-              <FolderOpen size={18} className="term-root-banner-icon" />
-              <div className="grow">
-                <div className="term-root-banner-kicker">Target directory · local only</div>
-                <strong>{pathBaseName(selectedRoot)}</strong>
-                <small title={selectedRoot}>{selectedRoot}</small>
-              </div>
-            </div>
-            <div className="term-root-banner-actions">
-              <button
-                type="button"
-                className="aui-btn"
-                title="Open in Explorer"
-                onClick={() => void api.openFolderInExplorer(selectedRoot)}
-              >
-                <ExternalLink size={14} />
-                Open folder
-              </button>
-              <button
-                type="button"
-                className="aui-btn aui-btn-primary"
-                onClick={() => launchQuickShell(selectedRoot)}
-              >
-                <SquareTerminal size={14} />
-                Quick shell
-              </button>
-            </div>
-          </div>
-        ) : (
+        {!selectedRoot && (
           <div className="tool-card term-root-banner is-empty">
             <div className="grow">
               <strong>No target directory selected</strong>
@@ -730,7 +693,11 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               e.preventDefault();
               const finalized = finalizeProfileForSave(draft);
               if (!finalized.name) return;
-              setProfiles((prev) => [finalized, ...prev.filter((p) => p.id !== finalized.id)]);
+              setProfiles((prev) =>
+                prev.some((p) => p.id === finalized.id)
+                  ? prev.map((p) => (p.id === finalized.id ? finalized : p))
+                  : [finalized, ...prev],
+              );
               set(null);
             }}
           >
@@ -899,6 +866,54 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               ))}
             </div>
 
+            <div className="tool-card term-behaviour-card">
+              <div className="term-editor-section-title">
+                <span className="term-editor-section-icon">
+                  <Play size={14} />
+                </span>
+                <div>
+                  <h2>Startup and run behaviour</h2>
+                  <p>Confirmation prompts before running commands.</p>
+                </div>
+              </div>
+
+              <div className="term-behaviour-toggles">
+                <div className="term-behaviour-toggle-row">
+                  <div className="term-behaviour-toggle-info">
+                    <strong>Ask before running on startup</strong>
+                    <small>Shows a confirmation before any command runs.</small>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(draft.askBeforeRunOnStartup)}
+                    aria-label="Ask before running on startup"
+                    className={`aui-switch ${draft.askBeforeRunOnStartup ? "is-on" : ""}`}
+                    onClick={() =>
+                      set({ ...draft, askBeforeRunOnStartup: !draft.askBeforeRunOnStartup })
+                    }
+                  />
+                </div>
+                <div className="term-behaviour-toggle-row">
+                  <div className="term-behaviour-toggle-info">
+                    <strong>Ask before running</strong>
+                    <small>
+                      Shows a confirmation when you click Run or restart this profile. Startup is
+                      not affected.
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(draft.askBeforeRun)}
+                    aria-label="Ask before running"
+                    className={`aui-switch ${draft.askBeforeRun ? "is-on" : ""}`}
+                    onClick={() => set({ ...draft, askBeforeRun: !draft.askBeforeRun })}
+                  />
+                </div>
+              </div>
+            </div>
+
             <div className="term-editor-footer">
               <button type="button" className="aui-btn" onClick={() => set(null)}>
                 Cancel
@@ -999,7 +1014,9 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
 }
 
 function dateField(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return "";
   const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return "";
   return new Date(value - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
@@ -1041,10 +1058,14 @@ export function Jobs({ work, vault }: Props) {
             className="tool-card"
             onSubmit={(e) => {
               e.preventDefault();
-              setJobs((prev) => [
-                { ...job, enabled: true },
-                ...prev.filter((j) => j.id !== job.id),
-              ]);
+              const trimmedName = job.name.trim();
+              if (!trimmedName || !Number.isFinite(job.next) || job.next <= 0) return;
+              const nextJob = { ...job, name: trimmedName, enabled: true };
+              setJobs((prev) =>
+                prev.some((j) => j.id === nextJob.id)
+                  ? prev.map((j) => (j.id === nextJob.id ? nextJob : j))
+                  : [nextJob, ...prev],
+              );
               set(null);
             }}
           >
@@ -1068,7 +1089,10 @@ export function Jobs({ work, vault }: Props) {
                   required
                   type="datetime-local"
                   value={job.next ? dateField(job.next) : ""}
-                  onChange={(e) => set({ ...job, next: Date.parse(e.target.value) })}
+                  onChange={(e) => {
+                    const parsed = Date.parse(e.target.value);
+                    set({ ...job, next: Number.isFinite(parsed) ? parsed : 0 });
+                  }}
                 />
               </label>
               <label>
