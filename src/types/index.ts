@@ -21,6 +21,37 @@ export interface NoteDocument {
   modifiedAt: string;
 }
 
+export interface NoteSearchRequest {
+  query: string;
+  matchCase?: boolean;
+  scopeFolders?: string[];
+  scopeFiles?: string[];
+  maxResults?: number;
+  maxMatchesPerNote?: number;
+}
+
+export interface NoteSearchLineMatch {
+  line: number;
+  text: string;
+}
+
+export interface NoteSearchResult {
+  path: string;
+  name: string;
+  parentDir: string;
+  titleMatched: boolean;
+  matchCount: number;
+  matches: NoteSearchLineMatch[];
+}
+
+export interface NoteJumpRequest {
+  id: number;
+  path: string;
+  line: number;
+  query: string;
+  matchCase: boolean;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   editorMode: EditorMode;

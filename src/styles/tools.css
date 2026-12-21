@@ -946,6 +946,18 @@ button.tool-card:hover,
   color: hsl(var(--app-hue, 220), 75%, 72%);
   border: 1px solid hsla(var(--app-hue, 220), 65%, 55%, 0.28);
 }
+.app-tile.has-icon {
+  background: transparent;
+  border-color: transparent;
+  padding: 0;
+  overflow: hidden;
+}
+.app-tile-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
 [data-theme="light"] .app-tile {
   background: hsla(var(--app-hue, 220), 70%, 45%, 0.12);
   color: hsl(var(--app-hue, 220), 65%, 36%);

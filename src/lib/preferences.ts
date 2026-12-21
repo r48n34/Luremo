@@ -214,6 +214,23 @@ export function getAutoRefreshProviders(
   }).map((item) => item.id);
 }
 
+export function sortProvidersByConnection(
+  providers: readonly AiProviderMeta[],
+  keys: readonly string[],
+  snapshots?: Partial<Record<AiProviderId, UsageMetric[]>>,
+  errors?: Partial<Record<AiProviderId, string>>,
+): AiProviderMeta[] {
+  const rank = (item: AiProviderMeta): number => {
+    if (item.cli) {
+      const hasMetrics = (snapshots?.[item.id]?.length ?? 0) > 0;
+      const hasError = Boolean(errors?.[item.id]);
+      return hasMetrics || !hasError ? 0 : 1;
+    }
+    return keys.includes(item.id) ? 0 : 1;
+  };
+  return [...providers].sort((a, b) => rank(a) - rank(b));
+}
+
 export interface UsageMetric {
   label: string;
   value: number;

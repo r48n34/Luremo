@@ -1,3 +1,4 @@
+mod app_icons;
 mod audio;
 mod auth;
 mod desktop;
@@ -12,8 +13,8 @@ mod weather;
 
 use crate::models::{
     AppSettings, CommitSettingsPreview, ConflictResolution, DeviceCodeStart, DevicePollResult,
-    GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser, NoteDocument, OsKind, SyncRepoTarget,
-    SyncReport, SyncStatusSummary, VaultEntry,
+    GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser, NoteDocument, NoteSearchRequest,
+    NoteSearchResult, OsKind, SyncRepoTarget, SyncReport, SyncStatusSummary, VaultEntry,
 };
 use crate::storage::StorageManager;
 use sha2::{Digest, Sha256};
@@ -89,6 +90,19 @@ fn rename_note_entry(
 #[tauri::command]
 fn delete_note_entry(state: State<'_, AppState>, path: String) -> Result<(), String> {
     state.storage.delete_entry(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_notes(
+    state: State<'_, AppState>,
+    request: NoteSearchRequest,
+) -> Result<Vec<NoteSearchResult>, String> {
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        storage.search_notes(&request).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Note search task failed".to_string())?
 }
 
 #[tauri::command]
@@ -661,6 +675,8 @@ pub fn run() {
             desktop::machine_stats,
             desktop::installed_apps,
             desktop::launch_app,
+            app_icons::app_icons,
+            app_icons::clear_app_icon_cache,
             terminal::start_terminal,
             terminal::terminal_input,
             terminal::resize_terminal,
@@ -688,6 +704,7 @@ pub fn run() {
             create_note_folder,
             rename_note_entry,
             delete_note_entry,
+            search_notes,
             reveal_note_in_os,
             open_note_window,
             confirm_exit_app,

@@ -24,6 +24,7 @@ import {
   normalizeAppCatalog,
   type AppEntry,
 } from "../../lib/apps";
+import { clearAppIconCache, useAppIcons } from "../../lib/appIcons";
 import type { Workbench } from "../../lib/workbench";
 
 const INITIAL_GRID_COUNT = 24;
@@ -37,7 +38,23 @@ function tileHue(name: string): number {
   return hash % 360;
 }
 
-function AppTile({ name, initials }: { name: string; initials: string }) {
+function AppTile({ name, initials, icon }: { name: string; initials: string; icon?: string }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showIcon = Boolean(icon && icon !== failedSrc);
+  if (showIcon) {
+    return (
+      <span className="app-tile has-icon" aria-hidden="true">
+        <img
+          className="app-tile-img"
+          src={icon}
+          alt=""
+          draggable={false}
+          decoding="async"
+          onError={() => setFailedSrc(icon ?? null)}
+        />
+      </span>
+    );
+  }
   const hue = tileHue(name);
   return (
     <span
@@ -65,12 +82,17 @@ export function Apps({ work }: { work: Workbench }) {
   const [showAllFolders, setShowAllFolders] = useState(false);
   const [gridLimit, setGridLimit] = useState(INITIAL_GRID_COUNT);
   const [error, setError] = useState("");
+  const [iconVersion, setIconVersion] = useState(0);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
-  const loadCatalog = useCallback(async () => {
+  const loadCatalog = useCallback(async (clearIcons = false) => {
     setLoading(true);
     setError("");
     try {
+      if (clearIcons) {
+        await clearAppIconCache();
+        setIconVersion((v) => v + 1);
+      }
       const list = await invoke<[string, string][]>("installed_apps");
       setCatalog(list);
     } catch (e) {
@@ -179,6 +201,29 @@ export function Apps({ work }: { work: Workbench }) {
   const visibleFolders = showAllFolders ? folders : folders.slice(0, DEFAULT_VISIBLE_FOLDERS);
   const gridItems = hasFilters ? filteredAvailable : filteredAvailable.slice(0, gridLimit);
 
+  const visibleIconPaths = useMemo(() => {
+    const out: string[] = [];
+    for (const a of filteredPinned) {
+      out.push(a.path);
+    }
+    if (viewMode === "grouped") {
+      for (const { group, items } of groupedAvailable) {
+        if (hasFilters || expandedGroups.has(group)) {
+          for (const app of items) {
+            out.push(app.path);
+          }
+        }
+      }
+    } else {
+      for (const app of gridItems) {
+        out.push(app.path);
+      }
+    }
+    return out;
+  }, [filteredPinned, viewMode, groupedAvailable, hasFilters, expandedGroups, gridItems]);
+
+  const appIcons = useAppIcons(visibleIconPaths, iconVersion);
+
   const renderAvailableCard = (app: AppEntry) => (
     <div key={app.path} className="app-card">
       <button
@@ -187,7 +232,7 @@ export function Apps({ work }: { work: Workbench }) {
         title={`Launch ${app.name}\n${app.path}`}
         onClick={() => launchPath(app.name, app.path)}
       >
-        <AppTile name={app.name} initials={app.initials} />
+        <AppTile name={app.name} initials={app.initials} icon={appIcons[app.path]} />
         <span className="app-card-meta">
           <span className="app-card-name">{app.name}</span>
           <span className="app-card-sub">{app.group}</span>
@@ -232,7 +277,7 @@ export function Apps({ work }: { work: Workbench }) {
               type="button"
               className="aui-btn"
               disabled={loading}
-              onClick={() => void loadCatalog()}
+              onClick={() => void loadCatalog(true)}
               title="Re-scan installed applications"
             >
               <RefreshCw size={14} className={loading ? "spin" : undefined} />
@@ -274,7 +319,7 @@ export function Apps({ work }: { work: Workbench }) {
                       title={`Launch ${a.name}\n${a.path}`}
                       onClick={() => work.launch(a)}
                     >
-                      <AppTile name={a.name} initials={getAppInitials(a.name)} />
+                      <AppTile name={a.name} initials={getAppInitials(a.name)} icon={appIcons[a.path]} />
                       <span className="app-card-meta">
                         <span className="app-card-name">{a.name}</span>
                         <span className="app-card-sub">{group}</span>

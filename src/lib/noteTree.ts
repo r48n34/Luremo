@@ -1,9 +1,15 @@
 import { isMdxPath } from "./noteFormat";
 import type { VaultEntry } from "../types";
 
-export type NoteTreeSort = "name-asc" | "name-desc" | "modified-desc" | "modified-asc";
+export type NoteTreeSort =
+  | "name-asc"
+  | "name-desc"
+  | "modified-desc"
+  | "modified-asc"
+  | "custom";
 export type NoteTreeFormat = "all" | "md" | "mdx";
 export type NoteTreeDisplay = "tree" | "compact" | "list";
+export type NoteTreeCustomOrder = Record<string, string[]>;
 
 export interface NoteTreePrefs {
   sort: NoteTreeSort;
@@ -19,7 +25,13 @@ export const DEFAULT_NOTE_TREE_PREFS: NoteTreePrefs = {
   showMeta: false,
 };
 
-const VALID_SORTS = new Set<NoteTreeSort>(["name-asc", "name-desc", "modified-desc", "modified-asc"]);
+const VALID_SORTS = new Set<NoteTreeSort>([
+  "name-asc",
+  "name-desc",
+  "modified-desc",
+  "modified-asc",
+  "custom",
+]);
 const VALID_FORMATS = new Set<NoteTreeFormat>(["all", "md", "mdx"]);
 const VALID_DISPLAYS = new Set<NoteTreeDisplay>(["tree", "compact", "list"]);
 
@@ -118,6 +130,22 @@ function matchesFormat(path: string, format: NoteTreeFormat): boolean {
   return format === "mdx" ? mdx : !mdx;
 }
 
+export function normalizeOrderKey(parentDir: string): string {
+  return parentDir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+}
+
+function entryLeafName(path: string): string {
+  const norm = path.replace(/\\/g, "/");
+  const idx = norm.lastIndexOf("/");
+  return idx === -1 ? norm : norm.slice(idx + 1);
+}
+
+function entryParentDir(path: string): string {
+  const norm = path.replace(/\\/g, "/");
+  const idx = norm.lastIndexOf("/");
+  return idx === -1 ? "" : norm.slice(0, idx);
+}
+
 function entryTime(entry: VaultEntry): number {
   const parsed = Date.parse(entry.modifiedAt);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -137,19 +165,132 @@ function compareEntries(a: VaultEntry, b: VaultEntry, sort: NoteTreeSort): numbe
   return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
 }
 
+function sortWithCustomOrder(
+  list: VaultEntry[],
+  parentDir: string,
+  customOrder: NoteTreeCustomOrder,
+): VaultEntry[] {
+  const key = normalizeOrderKey(parentDir);
+  const orderList = customOrder[key];
+  if (!orderList || orderList.length === 0) {
+    return list.sort((a, b) => compareEntries(a, b, "name-asc"));
+  }
+  const rank = new Map<string, number>();
+  orderList.forEach((leaf, idx) => {
+    const low = leaf.toLowerCase();
+    if (!rank.has(low)) rank.set(low, idx);
+  });
+  return list.sort((a, b) => {
+    const ra = rank.get(entryLeafName(a.path).toLowerCase());
+    const rb = rank.get(entryLeafName(b.path).toLowerCase());
+    if (ra !== undefined && rb !== undefined && ra !== rb) return ra - rb;
+    if (ra !== undefined && rb === undefined) return -1;
+    if (ra === undefined && rb !== undefined) return 1;
+    return compareEntries(a, b, "name-asc");
+  });
+}
+
+export function normalizeCustomOrder(raw: unknown): NoteTreeCustomOrder {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: NoteTreeCustomOrder = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(v)) continue;
+    const key = normalizeOrderKey(k);
+    out[key] = v.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+  }
+  return out;
+}
+
+export function placeLeafInOrderList(
+  currentLeaves: readonly string[],
+  movingLeaf: string,
+  targetLeaf: string | null,
+  position: "before" | "after" = "before",
+): string[] {
+  const movingLow = movingLeaf.toLowerCase();
+  const next: string[] = [];
+  const seen = new Set<string>();
+  for (const leaf of currentLeaves) {
+    const low = leaf.toLowerCase();
+    if (low === movingLow || seen.has(low)) continue;
+    seen.add(low);
+    next.push(leaf);
+  }
+  if (!targetLeaf) {
+    next.push(movingLeaf);
+    return next;
+  }
+  const targetLow = targetLeaf.toLowerCase();
+  const idx = next.findIndex((leaf) => leaf.toLowerCase() === targetLow);
+  if (idx === -1) {
+    next.push(movingLeaf);
+    return next;
+  }
+  next.splice(position === "after" ? idx + 1 : idx, 0, movingLeaf);
+  return next;
+}
+
+export function renameCustomOrderEntries(
+  order: NoteTreeCustomOrder,
+  oldPath: string,
+  newPath: string,
+): NoteTreeCustomOrder {
+  const oldNorm = normalizeOrderKey(oldPath);
+  const newNorm = normalizeOrderKey(newPath);
+  if (!oldNorm || !newNorm || oldNorm === newNorm) return order;
+
+  const oldParent = entryParentDir(oldNorm);
+  const newParent = entryParentDir(newNorm);
+  const oldLeaf = entryLeafName(oldNorm);
+  const newLeaf = entryLeafName(newNorm);
+  const oldLow = oldNorm.toLowerCase();
+
+  const next: NoteTreeCustomOrder = {};
+  for (const [k, leaves] of Object.entries(order)) {
+    const keyNorm = normalizeOrderKey(k);
+    const keyLow = keyNorm.toLowerCase();
+    let destKey = keyNorm;
+    if (keyLow === oldLow) {
+      destKey = newNorm;
+    } else if (keyLow.startsWith(oldLow + "/")) {
+      destKey = newNorm + keyNorm.slice(oldNorm.length);
+    }
+    next[destKey] = [...leaves];
+  }
+
+  if (oldParent.toLowerCase() === newParent.toLowerCase()) {
+    const list = next[oldParent];
+    if (list) {
+      next[oldParent] = list.map((l) =>
+        l.toLowerCase() === oldLeaf.toLowerCase() ? newLeaf : l,
+      );
+    }
+  } else {
+    const oldList = next[oldParent];
+    if (oldList) {
+      const filtered = oldList.filter((l) => l.toLowerCase() !== oldLeaf.toLowerCase());
+      if (filtered.length > 0) next[oldParent] = filtered;
+      else delete next[oldParent];
+    }
+  }
+
+  return next;
+}
+
 export function filterAndSortTree(
   entries: VaultEntry[],
   query: string,
   format: NoteTreeFormat,
   sort: NoteTreeSort,
+  customOrder: NoteTreeCustomOrder = {},
 ): VaultEntry[] {
   const q = query.trim().toLowerCase();
 
-  const walk = (list: VaultEntry[]): VaultEntry[] => {
+  const walk = (list: VaultEntry[], parentDir: string): VaultEntry[] => {
     const out: VaultEntry[] = [];
     for (const item of list) {
       if (item.isDir) {
-        const kids = walk(item.children);
+        const kids = walk(item.children, item.path);
         const nameMatchesQuery = q !== "" && item.name.toLowerCase().includes(q);
         // Hide empty folders when filtering by format alone or when query doesn't match
         if (kids.length > 0 || (format === "all" && (!q || nameMatchesQuery))) {
@@ -163,10 +304,12 @@ export function filterAndSortTree(
         }
       }
     }
-    return out.sort((a, b) => compareEntries(a, b, sort));
+    return sort === "custom"
+      ? sortWithCustomOrder(out, parentDir, customOrder)
+      : out.sort((a, b) => compareEntries(a, b, sort));
   };
 
-  return walk(entries);
+  return walk(entries, "");
 }
 
 export interface FlatNoteItem {
@@ -179,9 +322,25 @@ export function flattenNotes(
   query: string,
   format: NoteTreeFormat,
   sort: NoteTreeSort,
+  customOrder: NoteTreeCustomOrder = {},
 ): FlatNoteItem[] {
   const q = query.trim().toLowerCase();
   const out: FlatNoteItem[] = [];
+
+  if (sort === "custom") {
+    const ordered = filterAndSortTree(entries, query, format, "custom", customOrder);
+    const collect = (list: VaultEntry[]) => {
+      for (const item of list) {
+        if (item.isDir) {
+          collect(item.children);
+        } else {
+          out.push({ entry: item, parentDir: entryParentDir(item.path) });
+        }
+      }
+    };
+    collect(ordered);
+    return out;
+  }
 
   const walk = (list: VaultEntry[]) => {
     for (const item of list) {

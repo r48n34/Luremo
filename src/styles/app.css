@@ -684,6 +684,7 @@ select:focus-visible {
 
 /* ---- Vault Note Tree ---- */
 .tree-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -710,7 +711,8 @@ select:focus-visible {
 }
 
 .tree-item.is-dragging {
-  opacity: 0.45;
+  opacity: 0.4;
+  outline: 1px dashed var(--aui-accent-border);
 }
 
 .tree-item.is-drop-target {
@@ -719,9 +721,118 @@ select:focus-visible {
   color: var(--aui-ink);
 }
 
+.tree-folder-group {
+  position: relative;
+}
+
+.tree-folder-group.is-drop-target-group {
+  border-radius: var(--aui-radius-xs);
+  background: color-mix(in srgb, var(--aui-accent-soft) 45%, transparent);
+}
+
+.tree-folder-group.is-dragging-group {
+  opacity: 0.45;
+}
+
+.tree-item.is-drop-before::before,
+.tree-item.is-drop-after::after,
+.tree-folder-group.is-drop-before::before,
+.tree-folder-group.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--aui-accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.tree-item.is-drop-before::before,
+.tree-folder-group.is-drop-before::before {
+  top: -1px;
+}
+
+.tree-item.is-drop-after::after,
+.tree-folder-group.is-drop-after::after {
+  bottom: -1px;
+}
+
+.tree-root-drop-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--aui-radius-xs);
+  border: 1px dashed var(--aui-border-strong);
+  color: var(--aui-ink-muted);
+  font-size: 11.5px;
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
+}
+
+.tree-root-drop-slot.is-active {
+  border-color: var(--aui-accent-border);
+  background: var(--aui-accent-soft);
+  color: var(--aui-ink);
+}
+
 .sidebar-content.is-root-drop-target {
   box-shadow: inset 0 0 0 1px var(--aui-accent-border);
+  background: color-mix(in srgb, var(--aui-accent-soft) 35%, transparent);
+}
+
+body.is-note-dragging,
+body.is-note-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.tree-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 200;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 5px 10px;
+  border-radius: var(--aui-radius-sm);
+  border: 1px solid var(--aui-accent-border);
+  background: var(--aui-surface-elevated);
+  color: var(--aui-ink);
+  font-size: 12.5px;
+  font-weight: 550;
+  box-shadow: var(--aui-shadow-popover, var(--aui-shadow-card));
+}
+
+.tree-drag-ghost svg {
+  color: var(--aui-accent);
+  flex-shrink: 0;
+}
+
+.tree-drag-ghost-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-drag-ghost-dest {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: var(--aui-radius-xs);
   background: var(--aui-accent-soft);
+  color: var(--aui-accent);
+  font-size: 10.5px;
+  font-weight: 600;
 }
 
 .tree-item-label {
@@ -903,6 +1014,329 @@ select:focus-visible {
 
 .tree-filter-clear:hover {
   text-decoration: underline;
+}
+
+/* ---- Vault Content Search ---- */
+.note-search-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.note-search-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.note-search-input-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.note-search-input {
+  padding-right: 26px;
+}
+
+.note-search-clear-btn {
+  position: absolute;
+  right: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: var(--aui-radius-xs);
+  background: transparent;
+  color: var(--aui-ink-muted);
+  cursor: pointer;
+}
+
+.note-search-clear-btn:hover {
+  background: var(--aui-hover);
+  color: var(--aui-ink);
+}
+
+.note-search-case-btn {
+  flex-shrink: 0;
+  height: 31px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.note-search-scope-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.note-search-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.note-search-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border-radius: var(--aui-radius-xs);
+  border: 1px solid var(--aui-accent-border);
+  background: var(--aui-accent-soft);
+  color: var(--aui-ink);
+  font-size: 11px;
+}
+
+.note-search-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.note-search-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--aui-ink-muted);
+  cursor: pointer;
+}
+
+.note-search-chip button:hover {
+  color: var(--aui-ink);
+}
+
+.note-search-picker {
+  padding: 6px;
+  border-radius: var(--aui-radius-sm);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.note-search-picker-filter {
+  height: 26px;
+  font-size: 11.5px;
+  padding: 0 8px;
+}
+
+.note-search-picker-list {
+  max-height: 156px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.note-search-picker-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: var(--aui-radius-xs);
+  font-size: 12px;
+  color: var(--aui-ink-secondary);
+  cursor: pointer;
+}
+
+.note-search-picker-item:hover {
+  background: var(--aui-hover);
+  color: var(--aui-ink);
+}
+
+.note-search-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-search-picker-empty {
+  padding: 10px 6px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--aui-ink-muted);
+}
+
+.note-search-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+  border-top: 1px solid var(--aui-border-subtle);
+}
+
+.note-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.note-search-empty {
+  padding: 20px 10px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--aui-ink-muted);
+}
+
+.note-search-error {
+  color: var(--aui-danger);
+}
+
+.note-search-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.note-search-file-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 27px;
+  padding: 3px 6px;
+  border-radius: var(--aui-radius-xs);
+  cursor: pointer;
+  color: var(--aui-ink-secondary);
+}
+
+.note-search-file-row:hover {
+  background: var(--aui-hover);
+  color: var(--aui-ink);
+}
+
+.note-search-file-row.is-active {
+  background: var(--aui-active);
+  color: var(--aui-ink);
+}
+
+.note-search-chevron {
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--aui-ink-muted);
+}
+
+.note-search-file-link {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+}
+
+.note-search-file-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-search-file-dir {
+  font-size: 10.5px;
+  color: var(--aui-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-search-title-badge {
+  flex-shrink: 0;
+  padding: 1px 4px;
+  border-radius: var(--aui-radius-xs);
+  background: var(--aui-accent-soft);
+  color: var(--aui-accent);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.note-search-count {
+  flex-shrink: 0;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--aui-inset);
+  color: var(--aui-ink-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.note-search-match-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 18px;
+}
+
+.note-search-match-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: none;
+  border-radius: var(--aui-radius-xs);
+  background: transparent;
+  color: var(--aui-ink-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note-search-match-row:hover {
+  background: var(--aui-hover);
+  color: var(--aui-ink);
+}
+
+.note-search-line-num {
+  flex-shrink: 0;
+  min-width: 24px;
+  color: var(--aui-ink-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding-top: 1px;
+}
+
+.note-search-snippet {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.note-search-mark {
+  background: color-mix(in srgb, var(--aui-accent) 32%, transparent);
+  color: var(--aui-ink);
+  border-radius: 2px;
+  padding: 0 1px;
 }
 
 .tree-item.is-compact {

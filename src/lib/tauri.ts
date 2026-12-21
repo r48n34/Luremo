@@ -12,6 +12,8 @@ import type {
   GitHubUser,
   CommitSettingsPreview,
   NoteDocument,
+  NoteSearchRequest,
+  NoteSearchResult,
   PillAiUsageSummary,
   PillConfig,
   PillWeatherSnapshot,
@@ -42,6 +44,8 @@ export const api = {
   renameNoteEntry: (oldPath: string, newPath: string) =>
     invoke<string>("rename_note_entry", { oldPath, newPath }),
   deleteNoteEntry: (path: string) => invoke<void>("delete_note_entry", { path }),
+  searchNotes: (request: NoteSearchRequest) =>
+    invoke<NoteSearchResult[]>("search_notes", { request }),
   revealNoteInOs: (path: string) => invoke<void>("reveal_note_in_os", { path }),
   openNoteWindow: (path: string, x?: number, y?: number) =>
     invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),

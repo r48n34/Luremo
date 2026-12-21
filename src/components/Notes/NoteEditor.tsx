@@ -24,6 +24,7 @@ import { listEdit } from "../../lib/listEditing";
 import { renderMarkdown } from "../../lib/markdown";
 import { tokenizeMarkdown } from "../../lib/mdHighlight";
 import { isMdxPath } from "../../lib/noteFormat";
+import { resolveJumpSelectionRange } from "../../lib/noteSearch";
 import {
   applyCodeBlockFormat,
   applyInlineFormat,
@@ -37,12 +38,14 @@ import {
   type TextEditResult,
 } from "../../lib/textFormat";
 import { useLocal } from "../../lib/workbench";
-import type { EditorMode, OpenTab } from "../../types";
+import type { EditorMode, NoteJumpRequest, OpenTab } from "../../types";
 
 interface NoteEditorProps {
   tab: OpenTab | null;
   editorMode: EditorMode;
   fontSize: number;
+  pendingJump?: NoteJumpRequest | null;
+  onJumpHandled?: (id: number) => void;
   onChangeContent: (path: string, content: string) => void;
   onSaveNow: (path: string) => void;
   onWikilinkClick: (target: string) => void;
@@ -135,6 +138,8 @@ export function NoteEditor({
   tab,
   editorMode,
   fontSize,
+  pendingJump,
+  onJumpHandled,
   onChangeContent,
   onSaveNow,
   onWikilinkClick,
@@ -170,6 +175,31 @@ export function NoteEditor({
   useEffect(() => {
     setCtxMenu(null);
   }, [tab?.path, editorMode]);
+
+  useEffect(() => {
+    if (!pendingJump || !tab || tab.path !== pendingJump.path) return;
+    if (editorMode === "preview") {
+      onJumpHandled?.(pendingJump.id);
+      return;
+    }
+    const el = textareaRef.current;
+    if (!el) return;
+    const range = resolveJumpSelectionRange(
+      tab.content,
+      pendingJump.line,
+      pendingJump.query,
+      pendingJump.matchCase,
+    );
+    const raf = requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(range.start, range.end);
+      // Force browser scroll-to-caret cleanly even for far-away lines
+      el.blur();
+      el.focus();
+      onJumpHandled?.(pendingJump.id);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [editorMode, onJumpHandled, pendingJump, tab]);
 
   useEffect(() => {
     if (!insertOpen) return;

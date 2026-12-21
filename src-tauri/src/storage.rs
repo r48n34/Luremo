@@ -1,4 +1,7 @@
-use crate::models::{AppSettings, NoteDocument, PillConfig, SyncState, VaultEntry};
+use crate::models::{
+    AppSettings, NoteDocument, NoteSearchLineMatch, NoteSearchRequest, NoteSearchResult,
+    PillConfig, SyncState, VaultEntry,
+};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -424,6 +427,135 @@ impl StorageManager {
         Ok(())
     }
 
+    pub fn search_notes(&self, req: &NoteSearchRequest) -> StorageResult<Vec<NoteSearchResult>> {
+        let raw_query = req.query.trim();
+        if raw_query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let vault = self.active_vault_dir();
+        if !vault.exists() {
+            return Ok(Vec::new());
+        }
+
+        let max_results = req.max_results.unwrap_or(200).clamp(1, 1000);
+        let max_per_note = req.max_matches_per_note.unwrap_or(40).clamp(1, 200);
+        let query_needle = if req.match_case {
+            raw_query.to_string()
+        } else {
+            raw_query.to_lowercase()
+        };
+
+        let scope_folders: Vec<String> = req
+            .scope_folders
+            .iter()
+            .filter_map(|p| sanitize_rel_path(p).ok())
+            .map(|p| p.to_lowercase())
+            .collect();
+        let scope_files: Vec<String> = req
+            .scope_files
+            .iter()
+            .filter_map(|p| sanitize_rel_path(p).ok())
+            .map(|p| p.to_lowercase())
+            .collect();
+        let has_scope = !scope_folders.is_empty() || !scope_files.is_empty();
+
+        let mut results = Vec::new();
+        for entry in WalkDir::new(&vault).into_iter().filter_map(|e| e.ok()) {
+            if !entry.file_type().is_file() || !is_markdown_path(entry.path()) {
+                continue;
+            }
+            let Ok(rel_os) = entry.path().strip_prefix(&vault) else {
+                continue;
+            };
+            if has_hidden_component(rel_os) {
+                continue;
+            }
+            let rel = path_to_unix_string(rel_os);
+            if rel.is_empty() {
+                continue;
+            }
+            if has_scope {
+                let rel_low = rel.to_lowercase();
+                let in_files = scope_files.iter().any(|f| f == &rel_low);
+                let in_folders = scope_folders
+                    .iter()
+                    .any(|dir| rel_low.starts_with(&format!("{dir}/")));
+                if !in_files && !in_folders {
+                    continue;
+                }
+            }
+
+            let name = note_display_name(&rel);
+            let title_hay = if req.match_case {
+                name.clone()
+            } else {
+                name.to_lowercase()
+            };
+            let title_matched = title_hay.contains(&query_needle);
+
+            let content = match fs::read_to_string(entry.path()) {
+                Ok(text) => text,
+                Err(_) => {
+                    if title_matched {
+                        let parent_dir = rel
+                            .rsplit_once('/')
+                            .map(|(p, _)| p.to_string())
+                            .unwrap_or_default();
+                        results.push(NoteSearchResult {
+                            path: rel,
+                            name,
+                            parent_dir,
+                            title_matched: true,
+                            match_count: 0,
+                            matches: Vec::new(),
+                        });
+                    }
+                    continue;
+                }
+            };
+
+            let mut match_count = 0usize;
+            let mut line_matches = Vec::new();
+            for (idx, line) in content.lines().enumerate() {
+                let (count, snippet) =
+                    count_and_snippet(line, raw_query, &query_needle, req.match_case);
+                if count > 0 {
+                    match_count += count;
+                    if line_matches.len() < max_per_note {
+                        line_matches.push(NoteSearchLineMatch {
+                            line: idx + 1,
+                            text: snippet,
+                        });
+                    }
+                }
+            }
+
+            if title_matched || match_count > 0 {
+                let parent_dir = rel
+                    .rsplit_once('/')
+                    .map(|(p, _)| p.to_string())
+                    .unwrap_or_default();
+                results.push(NoteSearchResult {
+                    path: rel,
+                    name,
+                    parent_dir,
+                    title_matched,
+                    match_count,
+                    matches: line_matches,
+                });
+            }
+        }
+
+        results.sort_by(|a, b| {
+            b.title_matched
+                .cmp(&a.title_matched)
+                .then_with(|| b.match_count.cmp(&a.match_count))
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        results.truncate(max_results);
+        Ok(results)
+    }
+
     /// Collects all files participating in GitHub Sync:
     /// - `notes/<rel_path>` for every `.md` / `.mdx` file in the vault
     /// - `settings/app-settings.json` for synced application settings (excluding machine-local vault_path)
@@ -670,6 +802,80 @@ fn path_to_unix_string(path: &Path) -> String {
         .join("/")
 }
 
+fn count_and_snippet(
+    line: &str,
+    raw_query: &str,
+    query_needle: &str,
+    match_case: bool,
+) -> (usize, String) {
+    if query_needle.is_empty() {
+        return (0, String::new());
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return (0, String::new());
+    }
+
+    let (count, first_char_idx) = if match_case {
+        let mut count = 0usize;
+        let mut first_byte = None;
+        for (pos, _) in trimmed.match_indices(raw_query) {
+            if first_byte.is_none() {
+                first_byte = Some(pos);
+            }
+            count += 1;
+        }
+        let first_char = first_byte
+            .map(|b| trimmed[..b].chars().count())
+            .unwrap_or(0);
+        (count, first_char)
+    } else {
+        let hay_low = trimmed.to_lowercase();
+        let mut count = 0usize;
+        let mut first_byte = None;
+        for (pos, _) in hay_low.match_indices(query_needle) {
+            if first_byte.is_none() {
+                first_byte = Some(pos);
+            }
+            count += 1;
+        }
+        let first_char = first_byte
+            .map(|b| hay_low[..b].chars().count())
+            .unwrap_or(0);
+        (count, first_char)
+    };
+
+    if count == 0 {
+        return (0, String::new());
+    }
+
+    let chars: Vec<char> = trimmed.chars().collect();
+    let max_window = 132usize;
+    if chars.len() <= max_window {
+        return (count, trimmed.to_string());
+    }
+
+    let context_before = 38usize;
+    let start = first_char_idx.saturating_sub(context_before);
+    let end = (start + max_window).min(chars.len());
+    let start = if end == chars.len() {
+        end.saturating_sub(max_window)
+    } else {
+        start
+    };
+    let mut snippet = String::new();
+    if start > 0 {
+        snippet.push('…');
+    }
+    for ch in &chars[start..end] {
+        snippet.push(*ch);
+    }
+    if end < chars.len() {
+        snippet.push('…');
+    }
+    (count, snippet)
+}
+
 fn format_modified(meta: &fs::Metadata) -> String {
     meta.modified()
         .ok()
@@ -748,6 +954,61 @@ fn build_tree(root: &Path, current: &Path, depth: usize) -> StorageResult<Vec<Va
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn search_notes_supports_global_and_scoped_content_search() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+        mgr.create_note("Recipes/Apple Pie", Some("# Pie\nBake with fresh apple."))
+            .unwrap();
+        mgr.create_note("Work/Groceries", Some("Buy green Apple and bananas\nNo citrus"))
+            .unwrap();
+        mgr.create_note("Archive/Old.mdx", Some("apple cider notes from last year"))
+            .unwrap();
+        mgr.create_note("Unrelated", Some("Nothing matches here"))
+            .unwrap();
+
+        let global = mgr
+            .search_notes(&NoteSearchRequest {
+                query: "apple".to_string(),
+                match_case: false,
+                scope_folders: vec![],
+                scope_files: vec![],
+                max_results: None,
+                max_matches_per_note: None,
+            })
+            .unwrap();
+        assert_eq!(global.len(), 3);
+        assert_eq!(global[0].path, "Recipes/Apple Pie.md");
+        assert!(global[0].title_matched);
+        assert_eq!(global[0].match_count, 1);
+
+        let folder_scoped = mgr
+            .search_notes(&NoteSearchRequest {
+                query: "apple".to_string(),
+                match_case: true,
+                scope_folders: vec!["Work".to_string()],
+                scope_files: vec![],
+                max_results: None,
+                max_matches_per_note: None,
+            })
+            .unwrap();
+        assert!(folder_scoped.is_empty());
+
+        let file_scoped = mgr
+            .search_notes(&NoteSearchRequest {
+                query: "Apple".to_string(),
+                match_case: true,
+                scope_folders: vec![],
+                scope_files: vec!["Work/Groceries.md".to_string()],
+                max_results: None,
+                max_matches_per_note: None,
+            })
+            .unwrap();
+        assert_eq!(file_scoped.len(), 1);
+        assert_eq!(file_scoped[0].path, "Work/Groceries.md");
+        assert_eq!(file_scoped[0].matches[0].line, 1);
+    }
 
     #[test]
     fn sanitize_blocks_path_traversal() {

@@ -49,6 +49,8 @@ import {
   formatUsageBadge,
   getHomeTargetLabel,
   getAutoRefreshProviders,
+  AI_PROVIDERS,
+  sortProvidersByConnection,
   HOME_TARGETS,
   moveRibbonItem,
   normalizeAiUsagePrefs,
@@ -677,6 +679,47 @@ test("getAutoRefreshProviders selects connected visible providers and top bar pr
   expect(getAutoRefreshProviders(["claude"], hiddenCodexAndClaude, "claude", false)).toEqual([
     "agy",
   ]);
+});
+
+test("sortProvidersByConnection puts connected providers first while preserving order", () => {
+  expect(sortProvidersByConnection(AI_PROVIDERS, ["router", "claude"]).map((p) => p.id)).toEqual([
+    "codex",
+    "agy",
+    "claude",
+    "router",
+    "go",
+    "command",
+    "openai",
+  ]);
+
+  expect(
+    sortProvidersByConnection(
+      AI_PROVIDERS,
+      ["openai"],
+      { agy: [{ label: "Gemini · Weekly", value: 40, unit: "%", reset: null }] },
+      { codex: "Install Codex CLI and sign in first" },
+    ).map((p) => p.id),
+  ).toEqual(["agy", "openai", "codex", "go", "claude", "command", "router"]);
+
+  // Connected API key stays at the top even during a transient fetch error
+  expect(
+    sortProvidersByConnection(
+      AI_PROVIDERS,
+      ["router"],
+      undefined,
+      { codex: "missing", router: "timeout" },
+    ).map((p) => p.id),
+  ).toEqual(["agy", "router", "codex", "go", "claude", "command", "openai"]);
+
+  // Previously loaded CLI provider stays at the top if a refresh later fails
+  expect(
+    sortProvidersByConnection(
+      AI_PROVIDERS,
+      [],
+      { agy: [{ label: "Gemini · 5h", value: 12, unit: "%", reset: null }] },
+      { agy: "timeout", codex: "missing" },
+    ).map((p) => p.id),
+  ).toEqual(["agy", "codex", "go", "claude", "command", "openai", "router"]);
 });
 
 test("resolveRootDropSlot maps pointer Y to valid insertion slots and suppresses no-ops", () => {

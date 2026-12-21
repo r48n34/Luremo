@@ -104,9 +104,9 @@ mod win_cli {
             },
             Pipes::CreatePipe,
             Threading::{
-                CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
-                CREATE_NO_WINDOW, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES,
-                STARTUPINFOW,
+                CreateProcessW, GetExitCodeProcess, ResumeThread, TerminateProcess,
+                WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, PROCESS_INFORMATION,
+                STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
             },
         },
         UI::WindowsAndMessaging::SW_HIDE,
@@ -372,7 +372,7 @@ mod win_cli {
                 null(),
                 null(),
                 1,
-                CREATE_NO_WINDOW,
+                CREATE_NO_WINDOW | CREATE_SUSPENDED,
                 null(),
                 null(),
                 &si,
@@ -382,7 +382,6 @@ mod win_cli {
         if ok == 0 {
             return Err("Could not start process".into());
         }
-        unsafe { CloseHandle(pi.hThread) };
 
         let job = create_kill_on_close_job().and_then(|g| {
             let assigned = unsafe { AssignProcessToJobObject(g.0, pi.hProcess) } != 0;
@@ -394,6 +393,10 @@ mod win_cli {
                 None
             }
         });
+        unsafe {
+            ResumeThread(pi.hThread);
+            CloseHandle(pi.hThread);
+        }
 
         // Parent closes child-side pipe ends so reads reach EOF when child exits.
         drop(stdout_write_guard);

@@ -5,6 +5,7 @@ import {
   AI_PROVIDERS,
   filterUsageMetrics,
   getAutoRefreshProviders,
+  sortProvidersByConnection,
   USAGE_FIELDS,
   type AiProviderId,
   type AiProviderMeta,
@@ -361,7 +362,13 @@ export function Usage({
     : [];
   const refreshingAny = refreshTargets.some((id) => Boolean(loadingByProvider?.[id]));
 
-  const visibleProviders = AI_PROVIDERS.filter((item) => prefs.visibleProviders[item.id]);
+  const orderedProviders = sortProvidersByConnection(
+    AI_PROVIDERS,
+    keys ?? [],
+    snapshots,
+    errors,
+  );
+  const visibleProviders = orderedProviders.filter((item) => prefs.visibleProviders[item.id]);
   const hiddenProviderCount = AI_PROVIDERS.length - visibleProviders.length;
   const hiddenFieldCount = USAGE_FIELDS.filter((f) => !prefs.visibleFields[f.id]).length;
   const anyCustomized = hiddenProviderCount > 0 || hiddenFieldCount > 0;
@@ -427,7 +434,7 @@ export function Usage({
                   value={topBarProvider}
                   onChange={(e) => onSelectTopBarProvider(e.target.value as AiProviderId)}
                 >
-                  {AI_PROVIDERS.map((p) => (
+                  {orderedProviders.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
@@ -503,7 +510,7 @@ export function Usage({
               </div>
 
               <div className="usage-list">
-                {AI_PROVIDERS.map((item) => {
+                {orderedProviders.map((item) => {
                   const visible = prefs.visibleProviders[item.id];
                   const isPinned = topBarProvider === item.id;
                   return (

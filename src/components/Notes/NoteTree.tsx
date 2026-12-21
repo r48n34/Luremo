@@ -7,10 +7,12 @@ import {
   ExternalLink,
   FileCode2,
   FilePlus,
+  FileSearch,
   FileText,
   Folder,
   FolderOpen,
   FolderPlus,
+  FolderUp,
   MoreHorizontal,
   Pencil,
   Search,
@@ -20,7 +22,11 @@ import {
 import {
   isDroppedOutsideWindow,
   moveNoteTargetPath,
-  NOTE_DRAG_MIME,
+  noteFileName,
+  noteParentDir,
+  resolveNoteDropAction,
+  type NoteDropAction,
+  type NoteDropActionHit,
 } from "../../lib/noteDrag";
 import { isMdxPath, stripNoteExtension } from "../../lib/noteFormat";
 import {
@@ -34,15 +40,21 @@ import {
   formatByteSize,
   formatRelativeDate,
   getNoteTemplate,
+  normalizeCustomOrder,
   normalizeNoteTreePrefs,
   NOTE_TEMPLATES,
+  placeLeafInOrderList,
+  renameCustomOrderEntries,
+  type NoteTreeCustomOrder,
   type NoteTreeDisplay,
   type NoteTreeFormat,
   type NoteTreePrefs,
   type NoteTreeSort,
 } from "../../lib/noteTree";
 import { useLocal } from "../../lib/workbench";
-import type { VaultEntry } from "../../types";
+import { NoteSearchPanel } from "./NoteSearchPanel";
+import type { NoteSearchScopeSelection } from "../../lib/noteSearch";
+import type { OpenTab, VaultEntry } from "../../types";
 
 interface OpenMenuState {
   entry: VaultEntry;
@@ -50,10 +62,66 @@ interface OpenMenuState {
   left: number;
 }
 
+interface ActiveEntryDrag {
+  path: string;
+  name: string;
+  isDir: boolean;
+  isMdx: boolean;
+  fromDir: string;
+  x: number;
+  y: number;
+}
+
+interface PendingEntryDrag {
+  path: string;
+  name: string;
+  isDir: boolean;
+  isMdx: boolean;
+  fromDir: string;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  sourceEl: HTMLElement;
+  active: boolean;
+}
+
+const DRAG_THRESHOLD_PX = 5;
+
+function sameDropAction(a: NoteDropAction | null, b: NoteDropAction | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.kind !== b.kind) return false;
+  if (a.kind === "into" && b.kind === "into") return a.targetDir === b.targetDir;
+  if (a.kind === "reorder" && b.kind === "reorder") {
+    return (
+      a.parentDir === b.parentDir &&
+      a.targetPath === b.targetPath &&
+      a.position === b.position
+    );
+  }
+  return false;
+}
+
+function getChildrenByDir(tree: VaultEntry[], dirPath: string): VaultEntry[] {
+  if (!dirPath) return tree;
+  const walk = (list: VaultEntry[]): VaultEntry[] | null => {
+    for (const item of list) {
+      if (!item.isDir) continue;
+      if (item.path.toLowerCase() === dirPath.toLowerCase()) return item.children;
+      const found = walk(item.children);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(tree) ?? [];
+}
+
 interface NoteTreeProps {
   entries: VaultEntry[];
+  dirtyTabs: Pick<OpenTab, "path" | "content">[];
   activePath: string | null;
+  searchOpenSeq?: number;
   onOpenNote: (path: string) => void;
+  onOpenSearchMatch: (path: string, line: number, query: string, matchCase: boolean) => void;
   onCreateNote: (relPath: string, initialContent?: string) => Promise<void>;
   onCreateFolder: (relPath: string) => Promise<void>;
   onRenameEntry: (oldPath: string, newPath: string) => Promise<void>;
@@ -64,8 +132,11 @@ interface NoteTreeProps {
 
 export function NoteTree({
   entries,
+  dirtyTabs,
   activePath,
+  searchOpenSeq = 0,
   onOpenNote,
+  onOpenSearchMatch,
   onCreateNote,
   onCreateFolder,
   onRenameEntry,
@@ -73,9 +144,15 @@ export function NoteTree({
   onRevealInOs,
   onPopOutNote,
 }: NoteTreeProps) {
+  const [sidebarMode, setSidebarMode] = useState<"tree" | "search">("tree");
+  const [searchSeedQuery, setSearchSeedQuery] = useState("");
+  const [searchScopeSeed, setSearchScopeSeed] = useState<NoteSearchScopeSelection | null>(null);
+  const [searchFocusSeq, setSearchFocusSeq] = useState(0);
   const [query, setQuery] = useState("");
   const [rawPrefs, setRawPrefs] = useLocal<NoteTreePrefs>("noteTreePrefs", DEFAULT_NOTE_TREE_PREFS);
   const prefs = useMemo(() => normalizeNoteTreePrefs(rawPrefs), [rawPrefs]);
+  const [rawCustomOrder, setRawCustomOrder] = useLocal<NoteTreeCustomOrder>("noteTreeCustomOrder", {});
+  const customOrder = useMemo(() => normalizeCustomOrder(rawCustomOrder), [rawCustomOrder]);
   const updatePrefs = (patch: Partial<NoteTreePrefs>) => {
     setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), ...patch }));
   };
@@ -89,10 +166,68 @@ export function NoteTree({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
-  const [draggingNotePath, setDraggingNotePath] = useState<string | null>(null);
-  const [dropDir, setDropDir] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<ActiveEntryDrag | null>(null);
+  const [dropAction, setDropAction] = useState<NoteDropAction | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const viewPopoverRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+  const dropActionRef = useRef<NoteDropAction | null>(null);
+  const suppressClickRef = useRef(false);
+  const onRenameEntryRef = useRef(onRenameEntry);
+  const onPopOutNoteRef = useRef(onPopOutNote);
+  const entriesRef = useRef(entries);
+  const filteredEntriesRef = useRef<VaultEntry[]>([]);
+  const customOrderRef = useRef(customOrder);
+  const prefsRef = useRef(prefs);
+
+  useEffect(() => {
+    onRenameEntryRef.current = onRenameEntry;
+  }, [onRenameEntry]);
+
+  useEffect(() => {
+    onPopOutNoteRef.current = onPopOutNote;
+  }, [onPopOutNote]);
+
+  useEffect(() => {
+    entriesRef.current = entries;
+  }, [entries]);
+
+  useEffect(() => {
+    customOrderRef.current = customOrder;
+  }, [customOrder]);
+
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
+
+  useEffect(() => {
+    return () => {
+      cleanupDragRef.current?.();
+    };
+  }, []);
+
+  const openContentSearch = (options?: {
+    query?: string;
+    scope?: NoteSearchScopeSelection | null;
+  }) => {
+    setViewOpen(false);
+    setOpenMenu(null);
+    if (options?.query !== undefined) {
+      setSearchSeedQuery(options.query);
+    }
+    if (options?.scope !== undefined) {
+      setSearchScopeSeed(options.scope);
+    }
+    setSidebarMode("search");
+    setSearchFocusSeq((n) => n + 1);
+  };
+
+  useEffect(() => {
+    if (searchOpenSeq <= 0) return;
+    openContentSearch();
+  }, [searchOpenSeq]);
 
   useEffect(() => {
     if (!viewOpen) return;
@@ -150,7 +285,7 @@ export function NoteTree({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const menuWidth = 176;
-    const menuHeight = 122;
+    const menuHeight = 156;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const openUp = rect.bottom + menuHeight + 8 > window.innerHeight;
     const top = openUp ? Math.max(8, rect.top - menuHeight - 4) : rect.bottom + 4;
@@ -158,16 +293,17 @@ export function NoteTree({
   };
 
   const filteredEntries = useMemo(
-    () => filterAndSortTree(entries, query, prefs.format, prefs.sort),
-    [entries, query, prefs.format, prefs.sort],
+    () => filterAndSortTree(entries, query, prefs.format, prefs.sort, customOrder),
+    [entries, query, prefs.format, prefs.sort, customOrder],
   );
+  filteredEntriesRef.current = filteredEntries;
 
   const flatNotes = useMemo(
     () =>
       prefs.display === "list"
-        ? flattenNotes(entries, query, prefs.format, prefs.sort)
+        ? flattenNotes(entries, query, prefs.format, prefs.sort, customOrder)
         : [],
-    [entries, query, prefs.display, prefs.format, prefs.sort],
+    [entries, query, prefs.display, prefs.format, prefs.sort, customOrder],
   );
 
   const visibleCount = useMemo(
@@ -224,14 +360,315 @@ export function NoteTree({
   const submitRename = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!renamingPath) return;
+    const oldPath = renamingPath;
     const trimmed = renameValue.trim();
-    if (trimmed && trimmed !== stripNoteExtension(renamingPath)) {
-      await onRenameEntry(renamingPath, trimmed);
+    if (trimmed && trimmed !== stripNoteExtension(oldPath)) {
+      const oldLeaf = noteFileName(oldPath);
+      const oldExt = /\.(mdx?)$/i.exec(oldLeaf)?.[1];
+      const nextWithExt = oldExt && !/\.mdx?$/i.test(trimmed) ? `${trimmed}.${oldExt}` : trimmed;
+      await onRenameEntry(oldPath, trimmed);
+      setRawCustomOrder((prev) =>
+        renameCustomOrderEntries(normalizeCustomOrder(prev), oldPath, nextWithExt),
+      );
     }
     setRenamingPath(null);
   };
 
   const isCompact = prefs.display === "compact";
+
+  const draggingPath = dragState?.path ?? null;
+  const isDraggingNestedEntry = dragState !== null && dragState.fromDir !== "";
+  const isRootDropIntoActive =
+    dropAction?.kind === "into" && dropAction.targetDir === "" && draggingPath !== null;
+
+  const snapshotVisibleLeaves = (dirPath: string): string[] => {
+    const visible = getChildrenByDir(filteredEntriesRef.current, dirPath).map((e) =>
+      noteFileName(e.path),
+    );
+    const full = getChildrenByDir(entriesRef.current, dirPath).map((e) => noteFileName(e.path));
+    const merged = [...visible];
+    const seen = new Set(merged.map((n) => n.toLowerCase()));
+    for (const leaf of full) {
+      if (!seen.has(leaf.toLowerCase())) {
+        merged.push(leaf);
+        seen.add(leaf.toLowerCase());
+      }
+    }
+    return merged;
+  };
+
+  const hitTestDropAction = (clientX: number, clientY: number): NoteDropActionHit => {
+    const container = listRef.current;
+    const el = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+    if (!container || !el || !container.contains(el)) {
+      return { inRootContainer: false };
+    }
+    const getSiblings = (dir: string) =>
+      getChildrenByDir(filteredEntriesRef.current, dir).map((item) => item.path);
+
+    const row = el.closest<HTMLElement>("[data-entry-path]");
+    if (row && container.contains(row)) {
+      const rect = row.getBoundingClientRect();
+      const ratio = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+      return {
+        rowPath: row.dataset.entryPath ?? null,
+        rowIsDir: row.dataset.entryIsDir === "true",
+        rowParentDir: row.dataset.entryParentDir ?? "",
+        rowRatio: ratio,
+        inRootContainer: true,
+        getSiblings,
+      };
+    }
+    const folderGroup = el.closest<HTMLElement>("[data-folder-group-path]");
+    if (folderGroup && container.contains(folderGroup)) {
+      return {
+        folderGroupPath: folderGroup.dataset.folderGroupPath ?? null,
+        inRootContainer: true,
+        getSiblings,
+      };
+    }
+    return { inRootContainer: true, getSiblings };
+  };
+
+  const applyDropAction = (sourcePath: string, sourceIsDir: boolean, action: NoteDropAction) => {
+    const sourceParent = noteParentDir(sourcePath);
+    const sourceLeaf = noteFileName(sourcePath);
+
+    if (action.kind === "into") {
+      const targetDir = action.targetDir;
+      const nextPath = moveNoteTargetPath(sourcePath, targetDir);
+      if (!nextPath) return;
+
+      // Guard against duplicate leaf name before updating custom order
+      const targetSiblings = getChildrenByDir(entriesRef.current, targetDir);
+      const collides = targetSiblings.some(
+        (s) => noteFileName(s.path).toLowerCase() === sourceLeaf.toLowerCase(),
+      );
+      if (targetDir !== "") {
+        setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
+      }
+      if (!collides) {
+        setRawCustomOrder((prev) => {
+          const base = normalizeCustomOrder(prev);
+          const migrated = renameCustomOrderEntries(base, sourcePath, nextPath);
+          const destLeaves =
+            prefsRef.current.sort === "custom" && migrated[targetDir]
+              ? migrated[targetDir]
+              : snapshotVisibleLeaves(targetDir);
+          migrated[targetDir] = placeLeafInOrderList(destLeaves, sourceLeaf, null);
+          return migrated;
+        });
+      }
+      void onRenameEntryRef.current(sourcePath, nextPath);
+      return;
+    }
+
+    // Reorder (same folder OR cross-folder insertion at exact slot)
+    const targetDir = action.parentDir;
+    const targetLeaf = noteFileName(action.targetPath);
+    const isCrossFolder = sourceParent.toLowerCase() !== targetDir.toLowerCase();
+
+    if (isCrossFolder) {
+      const nextPath = moveNoteTargetPath(sourcePath, targetDir);
+      if (!nextPath) return;
+      const targetSiblings = getChildrenByDir(entriesRef.current, targetDir);
+      const collides = targetSiblings.some(
+        (s) => noteFileName(s.path).toLowerCase() === sourceLeaf.toLowerCase(),
+      );
+      if (targetDir !== "") {
+        setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
+      }
+      if (!collides) {
+        setRawCustomOrder((prev) => {
+          const base = normalizeCustomOrder(prev);
+          const migrated = renameCustomOrderEntries(base, sourcePath, nextPath);
+          const destLeaves = snapshotVisibleLeaves(targetDir);
+          migrated[targetDir] = placeLeafInOrderList(
+            destLeaves,
+            sourceLeaf,
+            targetLeaf,
+            action.position,
+          );
+          return migrated;
+        });
+        setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), sort: "custom" }));
+      }
+      void onRenameEntryRef.current(sourcePath, nextPath);
+      return;
+    }
+
+    // Same-folder reorder (notes or folders)
+    const currentLeaves = snapshotVisibleLeaves(targetDir);
+    const nextLeaves = placeLeafInOrderList(
+      currentLeaves,
+      sourceLeaf,
+      targetLeaf,
+      action.position,
+    );
+    setRawCustomOrder((prev) => ({
+      ...normalizeCustomOrder(prev),
+      [targetDir]: nextLeaves,
+    }));
+    if (prefsRef.current.sort !== "custom") {
+      setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), sort: "custom" }));
+    }
+    // Keep unused warning away while retaining explicit intent
+    void sourceIsDir;
+  };
+
+  const startPointerDrag = (e: React.PointerEvent<HTMLDivElement>, entry: VaultEntry) => {
+    if (e.button !== 0 || renamingPath !== null) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, a, select, textarea")) return;
+
+    cleanupDragRef.current?.();
+    const pending: PendingEntryDrag = {
+      path: entry.path,
+      name: entry.name,
+      isDir: entry.isDir,
+      isMdx: !entry.isDir && isMdxPath(entry.path),
+      fromDir: noteParentDir(entry.path),
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      sourceEl: e.currentTarget,
+      active: false,
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onCancel);
+      if (pending.active) {
+        try {
+          if (pending.sourceEl.hasPointerCapture(pending.pointerId)) {
+            pending.sourceEl.releasePointerCapture(pending.pointerId);
+          }
+        } catch {
+          // ignore if element was detached during drag
+        }
+      }
+      document.body.classList.remove("is-note-dragging");
+      dropActionRef.current = null;
+      cleanupDragRef.current = null;
+      setDragState(null);
+      setDropAction(null);
+    };
+
+    const finish = (commit: boolean, endEvent?: PointerEvent) => {
+      const wasActive = pending.active;
+      const action = dropActionRef.current;
+      cleanup();
+      if (!wasActive) return;
+
+      suppressClickRef.current = true;
+      window.setTimeout(() => {
+        suppressClickRef.current = false;
+      }, 0);
+
+      if (!commit) return;
+
+      if (action) {
+        applyDropAction(pending.path, pending.isDir, action);
+        return;
+      }
+
+      if (
+        !pending.isDir &&
+        endEvent &&
+        isDroppedOutsideWindow({
+          dropEffect: "none",
+          clientX: endEvent.clientX,
+          clientY: endEvent.clientY,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          screenX: endEvent.screenX,
+          screenY: endEvent.screenY,
+          winScreenX: window.screenX,
+          winScreenY: window.screenY,
+          outerWidth: window.outerWidth,
+          outerHeight: window.outerHeight,
+        })
+      ) {
+        onPopOutNoteRef.current(pending.path, endEvent.screenX, endEvent.screenY);
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      if (!pending.active) {
+        if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        pending.active = true;
+        try {
+          pending.sourceEl.setPointerCapture(pending.pointerId);
+        } catch {
+          // ignore if capture is unavailable
+        }
+        setOpenMenu(null);
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-note-dragging");
+        setDragState({
+          path: pending.path,
+          name: pending.name,
+          isDir: pending.isDir,
+          isMdx: pending.isMdx,
+          fromDir: pending.fromDir,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
+      } else if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${ev.clientX + 12}px, ${ev.clientY - 14}px, 0)`;
+      }
+
+      // Gently scroll the vault list when dragging near top/bottom edges
+      const container = listRef.current;
+      if (container) {
+        const rect = container.getBoundingClientRect();
+        if (ev.clientY < rect.top + 28) {
+          container.scrollTop -= 8;
+        } else if (ev.clientY > rect.bottom - 28) {
+          container.scrollTop += 8;
+        }
+      }
+
+      const nextAction = resolveNoteDropAction(
+        pending.path,
+        pending.isDir,
+        hitTestDropAction(ev.clientX, ev.clientY),
+      );
+      if (!sameDropAction(dropActionRef.current, nextAction)) {
+        dropActionRef.current = nextAction;
+        setDropAction(nextAction);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      finish(true, ev);
+    };
+
+    const onCancel = () => {
+      finish(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onCancel);
+  };
 
   const renderNoteRow = (entry: VaultEntry, depth: number, parentDir?: string) => {
     const isMdx = isMdxPath(entry.path);
@@ -242,42 +679,28 @@ export function NoteTree({
       const sz = formatByteSize(entry.size);
       if (sz && !isCompact) metaParts.push(sz);
     }
+    const isFlat = parentDir !== undefined;
+    const dropPos =
+      !isFlat && dropAction?.kind === "reorder" && dropAction.targetPath === entry.path
+        ? dropAction.position
+        : null;
 
     return (
       <div
         key={entry.path}
-        draggable
-        className={`tree-item ${isCompact ? "is-compact" : ""} ${parentDir !== undefined ? "is-flat" : ""} ${activePath === entry.path ? "is-active" : ""} ${openMenu?.entry.path === entry.path ? "is-menu-open" : ""} ${draggingNotePath === entry.path ? "is-dragging" : ""}`}
-        style={parentDir === undefined ? { paddingLeft: 22 + depth * 14 } : undefined}
-        onClick={() => onOpenNote(entry.path)}
-        onDragStart={(e) => {
-          setOpenMenu(null);
-          setDraggingNotePath(entry.path);
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData(NOTE_DRAG_MIME, entry.path);
-          e.dataTransfer.setData("text/plain", entry.path);
-        }}
-        onDragEnd={(e) => {
-          const path = entry.path;
-          setDraggingNotePath(null);
-          setDropDir(null);
-          if (
-            isDroppedOutsideWindow({
-              dropEffect: e.dataTransfer?.dropEffect,
-              clientX: e.clientX,
-              clientY: e.clientY,
-              innerWidth: window.innerWidth,
-              innerHeight: window.innerHeight,
-              screenX: e.screenX,
-              screenY: e.screenY,
-              winScreenX: window.screenX,
-              winScreenY: window.screenY,
-              outerWidth: window.outerWidth,
-              outerHeight: window.outerHeight,
-            })
-          ) {
-            onPopOutNote(path, e.screenX, e.screenY);
+        data-entry-path={isFlat ? undefined : entry.path}
+        data-entry-is-dir={isFlat ? undefined : "false"}
+        data-entry-parent-dir={isFlat ? undefined : noteParentDir(entry.path)}
+        className={`tree-item ${isCompact ? "is-compact" : ""} ${isFlat ? "is-flat" : ""} ${activePath === entry.path ? "is-active" : ""} ${openMenu?.entry.path === entry.path ? "is-menu-open" : ""} ${draggingPath === entry.path ? "is-dragging" : ""} ${dropPos ? `is-drop-${dropPos}` : ""}`}
+        style={isFlat ? undefined : { paddingLeft: 22 + depth * 14 }}
+        title={isFlat ? "Drag to move out of folder" : "Drag to reorder or move into folders"}
+        onPointerDown={(e) => startPointerDrag(e, entry)}
+        onClick={() => {
+          if (suppressClickRef.current) {
+            suppressClickRef.current = false;
+            return;
           }
+          onOpenNote(entry.path);
         }}
       >
         {isMdx ? (
@@ -342,42 +765,34 @@ export function NoteTree({
     }
 
     if (entry.isDir) {
-      const isDropTarget = dropDir === entry.path && draggingNotePath !== null;
+      const isDropIntoTarget =
+        dropAction?.kind === "into" && dropAction.targetDir === entry.path && draggingPath !== null;
+      const folderDropPos =
+        dropAction?.kind === "reorder" && dropAction.targetPath === entry.path
+          ? dropAction.position
+          : null;
+      const isDraggingSelf = draggingPath === entry.path;
       const folderCount = prefs.showMeta ? countNotesInEntry(entry) : 0;
       return (
-        <div key={entry.path}>
+        <div
+          key={entry.path}
+          className={`tree-folder-group ${isDropIntoTarget ? "is-drop-target-group" : ""} ${isDraggingSelf ? "is-dragging-group" : ""} ${folderDropPos ? `is-drop-${folderDropPos}` : ""}`}
+          data-folder-group-path={entry.path}
+        >
           <div
-            className={`tree-item ${isCompact ? "is-compact" : ""} ${openMenu?.entry.path === entry.path ? "is-menu-open" : ""} ${isDropTarget ? "is-drop-target" : ""}`}
+            data-entry-path={entry.path}
+            data-entry-is-dir="true"
+            data-entry-parent-dir={noteParentDir(entry.path)}
+            className={`tree-item ${isCompact ? "is-compact" : ""} ${openMenu?.entry.path === entry.path ? "is-menu-open" : ""} ${isDropIntoTarget ? "is-drop-target" : ""} ${isDraggingSelf ? "is-dragging" : ""}`}
             style={{ paddingLeft: 8 + depth * 14 }}
-            onClick={() => toggleDir(entry.path)}
-            onDragOver={(e) => {
-              const source = draggingNotePath;
-              if (!source || !moveNoteTargetPath(source, entry.path)) return;
-              e.preventDefault();
-              e.stopPropagation();
-              e.dataTransfer.dropEffect = "move";
-              if (dropDir !== entry.path) setDropDir(entry.path);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setDropDir((prev) => (prev === entry.path ? null : prev));
+            title="Drag to reorder or move folder"
+            onPointerDown={(e) => startPointerDrag(e, entry)}
+            onClick={() => {
+              if (suppressClickRef.current) {
+                suppressClickRef.current = false;
+                return;
               }
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const source =
-                draggingNotePath ||
-                e.dataTransfer.getData(NOTE_DRAG_MIME) ||
-                e.dataTransfer.getData("text/plain");
-              setDropDir(null);
-              setDraggingNotePath(null);
-              if (!source) return;
-              const nextPath = moveNoteTargetPath(source, entry.path);
-              if (nextPath) {
-                setExpandedDirs((prev) => ({ ...prev, [entry.path]: true }));
-                void onRenameEntry(source, nextPath);
-              }
+              toggleDir(entry.path);
             }}
           >
             {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -400,7 +815,11 @@ export function NoteTree({
               <MoreHorizontal size={14} />
             </button>
           </div>
-          {isExpanded && entry.children.map((child) => renderNode(child, depth + 1))}
+          {isExpanded && (
+            <div className="tree-folder-children">
+              {entry.children.map((child) => renderNode(child, depth + 1))}
+            </div>
+          )}
         </div>
       );
     }
@@ -411,44 +830,90 @@ export function NoteTree({
   return (
     <>
       <div className="sidebar-header">
-        <span className="sidebar-title">Notes Vault</span>
+        <span className="sidebar-title">
+          {sidebarMode === "search" ? "Search Notes" : "Notes Vault"}
+        </span>
         <div className="sidebar-actions">
+          {sidebarMode === "tree" && (
+            <>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="New Markdown Note (Ctrl+N)"
+                onClick={() => startCreate("note")}
+              >
+                <FilePlus size={15} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="New MDX Note (.mdx)"
+                onClick={() => startCreate("mdx")}
+              >
+                <FileCode2 size={15} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="New Folder"
+                onClick={() => startCreate("folder")}
+              >
+                <FolderPlus size={15} />
+              </button>
+            </>
+          )}
           <button
             type="button"
-            className="aui-icon-btn"
-            title="New Markdown Note (Ctrl+N)"
-            onClick={() => startCreate("note")}
+            className={`aui-icon-btn ${sidebarMode === "search" ? "is-active-tool" : ""}`}
+            title={
+              sidebarMode === "search"
+                ? "Back to files"
+                : "Search note contents (Ctrl+Shift+F)"
+            }
+            aria-label={
+              sidebarMode === "search" ? "Back to files" : "Search note contents"
+            }
+            aria-pressed={sidebarMode === "search"}
+            onClick={() => {
+              if (sidebarMode === "search") {
+                setSidebarMode("tree");
+              } else {
+                openContentSearch({ query: query.trim() || undefined });
+              }
+            }}
           >
-            <FilePlus size={15} />
+            <FileSearch size={15} />
           </button>
-          <button
-            type="button"
-            className="aui-icon-btn"
-            title="New MDX Note (.mdx)"
-            onClick={() => startCreate("mdx")}
-          >
-            <FileCode2 size={15} />
-          </button>
-          <button
-            type="button"
-            className="aui-icon-btn"
-            title="New Folder"
-            onClick={() => startCreate("folder")}
-          >
-            <FolderPlus size={15} />
-          </button>
-          <button
-            type="button"
-            className={`aui-icon-btn tree-view-btn ${viewOpen || prefs.format !== "all" || prefs.display !== "tree" || prefs.sort !== "name-asc" || prefs.showMeta ? "is-active-tool" : ""}`}
-            title="Display & sort options"
-            aria-label="Display and sort options"
-            aria-expanded={viewOpen}
-            onClick={() => setViewOpen((o) => !o)}
-          >
-            <SlidersHorizontal size={14} />
-          </button>
+          {sidebarMode === "tree" && (
+            <button
+              type="button"
+              className={`aui-icon-btn tree-view-btn ${viewOpen || prefs.format !== "all" || prefs.display !== "tree" || prefs.sort !== "name-asc" || prefs.showMeta ? "is-active-tool" : ""}`}
+              title="Display & sort options"
+              aria-label="Display and sort options"
+              aria-expanded={viewOpen}
+              onClick={() => setViewOpen((o) => !o)}
+            >
+              <SlidersHorizontal size={14} />
+            </button>
+          )}
         </div>
       </div>
+
+      {sidebarMode === "search" ? (
+        <NoteSearchPanel
+          key={`${searchSeedQuery}\0${searchScopeSeed?.mode ?? "all"}\0${searchScopeSeed?.folders.join(",") ?? ""}\0${searchScopeSeed?.files.join(",") ?? ""}`}
+          entries={entries}
+          dirtyTabs={dirtyTabs}
+          activePath={activePath}
+          initialQuery={searchSeedQuery}
+          initialScope={searchScopeSeed}
+          focusSeq={searchFocusSeq}
+          onOpenNote={onOpenNote}
+          onOpenMatch={onOpenSearchMatch}
+          onClose={() => setSidebarMode("tree")}
+        />
+      ) : (
+        <>
 
       {viewOpen && (
         <div ref={viewPopoverRef} className="tree-view-popover" role="region" aria-label="Note tree display options">
@@ -510,6 +975,7 @@ export function NoteTree({
               <option value="name-desc">Name (Z–A)</option>
               <option value="modified-desc">Recently modified</option>
               <option value="modified-asc">Oldest modified</option>
+              <option value="custom">Custom order</option>
             </select>
           </div>
 
@@ -566,47 +1032,36 @@ export function NoteTree({
               {prefs.format !== "all" ? `${prefs.format.toUpperCase()} · ` : ""}
               {visibleCount} {visibleCount === 1 ? "note" : "notes"}
             </span>
-            {hasActiveFilter && (
-              <button
-                type="button"
-                className="tree-filter-clear"
-                onClick={() => {
-                  setQuery("");
-                  updatePrefs({ format: "all" });
-                }}
-              >
-                Reset
-              </button>
-            )}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              {query.trim() && (
+                <button
+                  type="button"
+                  className="tree-filter-clear"
+                  onClick={() => openContentSearch({ query: query.trim() })}
+                >
+                  Search text
+                </button>
+              )}
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  className="tree-filter-clear"
+                  onClick={() => {
+                    setQuery("");
+                    updatePrefs({ format: "all" });
+                  }}
+                >
+                  Reset
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
 
       <div
-        className={`sidebar-content ${dropDir === "" && draggingNotePath !== null ? "is-root-drop-target" : ""}`}
-        onDragOver={(e) => {
-          if (!draggingNotePath || !moveNoteTargetPath(draggingNotePath, "")) return;
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "move";
-          if (dropDir !== "") setDropDir("");
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            setDropDir((prev) => (prev === "" ? null : prev));
-          }
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          const source =
-            draggingNotePath ||
-            e.dataTransfer.getData(NOTE_DRAG_MIME) ||
-            e.dataTransfer.getData("text/plain");
-          setDropDir(null);
-          setDraggingNotePath(null);
-          if (!source) return;
-          const nextPath = moveNoteTargetPath(source, "");
-          if (nextPath) void onRenameEntry(source, nextPath);
-        }}
+        ref={listRef}
+        className={`sidebar-content ${isRootDropIntoActive ? "is-root-drop-target" : ""}`}
       >
         {creatingKind && (
           <form className="tree-inline-form is-stacked" onSubmit={submitCreate}>
@@ -688,7 +1143,49 @@ export function NoteTree({
         ) : (
           filteredEntries.map((entry) => renderNode(entry, 0))
         )}
+
+        {isDraggingNestedEntry && (
+          <div className={`tree-root-drop-slot ${isRootDropIntoActive ? "is-active" : ""}`}>
+            <FolderUp size={13} />
+            <span>Drop here to move to Vault Root</span>
+          </div>
+        )}
       </div>
+
+      {dragState && (
+        <div
+          ref={ghostRef}
+          className="tree-drag-ghost"
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${dragState.x + 12}px, ${dragState.y - 14}px, 0)`,
+          }}
+        >
+          {dragState.isDir ? (
+            <Folder size={13} />
+          ) : dragState.isMdx ? (
+            <FileCode2 size={13} />
+          ) : (
+            <FileText size={13} />
+          )}
+          <span className="tree-drag-ghost-name">{dragState.name}</span>
+          {dropAction?.kind === "into" && (
+            <span className="tree-drag-ghost-dest">
+              {dropAction.targetDir === ""
+                ? "Vault Root"
+                : dropAction.targetDir.split("/").pop() || dropAction.targetDir}
+            </span>
+          )}
+          {dropAction?.kind === "reorder" &&
+            dropAction.parentDir.toLowerCase() !== dragState.fromDir.toLowerCase() && (
+              <span className="tree-drag-ghost-dest">
+                {dropAction.parentDir === ""
+                  ? "Vault Root"
+                  : dropAction.parentDir.split("/").pop() || dropAction.parentDir}
+              </span>
+            )}
+        </div>
+      )}
 
       {openMenu && (
         <div
@@ -699,33 +1196,67 @@ export function NoteTree({
           style={{ top: openMenu.top, left: openMenu.left }}
         >
           {openMenu.entry.isDir ? (
-            <button
-              type="button"
-              role="menuitem"
-              className="tree-menu-item"
-              onClick={() => {
-                const path = openMenu.entry.path;
-                setOpenMenu(null);
-                startCreate("note", path);
-              }}
-            >
-              <FilePlus size={13} />
-              <span>New note inside</span>
-            </button>
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="tree-menu-item"
+                onClick={() => {
+                  const path = openMenu.entry.path;
+                  setOpenMenu(null);
+                  startCreate("note", path);
+                }}
+              >
+                <FilePlus size={13} />
+                <span>New note inside</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tree-menu-item"
+                onClick={() => {
+                  const path = openMenu.entry.path;
+                  setOpenMenu(null);
+                  openContentSearch({
+                    scope: { mode: "folders", folders: [path], files: [] },
+                  });
+                }}
+              >
+                <FileSearch size={13} />
+                <span>Search in folder</span>
+              </button>
+            </>
           ) : (
-            <button
-              type="button"
-              role="menuitem"
-              className="tree-menu-item"
-              onClick={() => {
-                const path = openMenu.entry.path;
-                setOpenMenu(null);
-                void onRevealInOs(path);
-              }}
-            >
-              <ExternalLink size={13} />
-              <span>Reveal in OS</span>
-            </button>
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="tree-menu-item"
+                onClick={() => {
+                  const path = openMenu.entry.path;
+                  setOpenMenu(null);
+                  openContentSearch({
+                    scope: { mode: "files", folders: [], files: [path] },
+                  });
+                }}
+              >
+                <FileSearch size={13} />
+                <span>Search in note</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tree-menu-item"
+                onClick={() => {
+                  const path = openMenu.entry.path;
+                  setOpenMenu(null);
+                  void onRevealInOs(path);
+                }}
+              >
+                <ExternalLink size={13} />
+                <span>Reveal in OS</span>
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -759,6 +1290,8 @@ export function NoteTree({
             <span>Delete</span>
           </button>
         </div>
+      )}
+        </>
       )}
     </>
   );

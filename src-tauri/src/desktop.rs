@@ -9,16 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 pub fn launch_app(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    let ext = p
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !p.is_absolute()
-        || !p.exists()
-        || !matches!(ext.as_str(), "exe" | "lnk" | "app" | "appref-ms")
-    {
+    if !crate::app_icons::is_allowed_app_path(Path::new(&path)) {
         return Err("Choose an existing application or shortcut.".into());
     }
     app.opener()

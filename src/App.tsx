@@ -52,6 +52,7 @@ import type {
   ConflictResolution,
   EditorMode,
   MainView,
+  NoteJumpRequest,
   OpenTab,
   PillConfig,
   SyncReport,
@@ -148,6 +149,9 @@ export function App() {
   const [mainView, setMainView] = useState<MainView>("notes");
 
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [noteSearchSeq, setNoteSearchSeq] = useState(0);
+  const [pendingJump, setPendingJump] = useState<NoteJumpRequest | null>(null);
+  const jumpSeqRef = useRef(0);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatusSummary | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -1190,6 +1194,11 @@ export function App() {
         e.preventDefault();
         const stamp = new Date().toISOString().slice(0, 10);
         void handleCreateNote(`Untitled-${stamp}-${Math.floor(Math.random() * 90 + 10)}`);
+      } else if (key === "f" && e.shiftKey) {
+        e.preventDefault();
+        setMainView("notes");
+        setSidebarOpen(true);
+        setNoteSearchSeq((n) => n + 1);
       } else if (key === "s" && e.shiftKey) {
         e.preventDefault();
         void runSync();
@@ -1248,6 +1257,27 @@ export function App() {
     () => tabs.find((t) => t.path === activeNotePath) ?? null,
     [tabs, activeNotePath],
   );
+
+  const dirtyTabs = useMemo(
+    () =>
+      tabs
+        .filter((t) => t.content !== t.savedContent)
+        .map((t) => ({ path: t.path, content: t.content })),
+    [tabs],
+  );
+
+  const handleOpenSearchMatch = useCallback(
+    (path: string, line: number, query: string, matchCase: boolean) => {
+      const id = ++jumpSeqRef.current;
+      setPendingJump({ id, path, line, query, matchCase });
+      void openNote(path);
+    },
+    [openNote],
+  );
+
+  const handleJumpHandled = useCallback((id: number) => {
+    setPendingJump((prev) => (prev?.id === id ? null : prev));
+  }, []);
 
   const activeStats = useMemo(
     () => (activeTab ? countWords(activeTab.content) : null),
@@ -1312,8 +1342,11 @@ export function App() {
             {mainView === "notes" ? (
               <NoteTree
                 entries={vaultTree}
+                dirtyTabs={dirtyTabs}
                 activePath={activeNotePath}
+                searchOpenSeq={noteSearchSeq}
                 onOpenNote={(p) => void openNote(p)}
+                onOpenSearchMatch={handleOpenSearchMatch}
                 onCreateNote={handleCreateNote}
                 onCreateFolder={handleCreateFolder}
                 onRenameEntry={handleRenameEntry}
@@ -1390,6 +1423,8 @@ export function App() {
                 tab={activeTab}
                 editorMode={settings.editorMode}
                 fontSize={settings.fontSize}
+                pendingJump={pendingJump}
+                onJumpHandled={handleJumpHandled}
                 onChangeContent={handleNoteContentChange}
                 onSaveNow={(p) => void saves.flush(p)}
                 onWikilinkClick={handleWikilinkClick}

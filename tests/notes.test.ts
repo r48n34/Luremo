@@ -2,10 +2,15 @@ import { expect, test } from "bun:test";
 import { createNoteSaves, renamedPath } from "../src/lib/noteSaves";
 import { listEdit } from "../src/lib/listEditing";
 import {
+  canMoveEntryToDir,
   findNoteByTarget,
   isDroppedOutsideWindow,
+  isReorderNoOp,
+  isSameOrDescendantPath,
   moveNoteTargetPath,
   reorderTabs,
+  resolveNoteDropAction,
+  resolveNoteDropDir,
 } from "../src/lib/noteDrag";
 import { tokenizeMarkdown } from "../src/lib/mdHighlight";
 import { parseMdxDocument } from "../src/lib/markdown";
@@ -36,8 +41,21 @@ import {
   formatByteSize,
   formatRelativeDate,
   getNoteTemplate,
+  normalizeCustomOrder,
   normalizeNoteTreePrefs,
+  placeLeafInOrderList,
+  renameCustomOrderEntries,
 } from "../src/lib/noteTree";
+import {
+  buildSearchSnippet,
+  collectVaultFolders,
+  collectVaultNotes,
+  isPathInSearchScope,
+  mergeSearchResults,
+  resolveJumpSelectionRange,
+  searchNoteContent,
+  splitHighlightParts,
+} from "../src/lib/noteSearch";
 
 test("flush coalesces typing and waits for in-flight saves in order", async () => {
   const writes: string[] = [];
@@ -131,6 +149,19 @@ test("note drag helpers move notes across folders and detect drops outside windo
   expect(moveNoteTargetPath("Inbox/Todo.md", "")).toBe("Todo.md");
   expect(moveNoteTargetPath("Todo.md", "")).toBeNull();
   expect(moveNoteTargetPath("Inbox/Todo.md", "inbox")).toBeNull();
+
+  // resolveNoteDropDir distinguishes folder rows, sibling notes, root space, and outside
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "My Items", inRootContainer: true })).toBeNull();
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "My Items", inRootContainer: true })).toBeNull();
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "Projects", inRootContainer: true })).toBe("Projects");
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "Projects", inRootContainer: true })).toBe("Projects");
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "My Items/Sub", inRootContainer: true })).toBe("My Items/Sub");
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "", inRootContainer: true })).toBe("");
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { inRootContainer: true })).toBe("");
+  expect(resolveNoteDropDir("My Items/Good md.mdx", { inRootContainer: false })).toBeNull();
+  expect(resolveNoteDropDir("Welcome.md", { inRootContainer: true })).toBeNull();
+  expect(resolveNoteDropDir("Welcome.md", { folderPath: "My Items", inRootContainer: true })).toBe("My Items");
+  expect(resolveNoteDropDir("Welcome.md", { noteParentDir: "My Items", inRootContainer: true })).toBe("My Items");
 
   const tabs = [
     { path: "a.md", name: "a", content: "", savedContent: "", modifiedAt: "" },
@@ -489,4 +520,254 @@ test("cursor at index 0 with leading newline stays on line 1, and bare tasks/CRL
 
   const mdx = parseMdxDocument("```\n~~~\nimport NotAnImport from 'x';\n```\nbody");
   expect(mdx.imports).toEqual([]);
+});
+
+test("noteTree custom order sorts folders and notes, reorders leaves, and migrates keys on rename/move", () => {
+  expect(normalizeNoteTreePrefs({ sort: "custom" }).sort).toBe("custom");
+  expect(normalizeCustomOrder({ "My Items\\": ["b.md", "", 42 as unknown as string, "a.md"] })).toEqual({
+    "My Items": ["b.md", "a.md"],
+  });
+
+  // Reordering and appending leaves
+  expect(placeLeafInOrderList(["a.md", "b.md", "c.md"], "c.md", "a.md", "before")).toEqual([
+    "c.md",
+    "a.md",
+    "b.md",
+  ]);
+  expect(placeLeafInOrderList(["a.md", "b.md", "c.md"], "a.md", "b.md", "after")).toEqual([
+    "b.md",
+    "a.md",
+    "c.md",
+  ]);
+  expect(placeLeafInOrderList(["a.md", "b.md"], "x.md", null)).toEqual(["a.md", "b.md", "x.md"]);
+
+  // Rename migrates folder key and replaces leaf in-place
+  const order = {
+    "": ["Beta.md", "Work"],
+    Work: ["Two.md", "One.md"],
+    "Work/Sub": ["Child.md"],
+  };
+  expect(renameCustomOrderEntries(order, "Work/One.md", "Work/First.md")).toEqual({
+    "": ["Beta.md", "Work"],
+    Work: ["Two.md", "First.md"],
+    "Work/Sub": ["Child.md"],
+  });
+  expect(renameCustomOrderEntries(order, "Work", "Archive/Work")).toEqual({
+    "": ["Beta.md"],
+    "Archive/Work": ["Two.md", "One.md"],
+    "Archive/Work/Sub": ["Child.md"],
+  });
+
+  const tree = [
+    { path: "Alpha.md", name: "Alpha", isDir: false, modifiedAt: "", size: 1, children: [] },
+    {
+      path: "Docs",
+      name: "Docs",
+      isDir: true,
+      modifiedAt: "",
+      size: 0,
+      children: [
+        { path: "Docs/A.md", name: "A", isDir: false, modifiedAt: "", size: 1, children: [] },
+        { path: "Docs/B.md", name: "B", isDir: false, modifiedAt: "", size: 1, children: [] },
+      ],
+    },
+    { path: "Notes", name: "Notes", isDir: true, modifiedAt: "", size: 0, children: [] },
+  ];
+  const custom = {
+    "": ["Notes", "Alpha.md", "Docs"],
+    Docs: ["B.md", "A.md"],
+  };
+  const ordered = filterAndSortTree(tree, "", "all", "custom", custom);
+  expect(ordered.map((e) => e.path)).toEqual(["Notes", "Alpha.md", "Docs"]);
+  expect(ordered[2].children.map((e) => e.path)).toEqual(["Docs/B.md", "Docs/A.md"]);
+
+  const flatCustom = flattenNotes(tree, "", "all", "custom", custom);
+  expect(flatCustom.map((x) => x.entry.path)).toEqual(["Alpha.md", "Docs/B.md", "Docs/A.md"]);
+});
+
+test("resolveNoteDropAction supports reordering folders/notes, cross-folder insertion, and blocks folder cycles", () => {
+  expect(isSameOrDescendantPath("Work", "Work")).toBe(true);
+  expect(isSameOrDescendantPath("Work", "Work/Sub")).toBe(true);
+  expect(isSameOrDescendantPath("Work", "Working")).toBe(false);
+  expect(canMoveEntryToDir("Work", true, "Work/Sub")).toBe(false);
+  expect(canMoveEntryToDir("Work", true, "Archive")).toBe(true);
+
+  const rootSiblings = ["A", "B", "n1.md", "n2.md"];
+  const getSiblings = (dir: string) => (dir === "" ? rootSiblings : ["A/x.md", "A/y.md"]);
+  expect(isReorderNoOp(rootSiblings, "A", "B", "before")).toBe(true);
+  expect(isReorderNoOp(rootSiblings, "B", "A", "after")).toBe(true);
+  expect(isReorderNoOp(rootSiblings, "A", "B", "after")).toBe(false);
+
+  // Folder header split: top=before, middle=into, bottom=after
+  expect(
+    resolveNoteDropAction("A", true, {
+      rowPath: "B",
+      rowIsDir: true,
+      rowParentDir: "",
+      rowRatio: 0.5,
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toEqual({ kind: "into", targetDir: "B" });
+
+  expect(
+    resolveNoteDropAction("A", true, {
+      rowPath: "B",
+      rowIsDir: true,
+      rowParentDir: "",
+      rowRatio: 0.9,
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toEqual({ kind: "reorder", parentDir: "", targetPath: "B", position: "after" });
+
+  // Prevent dropping folder into its own descendant
+  expect(
+    resolveNoteDropAction("A", true, {
+      rowPath: "A/x.md",
+      rowIsDir: false,
+      rowParentDir: "A",
+      rowRatio: 0.2,
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toBeNull();
+
+  // Note row reorder within same folder
+  expect(
+    resolveNoteDropAction("A/y.md", false, {
+      rowPath: "A/x.md",
+      rowIsDir: false,
+      rowParentDir: "A",
+      rowRatio: 0.2,
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toEqual({ kind: "reorder", parentDir: "A", targetPath: "A/x.md", position: "before" });
+
+  // Cross-folder note insertion at exact slot
+  expect(
+    resolveNoteDropAction("n1.md", false, {
+      rowPath: "A/y.md",
+      rowIsDir: false,
+      rowParentDir: "A",
+      rowRatio: 0.8,
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toEqual({ kind: "reorder", parentDir: "A", targetPath: "A/y.md", position: "after" });
+
+  // Dragging root item to empty space below root list moves it to the end
+  expect(
+    resolveNoteDropAction("A", true, {
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toEqual({ kind: "reorder", parentDir: "", targetPath: "n2.md", position: "after" });
+
+  // Dragging nested item to empty space moves it out to vault root
+  expect(
+    resolveNoteDropAction("A/x.md", false, {
+      inRootContainer: true,
+      getSiblings,
+    }),
+  ).toEqual({ kind: "into", targetDir: "" });
+});
+
+test("noteSearch searches titles and content, respects scope and case, overlays dirty tabs, and highlights matches", () => {
+  expect(isPathInSearchScope("Work/Apple.md", [], [])).toBe(true);
+  expect(isPathInSearchScope("Work/Apple.md", ["Work"], [])).toBe(true);
+  expect(isPathInSearchScope("Working/Apple.md", ["Work"], [])).toBe(false);
+  expect(isPathInSearchScope("Personal/Notes.md", ["Work"], ["Personal/Notes.md"])).toBe(true);
+  expect(isPathInSearchScope("Personal/Other.md", ["Work"], ["Personal/Notes.md"])).toBe(false);
+
+  const hit = searchNoteContent(
+    "Recipes/Apple Pie.md",
+    "# Pie\n\nI like green apple and red Apple.\nBanana bread",
+    "apple",
+    false,
+  );
+  expect(hit?.titleMatched).toBe(true);
+  expect(hit?.matchCount).toBe(2);
+  expect(hit?.parentDir).toBe("Recipes");
+  expect(hit?.matches).toEqual([
+    { line: 3, text: "I like green apple and red Apple." },
+  ]);
+
+  const caseSensitive = searchNoteContent(
+    "Recipes/Apple Pie.md",
+    "I like green apple and red Apple.",
+    "Apple",
+    true,
+  );
+  expect(caseSensitive?.titleMatched).toBe(true);
+  expect(caseSensitive?.matchCount).toBe(1);
+
+  // Dirty tab overrides stale backend result and respects active scope
+  const merged = mergeSearchResults(
+    [
+      {
+        path: "Work/Old.md",
+        name: "Old",
+        parentDir: "Work",
+        titleMatched: false,
+        matchCount: 1,
+        matches: [{ line: 1, text: "old apple" }],
+      },
+      {
+        path: "Work/Keep.md",
+        name: "Keep",
+        parentDir: "Work",
+        titleMatched: false,
+        matchCount: 2,
+        matches: [{ line: 2, text: "apple apple" }],
+      },
+    ],
+    [
+      { path: "Work/Old.md", content: "removed the fruit entirely" },
+      { path: "Work/New.md", content: "fresh apple juice" },
+      { path: "Other/Skip.md", content: "apple outside scope" },
+    ],
+    "apple",
+    false,
+    ["Work"],
+    [],
+  );
+  expect(merged.map((r) => r.path)).toEqual(["Work/Keep.md", "Work/New.md"]);
+
+  // Snippet truncation centers around long line match
+  const longLine = `${"a".repeat(80)} apple ${"b".repeat(80)}`;
+  const snippet = buildSearchSnippet(longLine, longLine.indexOf("apple"), 60);
+  expect(snippet.startsWith("…")).toBe(true);
+  expect(snippet.endsWith("…")).toBe(true);
+  expect(snippet).toContain("apple");
+
+  // Highlight parts split safely without HTML
+  expect(splitHighlightParts("Green apple & Apple", "apple", false)).toEqual([
+    { text: "Green ", matched: false },
+    { text: "apple", matched: true },
+    { text: " & ", matched: false },
+    { text: "Apple", matched: true },
+  ]);
+
+  // Jump range picks UTF-16 offset on the target 1-based line
+  const body = "line one\r\nsecond line has apple here\nlast";
+  const jump = resolveJumpSelectionRange(body, 2, "apple", false);
+  expect(body.replace(/\r\n?/g, "\n").slice(jump.start, jump.end)).toBe("apple");
+
+  const tree = [
+    {
+      path: "Work",
+      name: "Work",
+      isDir: true,
+      modifiedAt: "",
+      size: 0,
+      children: [
+        { path: "Work/Plan.md", name: "Plan", isDir: false, modifiedAt: "", size: 1, children: [] },
+      ],
+    },
+    { path: "Home.md", name: "Home", isDir: false, modifiedAt: "", size: 1, children: [] },
+  ];
+  expect(collectVaultFolders(tree)).toEqual(["Work"]);
+  expect(collectVaultNotes(tree).map((n) => n.path)).toEqual(["Home.md", "Work/Plan.md"]);
 });
