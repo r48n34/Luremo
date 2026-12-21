@@ -3,11 +3,14 @@ import {
   addProjectRoot,
   clampDelaySecs,
   extractLegacyProfileRoots,
+  filterProfiles,
   getPaneSteps,
   isAbsolutePath,
   isLegacyAbsoluteCwd,
+  isRootPinned,
   materializeProfile,
   mergeEnv,
+  moveProjectRootInSection,
   nextRun,
   normalizeProfiles,
   normalizeRootPath,
@@ -16,15 +19,22 @@ import {
   pathParentLabel,
   profileHasLegacyAbsoluteCwd,
   removeProjectRoot,
+  reorderProjectRoots,
   resolvePaneCwd,
+  resolveRootDropSlot,
   resolveShell,
   resolveWorkingDirectory,
+  sortProfilesPinnedFirst,
+  sortRootsPinnedFirst,
   stepsToCommandText,
+  togglePinnedRoot,
+  toggleProfilePinned,
   toTerminalPayload,
   uniquePaths,
   type Job,
   type Profile,
 } from "../src/lib/workbench";
+import { mergeDetectedIdes, normalizeIdeEntries, splitIdeArgs } from "../src/lib/ides";
 import { findRanges, replaceRanges } from "../src/lib/search";
 import { themes, nextTheme, presets } from "../src/lib/appearance";
 import {
@@ -412,6 +422,59 @@ test("terminal root helpers normalize, deduplicate, and format paths cleanly", (
   expect(pathParentLabel("/")).toBe("");
 });
 
+test("terminal directories support pinning to top and reordering immutably within sections", () => {
+  const roots = ["D:\\One", "D:\\Two", "D:\\Three", "D:\\Four"];
+  let pinned = togglePinnedRoot([], "d:/three/");
+  expect(pinned).toEqual(["d:/three"]);
+  expect(isRootPinned(pinned, "D:\\Three")).toBe(true);
+  expect(isRootPinned(pinned, "D:\\One")).toBe(false);
+
+  pinned = togglePinnedRoot(pinned, "D:\\One");
+  expect(sortRootsPinnedFirst(roots, pinned)).toEqual(["D:\\One", "D:\\Three", "D:\\Two", "D:\\Four"]);
+
+  // Drag reorder preserves immutability and supports Windows case-insensitive matching
+  expect(reorderProjectRoots(roots, "d:/four", "D:\\Two", "before")).toEqual([
+    "D:\\One",
+    "D:\\Four",
+    "D:\\Two",
+    "D:\\Three",
+  ]);
+  expect(reorderProjectRoots(roots, "D:\\One", "D:\\Three", "after")).toEqual([
+    "D:\\Two",
+    "D:\\Three",
+    "D:\\One",
+    "D:\\Four",
+  ]);
+  expect(roots).toEqual(["D:\\One", "D:\\Two", "D:\\Three", "D:\\Four"]);
+
+  // Move stays within the pinned or unpinned section
+  const movedPinned = moveProjectRootInSection(roots, pinned, "D:\\Three", -1);
+  expect(sortRootsPinnedFirst(movedPinned, pinned)).toEqual([
+    "D:\\Three",
+    "D:\\One",
+    "D:\\Two",
+    "D:\\Four",
+  ]);
+  // Moving the last pinned item down cannot cross into unpinned
+  expect(sortRootsPinnedFirst(moveProjectRootInSection(roots, pinned, "D:\\Three", 1), pinned)).toEqual([
+    "D:\\One",
+    "D:\\Three",
+    "D:\\Two",
+    "D:\\Four",
+  ]);
+  // Unpinned moves cleanly within unpinned
+  expect(sortRootsPinnedFirst(moveProjectRootInSection(roots, pinned, "D:\\Four", -1), pinned)).toEqual([
+    "D:\\One",
+    "D:\\Three",
+    "D:\\Four",
+    "D:\\Two",
+  ]);
+
+  // Unpinning returns directory to normal section
+  pinned = togglePinnedRoot(pinned, "D:\\THREE");
+  expect(isRootPinned(pinned, "D:\\Three")).toBe(false);
+});
+
 test("reusable profile helpers resolve relative subfolders, override legacy absolute paths, and stay immutable", () => {
   expect(resolvePaneCwd("D:\\Github\\app", "")).toBe("D:\\Github\\app");
   expect(resolvePaneCwd("D:\\Github\\app", ".")).toBe("D:\\Github\\app");
@@ -612,5 +675,153 @@ test("getAutoRefreshProviders selects connected visible providers and top bar pr
   ]);
   expect(getAutoRefreshProviders(["claude"], hiddenCodexAndClaude, "claude", false)).toEqual([
     "agy",
+  ]);
+});
+
+test("resolveRootDropSlot maps pointer Y to valid insertion slots and suppresses no-ops", () => {
+  const rows = [
+    { root: "D:\\a", key: "d:\\a", midY: 100 },
+    { root: "D:\\b", key: "d:\\b", midY: 150 },
+    { root: "D:\\c", key: "d:\\c", midY: 200 },
+  ];
+
+  // Single row or unknown key cannot be reordered
+  expect(resolveRootDropSlot([rows[0]], "d:\\a", 50)).toBeNull();
+  expect(resolveRootDropSlot(rows, "d:\\missing", 50)).toBeNull();
+
+  // Dragging first item (index 0)
+  expect(resolveRootDropSlot(rows, "d:\\a", 80)).toBeNull();
+  expect(resolveRootDropSlot(rows, "d:\\a", 120)).toBeNull();
+  expect(resolveRootDropSlot(rows, "d:\\a", 170)).toEqual({
+    root: "D:\\c",
+    key: "d:\\c",
+    position: "before",
+  });
+  expect(resolveRootDropSlot(rows, "d:\\a", 230)).toEqual({
+    root: "D:\\c",
+    key: "d:\\c",
+    position: "after",
+  });
+
+  // Dragging last item (index 2)
+  expect(resolveRootDropSlot(rows, "d:\\c", 80)).toEqual({
+    root: "D:\\a",
+    key: "d:\\a",
+    position: "before",
+  });
+  expect(resolveRootDropSlot(rows, "d:\\c", 120)).toEqual({
+    root: "D:\\b",
+    key: "d:\\b",
+    position: "before",
+  });
+  expect(resolveRootDropSlot(rows, "d:\\c", 180)).toBeNull();
+  expect(resolveRootDropSlot(rows, "d:\\c", 230)).toBeNull();
+
+  // Dragging middle item (index 1)
+  expect(resolveRootDropSlot(rows, "d:\\b", 80)).toEqual({
+    root: "D:\\a",
+    key: "d:\\a",
+    position: "before",
+  });
+  expect(resolveRootDropSlot(rows, "d:\\b", 120)).toBeNull();
+  expect(resolveRootDropSlot(rows, "d:\\b", 170)).toBeNull();
+  expect(resolveRootDropSlot(rows, "d:\\b", 230)).toEqual({
+    root: "D:\\c",
+    key: "d:\\c",
+    position: "after",
+  });
+});
+
+test("profiles support pinning to top, preserving pinned in normalization, and filtering", () => {
+  const sample: Profile[] = [
+    {
+      id: "p1",
+      name: "Backend API",
+      description: "Starts Rust server",
+      split: false,
+      panes: [{ name: "API", cwd: "api", shell: "powershell", command: "cargo run" }],
+    },
+    {
+      id: "p2",
+      name: "Frontend Dev",
+      description: "Runs Vite",
+      pinned: true,
+      split: true,
+      panes: [{ name: "Web", cwd: "web", shell: "pwsh", command: "bun run dev" }],
+    },
+    {
+      id: "p3",
+      name: "Database Shell",
+      split: false,
+      panes: [
+        {
+          name: "DB",
+          cwd: "",
+          shell: "bash",
+          command: "",
+          steps: [{ id: "s1", action: "run", command: "psql local", delaySecs: 0 }],
+        },
+      ],
+    },
+  ];
+
+  // Pinned profiles sort to the top stably
+  expect(sortProfilesPinnedFirst(sample).map((p) => p.id)).toEqual(["p2", "p1", "p3"]);
+
+  // Toggle pin immutably
+  const toggled = toggleProfilePinned(sample, "p3");
+  expect(sample[2].pinned).toBeUndefined();
+  expect(sortProfilesPinnedFirst(toggled).map((p) => p.id)).toEqual(["p2", "p3", "p1"]);
+  expect(sortProfilesPinnedFirst(toggleProfilePinned(toggled, "p2")).map((p) => p.id)).toEqual([
+    "p3",
+    "p1",
+    "p2",
+  ]);
+
+  // Normalization preserves boolean pinned
+  const normalized = normalizeProfiles(toggled);
+  expect(normalized.find((p) => p.id === "p2")?.pinned).toBe(true);
+  expect(normalized.find((p) => p.id === "p3")?.pinned).toBe(true);
+  expect(normalized.find((p) => p.id === "p1")?.pinned).toBeUndefined();
+
+  // Filter matches name, description, pane name, shell, and step commands, staying pinned-first
+  expect(filterProfiles(toggled, "").map((p) => p.id)).toEqual(["p2", "p3", "p1"]);
+  expect(filterProfiles(toggled, "vite").map((p) => p.id)).toEqual(["p2"]);
+  expect(filterProfiles(toggled, "psql").map((p) => p.id)).toEqual(["p3"]);
+  expect(filterProfiles(toggled, "cargo").map((p) => p.id)).toEqual(["p1"]);
+  expect(filterProfiles(toggled, "nonexistent")).toEqual([]);
+});
+
+test("IDE config helpers normalize, deduplicate detected IDEs, and split args safely", () => {
+  const normalized = normalizeIdeEntries([
+    { id: "1", name: "VS Code", command: "code", args: "--reuse-window" },
+    { id: "1", name: "Duplicate ID", command: "cursor" },
+    { id: "", name: "Invalid", command: "zed" },
+    null,
+  ]);
+  expect(normalized).toEqual([
+    { id: "1", name: "VS Code", command: "code", args: "--reuse-window" },
+  ]);
+
+  let seq = 10;
+  const merged = mergeDetectedIdes(
+    normalized,
+    [
+      { name: "vs code", command: "C:\\Program Files\\Microsoft VS Code\\Code.exe" },
+      { name: "Cursor", command: "C:\\Users\\me\\AppData\\Local\\Programs\\cursor\\Cursor.exe" },
+      { name: "Other", command: "CODE" },
+      { name: "Zed", command: "zed" },
+    ],
+    () => `id-${seq++}`,
+  );
+  expect(merged.addedCount).toBe(2);
+  expect(merged.entries.map((e) => e.name)).toEqual(["VS Code", "Cursor", "Zed"]);
+
+  expect(splitIdeArgs("")).toEqual([]);
+  expect(splitIdeArgs(`--reuse-window --profile "Work Profile" 'foo bar'`)).toEqual([
+    "--reuse-window",
+    "--profile",
+    "Work Profile",
+    "foo bar",
   ]);
 });

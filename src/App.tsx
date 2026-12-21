@@ -6,9 +6,11 @@ import {
   blankPane,
   normalizeProfiles,
   pathBaseName,
+  sortProfilesPinnedFirst,
   uniquePaths,
   type Session,
 } from "./lib/workbench";
+import { useIdeEntries } from "./lib/ides";
 import { AppWindow, SquareTerminal, Clock3 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -131,6 +133,9 @@ export function App() {
   const [terminalSidebarOpen, setTerminalSidebarOpen] = useState(true);
   const [openNewProfile, setOpenNewProfile] = useState(false);
   const consumeNewProfile = useCallback(() => setOpenNewProfile(false), []);
+  const [openIdeSettings, setOpenIdeSettings] = useState(false);
+  const consumeOpenIdeSettings = useCallback(() => setOpenIdeSettings(false), []);
+  const { ides, setIdes } = useIdeEntries();
   const [sidebarWidth, setSidebarWidth] = useState(264);
   const [mainView, setMainView] = useState<MainView>("notes");
 
@@ -584,7 +589,7 @@ export function App() {
     ]);
     setSettings(freshSettings);
     if (Array.isArray(freshProfiles)) {
-      const normalized = normalizeProfiles(freshProfiles);
+      const normalized = sortProfilesPinnedFirst(normalizeProfiles(freshProfiles));
       if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
         skipNextProfileSaveRef.current = true;
         work.setProfiles(normalized);
@@ -752,7 +757,7 @@ export function App() {
         setPillConfig(normalizePillConfig(loadedPill));
         setAutostartEnabled(Boolean(loadedAutostart));
         if (Array.isArray(loadedProfiles)) {
-          const normalized = normalizeProfiles(loadedProfiles);
+          const normalized = sortProfilesPinnedFirst(normalizeProfiles(loadedProfiles));
           if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
             skipNextProfileSaveRef.current = true;
             work.setProfiles(normalized);
@@ -1200,9 +1205,25 @@ export function App() {
                 <TerminalSidebar
                   work={work}
                   vault={vault}
+                  ides={ides}
                   onCloseSession={closeTerminalSession}
                   onOpenExplorer={(path) => {
                     void api.openFolderInExplorer(path).catch((err) => notify("error", String(err)));
+                  }}
+                  onOpenIde={(path, ide) => {
+                    void api
+                      .openFolderInIde(path, ide.command, ide.args)
+                      .catch((err) => notify("error", String(err)));
+                  }}
+                  onOpenIdeSettings={() => {
+                    setMainView("settings");
+                    setOpenIdeSettings(true);
+                  }}
+                  onCopyPath={(path) => {
+                    void navigator.clipboard
+                      .writeText(path)
+                      .then(() => notify("info", "Path copied to clipboard"))
+                      .catch(() => notify("error", "Could not copy path"));
                   }}
                   onNewProfile={() => setOpenNewProfile(true)}
                 />
@@ -1338,6 +1359,10 @@ export function App() {
                 autostartBusy={autostartBusy}
                 onToggleAutostart={handleToggleAutostart}
                 activeVaultDir={syncStatus?.vaultDir ?? ""}
+                ides={ides}
+                onChangeIdes={setIdes}
+                openIdeSettings={openIdeSettings}
+                onConsumeOpenIdeSettings={consumeOpenIdeSettings}
                 onUpdateSettings={updateSettings}
                 onOpenVaultInExplorer={() => {
                   if (syncStatus?.vaultDir) {

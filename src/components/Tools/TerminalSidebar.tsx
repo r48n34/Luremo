@@ -3,22 +3,30 @@ import {
   ChevronDown,
   ChevronRight,
   Clock3,
+  Code2,
+  Copy,
   ExternalLink,
   Folder,
   FolderOpen,
   FolderPlus,
+  Pin,
   Plus,
   Search,
+  Settings2,
   SquareTerminal,
   Trash2,
   X,
 } from "lucide-react";
+import type { IdeEntry } from "../../lib/ides";
 import { api } from "../../lib/tauri";
 import {
   blankPane,
+  isRootPinned,
   pathBaseName,
   pathParentLabel,
+  resolveRootDropSlot,
   rootKey,
+  sortRootsPinnedFirst,
   type Session,
   type Workbench,
 } from "../../lib/workbench";
@@ -27,8 +35,12 @@ import { TermIcon } from "./ProfileMetaControls";
 interface TerminalSidebarProps {
   work: Workbench;
   vault: string;
+  ides: IdeEntry[];
   onCloseSession: (session: Session) => void;
   onOpenExplorer: (path: string) => void;
+  onOpenIde: (path: string, ide: IdeEntry) => void;
+  onOpenIdeSettings: () => void;
+  onCopyPath: (path: string) => void;
   onNewProfile: () => void;
 }
 
@@ -38,22 +50,79 @@ interface MenuState {
   left: number;
 }
 
+interface DropTargetState {
+  root: string;
+  key: string;
+  position: "before" | "after";
+}
+
+interface DragState {
+  root: string;
+  key: string;
+  pinned: boolean;
+  x: number;
+  y: number;
+}
+
+interface PendingDrag {
+  root: string;
+  key: string;
+  pinned: boolean;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  active: boolean;
+}
+
+const DRAG_THRESHOLD_PX = 4;
+
 export function TerminalSidebar({
   work,
   vault,
+  ides,
   onCloseSession,
   onOpenExplorer,
+  onOpenIde,
+  onOpenIdeSettings,
+  onCopyPath,
   onNewProfile,
 }: TerminalSidebarProps) {
-  const { roots, selectedRoot, setSelectedRoot, addRoot, removeRoot, profiles, sessions, active, setActive } =
-    work;
+  const {
+    roots,
+    pinnedRoots,
+    selectedRoot,
+    setSelectedRoot,
+    addRoot,
+    removeRoot,
+    togglePinRoot,
+    reorderRoots,
+    moveRoot,
+    profiles,
+    sessions,
+    active,
+    setActive,
+  } = work;
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
   const [draftPath, setDraftPath] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [contextMenu, setContextMenu] = useState<MenuState | null>(null);
+  const [dragState, setDragState] = useState<DragState | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const pendingDragRef = useRef<PendingDrag | null>(null);
+  const dropTargetRef = useRef<DropTargetState | null>(null);
+  const suppressClickRef = useRef(false);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+  const reorderRootsRef = useRef(reorderRoots);
+  reorderRootsRef.current = reorderRoots;
+
+  useEffect(() => () => cleanupDragRef.current?.(), []);
 
   useEffect(() => {
     if (adding) {
@@ -82,13 +151,50 @@ export function TerminalSidebar({
     };
   }, [menu]);
 
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (contextMenuRef.current?.contains(target)) return;
+      setContextMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setContextMenu(null);
+      }
+    };
+    const onClose = () => setContextMenu(null);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onClose);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [contextMenu]);
+
+  const validIdes = useMemo(() => ides.filter((ide) => ide.command.trim().length > 0), [ides]);
+
+  const isFiltering = query.trim().length > 0;
   const filteredRoots = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return roots;
-    return roots.filter(
+    const base = sortRootsPinnedFirst(roots, pinnedRoots);
+    if (!q) return base;
+    return base.filter(
       (r) => r.toLowerCase().includes(q) || pathBaseName(r).toLowerCase().includes(q),
     );
-  }, [query, roots]);
+  }, [pinnedRoots, query, roots]);
+
+  const pinnedList = useMemo(
+    () => filteredRoots.filter((r) => isRootPinned(pinnedRoots, r)),
+    [filteredRoots, pinnedRoots],
+  );
+  const unpinnedList = useMemo(
+    () => filteredRoots.filter((r) => !isRootPinned(pinnedRoots, r)),
+    [filteredRoots, pinnedRoots],
+  );
 
   const sessionsByRoot = useMemo(() => {
     const map = new Map<string, Session[]>();
@@ -130,17 +236,34 @@ export function TerminalSidebar({
     setActive("");
   };
 
+  const openProfileMenuAt = (root: string, anchorLeft: number, anchorTop: number, anchorBottom: number) => {
+    const menuWidth = 224;
+    const estHeight = Math.min(320, 110 + profiles.length * 42);
+    const left = Math.min(Math.max(8, anchorLeft), window.innerWidth - menuWidth - 8);
+    const top =
+      anchorBottom + 4 + estHeight > window.innerHeight
+        ? Math.max(8, anchorTop - estHeight - 4)
+        : anchorBottom + 4;
+    setContextMenu(null);
+    setMenu((prev) => (prev && rootKey(prev.root) === rootKey(root) ? null : { root, top, left }));
+  };
+
   const openProfileMenu = (e: React.MouseEvent<HTMLButtonElement>, root: string) => {
     e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
-    const menuWidth = 224;
-    const estHeight = Math.min(320, 110 + profiles.length * 42);
-    const left = Math.min(Math.max(8, rect.left), window.innerWidth - menuWidth - 8);
-    const top =
-      rect.bottom + 4 + estHeight > window.innerHeight
-        ? Math.max(8, rect.top - estHeight - 4)
-        : rect.bottom + 4;
-    setMenu((prev) => (prev && rootKey(prev.root) === rootKey(root) ? null : { root, top, left }));
+    openProfileMenuAt(root, rect.left, rect.top, rect.bottom);
+  };
+
+  const openContextMenu = (e: React.MouseEvent<HTMLDivElement>, root: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuWidth = 232;
+    const itemCount = 6 + (validIdes.length > 0 ? validIdes.length + 1 : 1);
+    const estHeight = Math.min(440, 44 + itemCount * 32);
+    const left = Math.min(Math.max(8, e.clientX), window.innerWidth - menuWidth - 8);
+    const top = Math.min(Math.max(8, e.clientY), window.innerHeight - estHeight - 8);
+    setMenu(null);
+    setContextMenu({ root, top, left });
   };
 
   const launchQuickShell = (root: string) => {
@@ -193,6 +316,286 @@ export function TerminalSidebar({
         >
           <X size={12} />
         </button>
+      </div>
+    );
+  };
+
+  const startPointerDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    root: string,
+    key: string,
+    pinned: boolean,
+    canDrag: boolean,
+  ) => {
+    if (!canDrag || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, a, select, textarea")) return;
+
+    cleanupDragRef.current?.();
+    const pending: PendingDrag = {
+      root,
+      key,
+      pinned,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      active: false,
+    };
+    pendingDragRef.current = pending;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onCancel);
+      document.body.classList.remove("is-term-root-dragging");
+      pendingDragRef.current = null;
+      dropTargetRef.current = null;
+      cleanupDragRef.current = null;
+      setDragState(null);
+      setDropTarget(null);
+    };
+
+    const finish = (commit: boolean) => {
+      const wasActive = pending.active;
+      const drop = dropTargetRef.current;
+      cleanup();
+      if (wasActive) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        if (commit && drop) {
+          reorderRootsRef.current(pending.root, drop.root, drop.position);
+        }
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      if (!pending.active) {
+        if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        pending.active = true;
+        setMenu(null);
+        setContextMenu(null);
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-term-root-dragging");
+        setDragState({
+          root: pending.root,
+          key: pending.key,
+          pinned: pending.pinned,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
+      } else if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${ev.clientX + 12}px, ${ev.clientY - 14}px, 0)`;
+      }
+
+      const rowEls = Array.from(
+        listRef.current?.querySelectorAll<HTMLElement>(".term-root-row") ?? [],
+      ).filter((el) => el.dataset.rootPinned === String(pending.pinned));
+      const rows = rowEls
+        .map((el) => {
+          const rect = el.getBoundingClientRect();
+          return {
+            root: el.dataset.rootPath ?? "",
+            key: el.dataset.rootKey ?? "",
+            midY: rect.top + rect.height / 2,
+          };
+        })
+        .filter((row) => Boolean(row.key && row.root));
+
+      const nextTarget = resolveRootDropSlot(rows, pending.key, ev.clientY);
+      const prev = dropTargetRef.current;
+      const changed =
+        prev?.key !== nextTarget?.key || prev?.position !== nextTarget?.position;
+      if (changed) {
+        dropTargetRef.current = nextTarget;
+        setDropTarget(nextTarget);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      finish(true);
+    };
+
+    const onCancel = () => {
+      finish(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onCancel);
+  };
+
+  const renderRootGroup = (root: string) => {
+    const key = rootKey(root);
+    const pinned = isRootPinned(pinnedRoots, root);
+    const rootSessions = sessionsByRoot.get(key) ?? [];
+    const runningCount = rootSessions.filter((s) => !s.ended).length;
+    const isSelected = key === selectedKey;
+    const isLauncherActive = isSelected && !active;
+    const isExpanded = !collapsed[key] && rootSessions.length > 0;
+    const baseName = pathBaseName(root);
+    const parentLabel = pathParentLabel(root);
+    const isDragging = dragState !== null && dragState.key === key;
+    const dropPos = dropTarget?.key === key ? dropTarget.position : null;
+    const sectionCount = pinned ? pinnedList.length : unpinnedList.length;
+    const canDrag = !isFiltering && sectionCount > 1;
+
+    return (
+      <div key={key} className="term-root-group">
+        <div
+          className={[
+            "term-root-row",
+            isSelected ? "is-selected" : "",
+            isLauncherActive ? "is-launcher" : "",
+            pinned ? "is-pinned" : "",
+            canDrag ? "is-draggable" : "",
+            isDragging ? "is-dragging" : "",
+            dropPos === "before" ? "is-drop-before" : "",
+            dropPos === "after" ? "is-drop-after" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-root-key={key}
+          data-root-path={root}
+          data-root-pinned={String(pinned)}
+          onPointerDown={(e) => startPointerDrag(e, root, key, pinned, canDrag)}
+          onContextMenu={(e) => openContextMenu(e, root)}
+          onClick={() => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            setSelectedRoot(root);
+            setActive("");
+          }}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+              e.preventDefault();
+              moveRoot(root, e.key === "ArrowUp" ? -1 : 1);
+              return;
+            }
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setSelectedRoot(root);
+              setActive("");
+            }
+          }}
+          title={canDrag ? `${root}\nDrag or Alt+↑/↓ to reorder` : root}
+        >
+          {rootSessions.length > 0 ? (
+            <button
+              type="button"
+              className="term-root-chevron"
+              aria-label={isExpanded ? "Collapse sessions" : "Expand sessions"}
+              onClick={(e) => {
+                e.stopPropagation();
+                setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
+              }}
+            >
+              {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            </button>
+          ) : (
+            <span className="term-root-chevron-spacer" aria-hidden="true" />
+          )}
+
+          <span className="term-root-icon">
+            {isSelected ? <FolderOpen size={14} /> : <Folder size={14} />}
+          </span>
+
+          <div className="term-root-meta">
+            <span className="term-root-name">{baseName}</span>
+            {parentLabel && <span className="term-root-sub">{parentLabel}</span>}
+          </div>
+
+          {pinned && (
+            <span className="term-root-pin-indicator" aria-hidden="true" title="Pinned">
+              <Pin size={11} />
+            </span>
+          )}
+
+          {runningCount > 0 && (
+            <span
+              className="term-root-live-badge"
+              title={`${runningCount} running session${runningCount === 1 ? "" : "s"}`}
+            >
+              {runningCount}
+            </span>
+          )}
+
+          <div className="term-root-actions">
+            <button
+              type="button"
+              className={`aui-icon-btn ${pinned ? "is-pinned" : ""}`}
+              title={pinned ? "Unpin directory" : "Pin directory to top"}
+              aria-label={pinned ? `Unpin ${baseName}` : `Pin ${baseName}`}
+              aria-pressed={pinned}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePinRoot(root);
+              }}
+            >
+              <Pin size={12} />
+            </button>
+            <button
+              type="button"
+              className="aui-icon-btn term-run-menu-btn"
+              title="Run profile in this directory"
+              aria-label={`Run profile in ${baseName}`}
+              onClick={(e) => openProfileMenu(e, root)}
+            >
+              <Plus size={13} />
+            </button>
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title="Open in Explorer"
+              aria-label={`Open ${baseName} in Explorer`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenExplorer(root);
+              }}
+            >
+              <ExternalLink size={12} />
+            </button>
+            <button
+              type="button"
+              className="aui-icon-btn danger"
+              title="Remove directory from list"
+              aria-label={`Remove ${baseName}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                removeRoot(root);
+              }}
+            >
+              <Trash2 size={12} />
+            </button>
+          </div>
+        </div>
+
+        {isExpanded && (
+          <div className="term-session-list">
+            {rootSessions.map((s) => renderSessionRow(s, root))}
+          </div>
+        )}
       </div>
     );
   };
@@ -343,115 +746,21 @@ export function TerminalSidebar({
         ) : filteredRoots.length === 0 ? (
           <div className="term-sidebar-no-match">No directories match "{query}".</div>
         ) : (
-          <div className="term-root-list">
-            {filteredRoots.map((root) => {
-              const key = rootKey(root);
-              const rootSessions = sessionsByRoot.get(key) ?? [];
-              const runningCount = rootSessions.filter((s) => !s.ended).length;
-              const isSelected = key === selectedKey;
-              const isLauncherActive = isSelected && !active;
-              const isExpanded = !collapsed[key] && rootSessions.length > 0;
-              const baseName = pathBaseName(root);
-              const parentLabel = pathParentLabel(root);
-
-              return (
-                <div key={key} className="term-root-group">
-                  <div
-                    className={`term-root-row ${isSelected ? "is-selected" : ""} ${isLauncherActive ? "is-launcher" : ""}`}
-                    onClick={() => {
-                      setSelectedRoot(root);
-                      setActive("");
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setSelectedRoot(root);
-                        setActive("");
-                      }
-                    }}
-                    title={root}
-                  >
-                    {rootSessions.length > 0 ? (
-                      <button
-                        type="button"
-                        className="term-root-chevron"
-                        aria-label={isExpanded ? "Collapse sessions" : "Expand sessions"}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }));
-                        }}
-                      >
-                        {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                      </button>
-                    ) : (
-                      <span className="term-root-chevron-spacer" aria-hidden="true" />
-                    )}
-
-                    <span className="term-root-icon">
-                      {isSelected ? <FolderOpen size={14} /> : <Folder size={14} />}
-                    </span>
-
-                    <div className="term-root-meta">
-                      <span className="term-root-name">{baseName}</span>
-                      {parentLabel && <span className="term-root-sub">{parentLabel}</span>}
-                    </div>
-
-                    {runningCount > 0 && (
-                      <span
-                        className="term-root-live-badge"
-                        title={`${runningCount} running session${runningCount === 1 ? "" : "s"}`}
-                      >
-                        {runningCount}
-                      </span>
-                    )}
-
-                    <div className="term-root-actions">
-                      <button
-                        type="button"
-                        className="aui-icon-btn term-run-menu-btn"
-                        title="Run profile in this directory"
-                        aria-label={`Run profile in ${baseName}`}
-                        onClick={(e) => openProfileMenu(e, root)}
-                      >
-                        <Plus size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="aui-icon-btn"
-                        title="Open in Explorer"
-                        aria-label={`Open ${baseName} in Explorer`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenExplorer(root);
-                        }}
-                      >
-                        <ExternalLink size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="aui-icon-btn danger"
-                        title="Remove directory from list"
-                        aria-label={`Remove ${baseName}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeRoot(root);
-                        }}
-                      >
-                        <Trash2 size={12} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {isExpanded && (
-                    <div className="term-session-list">
-                      {rootSessions.map((s) => renderSessionRow(s, root))}
-                    </div>
-                  )}
+          <div ref={listRef} className="term-root-list">
+            {pinnedList.length > 0 && (
+              <>
+                <div className="term-root-section-label">
+                  <Pin size={11} /> Pinned
                 </div>
-              );
-            })}
+                {pinnedList.map(renderRootGroup)}
+                {unpinnedList.length > 0 && (
+                  <div className="term-root-section-label term-root-section-spaced">
+                    Directories
+                  </div>
+                )}
+              </>
+            )}
+            {unpinnedList.map(renderRootGroup)}
           </div>
         )}
 
@@ -475,6 +784,165 @@ export function TerminalSidebar({
           </div>
         )}
       </div>
+
+      {dragState && (
+        <div
+          ref={ghostRef}
+          className="term-root-drag-ghost"
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(${dragState.x + 12}px, ${dragState.y - 14}px, 0)`,
+          }}
+        >
+          <Folder size={13} />
+          <span>{pathBaseName(dragState.root)}</span>
+        </div>
+      )}
+
+      {contextMenu && (
+        <div
+          ref={contextMenuRef}
+          className="term-menu-popover term-context-menu"
+          role="menu"
+          aria-label={`Actions for ${pathBaseName(contextMenu.root)}`}
+          style={{ top: contextMenu.top, left: contextMenu.left }}
+        >
+          <div className="term-menu-header" title={contextMenu.root}>
+            {pathBaseName(contextMenu.root)}
+          </div>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              const left = contextMenu.left;
+              const top = contextMenu.top;
+              openProfileMenuAt(target, left, top, top);
+            }}
+          >
+            <Plus size={14} />
+            <span className="term-menu-item-body">
+              <strong>Run profile…</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              launchQuickShell(target);
+            }}
+          >
+            <SquareTerminal size={14} />
+            <span className="term-menu-item-body">
+              <strong>Quick shell</strong>
+            </span>
+          </button>
+
+          <div className="term-menu-divider" />
+          {validIdes.map((ide) => (
+            <button
+              key={ide.id}
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const target = contextMenu.root;
+                setContextMenu(null);
+                onOpenIde(target, ide);
+              }}
+            >
+              <Code2 size={14} />
+              <span className="term-menu-item-body">
+                <strong>Open in {ide.name.trim() || "IDE"}</strong>
+              </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setContextMenu(null);
+              onOpenIdeSettings();
+            }}
+          >
+            <Settings2 size={14} />
+            <span className="term-menu-item-body">
+              <strong>{validIdes.length > 0 ? "Manage IDEs…" : "Configure IDEs…"}</strong>
+            </span>
+          </button>
+
+          <div className="term-menu-divider" />
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              onOpenExplorer(target);
+            }}
+          >
+            <ExternalLink size={14} />
+            <span className="term-menu-item-body">
+              <strong>Open in Explorer</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              togglePinRoot(target);
+            }}
+          >
+            <Pin size={14} />
+            <span className="term-menu-item-body">
+              <strong>
+                {isRootPinned(pinnedRoots, contextMenu.root) ? "Unpin directory" : "Pin directory"}
+              </strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              onCopyPath(target);
+            }}
+          >
+            <Copy size={14} />
+            <span className="term-menu-item-body">
+              <strong>Copy path</strong>
+            </span>
+          </button>
+
+          <div className="term-menu-divider" />
+          <button
+            type="button"
+            className="term-menu-item danger"
+            role="menuitem"
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              removeRoot(target);
+            }}
+          >
+            <Trash2 size={14} />
+            <span className="term-menu-item-body">
+              <strong>Remove from list</strong>
+            </span>
+          </button>
+        </div>
+      )}
 
       {menu && (
         <div
@@ -518,6 +986,7 @@ export function TerminalSidebar({
                     `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`}
                 </small>
               </span>
+              {p.pinned && <Pin size={11} className="term-menu-pin" aria-label="Pinned" />}
             </button>
           ))}
           <div className="term-menu-divider" />

@@ -258,6 +258,20 @@ fn open_folder_in_explorer(path: String) -> Result<(), String> {
     os_nav::open_folder_in_explorer(&path)
 }
 
+#[tauri::command]
+fn detect_installed_ides() -> Vec<os_nav::DetectedIde> {
+    os_nav::detect_installed_ides()
+}
+
+#[tauri::command]
+fn open_folder_in_ide(
+    folder: String,
+    command: String,
+    args: Option<String>,
+) -> Result<(), String> {
+    os_nav::open_folder_in_ide(&folder, &command, args.as_deref())
+}
+
 // Temporarily disable GitHub browser (Device Flow OAuth) sign-in.
 const GITHUB_BROWSER_SIGN_IN_ENABLED: bool = false;
 const GITHUB_BROWSER_SIGN_IN_DISABLED_MSG: &str =
@@ -601,6 +615,8 @@ pub fn run() {
             pill::reset_pill_position,
             pill::get_pill_panel_placement,
             pill::resize_pill_window,
+            pill::drag_pill_window,
+            pill::end_pill_drag,
             pill::get_pill_weather,
             pill::refresh_pill_weather,
             pill::publish_ai_usage_summary,
@@ -625,6 +641,8 @@ pub fn run() {
             get_terminal_profiles,
             save_terminal_profiles,
             open_folder_in_explorer,
+            detect_installed_ides,
+            open_folder_in_ide,
             github_device_flow_start,
             github_device_flow_poll,
             github_login_with_token,

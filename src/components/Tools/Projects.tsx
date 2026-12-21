@@ -7,8 +7,10 @@ import {
   ExternalLink,
   FolderOpen,
   Pencil,
+  Pin,
   Play,
   Plus,
+  Search,
   SquareTerminal,
   Trash2,
   X,
@@ -18,6 +20,7 @@ import {
   blankPane,
   blankStep,
   clampDelaySecs,
+  filterProfiles,
   getPaneSteps,
   isAbsolutePath,
   isLegacyAbsoluteCwd,
@@ -462,9 +465,24 @@ function JobPaneFields({
 }
 
 export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile }: Props) {
-  const { start, startOnRoot, profiles, setProfiles, selectedRoot, addRoot } = work;
+  const { start, startOnRoot, profiles, setProfiles, togglePinProfile, selectedRoot, addRoot } =
+    work;
   const [draft, set] = useState<Profile | null>(null);
   const [inlineRoot, setInlineRoot] = useState("");
+  const [profileQuery, setProfileQuery] = useState("");
+
+  const filteredProfiles = useMemo(
+    () => filterProfiles(profiles, profileQuery),
+    [profiles, profileQuery],
+  );
+  const pinnedProfiles = useMemo(
+    () => filteredProfiles.filter((p) => Boolean(p.pinned)),
+    [filteredProfiles],
+  );
+  const unpinnedProfiles = useMemo(
+    () => filteredProfiles.filter((p) => !p.pinned),
+    [filteredProfiles],
+  );
 
   useEffect(() => {
     if (openNewProfile) {
@@ -494,12 +512,124 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
       ...profile,
       id: crypto.randomUUID(),
       name: `${profile.name} (copy)`,
+      pinned: false,
       panes: profile.panes.map((pane) => ({
         ...pane,
         steps: pane.steps?.map((s) => ({ ...s, id: crypto.randomUUID() })),
       })),
     };
     setProfiles((prev) => [copy, ...prev]);
+  };
+
+  const renderProfileCard = (p: Profile) => {
+    const hasLegacy = profileHasLegacyAbsoluteCwd(p);
+    const colorHex = termColorHex(p.color);
+    const envCount = Object.keys(parseEnvText(p.env)).length;
+    const stepCount = p.panes.reduce(
+      (sum, t) => sum + getPaneSteps(t).filter((s) => s.command.trim().length > 0).length,
+      0,
+    );
+    const subpaths = p.panes
+      .map((t) => t.cwd.trim())
+      .filter((cwd) => cwd && (cwd.includes("${workspaceFolder}") || !isAbsolutePath(cwd)));
+    const isPinned = Boolean(p.pinned);
+    return (
+      <div
+        className={`tool-card tool-row term-profile-card ${isPinned ? "is-pinned" : ""}`}
+        key={p.id}
+        style={colorHex ? { borderLeftWidth: 3, borderLeftColor: colorHex } : undefined}
+      >
+        <span
+          className="term-profile-badge-icon"
+          style={
+            colorHex
+              ? {
+                  backgroundColor: `color-mix(in srgb, ${colorHex} 16%, transparent)`,
+                  borderColor: `color-mix(in srgb, ${colorHex} 40%, transparent)`,
+                  color: colorHex,
+                }
+              : undefined
+          }
+        >
+          <TermIcon name={p.icon} size={18} color={p.color} />
+        </span>
+        <div className="grow">
+          <div className="term-profile-title-row">
+            <strong>{p.name}</strong>
+            {hasLegacy && (
+              <span
+                className="term-badge is-warn"
+                title="Contains a legacy absolute path. Edit to clear it; launching runs in the selected directory instead."
+              >
+                Legacy path
+              </span>
+            )}
+            {envCount > 0 && <span className="term-badge">{envCount} env</span>}
+            {stepCount > 0 && (
+              <span className="term-badge">
+                {stepCount} cmd{stepCount === 1 ? "" : "s"}
+              </span>
+            )}
+          </div>
+          {p.description && <small className="term-profile-desc">{p.description}</small>}
+          <small>
+            {p.panes.map((t) => t.name).join(" · ")} · {p.split ? "Split" : "Tabs"}
+            {subpaths.length > 0
+              ? ` · ${subpaths.join(", ")}`
+              : p.defaultCwd?.trim()
+                ? ` · ${p.defaultCwd.trim()}`
+                : " · Runs at root"}
+          </small>
+        </div>
+        <button
+          type="button"
+          className={`aui-icon-btn term-profile-pin-btn ${isPinned ? "is-pinned" : ""}`}
+          title={isPinned ? "Unpin profile" : "Pin profile to top"}
+          aria-label={isPinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
+          aria-pressed={isPinned}
+          onClick={() => togglePinProfile(p.id)}
+        >
+          <Pin size={14} />
+        </button>
+        <button
+          className="aui-icon-btn"
+          title="Duplicate profile"
+          onClick={() => duplicateProfile(p)}
+        >
+          <Copy size={14} />
+        </button>
+        <button
+          className="aui-icon-btn"
+          title="Edit profile"
+          onClick={() => set(makeEditableProfile(p))}
+        >
+          <Pencil size={14} />
+        </button>
+        <button
+          className="aui-icon-btn danger"
+          title="Remove profile"
+          onClick={() => {
+            if (confirm("Delete profile " + p.name + "?"))
+              setProfiles((prev) => prev.filter((x) => x.id !== p.id));
+          }}
+        >
+          <Trash2 size={14} />
+        </button>
+        <button
+          className="aui-btn aui-btn-primary"
+          disabled={!selectedRoot}
+          title={
+            selectedRoot
+              ? `Run in ${selectedRoot}`
+              : "Add or select a directory on the left first"
+          }
+          onClick={() => startOnRoot(p, selectedRoot)}
+        >
+          <Play size={14} />
+          Run
+        </button>
+      </div>
+    );
   };
 
   const draftHasLegacyDefaultCwd = Boolean(draft && isLegacyAbsoluteCwd(draft.defaultCwd));
@@ -780,9 +910,39 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           </form>
         )}
 
-        <div className="apps-section-head">
-          <h2>Saved profiles</h2>
-          {profiles.length > 0 && <span className="apps-count">{profiles.length}</span>}
+        <div className="term-profiles-head">
+          <div className="term-profiles-head-title">
+            <h2>Saved profiles</h2>
+            {profiles.length > 0 && (
+              <span className="apps-count">
+                {profileQuery.trim()
+                  ? `${filteredProfiles.length} / ${profiles.length}`
+                  : profiles.length}
+              </span>
+            )}
+          </div>
+          <div className="term-profiles-search">
+            <Search size={13} className="term-profiles-search-icon" aria-hidden="true" />
+            <input
+              type="text"
+              className="aui-input"
+              aria-label="Search saved profiles"
+              placeholder="Search profiles…"
+              value={profileQuery}
+              onChange={(e) => setProfileQuery(e.target.value)}
+            />
+            {profileQuery && (
+              <button
+                type="button"
+                className="aui-icon-btn term-profiles-search-clear"
+                title="Clear search"
+                aria-label="Clear profile search"
+                onClick={() => setProfileQuery("")}
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
         </div>
 
         {profiles.length === 0 && !draft && (
@@ -804,105 +964,35 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           </div>
         )}
 
-        {profiles.map((p) => {
-          const hasLegacy = profileHasLegacyAbsoluteCwd(p);
-          const colorHex = termColorHex(p.color);
-          const envCount = Object.keys(parseEnvText(p.env)).length;
-          const stepCount = p.panes.reduce(
-            (sum, t) => sum + getPaneSteps(t).filter((s) => s.command.trim().length > 0).length,
-            0,
-          );
-          const subpaths = p.panes
-            .map((t) => t.cwd.trim())
-            .filter((cwd) => cwd && (cwd.includes("${workspaceFolder}") || !isAbsolutePath(cwd)));
-          return (
-            <div
-              className="tool-card tool-row term-profile-card"
-              key={p.id}
-              style={colorHex ? { borderLeftWidth: 3, borderLeftColor: colorHex } : undefined}
+        {profiles.length > 0 && filteredProfiles.length === 0 && (
+          <div className="tool-card term-empty-profiles">
+            <Search size={18} />
+            <strong>No profiles match "{profileQuery.trim()}"</strong>
+            <small>Try a different name, description, command, or shell keyword.</small>
+            <button
+              type="button"
+              className="aui-btn aui-btn-sm"
+              onClick={() => setProfileQuery("")}
             >
-              <span
-                className="term-profile-badge-icon"
-                style={
-                  colorHex
-                    ? {
-                        backgroundColor: `color-mix(in srgb, ${colorHex} 16%, transparent)`,
-                        borderColor: `color-mix(in srgb, ${colorHex} 40%, transparent)`,
-                        color: colorHex,
-                      }
-                    : undefined
-                }
-              >
-                <TermIcon name={p.icon} size={18} color={p.color} />
-              </span>
-              <div className="grow">
-                <div className="term-profile-title-row">
-                  <strong>{p.name}</strong>
-                  {hasLegacy && (
-                    <span
-                      className="term-badge is-warn"
-                      title="Contains a legacy absolute path. Edit to clear it; launching runs in the selected directory instead."
-                    >
-                      Legacy path
-                    </span>
-                  )}
-                  {envCount > 0 && <span className="term-badge">{envCount} env</span>}
-                  {stepCount > 0 && (
-                    <span className="term-badge">
-                      {stepCount} cmd{stepCount === 1 ? "" : "s"}
-                    </span>
-                  )}
-                </div>
-                {p.description && <small className="term-profile-desc">{p.description}</small>}
-                <small>
-                  {p.panes.map((t) => t.name).join(" · ")} · {p.split ? "Split" : "Tabs"}
-                  {subpaths.length > 0
-                    ? ` · ${subpaths.join(", ")}`
-                    : p.defaultCwd?.trim()
-                      ? ` · ${p.defaultCwd.trim()}`
-                      : " · Runs at root"}
-                </small>
-              </div>
-              <button
-                className="aui-icon-btn"
-                title="Duplicate profile"
-                onClick={() => duplicateProfile(p)}
-              >
-                <Copy size={14} />
-              </button>
-              <button
-                className="aui-icon-btn"
-                title="Edit profile"
-                onClick={() => set(makeEditableProfile(p))}
-              >
-                <Pencil size={14} />
-              </button>
-              <button
-                className="aui-icon-btn danger"
-                title="Remove profile"
-                onClick={() => {
-                  if (confirm("Delete profile " + p.name + "?"))
-                    setProfiles((prev) => prev.filter((x) => x.id !== p.id));
-                }}
-              >
-                <Trash2 size={14} />
-              </button>
-              <button
-                className="aui-btn aui-btn-primary"
-                disabled={!selectedRoot}
-                title={
-                  selectedRoot
-                    ? `Run in ${selectedRoot}`
-                    : "Add or select a directory on the left first"
-                }
-                onClick={() => startOnRoot(p, selectedRoot)}
-              >
-                <Play size={14} />
-                Run
-              </button>
+              Clear search
+            </button>
+          </div>
+        )}
+
+        {pinnedProfiles.length > 0 && (
+          <>
+            <div className="term-profiles-section-label">
+              <Pin size={11} /> Pinned
             </div>
-          );
-        })}
+            {pinnedProfiles.map(renderProfileCard)}
+            {unpinnedProfiles.length > 0 && (
+              <div className="term-profiles-section-label term-profiles-section-spaced">
+                Profiles
+              </div>
+            )}
+          </>
+        )}
+        {unpinnedProfiles.map(renderProfileCard)}
       </div>
     </div>
   );

@@ -5,7 +5,7 @@ use crate::models::{
 };
 use crate::weather::WeatherState;
 use crate::AppState;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
@@ -31,6 +31,7 @@ pub struct PillRuntime {
     tray_toggle_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     anchored_right: Mutex<Option<i32>>,
     suppress_move_until: Mutex<Option<Instant>>,
+    is_dragging: AtomicBool,
 }
 
 impl PillRuntime {
@@ -393,7 +394,7 @@ fn windows_tray_adjacent_position(width_px: i32, height_px: i32) -> Option<(i32,
 
 pub fn handle_pill_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
     let runtime = app.state::<PillRuntime>();
-    if runtime.is_move_suppressed() {
+    if runtime.is_dragging.load(Ordering::SeqCst) || runtime.is_move_suppressed() {
         return;
     }
     let seq = runtime.move_seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -577,6 +578,9 @@ pub fn resize_pill_window(
     }
 
     let runtime = app.state::<PillRuntime>();
+    if runtime.is_dragging.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     runtime.suppress_move_events(Duration::from_millis(500));
 
     let anchor_right = runtime.anchored_right();
@@ -714,6 +718,173 @@ pub fn open_main_window(app: AppHandle, view: Option<String>) -> Result<(), Stri
     focus_main_window(&app, view)
 }
 
+#[cfg(test)]
+fn compute_drag_position(
+    cursor_x: i32,
+    cursor_y: i32,
+    offset_x: f64,
+    offset_y: f64,
+    scale: f64,
+) -> (i32, i32) {
+    compute_drag_position_impl(cursor_x, cursor_y, offset_x, offset_y, scale)
+}
+
+#[cfg(any(windows, test))]
+fn compute_drag_position_impl(
+    cursor_x: i32,
+    cursor_y: i32,
+    offset_x: f64,
+    offset_y: f64,
+    scale: f64,
+) -> (i32, i32) {
+    let s = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let ox = if offset_x.is_finite() {
+        (offset_x * s).round() as i32
+    } else {
+        0
+    };
+    let oy = if offset_y.is_finite() {
+        (offset_y * s).round() as i32
+    } else {
+        0
+    };
+    (cursor_x - ox, cursor_y - oy)
+}
+
+#[cfg(windows)]
+fn apply_drag_position_win(
+    win: &WebviewWindow,
+    offset_x: f64,
+    offset_y: f64,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Option<PhysicalPosition<i32>> {
+    use windows_sys::Win32::Foundation::{HWND, POINT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    };
+
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) } == 0 {
+        return None;
+    }
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let (next_x, next_y) = compute_drag_position_impl(pt.x, pt.y, offset_x, offset_y, scale);
+
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let hwnd = raw_hwnd.0 as HWND;
+        match (width, height) {
+            (Some(w), Some(h)) if w.is_finite() && h.is_finite() => {
+                let target_w = (w.clamp(MIN_PILL_WIDTH, MAX_PILL_WIDTH).ceil() * scale).round() as i32;
+                let target_h = (h.clamp(MIN_PILL_HEIGHT, MAX_PILL_HEIGHT).ceil() * scale).round() as i32;
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        next_x,
+                        next_y,
+                        target_w,
+                        target_h,
+                        SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
+            }
+            _ => unsafe {
+                SetWindowPos(
+                    hwnd,
+                    HWND_TOPMOST,
+                    next_x,
+                    next_y,
+                    0,
+                    0,
+                    SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            },
+        }
+        return Some(PhysicalPosition::new(next_x, next_y));
+    }
+    None
+}
+
+#[tauri::command]
+pub fn drag_pill_window(
+    app: AppHandle,
+    offset_x: f64,
+    offset_y: f64,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> Result<(), String> {
+    let Some(win) = app.get_webview_window(PILL_LABEL) else {
+        return Ok(());
+    };
+    let runtime = app.state::<PillRuntime>();
+    runtime.is_dragging.store(true, Ordering::SeqCst);
+    runtime.set_anchored_right(None);
+    runtime.suppress_move_events(Duration::from_millis(500));
+
+    #[cfg(windows)]
+    {
+        let _ = apply_drag_position_win(&win, offset_x, offset_y, width, height);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (win, offset_x, offset_y, width, height);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn end_pill_drag(
+    app: AppHandle,
+    offset_x: Option<f64>,
+    offset_y: Option<f64>,
+) -> Result<(), String> {
+    let runtime = app.state::<PillRuntime>();
+    runtime.set_anchored_right(None);
+    runtime.suppress_move_events(Duration::from_millis(250));
+
+    let final_pos = if let Some(win) = app.get_webview_window(PILL_LABEL) {
+        #[cfg(windows)]
+        {
+            if let (Some(ox), Some(oy)) = (offset_x, offset_y) {
+                apply_drag_position_win(&win, ox, oy, None, None)
+                    .or_else(|| win.outer_position().ok())
+            } else {
+                win.outer_position().ok()
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (offset_x, offset_y);
+            win.outer_position().ok()
+        }
+    } else {
+        None
+    };
+
+    runtime.is_dragging.store(false, Ordering::SeqCst);
+    // Cancel any queued debounced move save so this final position wins cleanly
+    runtime.move_seq.fetch_add(1, Ordering::SeqCst);
+
+    if let Some(pos) = final_pos {
+        let state = app.state::<AppState>();
+        if let Ok(mut cfg) = state.storage.get_pill_config() {
+            if cfg.x != Some(pos.x) || cfg.y != Some(pos.y) {
+                cfg.x = Some(pos.x);
+                cfg.y = Some(pos.y);
+                if state.storage.save_pill_config(&cfg).is_ok() {
+                    let _ = app.emit("pill-config-updated", &cfg);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn show_pill_context_menu(app: AppHandle) -> Result<(), String> {
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
@@ -735,4 +906,20 @@ pub fn show_pill_context_menu(app: AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     win.popup_menu(&menu).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_position_keeps_cursor_anchored_across_dpi_and_monitors() {
+        assert_eq!(compute_drag_position(1000, 500, 120.0, 20.0, 1.0), (880, 480));
+        assert_eq!(compute_drag_position(1000, 500, 120.0, 20.0, 1.5), (820, 470));
+        assert_eq!(compute_drag_position(1000, 500, 120.0, 20.0, 2.0), (760, 460));
+        // Negative secondary monitor coordinates
+        assert_eq!(compute_drag_position(-400, 100, 50.0, 18.0, 1.25), (-463, 77));
+        // Invalid scale/offset fall back cleanly
+        assert_eq!(compute_drag_position(300, 200, f64::NAN, 10.0, 0.0), (300, 190));
+    }
 }

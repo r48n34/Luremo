@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppWindow, SquareTerminal, Activity, Clock3, Gauge } from "lucide-react";
 
@@ -40,6 +40,7 @@ export type Profile = {
   description?: string;
   icon?: string;
   color?: string;
+  pinned?: boolean;
   split: boolean;
   defaultCwd?: string;
   env?: string;
@@ -197,6 +198,7 @@ export function normalizeProfiles(raw: unknown): Profile[] {
       ...(typeof p.description === "string" ? { description: p.description } : {}),
       ...(typeof p.icon === "string" ? { icon: p.icon } : {}),
       ...(typeof p.color === "string" ? { color: p.color } : {}),
+      ...(typeof p.pinned === "boolean" ? { pinned: p.pinned } : {}),
       split: Boolean(p.split),
       ...(typeof p.defaultCwd === "string" ? { defaultCwd: p.defaultCwd } : {}),
       ...(typeof p.env === "string" ? { env: p.env } : {}),
@@ -204,6 +206,39 @@ export function normalizeProfiles(raw: unknown): Profile[] {
     });
   }
   return out;
+}
+
+export function sortProfilesPinnedFirst(profiles: readonly Profile[]): Profile[] {
+  const pinned: Profile[] = [];
+  const rest: Profile[] = [];
+  for (const profile of profiles) {
+    if (profile.pinned) pinned.push(profile);
+    else rest.push(profile);
+  }
+  return [...pinned, ...rest];
+}
+
+export function toggleProfilePinned(profiles: readonly Profile[], id: string): Profile[] {
+  return profiles.map((p) => (p.id === id ? { ...p, pinned: !p.pinned } : p));
+}
+
+export function filterProfiles(profiles: readonly Profile[], query: string): Profile[] {
+  const sorted = sortProfilesPinnedFirst(profiles);
+  const q = query.trim().toLowerCase();
+  if (!q) return sorted;
+  return sorted.filter((profile) => {
+    if (profile.name.toLowerCase().includes(q)) return true;
+    if (profile.description?.toLowerCase().includes(q)) return true;
+    if (profile.defaultCwd?.toLowerCase().includes(q)) return true;
+    if (profile.icon?.toLowerCase().includes(q)) return true;
+    return profile.panes.some((pane) => {
+      if (pane.name.toLowerCase().includes(q)) return true;
+      if (pane.cwd.toLowerCase().includes(q)) return true;
+      if (pane.shell.toLowerCase().includes(q)) return true;
+      if (pane.command.toLowerCase().includes(q)) return true;
+      return getPaneSteps(pane).some((step) => step.command.toLowerCase().includes(q));
+    });
+  });
 }
 
 function stripSurroundingQuotes(raw: string): string {
@@ -277,6 +312,97 @@ export function addProjectRoot(
 export function removeProjectRoot(roots: readonly string[], path: string): string[] {
   const key = rootKey(path);
   return roots.filter((r) => rootKey(r) !== key);
+}
+
+export function isRootPinned(pinned: readonly string[], path: string): boolean {
+  const key = rootKey(path);
+  if (!key) return false;
+  return pinned.some((p) => rootKey(p) === key);
+}
+
+export function togglePinnedRoot(pinned: readonly string[], path: string): string[] {
+  const norm = normalizeRootPath(path);
+  if (!norm) return [...pinned];
+  const key = rootKey(norm);
+  if (pinned.some((p) => rootKey(p) === key)) {
+    return pinned.filter((p) => rootKey(p) !== key);
+  }
+  return [...pinned, norm];
+}
+
+export function sortRootsPinnedFirst(
+  roots: readonly string[],
+  pinned: readonly string[],
+): string[] {
+  const pinnedKeys = new Set(pinned.map((p) => rootKey(p)).filter(Boolean));
+  const favs: string[] = [];
+  const rest: string[] = [];
+  for (const r of roots) {
+    if (pinnedKeys.has(rootKey(r))) favs.push(r);
+    else rest.push(r);
+  }
+  return [...favs, ...rest];
+}
+
+export function reorderProjectRoots(
+  roots: readonly string[],
+  fromPath: string,
+  toPath: string,
+  position: "before" | "after" = "before",
+): string[] {
+  const fromKey = rootKey(fromPath);
+  const toKey = rootKey(toPath);
+  if (!fromKey || !toKey || fromKey === toKey) return [...roots];
+  const fromIdx = roots.findIndex((r) => rootKey(r) === fromKey);
+  const toIdx = roots.findIndex((r) => rootKey(r) === toKey);
+  if (fromIdx === -1 || toIdx === -1) return [...roots];
+  const next = [...roots];
+  const [moved] = next.splice(fromIdx, 1);
+  let targetIdx = next.findIndex((r) => rootKey(r) === toKey);
+  if (position === "after") targetIdx += 1;
+  next.splice(targetIdx, 0, moved);
+  return next;
+}
+
+export function resolveRootDropSlot(
+  rows: readonly { root: string; key: string; midY: number }[],
+  draggingKey: string,
+  clientY: number,
+): { root: string; key: string; position: "before" | "after" } | null {
+  const draggingIdx = rows.findIndex((r) => r.key === draggingKey);
+  if (draggingIdx === -1 || rows.length < 2) return null;
+  let insertIdx = rows.length;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (clientY < rows[i].midY) {
+      insertIdx = i;
+      break;
+    }
+  }
+  if (insertIdx === draggingIdx || insertIdx === draggingIdx + 1) return null;
+  if (insertIdx < rows.length) {
+    const target = rows[insertIdx];
+    return { root: target.root, key: target.key, position: "before" };
+  }
+  const last = rows[rows.length - 1];
+  return { root: last.root, key: last.key, position: "after" };
+}
+
+export function moveProjectRootInSection(
+  roots: readonly string[],
+  pinned: readonly string[],
+  path: string,
+  delta: -1 | 1,
+): string[] {
+  const key = rootKey(path);
+  const ordered = sortRootsPinnedFirst(roots, pinned);
+  const pinnedSet = new Set(pinned.map((p) => rootKey(p)).filter(Boolean));
+  const inPinned = pinnedSet.has(key);
+  const section = ordered.filter((r) => pinnedSet.has(rootKey(r)) === inPinned);
+  const idx = section.findIndex((r) => rootKey(r) === key);
+  const targetIdx = idx + delta;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= section.length) return [...roots];
+  const target = section[targetIdx];
+  return reorderProjectRoots(ordered, path, target, delta < 0 ? "before" : "after");
 }
 
 export function pathBaseName(path: string): string {
@@ -447,15 +573,24 @@ export function useWorkbench(
 ) {
   const [apps, setApps] = useLocal<Shortcut[]>("apps", []);
   const [profiles, setProfiles] = useLocal<Profile[]>("profiles", []);
+  const orderedProfiles = useMemo(() => sortProfilesPinnedFirst(profiles), [profiles]);
+  const togglePinProfile = useCallback(
+    (id: string) => {
+      setProfiles((prev) => toggleProfilePinned(prev, id));
+    },
+    [setProfiles],
+  );
   const [jobs, setJobs] = useLocal<Job[]>("jobs", []);
   const [roots, setRoots] = useState<string[]>(loadInitialRoots);
+  const [pinnedRoots, setPinnedRoots] = useLocal<string[]>("terminalPinnedRoots", []);
   const [rawSelectedRoot, setRawSelectedRoot] = useLocal<string>("terminalSelectedRoot", "");
   useEffect(() => {
     localStorage.setItem("rbox.terminalRoots", JSON.stringify(roots));
   }, [roots]);
+  const orderedRoots = sortRootsPinnedFirst(roots, pinnedRoots);
   const selectedRoot =
-    (rawSelectedRoot && roots.find((r) => rootKey(r) === rootKey(rawSelectedRoot))) ||
-    roots[0] ||
+    (rawSelectedRoot && orderedRoots.find((r) => rootKey(r) === rootKey(rawSelectedRoot))) ||
+    orderedRoots[0] ||
     "";
   const setSelectedRoot = useCallback(
     (path: string) => {
@@ -476,11 +611,36 @@ export function useWorkbench(
     (path: string) => {
       const next = removeProjectRoot(roots, path);
       setRoots(next);
+      setPinnedRoots((prev) => removeProjectRoot(prev, path));
       if (rootKey(rawSelectedRoot) === rootKey(path)) {
-        setRawSelectedRoot(next[0] ?? "");
+        const nextOrdered = sortRootsPinnedFirst(next, removeProjectRoot(pinnedRoots, path));
+        setRawSelectedRoot(nextOrdered[0] ?? "");
       }
     },
-    [roots, rawSelectedRoot, setRawSelectedRoot],
+    [roots, pinnedRoots, rawSelectedRoot, setPinnedRoots, setRawSelectedRoot],
+  );
+  const togglePinRoot = useCallback(
+    (path: string) => {
+      setPinnedRoots((prev) => togglePinnedRoot(prev, path));
+    },
+    [setPinnedRoots],
+  );
+  const reorderRoots = useCallback(
+    (fromPath: string, toPath: string, position: "before" | "after" = "before") => {
+      setRoots((prev) => {
+        const fromPinned = isRootPinned(pinnedRoots, fromPath);
+        const toPinned = isRootPinned(pinnedRoots, toPath);
+        if (fromPinned !== toPinned) return prev;
+        return reorderProjectRoots(sortRootsPinnedFirst(prev, pinnedRoots), fromPath, toPath, position);
+      });
+    },
+    [pinnedRoots],
+  );
+  const moveRoot = useCallback(
+    (path: string, delta: -1 | 1) => {
+      setRoots((prev) => moveProjectRootInSection(prev, pinnedRoots, path, delta));
+    },
+    [pinnedRoots],
   );
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState("");
@@ -588,13 +748,18 @@ export function useWorkbench(
     apps,
     setApps,
     launch,
-    profiles,
+    profiles: orderedProfiles,
     setProfiles,
-    roots,
+    togglePinProfile,
+    roots: orderedRoots,
+    pinnedRoots,
     selectedRoot,
     setSelectedRoot,
     addRoot,
     removeRoot,
+    togglePinRoot,
+    reorderRoots,
+    moveRoot,
     jobs,
     setJobs,
     run,

@@ -56,6 +56,18 @@ export const api = {
     invoke<"above" | "below">("get_pill_panel_placement", { panelHeight }),
   resizePillWindow: (width: number, height: number, anchor: "top" | "bottom" | "center" = "center") =>
     invoke<void>("resize_pill_window", { width, height, anchor }),
+  dragPillWindow: (offsetX: number, offsetY: number, width?: number, height?: number) =>
+    invoke<void>("drag_pill_window", {
+      offsetX,
+      offsetY,
+      width: width ?? null,
+      height: height ?? null,
+    }),
+  endPillDrag: (offsetX?: number, offsetY?: number) =>
+    invoke<void>("end_pill_drag", {
+      offsetX: offsetX ?? null,
+      offsetY: offsetY ?? null,
+    }),
   getPillWeather: () => invoke<PillWeatherSnapshot>("get_pill_weather"),
   refreshPillWeather: () => invoke<PillWeatherSnapshot>("refresh_pill_weather"),
   publishAiUsageSummary: (summary: PillAiUsageSummary | null) =>
@@ -65,9 +77,17 @@ export const api = {
   showPillContextMenu: () => invoke<void>("show_pill_context_menu"),
   setWindowZoom: (scaleFactor: number) => invoke<void>("set_window_zoom", { scaleFactor }),
 
-  // File Manager
+  // File Manager & Code IDEs
   openFolderInExplorer: (path: string) =>
     invoke<void>("open_folder_in_explorer", { path }),
+  detectInstalledIdes: () =>
+    invoke<{ name: string; command: string }[]>("detect_installed_ides"),
+  openFolderInIde: (folder: string, command: string, args?: string) =>
+    invoke<void>("open_folder_in_ide", {
+      folder,
+      command,
+      args: args?.trim() ? args : null,
+    }),
 
   // Native Dialog & External URLs
   pickFolder: async (title = "Select Folder"): Promise<string | null> => {
@@ -75,6 +95,18 @@ export const api = {
       directory: true,
       multiple: false,
       title,
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+  pickExecutable: async (title = "Select IDE Executable"): Promise<string | null> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [
+        { name: "Applications", extensions: ["exe", "cmd", "bat", "app"] },
+        { name: "All Files", extensions: ["*"] },
+      ],
     });
     return typeof selected === "string" ? selected : null;
   },

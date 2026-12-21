@@ -20,6 +20,7 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Code2,
   Eye,
   EyeOff,
   FolderSearch,
@@ -28,10 +29,14 @@ import {
   Palette,
   PanelLeft,
   PanelTop,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
+  Trash2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { mergeDetectedIdes, type IdeEntry } from "../../lib/ides";
 import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
 import { formatZoomPercent, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "../../lib/zoom";
@@ -103,7 +108,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     description:
       "Manage your local Markdown vault, default code editor, PC startup behavior, and what happens when closing the window.",
     icon: Laptop,
-    scope: "Vault path, startup & close behavior stay on this device.",
+    scope: "Vault path, code IDEs, startup & close behavior stay on this device.",
   },
   {
     id: "sync",
@@ -140,6 +145,10 @@ interface SettingsPanelProps {
   autostartBusy: boolean;
   onToggleAutostart: (enabled: boolean) => Promise<void>;
   activeVaultDir: string;
+  ides: IdeEntry[];
+  onChangeIdes: (next: IdeEntry[] | ((prev: IdeEntry[]) => IdeEntry[])) => void;
+  openIdeSettings?: boolean;
+  onConsumeOpenIdeSettings?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
   onOpenVaultInExplorer: () => void;
 }
@@ -167,6 +176,10 @@ export function SettingsPanel({
   autostartBusy,
   onToggleAutostart,
   activeVaultDir,
+  ides,
+  onChangeIdes,
+  openIdeSettings = false,
+  onConsumeOpenIdeSettings,
   onUpdateSettings,
   onOpenVaultInExplorer,
 }: SettingsPanelProps) {
@@ -178,6 +191,7 @@ export function SettingsPanel({
     SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0];
 
   const contentRef = useRef<HTMLDivElement>(null);
+  const ideCardRef = useRef<HTMLDivElement>(null);
   const [draggingId, setDraggingId] = useState<RibbonItemId | null>(null);
   const [dropTarget, setDropTarget] = useState<{
     id: RibbonItemId;
@@ -185,10 +199,59 @@ export function SettingsPanel({
   } | null>(null);
   const [cityDraft, setCityDraft] = useState(pillConfig.weatherCity);
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
+  const [ideDetecting, setIdeDetecting] = useState(false);
+  const [ideNotice, setIdeNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setCityDraft(pillConfig.weatherCity);
   }, [pillConfig.weatherCity]);
+
+  useEffect(() => {
+    if (!openIdeSettings) return;
+    setRawSection("workspace");
+    onConsumeOpenIdeSettings?.();
+    requestAnimationFrame(() => {
+      ideCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }, [onConsumeOpenIdeSettings, openIdeSettings, setRawSection]);
+
+  const handleAutoDetectIdes = async () => {
+    setIdeDetecting(true);
+    setIdeNotice(null);
+    try {
+      const detected = await api.detectInstalledIdes();
+      if (detected.length === 0) {
+        setIdeNotice("No common IDEs were detected automatically. Add one manually below.");
+        return;
+      }
+      const merged = mergeDetectedIdes(ides, detected);
+      if (merged.addedCount > 0) {
+        onChangeIdes(merged.entries);
+        setIdeNotice(
+          `Added ${merged.addedCount} detected IDE${merged.addedCount === 1 ? "" : "s"}.`,
+        );
+      } else {
+        setIdeNotice("All detected IDEs are already in your list.");
+      }
+    } catch (err) {
+      setIdeNotice(`Auto-detect failed: ${String(err)}`);
+    } finally {
+      setIdeDetecting(false);
+    }
+  };
+
+  const addIdeEntry = () => {
+    setIdeNotice(null);
+    onChangeIdes((prev) => [...prev, { id: crypto.randomUUID(), name: "", command: "" }]);
+  };
+
+  const updateIdeEntry = (id: string, patch: Partial<IdeEntry>) => {
+    onChangeIdes((prev) => prev.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
+  };
+
+  const removeIdeEntry = (id: string) => {
+    onChangeIdes((prev) => prev.filter((entry) => entry.id !== id));
+  };
 
   const selectSection = (id: SettingsSectionId) => {
     setRawSection(id);
@@ -917,99 +980,203 @@ export function SettingsPanel({
           )}
 
           {activeSection === "workspace" && (
-            <div className="aui-card">
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Local Notes Vault Folder</div>
-                  <div
-                    className="settings-row-desc"
-                    style={{ fontFamily: "var(--aui-font-mono)", wordBreak: "break-all" }}
-                  >
-                    {activeVaultDir}
+            <>
+              <div className="aui-card">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Local Notes Vault Folder</div>
+                    <div
+                      className="settings-row-desc"
+                      style={{ fontFamily: "var(--aui-font-mono)", wordBreak: "break-all" }}
+                    >
+                      {activeVaultDir}
+                    </div>
                   </div>
-                </div>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    onClick={onOpenVaultInExplorer}
-                  >
-                    Open
-                  </button>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    onClick={() => void pickCustomVault()}
-                  >
-                    <FolderSearch size={13} />
-                    Change
-                  </button>
-                  {settings.vaultPath && (
+                  <div style={{ display: "flex", gap: 6 }}>
                     <button
                       type="button"
                       className="aui-btn aui-btn-sm"
-                      title="Reset to default vault directory"
-                      onClick={() => void onUpdateSettings({ vaultPath: null })}
+                      onClick={onOpenVaultInExplorer}
                     >
-                      <RotateCcw size={13} />
+                      Open
                     </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Start on PC Login</div>
-                  <div className="settings-row-desc">
-                    Launch Dev-RBox automatically when you sign in to your PC. Starts quietly in the
-                    system tray (and keeps the desktop pill visible if enabled).
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autostartEnabled}
-                  aria-label="Start Dev-RBox on PC login"
-                  disabled={autostartBusy}
-                  className={`aui-switch ${autostartEnabled ? "is-on" : ""}`}
-                  onClick={() => void onToggleAutostart(!autostartEnabled)}
-                />
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">When Closing the App</div>
-                  <div className="settings-row-desc">
-                    {
-                      CLOSE_BEHAVIOR_OPTIONS.find(
-                        (opt) => opt.id === resolveCloseBehavior(settings),
-                      )?.description
-                    }
-                  </div>
-                </div>
-                <div className="segmented" role="group" aria-label="Close behavior">
-                  {CLOSE_BEHAVIOR_OPTIONS.map((opt) => {
-                    const active = resolveCloseBehavior(settings) === opt.id;
-                    return (
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => void pickCustomVault()}
+                    >
+                      <FolderSearch size={13} />
+                      Change
+                    </button>
+                    {settings.vaultPath && (
                       <button
-                        key={opt.id}
                         type="button"
-                        className={`segmented-btn ${active ? "is-active" : ""}`}
-                        aria-pressed={active}
-                        onClick={() =>
-                          void onUpdateSettings({
-                            closeBehavior: opt.id,
-                            minimizeToTray: opt.id === "tray",
-                          })
-                        }
+                        className="aui-btn aui-btn-sm"
+                        title="Reset to default vault directory"
+                        onClick={() => void onUpdateSettings({ vaultPath: null })}
                       >
-                        {opt.label}
+                        <RotateCcw size={13} />
                       </button>
-                    );
-                  })}
+                    )}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Start on PC Login</div>
+                    <div className="settings-row-desc">
+                      Launch Dev-RBox automatically when you sign in to your PC. Starts quietly in the
+                      system tray (and keeps the desktop pill visible if enabled).
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autostartEnabled}
+                    aria-label="Start Dev-RBox on PC login"
+                    disabled={autostartBusy}
+                    className={`aui-switch ${autostartEnabled ? "is-on" : ""}`}
+                    onClick={() => void onToggleAutostart(!autostartEnabled)}
+                  />
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">When Closing the App</div>
+                    <div className="settings-row-desc">
+                      {
+                        CLOSE_BEHAVIOR_OPTIONS.find(
+                          (opt) => opt.id === resolveCloseBehavior(settings),
+                        )?.description
+                      }
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Close behavior">
+                    {CLOSE_BEHAVIOR_OPTIONS.map((opt) => {
+                      const active = resolveCloseBehavior(settings) === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`segmented-btn ${active ? "is-active" : ""}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            void onUpdateSettings({
+                              closeBehavior: opt.id,
+                              minimizeToTray: opt.id === "tray",
+                            })
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-            </div>
+
+              <div ref={ideCardRef} className="aui-card ide-settings-card">
+                <div className="ide-settings-head">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">
+                      <Code2 size={14} className="ide-settings-icon" aria-hidden="true" />
+                      Code IDEs
+                    </div>
+                    <div className="settings-row-desc">
+                      Configure editors shown when you right-click a directory in Terminals. Stored
+                      locally on this PC (not synced).
+                    </div>
+                  </div>
+                  <div className="ide-settings-actions">
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      disabled={ideDetecting}
+                      onClick={() => void handleAutoDetectIdes()}
+                    >
+                      <Sparkles size={13} />
+                      {ideDetecting ? "Detecting…" : "Auto-detect"}
+                    </button>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-primary aui-btn-sm"
+                      onClick={addIdeEntry}
+                    >
+                      <Plus size={13} />
+                      Add IDE
+                    </button>
+                  </div>
+                </div>
+
+                {ideNotice && <div className="ide-settings-notice">{ideNotice}</div>}
+
+                {ides.length === 0 ? (
+                  <div className="ide-settings-empty">
+                    No IDEs configured yet. Click <strong>Auto-detect</strong> to scan common
+                    installations or <strong>Add IDE</strong> to enter a custom command/path.
+                  </div>
+                ) : (
+                  <div className="ide-settings-list">
+                    {ides.map((ide) => (
+                      <div key={ide.id} className="ide-settings-row">
+                        <input
+                          type="text"
+                          className="aui-input ide-settings-name"
+                          aria-label="IDE display name"
+                          placeholder="Name (e.g. VS Code)"
+                          value={ide.name}
+                          onChange={(e) => updateIdeEntry(ide.id, { name: e.target.value })}
+                        />
+                        <div className="ide-settings-cmd-wrap">
+                          <input
+                            type="text"
+                            className="aui-input ide-settings-cmd"
+                            aria-label="IDE command or executable path"
+                            spellCheck={false}
+                            placeholder="Command or full path (e.g. code)"
+                            value={ide.command}
+                            onChange={(e) => updateIdeEntry(ide.id, { command: e.target.value })}
+                          />
+                          <button
+                            type="button"
+                            className="aui-icon-btn"
+                            title="Browse executable"
+                            aria-label={`Browse executable for ${ide.name || "IDE"}`}
+                            onClick={async () => {
+                              const picked = await api.pickExecutable(
+                                `Select executable for ${ide.name || "IDE"}`,
+                              );
+                              if (picked) updateIdeEntry(ide.id, { command: picked });
+                            }}
+                          >
+                            <FolderSearch size={14} />
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          className="aui-input ide-settings-args"
+                          aria-label="Optional IDE launch arguments"
+                          spellCheck={false}
+                          placeholder="Args (optional)"
+                          title="Optional flags passed before the folder path (e.g. --reuse-window)"
+                          value={ide.args ?? ""}
+                          onChange={(e) => updateIdeEntry(ide.id, { args: e.target.value })}
+                        />
+                        <button
+                          type="button"
+                          className="aui-icon-btn danger"
+                          title="Remove IDE"
+                          aria-label={`Remove ${ide.name || "IDE"}`}
+                          onClick={() => removeIdeEntry(ide.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {activeSection === "sync" && (

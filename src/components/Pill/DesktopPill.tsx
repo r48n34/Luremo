@@ -79,11 +79,23 @@ export function DesktopPill() {
   const [panelPlacement, setPanelPlacement] = useState<"above" | "below">("above");
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const pillRef = useRef<HTMLDivElement>(null);
   const audioRef = useRef<PillAudioSample>({ active: false, left: 0, right: 0, peak: 0 });
   const statsRef = useRef<MachineStats | null>(null);
   const barsRef = useRef<number[]>(IDLE_BARS);
   const phaseRef = useRef(0);
-  const dragOriginRef = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startScreenX: number;
+    startScreenY: number;
+    offsetX: number;
+    offsetY: number;
+    compactW: number;
+    compactH: number;
+    dragging: boolean;
+  } | null>(null);
+  const dragRafRef = useRef(0);
+  const justDraggedRef = useRef(false);
   const openTimerRef = useRef<number | undefined>(undefined);
   const closeTimerRef = useRef<number | undefined>(undefined);
   const hasExpandedRef = useRef(false);
@@ -101,6 +113,7 @@ export function DesktopPill() {
 
   useEffect(() => {
     placementRef.current = panelPlacement;
+    document.documentElement.dataset.pillPlacement = panelPlacement;
   }, [panelPlacement]);
 
   useEffect(() => {
@@ -169,6 +182,7 @@ export function DesktopPill() {
 
     return () => {
       active = false;
+      cancelAnimationFrame(dragRafRef.current);
       window.clearTimeout(openTimerRef.current);
       window.clearTimeout(closeTimerRef.current);
       for (const fn of unlisteners) fn();
@@ -214,6 +228,7 @@ export function DesktopPill() {
     const measureAndResize = () => {
       cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
+        if (dragStateRef.current?.dragging) return;
         const w = Math.ceil(el.offsetWidth);
         const h = Math.ceil(el.offsetHeight);
         if (w <= 0 || h <= 0) return;
@@ -246,7 +261,7 @@ export function DesktopPill() {
 
   const scheduleOpenPanel = () => {
     window.clearTimeout(closeTimerRef.current);
-    if (panelOpenRef.current || dragOriginRef.current?.dragged) return;
+    if (panelOpenRef.current || dragStateRef.current?.dragging) return;
     window.clearTimeout(openTimerRef.current);
     openTimerRef.current = window.setTimeout(() => {
       void api
@@ -272,24 +287,92 @@ export function DesktopPill() {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    dragOriginRef.current = { x: e.screenX, y: e.screenY, dragged: false };
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const origin = dragOriginRef.current;
-    if (!origin || origin.dragged) return;
-    if (Math.hypot(e.screenX - origin.x, e.screenY - origin.y) >= 4) {
-      origin.dragged = true;
-      dragOriginRef.current = null;
-      window.clearTimeout(openTimerRef.current);
-      window.clearTimeout(closeTimerRef.current);
-      setPanelOpen(false);
-      void getCurrentWindow().startDragging();
+    justDraggedRef.current = false;
+    const pillEl = pillRef.current;
+    const stageEl = stageRef.current;
+    if (!pillEl || !stageEl) return;
+    const pillRect = pillEl.getBoundingClientRect();
+    const stageStyle = getComputedStyle(stageEl);
+    const padLeft = parseFloat(stageStyle.paddingLeft) || 0;
+    const padTop = parseFloat(stageStyle.paddingTop) || 0;
+    const padRight = parseFloat(stageStyle.paddingRight) || 0;
+    const padBottom = parseFloat(stageStyle.paddingBottom) || 0;
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startScreenX: e.screenX,
+      startScreenY: e.screenY,
+      // Grab offset inside the collapsed .pill-stage (pill rect + stage padding)
+      offsetX: e.clientX - pillRect.left + padLeft,
+      offsetY: e.clientY - pillRect.top + padTop,
+      compactW: Math.ceil(pillEl.offsetWidth + padLeft + padRight),
+      compactH: Math.ceil(pillEl.offsetHeight + padTop + padBottom),
+      dragging: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unavailable
     }
   };
 
-  const handlePointerUp = () => {
-    dragOriginRef.current = null;
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    const isWindows = navigator.userAgent.includes("Windows");
+
+    if (!state.dragging) {
+      if (Math.hypot(e.screenX - state.startScreenX, e.screenY - state.startScreenY) < 4) return;
+      state.dragging = true;
+      justDraggedRef.current = true;
+      window.clearTimeout(openTimerRef.current);
+      window.clearTimeout(closeTimerRef.current);
+      hasExpandedRef.current = false;
+      lastSentSizeRef.current = { w: state.compactW, h: state.compactH, anchor: "center" };
+      setPanelOpen(false);
+
+      if (isWindows) {
+        // Atomically collapse the window and lock the grab point under the Win32 cursor
+        void api.dragPillWindow(state.offsetX, state.offsetY, state.compactW, state.compactH);
+      } else {
+        dragStateRef.current = null;
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        void api
+          .resizePillWindow(state.compactW, state.compactH, "center")
+          .finally(() => void getCurrentWindow().startDragging());
+      }
+      return;
+    }
+
+    if (isWindows && !dragRafRef.current) {
+      dragRafRef.current = requestAnimationFrame(() => {
+        dragRafRef.current = 0;
+        const current = dragStateRef.current;
+        if (!current?.dragging) return;
+        void api.dragPillWindow(current.offsetX, current.offsetY);
+      });
+    }
+  };
+
+  const finishPointerDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = dragStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    cancelAnimationFrame(dragRafRef.current);
+    dragRafRef.current = 0;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    if (state.dragging && navigator.userAgent.includes("Windows")) {
+      void api.endPillDrag(state.offsetX, state.offsetY);
+    }
   };
 
   const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -497,15 +580,21 @@ export function DesktopPill() {
       )}
 
       <div
+        ref={pillRef}
         className="desktop-pill"
         role="region"
         aria-label="Dev-RBox PC info pill"
         title="Hover for details · Drag to move · Double-click to open Dev-RBox · Right-click for menu"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+        onPointerUp={finishPointerDrag}
+        onPointerCancel={finishPointerDrag}
+        onLostPointerCapture={finishPointerDrag}
         onContextMenu={handleContextMenu}
-        onDoubleClick={() => void api.openMainWindow("monitor")}
+        onDoubleClick={() => {
+          if (justDraggedRef.current) return;
+          void api.openMainWindow("monitor");
+        }}
       >
         {!layout.hasAnyVisible && <span className="pill-empty-dot">Dev-RBox</span>}
 

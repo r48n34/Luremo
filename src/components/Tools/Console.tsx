@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Columns2, FolderOpen, Plus, Square, SquareTerminal, X } from "lucide-react";
+import { Columns2, FolderOpen, Pin, Plus, Square, SquareTerminal, X } from "lucide-react";
 import {
   blankPane,
   pathBaseName,
@@ -337,6 +337,7 @@ export default function Console({
                     `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`}
                 </small>
               </span>
+              {p.pinned && <Pin size={11} className="term-menu-pin" aria-label="Pinned" />}
             </button>
           ))}
         </div>

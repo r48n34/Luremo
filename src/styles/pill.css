@@ -13,8 +13,12 @@ html.is-pill-window #root {
   background: transparent !important;
   overflow: hidden;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  align-items: flex-end;
+  justify-content: flex-end;
+}
+
+html.is-pill-window[data-pill-placement="below"] #root {
+  align-items: flex-start;
 }
 
 .pill-stage {
