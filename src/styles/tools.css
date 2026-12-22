@@ -305,6 +305,20 @@ button.tool-card:hover,
 .screen-host .xterm {
   height: 100%;
 }
+.terminal-link-tooltip {
+  position: absolute;
+  z-index: 20;
+  pointer-events: none;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(18, 22, 31, 0.94);
+  border: 1px solid rgba(228, 234, 244, 0.2);
+  color: #e4eaf4;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
 .find-bar,
 .preset {
   display: flex;

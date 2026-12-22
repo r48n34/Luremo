@@ -4,10 +4,13 @@ import {
   clampDelaySecs,
   extractLegacyProfileRoots,
   filterProfiles,
+  findTerminalUrls,
   getPaneSteps,
   isAbsolutePath,
   isLegacyAbsoluteCwd,
   isRootPinned,
+  isTerminalCopyShortcut,
+  isTerminalLinkClick,
   materializeProfile,
   mergeEnv,
   moveProjectRootInSection,
@@ -1003,4 +1006,42 @@ test("security hardening blocks cwd traversal, strips type CR/LF, detects blocke
   );
   expect(restored.githubClientId).toBe("LOCAL_ID");
   expect(restored.syncConflictStrategy).toBe("ask");
+});
+
+test("isTerminalCopyShortcut matches Ctrl+Shift+C and Cmd+C without hijacking Ctrl+C", () => {
+  const base = {
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    isComposing: false,
+  };
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, key: "C" })).toBe(true);
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, key: "c" })).toBe(true);
+  expect(isTerminalCopyShortcut({ ...base, metaKey: true, key: "c" })).toBe(true);
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, key: "c" })).toBe(false);
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, altKey: true, key: "C" })).toBe(false);
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, metaKey: true, key: "C" })).toBe(false);
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, isComposing: true, key: "C" })).toBe(false);
+  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, key: "V" })).toBe(false);
+  expect(isTerminalCopyShortcut({ ...base, shiftKey: true, key: "C" })).toBe(false);
+});
+
+test("findTerminalUrls detects http/https URLs and trims trailing punctuation", () => {
+  expect(
+    findTerminalUrls("  → Local:   http://localhost:8998/mailtrex/"),
+  ).toEqual([
+    { url: "http://localhost:8998/mailtrex/", start: 13, end: 44 },
+  ]);
+  expect(
+    findTerminalUrls("See (https://en.wikipedia.org/wiki/Foo_(bar)), or http://10.64.156.89:8998/mailtrex/."),
+  ).toEqual([
+    { url: "https://en.wikipedia.org/wiki/Foo_(bar)", start: 5, end: 44 },
+    { url: "http://10.64.156.89:8998/mailtrex/", start: 50, end: 84 },
+  ]);
+  expect(findTerminalUrls("broken http:// and file:///C:/test")).toEqual([]);
+  expect(isTerminalLinkClick({ button: 0, ctrlKey: true, metaKey: false })).toBe(true);
+  expect(isTerminalLinkClick({ button: 0, ctrlKey: false, metaKey: true })).toBe(true);
+  expect(isTerminalLinkClick({ button: 0, ctrlKey: false, metaKey: false })).toBe(false);
+  expect(isTerminalLinkClick({ button: 2, ctrlKey: true, metaKey: false })).toBe(false);
 });

@@ -982,4 +982,67 @@ export function useWorkbench(
     showOutput,
   };
 }
+export function isTerminalCopyShortcut(
+  e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "key" | "isComposing">,
+): boolean {
+  if (e.altKey || e.isComposing || e.key.toLowerCase() !== "c") return false;
+  return (e.ctrlKey && e.shiftKey && !e.metaKey) || (e.metaKey && !e.ctrlKey && !e.shiftKey);
+}
+
+export interface TerminalUrlMatch {
+  url: string;
+  start: number;
+  end: number;
+}
+
+const TERMINAL_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
+
+function trimTrailingUrlPunctuation(raw: string): string {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (".,;:!?'\"".includes(ch)) {
+      end -= 1;
+      continue;
+    }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      const open = ch === ")" ? "(" : ch === "]" ? "[" : "{";
+      const slice = raw.slice(0, end);
+      const opens = slice.split(open).length - 1;
+      const closes = slice.split(ch).length - 1;
+      if (closes > opens) {
+        end -= 1;
+        continue;
+      }
+    }
+    break;
+  }
+  return raw.slice(0, end);
+}
+
+export function findTerminalUrls(text: string): TerminalUrlMatch[] {
+  const matches: TerminalUrlMatch[] = [];
+  TERMINAL_URL_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TERMINAL_URL_RE.exec(text)) !== null) {
+    const url = trimTrailingUrlPunctuation(m[0]);
+    if (!url) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      if (!parsed.hostname) continue;
+    } catch {
+      continue;
+    }
+    matches.push({ url, start: m.index, end: m.index + url.length });
+  }
+  return matches;
+}
+
+export function isTerminalLinkClick(
+  e: Pick<MouseEvent, "button" | "ctrlKey" | "metaKey">,
+): boolean {
+  return e.button === 0 && (e.ctrlKey || e.metaKey);
+}
+
 export type Workbench = ReturnType<typeof useWorkbench>;
