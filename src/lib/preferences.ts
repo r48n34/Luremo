@@ -1,4 +1,4 @@
-import { Activity, AppWindow, Clock3, FileText, Gauge, RefreshCw, SquareTerminal } from "lucide-react";
+import { Activity, AppWindow, Clock3, FileText, Gauge, RefreshCw, SquareTerminal, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLocal } from "./workbench";
 
@@ -9,6 +9,7 @@ export type RibbonItemId =
   | "jobs"
   | "usage"
   | "monitor"
+  | "tools"
   | "sync";
 
 export interface RibbonItemMeta {
@@ -30,10 +31,16 @@ export const RIBBON_ITEMS: readonly RibbonItemMeta[] = [
   { id: "jobs", label: "Scheduled jobs", description: "Run scripts on a schedule", icon: Clock3 },
   { id: "usage", label: "AI usage", description: "Check CLI and API provider usage", icon: Gauge },
   { id: "monitor", label: "System monitor", description: "CPU, GPU, memory, network, and storage", icon: Activity },
+  { id: "tools", label: "Tools", description: "Media converters, audio extractor, and dev utilities", icon: Wrench },
   { id: "sync", label: "GitHub Sync", description: "Sync notes and settings with GitHub", icon: RefreshCw },
 ] as const;
 
 const RIBBON_IDS = new Set<string>(RIBBON_ITEMS.map((item) => item.id));
+
+function migrateLegacyRibbonId(id: string): string {
+  if (id === "utils" || id === "media") return "tools";
+  return id;
+}
 
 export function defaultRibbonMenu(): RibbonMenuItem[] {
   return RIBBON_ITEMS.map((item) => ({ id: item.id, visible: true }));
@@ -46,9 +53,11 @@ export function normalizeRibbonMenu(raw: unknown): RibbonMenuItem[] {
   if (Array.isArray(raw)) {
     for (const entry of raw) {
       if (!entry || typeof entry !== "object") continue;
-      const id = (entry as { id?: unknown }).id;
+      const rawId = (entry as { id?: unknown }).id;
       const visible = (entry as { visible?: unknown }).visible;
-      if (typeof id !== "string" || !RIBBON_IDS.has(id)) continue;
+      if (typeof rawId !== "string") continue;
+      const id = migrateLegacyRibbonId(rawId);
+      if (!RIBBON_IDS.has(id)) continue;
       const ribbonId = id as RibbonItemId;
       if (seen.has(ribbonId)) continue;
       seen.add(ribbonId);
@@ -133,7 +142,9 @@ export const HOME_TARGETS: readonly { id: HomeTarget; label: string }[] = [
 const HOME_TARGET_IDS = new Set<string>(HOME_TARGETS.map((t) => t.id));
 
 export function normalizeHomeTarget(raw: unknown): HomeTarget {
-  return typeof raw === "string" && HOME_TARGET_IDS.has(raw) ? (raw as HomeTarget) : "notes";
+  if (typeof raw !== "string") return "notes";
+  const migrated = migrateLegacyRibbonId(raw);
+  return HOME_TARGET_IDS.has(migrated) ? (migrated as HomeTarget) : "notes";
 }
 
 export function getHomeTargetLabel(target: HomeTarget): string {

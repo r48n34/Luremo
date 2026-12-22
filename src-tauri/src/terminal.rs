@@ -218,9 +218,7 @@ fn shell_command(
             let cwd_canon = std::fs::canonicalize(cwd_path)
                 .map_err(|_| "Working directory cannot be resolved.".to_string())?;
             if !cwd_canon.starts_with(&root_canon) {
-                return Err(
-                    "Working directory must stay inside the selected project root.".into(),
-                );
+                return Err("Working directory must stay inside the selected project root.".into());
             }
         }
     }

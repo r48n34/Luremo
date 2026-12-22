@@ -2,6 +2,7 @@ import { nextTheme } from "../../lib/appearance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Command,
+  FileCode2,
   FilePlus,
   FileText,
   Moon,
@@ -10,9 +11,12 @@ import {
   Search,
   Settings,
   Sun,
+  Wrench,
 } from "lucide-react";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { ensureNoteExtension } from "../../lib/noteFormat";
+import { api } from "../../lib/tauri";
+import type { UtilitiesTab, UtilityToolId } from "../Tools/UtilitiesPage";
 import type { ThemeMode, VaultEntry } from "../../types";
 
 export interface CommandItem {
@@ -28,6 +32,7 @@ export interface CommandItem {
 
 interface CommandPaletteProps {
   projects: string[];
+  activeRoot: string;
   onRun: (cwd: string, command: string) => void;
   extra: CommandItem[];
   open: boolean;
@@ -35,6 +40,8 @@ interface CommandPaletteProps {
   theme: ThemeMode;
   onClose: () => void;
   onOpenNote: (path: string) => void;
+  onOpenProjectFile: (root: string, relPath: string, line?: number) => void;
+  onOpenUtility: (tab: UtilitiesTab, tool?: UtilityToolId) => void;
   onCreateNote: (title: string) => void;
   onSyncNow: () => void;
   onOpenSyncPanel: () => void;
@@ -60,11 +67,14 @@ export function CommandPalette({
   open,
   extra,
   projects,
+  activeRoot,
   onRun,
   notes,
   theme,
   onClose,
   onOpenNote,
+  onOpenProjectFile,
+  onOpenUtility,
   onCreateNote,
   onSyncNow,
   onOpenSyncPanel,
@@ -75,6 +85,8 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [rawQuery, setRawQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [projectFiles, setProjectFiles] = useState<string[]>([]);
+  const indexedRootRef = useRef("");
   const selectedRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -92,11 +104,102 @@ export function CommandPalette({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (indexedRootRef.current !== activeRoot) {
+      indexedRootRef.current = "";
+      setProjectFiles([]);
+    }
+  }, [activeRoot]);
+
+  useEffect(() => {
+    if (!open || !activeRoot || !rawQuery.trimStart().startsWith("@")) return;
+    if (indexedRootRef.current === activeRoot) return;
+    const targetRoot = activeRoot;
+    indexedRootRef.current = targetRoot;
+    let cancelled = false;
+    void api
+      .listProjectFilesIndex(targetRoot)
+      .then((list) => {
+        if (!cancelled && indexedRootRef.current === targetRoot) setProjectFiles(list);
+      })
+      .catch(() => {
+        if (!cancelled && indexedRootRef.current === targetRoot) setProjectFiles([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoot, open, rawQuery]);
+
   const flatNotes = useMemo(() => flattenNotes(notes), [notes]);
 
   const items = useMemo<CommandItem[]>(() => {
     if (!open) return [];
     const trimmed = rawQuery.trim();
+    if (trimmed.startsWith("@")) {
+      const raw = trimmed.slice(1).trim();
+      const lineMatch = raw.match(/^(.*):(\d+)$/);
+      const query = (lineMatch ? lineMatch[1] : raw).trim();
+      const line = lineMatch ? Number.parseInt(lineMatch[2], 10) : undefined;
+      if (!activeRoot) {
+        return [
+          {
+            id: "file:no-root",
+            section: "Sync & App",
+            title: "Select a project directory in Terminals first",
+            icon: <FileCode2 size={15} />,
+            searchText: "",
+            run: () => onClose(),
+          },
+        ];
+      }
+      const list = !query
+        ? projectFiles.slice(0, 24)
+        : projectFiles
+            .map((p) => ({ p, score: fuzzyScore(query, p) }))
+            .filter((x) => x.score > 0)
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 24)
+            .map((x) => x.p);
+      return list.map((relPath) => ({
+        id: `pfile:${relPath}`,
+        section: "Sync & App",
+        title: relPath,
+        subtitle: line ? `Preview at line ${line}` : "Read-only preview",
+        icon: <FileCode2 size={15} />,
+        searchText: relPath,
+        run: () => {
+          onClose();
+          onOpenProjectFile(activeRoot, relPath, line);
+        },
+      }));
+    }
+    if (trimmed.startsWith("=")) {
+      const q = trimmed.slice(1).trim().toLowerCase();
+      const utils: { id: string; title: string; subtitle: string; tab: UtilitiesTab; tool?: UtilityToolId }[] = [
+        { id: "util:json", title: "JSON Format / Minify", subtitle: "Tools · Dev utilities", tab: "transforms", tool: "json" },
+        { id: "util:jwt", title: "JWT Decoder", subtitle: "Decode header & payload", tab: "transforms", tool: "jwt" },
+        { id: "util:base64", title: "Base64 Encode / Decode", subtitle: "UTF-8 safe", tab: "transforms", tool: "base64" },
+        { id: "util:url", title: "URL Encode / Decode", subtitle: "Query component helper", tab: "transforms", tool: "url" },
+        { id: "util:time", title: "Timestamp Converter", subtitle: "Unix ↔ ISO 8601", tab: "transforms", tool: "time" },
+        { id: "util:regex", title: "Regex Tester", subtitle: "Match & capture groups", tab: "transforms", tool: "regex" },
+        { id: "util:hash", title: "UUID v4 & SHA-256", subtitle: "Generate & hash", tab: "transforms", tool: "hash" },
+        { id: "util:clip", title: "Clipboard History", subtitle: "Local-only ephemeral history", tab: "clipboard" },
+      ];
+      return utils
+        .filter((u) => !q || u.title.toLowerCase().includes(q) || u.id.includes(q))
+        .map((u) => ({
+          id: u.id,
+          section: "Sync & App" as const,
+          title: u.title,
+          subtitle: u.subtitle,
+          icon: <Wrench size={15} />,
+          searchText: u.title,
+          run: () => {
+            onClose();
+            onOpenUtility(u.tab, u.tool);
+          },
+        }));
+    }
     if (trimmed.startsWith("!")) {
       const command = trimmed.slice(1).trim();
       return projects.map((cwd) => ({
@@ -265,12 +368,16 @@ export function CommandPalette({
     open,
     extra,
     projects,
+    activeRoot,
+    projectFiles,
     onRun,
     rawQuery,
     flatNotes,
     theme,
     onClose,
     onOpenNote,
+    onOpenProjectFile,
+    onOpenUtility,
     onCreateNote,
     onSyncNow,
     onOpenSyncPanel,

@@ -7,6 +7,7 @@ import {
   Code2,
   Copy,
   ExternalLink,
+  FileCode2,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -14,11 +15,15 @@ import {
   Plus,
   Search,
   Settings2,
+  ShieldCheck,
+  Sparkles,
   SquareTerminal,
   Trash2,
   X,
 } from "lucide-react";
+import type { AiCliLauncher } from "../../lib/aiLaunchers";
 import type { IdeEntry } from "../../lib/ides";
+import { ProjectFileTree } from "./ProjectFileTree";
 import { api } from "../../lib/tauri";
 import {
   blankPane,
@@ -41,6 +46,7 @@ interface TerminalSidebarProps {
   work: Workbench;
   vault: string;
   ides: IdeEntry[];
+  aiLaunchers: AiCliLauncher[];
   onCloseSession: (session: Session) => void;
   onOpenExplorer: (path: string) => void;
   onOpenExternalTerminal: (path: string) => void;
@@ -48,10 +54,21 @@ interface TerminalSidebarProps {
   onOpenIdeSettings: () => void;
   onCopyPath: (path: string) => void;
   onNewProfile: () => void;
+  onOpenFilePreview: (root: string, relPath: string) => void;
+  onCompareEnv: (root: string) => void;
+  onLaunchAiCli: (root: string, launcher: AiCliLauncher) => void;
 }
 
 interface MenuState {
   root: string;
+  top: number;
+  left: number;
+}
+
+type ContextSubmenuId = "profiles" | "ides" | "agents" | "files";
+
+interface SubmenuState {
+  id: ContextSubmenuId;
   top: number;
   left: number;
 }
@@ -86,6 +103,7 @@ export function TerminalSidebar({
   work,
   vault,
   ides,
+  aiLaunchers,
   onCloseSession,
   onOpenExplorer,
   onOpenExternalTerminal,
@@ -93,6 +111,9 @@ export function TerminalSidebar({
   onOpenIdeSettings,
   onCopyPath,
   onNewProfile,
+  onOpenFilePreview,
+  onCompareEnv,
+  onLaunchAiCli,
 }: TerminalSidebarProps) {
   const {
     roots,
@@ -110,16 +131,20 @@ export function TerminalSidebar({
     setActive,
   } = work;
   const [query, setQuery] = useState("");
+  const [sidebarTab, setSidebarTab] = useState<"roots" | "files">("roots");
   const [adding, setAdding] = useState(false);
   const [draftPath, setDraftPath] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [contextMenu, setContextMenu] = useState<MenuState | null>(null);
+  const [submenu, setSubmenu] = useState<SubmenuState | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
+  const submenuCloseTimerRef = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLDivElement | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const pendingDragRef = useRef<PendingDrag | null>(null);
@@ -159,10 +184,14 @@ export function TerminalSidebar({
   }, [menu]);
 
   useEffect(() => {
-    if (!contextMenu) return;
+    if (!contextMenu) {
+      setSubmenu(null);
+      window.clearTimeout(submenuCloseTimerRef.current);
+      return;
+    }
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (contextMenuRef.current?.contains(target)) return;
+      if (contextMenuRef.current?.contains(target) || submenuRef.current?.contains(target)) return;
       setContextMenu(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -176,11 +205,40 @@ export function TerminalSidebar({
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onClose);
     return () => {
+      window.clearTimeout(submenuCloseTimerRef.current);
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onClose);
     };
   }, [contextMenu]);
+
+  const cancelSubmenuClose = () => {
+    window.clearTimeout(submenuCloseTimerRef.current);
+  };
+
+  const scheduleSubmenuClose = () => {
+    window.clearTimeout(submenuCloseTimerRef.current);
+    submenuCloseTimerRef.current = window.setTimeout(() => {
+      setSubmenu(null);
+    }, 140);
+  };
+
+  const openSubmenuFromItem = (
+    id: ContextSubmenuId,
+    el: HTMLElement,
+    itemCount: number,
+  ) => {
+    cancelSubmenuClose();
+    const rect = el.getBoundingClientRect();
+    const subWidth = 236;
+    const estHeight = Math.min(340, 20 + itemCount * 36);
+    const fitsRight = rect.right + 4 + subWidth <= window.innerWidth - 8;
+    const left = fitsRight
+      ? rect.right + 4
+      : Math.max(8, rect.left - subWidth - 4);
+    const top = Math.max(8, Math.min(rect.top - 5, window.innerHeight - estHeight - 8));
+    setSubmenu({ id, top, left });
+  };
 
   const validIdes = useMemo(() => ides.filter((ide) => ide.command.trim().length > 0), [ides]);
 
@@ -261,15 +319,21 @@ export function TerminalSidebar({
     openProfileMenuAt(root, rect.left, rect.top, rect.bottom);
   };
 
+  const enabledLaunchers = useMemo(
+    () => aiLaunchers.filter((l) => l.enabled),
+    [aiLaunchers],
+  );
+
   const openContextMenu = (e: React.MouseEvent<HTMLDivElement>, root: string) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuWidth = 248;
-    const itemCount = 7 + (validIdes.length > 0 ? validIdes.length + 1 : 1);
-    const estHeight = Math.min(440, 44 + itemCount * 32);
+    const menuWidth = 236;
+    const itemCount = 8 + (enabledLaunchers.length > 0 ? 1 : 0);
+    const estHeight = Math.min(400, 44 + itemCount * 33);
     const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
     const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
     setMenu(null);
+    setSubmenu(null);
     setContextMenu({ root, top, left });
   };
 
@@ -612,19 +676,49 @@ export function TerminalSidebar({
   return (
     <>
       <div className="sidebar-header">
-        <span className="sidebar-title">Directories</span>
-        <div className="sidebar-actions">
+        <div className="segmented term-sidebar-tabs" role="tablist" aria-label="Project sidebar tabs">
           <button
             type="button"
-            className="aui-icon-btn"
-            title="Add directory"
-            aria-label="Add directory"
-            onClick={() => setAdding((v) => !v)}
+            role="tab"
+            aria-selected={sidebarTab === "roots"}
+            className={`segmented-btn ${sidebarTab === "roots" ? "is-active" : ""}`}
+            onClick={() => setSidebarTab("roots")}
           >
-            <FolderPlus size={15} />
+            Directories
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === "files"}
+            className={`segmented-btn ${sidebarTab === "files" ? "is-active" : ""}`}
+            onClick={() => setSidebarTab("files")}
+          >
+            Files
           </button>
         </div>
+        <div className="sidebar-actions">
+          {sidebarTab === "roots" && (
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title="Add directory"
+              aria-label="Add directory"
+              onClick={() => setAdding((v) => !v)}
+            >
+              <FolderPlus size={15} />
+            </button>
+          )}
+        </div>
       </div>
+
+      {sidebarTab === "files" ? (
+        <ProjectFileTree
+          root={selectedRoot}
+          onOpenFile={onOpenFilePreview}
+          onCompareEnv={onCompareEnv}
+        />
+      ) : (
+        <>
 
       {adding && (
         <form
@@ -793,6 +887,8 @@ export function TerminalSidebar({
           </div>
         )}
       </div>
+        </>
+      )}
 
       {dragState && (
         <div
@@ -823,22 +919,7 @@ export function TerminalSidebar({
             type="button"
             className="term-menu-item"
             role="menuitem"
-            onClick={() => {
-              const target = contextMenu.root;
-              const left = contextMenu.left;
-              const top = contextMenu.top;
-              openProfileMenuAt(target, left, top, top);
-            }}
-          >
-            <Plus size={14} />
-            <span className="term-menu-item-body">
-              <strong>Run profile…</strong>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="term-menu-item"
-            role="menuitem"
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               const target = contextMenu.root;
               setContextMenu(null);
@@ -852,8 +933,81 @@ export function TerminalSidebar({
           </button>
           <button
             type="button"
+            className={`term-menu-item ${submenu?.id === "profiles" ? "is-sub-open" : ""}`}
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={submenu?.id === "profiles"}
+            onMouseEnter={(e) => openSubmenuFromItem("profiles", e.currentTarget, profiles.length + 1)}
+            onMouseLeave={scheduleSubmenuClose}
+            onClick={(e) => openSubmenuFromItem("profiles", e.currentTarget, profiles.length + 1)}
+          >
+            <Plus size={14} />
+            <span className="term-menu-item-body">
+              <strong>Run profile</strong>
+            </span>
+            <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+          </button>
+          {enabledLaunchers.length > 0 && (
+            <button
+              type="button"
+              className={`term-menu-item ${submenu?.id === "agents" ? "is-sub-open" : ""}`}
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={submenu?.id === "agents"}
+              onMouseEnter={(e) =>
+                openSubmenuFromItem("agents", e.currentTarget, enabledLaunchers.length)
+              }
+              onMouseLeave={scheduleSubmenuClose}
+              onClick={(e) =>
+                openSubmenuFromItem("agents", e.currentTarget, enabledLaunchers.length)
+              }
+            >
+              <Sparkles size={14} />
+              <span className="term-menu-item-body">
+                <strong>AI Agents</strong>
+              </span>
+              <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            className={`term-menu-item ${submenu?.id === "ides" ? "is-sub-open" : ""}`}
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={submenu?.id === "ides"}
+            onMouseEnter={(e) => openSubmenuFromItem("ides", e.currentTarget, validIdes.length + 1)}
+            onMouseLeave={scheduleSubmenuClose}
+            onClick={(e) => openSubmenuFromItem("ides", e.currentTarget, validIdes.length + 1)}
+          >
+            <Code2 size={14} />
+            <span className="term-menu-item-body">
+              <strong>Open in IDE</strong>
+            </span>
+            <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`term-menu-item ${submenu?.id === "files" ? "is-sub-open" : ""}`}
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={submenu?.id === "files"}
+            onMouseEnter={(e) => openSubmenuFromItem("files", e.currentTarget, 3)}
+            onMouseLeave={scheduleSubmenuClose}
+            onClick={(e) => openSubmenuFromItem("files", e.currentTarget, 3)}
+          >
+            <FileCode2 size={14} />
+            <span className="term-menu-item-body">
+              <strong>Files</strong>
+            </span>
+            <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+          </button>
+
+          <div className="term-menu-divider" />
+          <button
+            type="button"
             className="term-menu-item"
             role="menuitem"
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               const target = contextMenu.root;
               setContextMenu(null);
@@ -865,61 +1019,11 @@ export function TerminalSidebar({
               <strong>Open terminal in new window</strong>
             </span>
           </button>
-
-          <div className="term-menu-divider" />
-          {validIdes.map((ide) => (
-            <button
-              key={ide.id}
-              type="button"
-              className="term-menu-item"
-              role="menuitem"
-              onClick={() => {
-                const target = contextMenu.root;
-                setContextMenu(null);
-                onOpenIde(target, ide);
-              }}
-            >
-              <Code2 size={14} />
-              <span className="term-menu-item-body">
-                <strong>Open in {ide.name.trim() || "IDE"}</strong>
-              </span>
-            </button>
-          ))}
           <button
             type="button"
             className="term-menu-item"
             role="menuitem"
-            onClick={() => {
-              setContextMenu(null);
-              onOpenIdeSettings();
-            }}
-          >
-            <Settings2 size={14} />
-            <span className="term-menu-item-body">
-              <strong>{validIdes.length > 0 ? "Manage IDEs…" : "Configure IDEs…"}</strong>
-            </span>
-          </button>
-
-          <div className="term-menu-divider" />
-          <button
-            type="button"
-            className="term-menu-item"
-            role="menuitem"
-            onClick={() => {
-              const target = contextMenu.root;
-              setContextMenu(null);
-              onOpenExplorer(target);
-            }}
-          >
-            <ExternalLink size={14} />
-            <span className="term-menu-item-body">
-              <strong>Open in Explorer</strong>
-            </span>
-          </button>
-          <button
-            type="button"
-            className="term-menu-item"
-            role="menuitem"
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               const target = contextMenu.root;
               setContextMenu(null);
@@ -937,6 +1041,7 @@ export function TerminalSidebar({
             type="button"
             className="term-menu-item"
             role="menuitem"
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               const target = contextMenu.root;
               setContextMenu(null);
@@ -954,6 +1059,7 @@ export function TerminalSidebar({
             type="button"
             className="term-menu-item danger"
             role="menuitem"
+            onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               const target = contextMenu.root;
               setContextMenu(null);
@@ -965,6 +1071,172 @@ export function TerminalSidebar({
               <strong>Remove from list</strong>
             </span>
           </button>
+        </div>
+      )}
+
+      {contextMenu && submenu && (
+        <div
+          ref={submenuRef}
+          className="term-menu-popover term-submenu-popover"
+          role="menu"
+          style={{ top: submenu.top, left: submenu.left }}
+          onMouseEnter={cancelSubmenuClose}
+          onMouseLeave={scheduleSubmenuClose}
+        >
+          {submenu.id === "profiles" && (
+            <>
+              {profiles.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = contextMenu.root;
+                    setContextMenu(null);
+                    work.startOnRoot(p, target);
+                  }}
+                >
+                  <TermIcon name={p.icon} size={14} color={p.color} />
+                  <span className="term-menu-item-body">
+                    <strong>{p.name}</strong>
+                    <small>
+                      {p.description || `${p.panes.map((t) => t.name).join(" · ")}`}
+                    </small>
+                  </span>
+                  {p.pinned && <Pin size={11} className="term-menu-pin" aria-label="Pinned" />}
+                </button>
+              ))}
+              {profiles.length > 0 && <div className="term-menu-divider" />}
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.root;
+                  setContextMenu(null);
+                  setSelectedRoot(target);
+                  setActive("");
+                  onNewProfile();
+                }}
+              >
+                <Plus size={14} />
+                <span className="term-menu-item-body">
+                  <strong>New profile…</strong>
+                </span>
+              </button>
+            </>
+          )}
+
+          {submenu.id === "agents" &&
+            enabledLaunchers.map((launcher) => (
+              <button
+                key={launcher.id}
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.root;
+                  setContextMenu(null);
+                  onLaunchAiCli(target, launcher);
+                }}
+              >
+                <TermIcon name={launcher.icon} size={14} color={launcher.color} />
+                <span className="term-menu-item-body">
+                  <strong>{launcher.label}</strong>
+                  <small>{launcher.command}</small>
+                </span>
+              </button>
+            ))}
+
+          {submenu.id === "ides" && (
+            <>
+              {validIdes.map((ide) => (
+                <button
+                  key={ide.id}
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = contextMenu.root;
+                    setContextMenu(null);
+                    onOpenIde(target, ide);
+                  }}
+                >
+                  <Code2 size={14} />
+                  <span className="term-menu-item-body">
+                    <strong>{ide.name.trim() || "IDE"}</strong>
+                  </span>
+                </button>
+              ))}
+              {validIdes.length > 0 && <div className="term-menu-divider" />}
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  setContextMenu(null);
+                  onOpenIdeSettings();
+                }}
+              >
+                <Settings2 size={14} />
+                <span className="term-menu-item-body">
+                  <strong>{validIdes.length > 0 ? "Manage IDEs…" : "Configure IDEs…"}</strong>
+                </span>
+              </button>
+            </>
+          )}
+
+          {submenu.id === "files" && (
+            <>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.root;
+                  setContextMenu(null);
+                  setSelectedRoot(target);
+                  setSidebarTab("files");
+                }}
+              >
+                <FileCode2 size={14} />
+                <span className="term-menu-item-body">
+                  <strong>Browse files (read-only)</strong>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.root;
+                  setContextMenu(null);
+                  onCompareEnv(target);
+                }}
+              >
+                <ShieldCheck size={14} />
+                <span className="term-menu-item-body">
+                  <strong>Compare .env keys</strong>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const target = contextMenu.root;
+                  setContextMenu(null);
+                  onOpenExplorer(target);
+                }}
+              >
+                <ExternalLink size={14} />
+                <span className="term-menu-item-body">
+                  <strong>Open in Explorer</strong>
+                </span>
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -990,6 +1262,32 @@ export function TerminalSidebar({
               <small>Blank terminal at root</small>
             </span>
           </button>
+          {aiLaunchers.some((l) => l.enabled) && (
+            <>
+              <div className="term-menu-divider" />
+              {aiLaunchers
+                .filter((l) => l.enabled)
+                .map((launcher) => (
+                  <button
+                    key={launcher.id}
+                    type="button"
+                    className="term-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      const target = menu.root;
+                      setMenu(null);
+                      onLaunchAiCli(target, launcher);
+                    }}
+                  >
+                    <TermIcon name={launcher.icon} size={14} color={launcher.color} />
+                    <span className="term-menu-item-body">
+                      <strong>{launcher.label}</strong>
+                      <small>{launcher.command}</small>
+                    </span>
+                  </button>
+                ))}
+            </>
+          )}
           {profiles.length > 0 && <div className="term-menu-divider" />}
           {profiles.map((p) => {
             const allEnv = p.panes.reduce<Record<string, string>>(

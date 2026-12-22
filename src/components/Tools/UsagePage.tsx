@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { KeyRound, Pin, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
+import type { AiQuotaAlertConfig } from "../../lib/aiAlerts";
 import {
   AI_PROVIDERS,
   filterUsageMetrics,
@@ -289,6 +290,8 @@ export interface UsageProps {
   errors?: Partial<Record<AiProviderId, string>>;
   loadingByProvider?: Partial<Record<AiProviderId, boolean>>;
   checkedAt?: Partial<Record<AiProviderId, string>>;
+  alertConfig?: AiQuotaAlertConfig;
+  onUpdateAlertConfig?: (patch: Partial<AiQuotaAlertConfig>) => void;
   onRefreshProvider?: (provider: AiProviderId) => Promise<void>;
   onRefreshAll?: (providers: AiProviderId[]) => Promise<void>;
   onToggleProvider: (id: AiProviderId) => void;
@@ -308,6 +311,8 @@ export function Usage({
   errors,
   loadingByProvider,
   checkedAt,
+  alertConfig,
+  onUpdateAlertConfig,
   onRefreshProvider,
   onRefreshAll,
   onToggleProvider,
@@ -606,6 +611,75 @@ export function Usage({
                 </div>
               )}
             </section>
+
+            {alertConfig && onUpdateAlertConfig && (
+              <section className="usage-section">
+                <div className="usage-section-head">
+                  <h2>Quota alerts</h2>
+                  <p>
+                    Highlight the Desktop Pill and notify once per reset window when quota usage crosses your thresholds.
+                  </p>
+                </div>
+                <div className="usage-list">
+                  <div className="usage-list-row">
+                    <div className="usage-list-info">
+                      <div className="usage-list-title">Enable threshold alerts</div>
+                      <div className="usage-list-desc">Alert on warning and critical usage percentages.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={alertConfig.enabled}
+                      className={`aui-switch ${alertConfig.enabled ? "is-on" : ""}`}
+                      onClick={() => onUpdateAlertConfig({ enabled: !alertConfig.enabled })}
+                    />
+                  </div>
+                  <div className="usage-list-row">
+                    <div className="usage-list-info">
+                      <div className="usage-list-title">Warning threshold (%)</div>
+                      <div className="usage-list-desc">Amber highlight on the Desktop Pill.</div>
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      className="aui-input"
+                      style={{ width: 84 }}
+                      value={alertConfig.warningPct}
+                      onChange={(e) => onUpdateAlertConfig({ warningPct: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="usage-list-row">
+                    <div className="usage-list-info">
+                      <div className="usage-list-title">Critical threshold (%)</div>
+                      <div className="usage-list-desc">Red alert glow and urgent notice.</div>
+                    </div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      className="aui-input"
+                      style={{ width: 84 }}
+                      value={alertConfig.criticalPct}
+                      onChange={(e) => onUpdateAlertConfig({ criticalPct: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="usage-list-row">
+                    <div className="usage-list-info">
+                      <div className="usage-list-title">Notify on quota reset</div>
+                      <div className="usage-list-desc">Fire a gentle pulse when a high-usage window resets.</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={alertConfig.notifyOnReset}
+                      className={`aui-switch ${alertConfig.notifyOnReset ? "is-on" : ""}`}
+                      onClick={() => onUpdateAlertConfig({ notifyOnReset: !alertConfig.notifyOnReset })}
+                    />
+                  </div>
+                </div>
+              </section>
+            )}
           </div>
         )}
       </div>

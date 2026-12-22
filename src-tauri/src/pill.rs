@@ -1,6 +1,8 @@
 use crate::audio::AudioMeterHandle;
 use crate::desktop::Monitor;
-use crate::models::{PillAiUsageSummary, PillConfig, PillVisualizerSource, PillWeatherSnapshot};
+use crate::models::{
+    PillAiUsageSummary, PillConfig, PillNoticeEvent, PillVisualizerSource, PillWeatherSnapshot,
+};
 use crate::weather::WeatherState;
 use crate::AppState;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -875,6 +877,37 @@ pub fn get_ai_usage_summary(
 }
 
 #[tauri::command]
+pub fn emit_pill_notice(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    notice: PillNoticeEvent,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
+    let _ = app.emit_to(PILL_LABEL, "rbox-pill-notice", notice);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn send_os_notification(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    crate::require_main_window(&window)?;
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_notification::NotificationExt;
+        let _ = app.notification().builder().title(title).body(body).show();
+    }
+    #[cfg(not(desktop))]
+    {
+        let _ = (app, title, body);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn open_main_window(
     window: tauri::WebviewWindow,
     app: AppHandle,
@@ -1063,10 +1096,7 @@ pub fn end_pill_drag(
 }
 
 #[tauri::command]
-pub fn show_pill_context_menu(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-) -> Result<(), String> {
+pub fn show_pill_context_menu(window: tauri::WebviewWindow, app: AppHandle) -> Result<(), String> {
     crate::require_pill_window(&window)?;
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
         return Ok(());

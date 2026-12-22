@@ -2,6 +2,7 @@ import { useLook, nextTheme } from "./lib/appearance";
 import { lazy, Suspense } from "react";
 import {
   tools,
+  useLocal,
   useWorkbench,
   blankPane,
   normalizeProfiles,
@@ -11,9 +12,19 @@ import {
   type Session,
 } from "./lib/workbench";
 import { useIdeEntries } from "./lib/ides";
-import { AppWindow, SquareTerminal, Clock3 } from "lucide-react";
+import { AppWindow, SquareTerminal, Clock3, Sparkles, Image as ImageIcon, Music, Wrench } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  evaluateQuotaAlerts,
+  resolveHighestPercent,
+  useAiQuotaAlertConfig,
+} from "./lib/aiAlerts";
+import { useAiLaunchers, type AiCliLauncher } from "./lib/aiLaunchers";
+import { dispatchNotice } from "./lib/notify";
+import type { ProjectFileViewRequest } from "./components/Tools/ProjectFileViewer";
+import type { UtilitiesTab, UtilityToolId } from "./components/Tools/UtilitiesPage";
+import type { MediaToolId } from "./lib/mediaTools";
 import { ActivityRibbon } from "./components/Layout/ActivityRibbon";
 import { StatusBar } from "./components/Layout/StatusBar";
 import { invoke } from "@tauri-apps/api/core";
@@ -103,6 +114,16 @@ const ConflictResolverModal = lazy(() =>
     default: m.ConflictResolverModal,
   })),
 );
+const ProjectFileViewer = lazy(() =>
+  import("./components/Tools/ProjectFileViewer").then((m) => ({
+    default: m.ProjectFileViewer,
+  })),
+);
+const MediaPage = lazy(() =>
+  import("./components/Tools/MediaPage").then((m) => ({
+    default: m.MediaPage,
+  })),
+);
 const DEFAULT_SETTINGS: AppSettings = {
   theme: "dark",
   editorMode: "split",
@@ -145,6 +166,25 @@ export function App() {
   const [openIdeSettings, setOpenIdeSettings] = useState(false);
   const consumeOpenIdeSettings = useCallback(() => setOpenIdeSettings(false), []);
   const { ides, setIdes } = useIdeEntries();
+  const { launchers: aiLaunchers, setLaunchers: setAiLaunchers } = useAiLaunchers();
+  const { config: aiAlertConfig, updateConfig: updateAiAlertConfig } = useAiQuotaAlertConfig();
+  const [osNotifyEnabled, setOsNotifyEnabled] = useLocal<boolean>("osNotifyEnabled", true);
+  const [clipboardSecretMode, setClipboardSecretMode] = useLocal<"skip" | "mask">(
+    "clipboardSecretMode",
+    "skip",
+  );
+  const [scratchpadShortcut, setScratchpadShortcut] = useLocal<string>(
+    "scratchpadShortcut",
+    "CmdOrCtrl+Shift+Space",
+  );
+  const [fileViewReq, setFileViewReq] = useState<ProjectFileViewRequest | null>(null);
+  const [utilRoute, setUtilRoute] = useState<{ tab: UtilitiesTab; tool: UtilityToolId }>({
+    tab: "transforms",
+    tool: "json",
+  });
+  const [mediaTool, setMediaTool] = useState<MediaToolId | null>(null);
+  const alertedQuotaKeysRef = useRef<Set<string>>(new Set());
+  const usageSnapshotsRef = useRef<Partial<Record<AiProviderId, UsageMetric[]>>>({});
   const [sidebarWidth, setSidebarWidth] = useState(264);
   const [mainView, setMainView] = useState<MainView>("notes");
 
@@ -251,7 +291,9 @@ export function App() {
   useEffect(() => {
     const provider = topBarConfig.aiUsageProvider;
     const meta = getAiProviderMeta(provider);
-    const badge = formatUsageBadge(usageSnapshots[provider], usagePrefs.visibleFields);
+    const metrics = usageSnapshots[provider];
+    const badge = formatUsageBadge(metrics, usagePrefs.visibleFields);
+    const peak = resolveHighestPercent(metrics, aiAlertConfig);
     const err = usageErrors[provider];
     const summary = {
       providerId: provider,
@@ -263,20 +305,59 @@ export function App() {
           ? `${meta.label}\n${badge.title}`
           : `${meta.label}: Open AI usage to refresh`,
       hasError: Boolean(err && !badge),
+      alertLevel: peak?.severity ?? "none",
+      peakPercent: peak?.value ?? null,
     };
     void api.publishAiUsageSummary(summary).catch(() => undefined);
-  }, [topBarConfig.aiUsageProvider, usageErrors, usagePrefs.visibleFields, usageSnapshots]);
+  }, [aiAlertConfig, topBarConfig.aiUsageProvider, usageErrors, usagePrefs.visibleFields, usageSnapshots]);
 
-  const handleUsageUpdate = useCallback((provider: AiProviderId, metrics: UsageMetric[]) => {
-    setUsageSnapshots((prev) => ({ ...prev, [provider]: metrics }));
-    setUsageCheckedAt((prev) => ({ ...prev, [provider]: new Date().toLocaleTimeString() }));
-    setUsageErrors((prev) => {
-      if (!(provider in prev)) return prev;
-      const next = { ...prev };
-      delete next[provider];
-      return next;
-    });
-  }, []);
+  useEffect(() => {
+    void api.setClipboardSecretMode(clipboardSecretMode).catch(() => undefined);
+  }, [clipboardSecretMode]);
+
+  useEffect(() => {
+    usageSnapshotsRef.current = usageSnapshots;
+  }, [usageSnapshots]);
+
+  const handleUsageUpdate = useCallback(
+    (provider: AiProviderId, metrics: UsageMetric[]) => {
+      const prevMetrics = usageSnapshotsRef.current[provider];
+      const meta = getAiProviderMeta(provider);
+      const events = evaluateQuotaAlerts(
+        provider,
+        meta.label,
+        prevMetrics,
+        metrics,
+        aiAlertConfig,
+        alertedQuotaKeysRef.current,
+      );
+      for (const ev of events) {
+        alertedQuotaKeysRef.current.add(ev.dedupeKey);
+        const title =
+          ev.kind === "quota-critical"
+            ? `${ev.providerLabel} critical (${Math.round(ev.percent)}%)`
+            : ev.kind === "quota-warning"
+              ? `${ev.providerLabel} warning (${Math.round(ev.percent)}%)`
+              : `${ev.providerLabel} quota reset`;
+        void dispatchNotice({
+          kind: ev.kind,
+          title,
+          detail: ev.metricLabel,
+          osNotifyEnabled,
+          inAppNotify: notify,
+        });
+      }
+      setUsageSnapshots((prev) => ({ ...prev, [provider]: metrics }));
+      setUsageCheckedAt((prev) => ({ ...prev, [provider]: new Date().toLocaleTimeString() }));
+      setUsageErrors((prev) => {
+        if (!(provider in prev)) return prev;
+        const next = { ...prev };
+        delete next[provider];
+        return next;
+      });
+    },
+    [aiAlertConfig, notify, osNotifyEnabled],
+  );
 
   const handleUsageClear = useCallback((provider: AiProviderId) => {
     setUsageSnapshots((prev) => {
@@ -362,8 +443,41 @@ export function App() {
       name: pathBaseName(cwd) || cwd,
       split: false,
       root: cwd,
+      startedAt: Date.now(),
+      kind: "shell",
       panes: [{ ...blankPane(cwd), command }],
     });
+  const launchAiCli = useCallback(
+    (root: string, launcher: AiCliLauncher) => {
+      work.start({
+        id: crypto.randomUUID(),
+        name: `${launcher.label} · ${pathBaseName(root) || root}`,
+        icon: launcher.icon,
+        color: launcher.color,
+        split: false,
+        root,
+        startedAt: Date.now(),
+        kind: "ai",
+        panes: [{ ...blankPane(root), name: launcher.label, command: launcher.command }],
+      });
+    },
+    [work],
+  );
+  const handleSessionComplete = useCallback(
+    (session: Session, code: number, durationMs: number) => {
+      if (!session.jobId && durationMs < 5000 && code === 0) return;
+      const secs = (durationMs / 1000).toFixed(1);
+      const failed = code !== 0;
+      void dispatchNotice({
+        kind: failed ? "terminal-failed" : "terminal-done",
+        title: failed ? `${session.name} failed (exit ${code})` : `${session.name} finished`,
+        detail: `${secs}s`,
+        osNotifyEnabled,
+        inAppNotify: notify,
+      });
+    },
+    [notify, osNotifyEnabled],
+  );
   const extra: CommandItem[] = cmdOpen
     ? [
         ...tools.map(({ id, name, icon: Icon }) => ({
@@ -374,6 +488,66 @@ export function App() {
           searchText: name,
           run: () => setMainView(id),
         })),
+        {
+          id: "media:image-converter",
+          section: "Sync & App" as const,
+          title: "Transfer file local (Image Converter)",
+          subtitle: "Tools · PNG, JPEG, WebP, BMP, TIFF, GIF",
+          icon: <ImageIcon size={15} />,
+          searchText: "tools multimedia transfer file local convert image png jpeg jpg webp bmp tiff gif resize",
+          run: () => {
+            setMediaTool("image-converter");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "media:audio-extractor",
+          section: "Sync & App" as const,
+          title: "Audio Extractor",
+          subtitle: "Tools · MP4, MOV, WebM, MKV → MP3, M4A, WAV, OGG, FLAC",
+          icon: <Music size={15} />,
+          searchText: "tools multimedia audio extractor video mp4 mov webm mkv mp3 m4a aac wav ogg flac",
+          run: () => {
+            setMediaTool("audio-extractor");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:dev-utilities",
+          section: "Sync & App" as const,
+          title: "Dev utilities",
+          subtitle: "Tools · JSON, JWT, Base64, URL, Regex, Timestamp, Clipboard",
+          icon: <Wrench size={15} />,
+          searchText: "tools dev utilities json jwt base64 url regex timestamp uuid sha256 clipboard history",
+          run: () => {
+            setMediaTool("dev-utilities");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "util:scratchpad",
+          section: "Sync & App" as const,
+          title: "Toggle Global Scratchpad",
+          subtitle: "Always-on-top local scratch window",
+          shortcut: "Ctrl+Shift+Space",
+          icon: <Sparkles size={15} />,
+          searchText: "scratchpad quick note floating",
+          run: () => void api.toggleScratchpadWindow().catch((err) => notify("error", String(err))),
+        },
+        ...aiLaunchers
+          .filter((l) => l.enabled && (work.selectedRoot || work.roots[0]))
+          .map((l) => {
+            const targetRoot = work.selectedRoot || work.roots[0] || "";
+            return {
+              id: `ai:${l.id}`,
+              section: "Sync & App" as const,
+              title: `Launch ${l.label} in ${pathBaseName(targetRoot)}`,
+              subtitle: l.command,
+              icon: <Sparkles size={15} />,
+              searchText: `ai agent launch ${l.label} ${l.command}`,
+              run: () => launchAiCli(targetRoot, l),
+            };
+          }),
         ...work.apps.map((a) => ({
           id: `app:${a.id}`,
           section: "Sync & App" as const,
@@ -1378,6 +1552,7 @@ export function App() {
                   work={work}
                   vault={vault}
                   ides={ides}
+                  aiLaunchers={aiLaunchers}
                   onCloseSession={closeTerminalSession}
                   onOpenExplorer={(path) => {
                     void api.openFolderInExplorer(path).catch((err) => notify("error", String(err)));
@@ -1403,6 +1578,13 @@ export function App() {
                       .catch(() => notify("error", "Could not copy path"));
                   }}
                   onNewProfile={() => setOpenNewProfile(true)}
+                  onOpenFilePreview={(root, relPath) =>
+                    setFileViewReq({ root, relPath, mode: "file" })
+                  }
+                  onCompareEnv={(root) =>
+                    setFileViewReq({ root, relPath: ".env", mode: "env" })
+                  }
+                  onLaunchAiCli={launchAiCli}
                 />
               </Suspense>
             )}
@@ -1459,6 +1641,15 @@ export function App() {
                 onShowAll={showAllMonitorItems}
               />
             )}
+            {mainView === "tools" && (
+              <MediaPage
+                initialTool={mediaTool}
+                utilTab={utilRoute.tab}
+                utilTool={utilRoute.tool}
+                onSelectTool={setMediaTool}
+                onNotify={notify}
+              />
+            )}
             {mainView === "usage" && (
               <Usage
                 prefs={usagePrefs}
@@ -1468,6 +1659,8 @@ export function App() {
                 errors={usageErrors}
                 loadingByProvider={usageLoadingByProvider}
                 checkedAt={usageCheckedAt}
+                alertConfig={aiAlertConfig}
+                onUpdateAlertConfig={updateAiAlertConfig}
                 onRefreshProvider={refreshUsageProvider}
                 onRefreshAll={refreshConnectedUsage}
                 onToggleProvider={toggleUsageProvider}
@@ -1486,7 +1679,13 @@ export function App() {
               <Console
                 work={work}
                 visible={mainView === "terminal" && work.sessions.some((s) => s.id === work.active)}
+                theme={settings.theme}
+                look={appearance.look}
                 onCloseSession={closeTerminalSession}
+                onOpenFileLink={(root, relPath, line, col) =>
+                  setFileViewReq({ root, relPath, line, col, mode: "file" })
+                }
+                onSessionComplete={handleSessionComplete}
               />
             )}
             {mainView === "terminal" && !work.sessions.some((s) => s.id === work.active) && (
@@ -1543,6 +1742,14 @@ export function App() {
                 activeVaultDir={syncStatus?.vaultDir ?? ""}
                 ides={ides}
                 onChangeIdes={setIdes}
+                aiLaunchers={aiLaunchers}
+                onChangeAiLaunchers={setAiLaunchers}
+                osNotifyEnabled={osNotifyEnabled}
+                onChangeOsNotifyEnabled={setOsNotifyEnabled}
+                clipboardSecretMode={clipboardSecretMode}
+                onChangeClipboardSecretMode={setClipboardSecretMode}
+                scratchpadShortcut={scratchpadShortcut}
+                onChangeScratchpadShortcut={setScratchpadShortcut}
                 openIdeSettings={openIdeSettings}
                 onConsumeOpenIdeSettings={consumeOpenIdeSettings}
                 onUpdateSettings={updateSettings}
@@ -1577,6 +1784,7 @@ export function App() {
         <Suspense fallback={null}>
           <CommandPalette
             projects={commandProjects}
+            activeRoot={work.selectedRoot || work.roots[0] || ""}
             onRun={runShell}
             extra={extra}
             open={cmdOpen}
@@ -1584,6 +1792,14 @@ export function App() {
             theme={settings.theme}
             onClose={() => setCmdOpen(false)}
             onOpenNote={(p) => void openNote(p)}
+            onOpenProjectFile={(root, relPath, line) =>
+              setFileViewReq({ root, relPath, line, mode: "file" })
+            }
+            onOpenUtility={(tab, tool) => {
+              setUtilRoute({ tab, tool: tool ?? "json" });
+              setMediaTool("dev-utilities");
+              setMainView("tools");
+            }}
             onCreateNote={(title) => void handleCreateNote(title)}
             onSyncNow={() => void runSync()}
             onOpenSyncPanel={() => setMainView("sync")}
@@ -1601,6 +1817,17 @@ export function App() {
               }
             }}
             onCycleEditorMode={cycleEditorMode}
+          />
+        </Suspense>
+      )}
+
+      {fileViewReq && (
+        <Suspense fallback={null}>
+          <ProjectFileViewer
+            request={fileViewReq}
+            ides={ides}
+            onClose={() => setFileViewReq(null)}
+            onNotify={notify}
           />
         </Suspense>
       )}

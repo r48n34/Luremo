@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppWindow, SquareTerminal, Activity, Clock3, Gauge } from "lucide-react";
+import { AppWindow, SquareTerminal, Activity, Clock3, Gauge, Wrench } from "lucide-react";
 
 export const tools = [
   { id: "apps", name: "Applications", icon: AppWindow },
@@ -8,6 +8,7 @@ export const tools = [
   { id: "jobs", name: "Scheduled jobs", icon: Clock3 },
   { id: "usage", name: "AI usage", icon: Gauge },
   { id: "monitor", name: "System monitor", icon: Activity },
+  { id: "tools", name: "Tools", icon: Wrench },
 ] as const;
 export type Tool = (typeof tools)[number]["id"];
 export type Shortcut = { id: string; name: string; path: string };
@@ -77,6 +78,8 @@ export type Session = Omit<Profile, "panes"> & {
   jobId?: string;
   ended?: boolean;
   root?: string;
+  startedAt?: number;
+  kind?: "shell" | "ai";
 };
 export function blankStep(
   command = "",
@@ -815,11 +818,19 @@ export function useWorkbench(
     [notify],
   );
   const start = useCallback(
-    (profile: Omit<Profile, "panes"> & { panes: SessionPane[]; root?: string }, jobId?: string) => {
+    (
+      profile: Omit<Profile, "panes"> & {
+        panes: SessionPane[];
+        root?: string;
+        startedAt?: number;
+        kind?: "shell" | "ai";
+      },
+      jobId?: string,
+    ) => {
       const id = crypto.randomUUID();
       setSessions((prev) => [
         ...prev.filter((s) => !jobId || s.jobId !== jobId),
-        { ...profile, id, jobId },
+        { ...profile, id, jobId, startedAt: profile.startedAt ?? Date.now() },
       ]);
       if (!jobId) {
         if (profile.root) setRawSelectedRoot(normalizeRootPath(profile.root));

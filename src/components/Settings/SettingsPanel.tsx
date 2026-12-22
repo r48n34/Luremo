@@ -36,6 +36,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import type { AiCliLauncher } from "../../lib/aiLaunchers";
 import { mergeDetectedIdes, type IdeEntry } from "../../lib/ides";
 import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
@@ -147,6 +148,14 @@ interface SettingsPanelProps {
   activeVaultDir: string;
   ides: IdeEntry[];
   onChangeIdes: (next: IdeEntry[] | ((prev: IdeEntry[]) => IdeEntry[])) => void;
+  aiLaunchers: AiCliLauncher[];
+  onChangeAiLaunchers: (next: AiCliLauncher[] | ((prev: AiCliLauncher[]) => AiCliLauncher[])) => void;
+  osNotifyEnabled: boolean;
+  onChangeOsNotifyEnabled: (enabled: boolean) => void;
+  clipboardSecretMode: "skip" | "mask";
+  onChangeClipboardSecretMode: (mode: "skip" | "mask") => void;
+  scratchpadShortcut: string;
+  onChangeScratchpadShortcut: (shortcut: string) => void;
   openIdeSettings?: boolean;
   onConsumeOpenIdeSettings?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -178,6 +187,14 @@ export function SettingsPanel({
   activeVaultDir,
   ides,
   onChangeIdes,
+  aiLaunchers,
+  onChangeAiLaunchers,
+  osNotifyEnabled,
+  onChangeOsNotifyEnabled,
+  clipboardSecretMode,
+  onChangeClipboardSecretMode,
+  scratchpadShortcut,
+  onChangeScratchpadShortcut,
   openIdeSettings = false,
   onConsumeOpenIdeSettings,
   onUpdateSettings,
@@ -201,6 +218,24 @@ export function SettingsPanel({
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
   const [ideDetecting, setIdeDetecting] = useState(false);
   const [ideNotice, setIdeNotice] = useState<string | null>(null);
+  const [shortcutDraft, setShortcutDraft] = useState(scratchpadShortcut);
+  const [shortcutStatus, setShortcutStatus] = useState<string | null>(null);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
+  const [newLauncherLabel, setNewLauncherLabel] = useState("");
+  const [newLauncherCmd, setNewLauncherCmd] = useState("");
+  useEffect(() => {
+    setShortcutDraft(scratchpadShortcut);
+  }, [scratchpadShortcut]);
+  useEffect(() => {
+    if (activeSection !== "workspace") return;
+    void api
+      .getScratchpadShortcutStatus()
+      .then(([active, err]) => {
+        setShortcutStatus(active);
+        setShortcutError(err);
+      })
+      .catch(() => undefined);
+  }, [activeSection]);
   const idesRef = useRef(ides);
   useEffect(() => {
     idesRef.current = ides;
@@ -1185,6 +1220,188 @@ export function SettingsPanel({
                     ))}
                   </div>
                 )}
+              </div>
+
+              <div className="aui-card">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Global Scratchpad</div>
+                    <div className="settings-row-desc">
+                      Floating local-only scratchpad. Rebind hotkey (e.g. <code>CmdOrCtrl+Shift+Space</code>) or open directly.
+                      {shortcutStatus && !shortcutError && (
+                        <> Active: <code>{shortcutStatus}</code>.</>
+                      )}
+                    </div>
+                    {shortcutError && (
+                      <div className="util-error" style={{ marginTop: 6 }}>
+                        {shortcutError}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                    <input
+                      className="aui-input term-mono-input"
+                      style={{ width: 185 }}
+                      value={shortcutDraft}
+                      onChange={(e) => setShortcutDraft(e.target.value)}
+                      placeholder="CmdOrCtrl+Shift+Space"
+                      aria-label="Global scratchpad shortcut"
+                    />
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => {
+                        void api
+                          .setScratchpadShortcut(shortcutDraft)
+                          .then((registered) => {
+                            onChangeScratchpadShortcut(registered);
+                            setShortcutStatus(registered || null);
+                            setShortcutError(null);
+                          })
+                          .catch((err) => {
+                            setShortcutError(String(err));
+                          });
+                      }}
+                    >
+                      Apply
+                    </button>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => void api.toggleScratchpadWindow().catch(() => undefined)}
+                    >
+                      Open
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Clipboard Secret Handling</div>
+                    <div className="settings-row-desc">
+                      Decide what happens when copied text looks like an API key, token, or private key.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Clipboard secret mode">
+                    <button
+                      type="button"
+                      className={`segmented-btn ${clipboardSecretMode === "skip" ? "is-active" : ""}`}
+                      onClick={() => onChangeClipboardSecretMode("skip")}
+                    >
+                      Skip
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${clipboardSecretMode === "mask" ? "is-active" : ""}`}
+                      onClick={() => onChangeClipboardSecretMode("mask")}
+                    >
+                      Mask
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Background OS Notifications</div>
+                    <div className="settings-row-desc">
+                      Send native OS notifications for AI quota alerts and finished terminal jobs when Luremo is unfocused.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={osNotifyEnabled}
+                    className={`aui-switch ${osNotifyEnabled ? "is-on" : ""}`}
+                    onClick={() => onChangeOsNotifyEnabled(!osNotifyEnabled)}
+                  />
+                </div>
+              </div>
+
+              <div className="aui-card">
+                <div className="settings-row-info" style={{ marginBottom: 10 }}>
+                  <div className="settings-row-title">AI CLI Launchers</div>
+                  <div className="settings-row-desc">
+                    Quick-launch commands shown under AI Agents in Terminals and <code>Ctrl+K</code>. Stored locally.
+                  </div>
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>
+                  {aiLaunchers.map((l) => (
+                    <div key={l.id} className="settings-row" style={{ padding: "6px 0" }}>
+                      <div className="settings-row-info">
+                        <div className="settings-row-title" style={{ fontSize: 13 }}>
+                          {l.label} <code style={{ fontSize: 11 }}>{l.command}</code>
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={l.enabled}
+                          className={`aui-switch ${l.enabled ? "is-on" : ""}`}
+                          onClick={() =>
+                            onChangeAiLaunchers((prev) =>
+                              prev.map((item) =>
+                                item.id === l.id ? { ...item, enabled: !item.enabled } : item,
+                              ),
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="aui-icon-btn danger"
+                          title={`Remove ${l.label}`}
+                          onClick={() =>
+                            onChangeAiLaunchers((prev) => prev.filter((item) => item.id !== l.id))
+                          }
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <form
+                  style={{ display: "flex", gap: 6 }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const label = newLauncherLabel.trim();
+                    const command = newLauncherCmd.trim();
+                    if (!label || !command) return;
+                    onChangeAiLaunchers((prev) => [
+                      ...prev,
+                      {
+                        id: `ai-${crypto.randomUUID().slice(0, 8)}`,
+                        label,
+                        command,
+                        icon: "bot",
+                        color: "cyan",
+                        enabled: true,
+                      },
+                    ]);
+                    setNewLauncherLabel("");
+                    setNewLauncherCmd("");
+                  }}
+                >
+                  <input
+                    className="aui-input"
+                    placeholder="Name (e.g. OpenCode)"
+                    value={newLauncherLabel}
+                    onChange={(e) => setNewLauncherLabel(e.target.value)}
+                  />
+                  <input
+                    className="aui-input term-mono-input"
+                    placeholder="Command (e.g. opencode)"
+                    value={newLauncherCmd}
+                    onChange={(e) => setNewLauncherCmd(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="aui-btn aui-btn-sm"
+                    disabled={!newLauncherLabel.trim() || !newLauncherCmd.trim()}
+                  >
+                    <Plus size={13} /> Add
+                  </button>
+                </form>
               </div>
             </>
           )}

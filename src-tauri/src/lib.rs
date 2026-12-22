@@ -1,11 +1,15 @@
 mod app_icons;
 mod audio;
 mod auth;
+mod clipboard;
 mod desktop;
 mod github_sync;
+mod media;
 mod models;
 mod os_nav;
 mod pill;
+mod project_fs;
+mod scratchpad;
 mod storage;
 mod terminal;
 mod usage;
@@ -67,9 +71,24 @@ pub(crate) fn require_pill_window(window: &tauri::WebviewWindow) -> Result<(), S
     }
 }
 
+pub(crate) fn require_main_or_scratchpad_window(
+    window: &tauri::WebviewWindow,
+) -> Result<(), String> {
+    let label = window.label();
+    if label == "main" || label == scratchpad::SCRATCHPAD_LABEL {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
 fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
-    if label == "main" || label == pill::PILL_LABEL || label.starts_with("note-") {
+    if label == "main"
+        || label == pill::PILL_LABEL
+        || label == scratchpad::SCRATCHPAD_LABEL
+        || label.starts_with("note-")
+    {
         Ok(())
     } else {
         Err("Command is not permitted from this window.".to_string())
@@ -198,7 +217,9 @@ fn note_window_label(rel_path: &str) -> String {
 
 fn shutdown_app(app: &tauri::AppHandle) {
     EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+    app.state::<clipboard::ClipboardState>().stop();
     app.state::<pill::PillRuntime>().stop_all();
+    app.state::<media::MediaState>().stop_all();
     app.state::<terminal::Sessions>().close_all();
     app.exit(0);
 }
@@ -384,9 +405,11 @@ async fn detect_installed_ides(
     window: tauri::WebviewWindow,
 ) -> Result<Vec<os_nav::DetectedIde>, String> {
     require_main_window(&window)?;
-    Ok(tauri::async_runtime::spawn_blocking(os_nav::detect_installed_ides)
-        .await
-        .unwrap_or_default())
+    Ok(
+        tauri::async_runtime::spawn_blocking(os_nav::detect_installed_ides)
+            .await
+            .unwrap_or_default(),
+    )
 }
 
 #[tauri::command]
@@ -711,17 +734,23 @@ pub fn run() {
         .manage(terminal::Sessions::default())
         .manage(desktop::Monitor::default())
         .manage(pill::PillRuntime::default())
+        .manage(clipboard::ClipboardState::default())
+        .manage(scratchpad::ScratchpadRuntime::default())
         .manage(weather::WeatherState::default())
+        .manage(media::MediaState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init());
 
     #[cfg(desktop)]
     {
-        builder = builder.plugin(
-            tauri_plugin_autostart::Builder::new()
-                .args(["--autostart"])
-                .build(),
-        );
+        builder = builder
+            .plugin(
+                tauri_plugin_autostart::Builder::new()
+                    .args(["--autostart"])
+                    .build(),
+            )
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+            .plugin(tauri_plugin_notification::init());
     }
 
     builder
@@ -748,6 +777,18 @@ pub fn run() {
                 eprintln!("Failed to initialize system tray: {err}");
             }
 
+            app.state::<clipboard::ClipboardState>().start_watcher();
+
+            #[cfg(desktop)]
+            {
+                if let Err(err) = scratchpad::register_shortcut(
+                    app.handle(),
+                    scratchpad::DEFAULT_SCRATCHPAD_SHORTCUT,
+                ) {
+                    eprintln!("{err}");
+                }
+            }
+
             let launched_at_login = std::env::args().any(|a| a == "--autostart");
             if !launched_at_login {
                 if let Some(main_win) = app.get_webview_window("main") {
@@ -769,6 +810,16 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             let label = window.label();
+            if label == scratchpad::SCRATCHPAD_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                return;
+            }
+
             if label == pill::PILL_LABEL {
                 match event {
                     WindowEvent::Moved(pos) => {
@@ -837,8 +888,36 @@ pub fn run() {
             pill::refresh_pill_weather,
             pill::publish_ai_usage_summary,
             pill::get_ai_usage_summary,
+            pill::emit_pill_notice,
+            pill::send_os_notification,
             pill::open_main_window,
             pill::show_pill_context_menu,
+            project_fs::list_project_dir,
+            project_fs::list_project_files_index,
+            project_fs::read_project_file_preview,
+            project_fs::compare_env_files,
+            clipboard::get_clipboard_history,
+            clipboard::get_clipboard_paused,
+            clipboard::set_clipboard_paused,
+            clipboard::set_clipboard_secret_mode,
+            clipboard::pin_clipboard_entry,
+            clipboard::delete_clipboard_entry,
+            clipboard::clear_clipboard_history,
+            clipboard::copy_clipboard_entry,
+            scratchpad::toggle_scratchpad_window,
+            scratchpad::read_scratchpad,
+            scratchpad::save_scratchpad,
+            scratchpad::set_scratchpad_pin,
+            scratchpad::send_scratchpad_to_vault,
+            scratchpad::get_scratchpad_shortcut_status,
+            scratchpad::set_scratchpad_shortcut,
+            media::probe_media_files,
+            media::get_default_media_output_dir,
+            media::check_audio_runtime,
+            media::convert_images,
+            media::extract_audio,
+            media::cancel_media_job,
+            media::reveal_media_in_os,
             get_autostart,
             set_autostart,
             set_window_zoom,

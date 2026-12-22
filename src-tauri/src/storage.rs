@@ -177,6 +177,10 @@ impl StorageManager {
         Ok(mgr)
     }
 
+    pub fn app_data_dir(&self) -> &Path {
+        &self.app_data_dir
+    }
+
     pub fn meta_dir(&self) -> PathBuf {
         self.app_data_dir.join(".rbox")
     }
@@ -739,25 +743,29 @@ pub fn validate_terminal_profiles_value(value: &serde_json::Value) -> StorageRes
     }
     for (idx, item) in arr.iter().enumerate() {
         let obj = item.as_object().ok_or_else(|| {
-            StorageError::InvalidPath(format!("Terminal profile at index {} must be an object.", idx))
+            StorageError::InvalidPath(format!(
+                "Terminal profile at index {} must be an object.",
+                idx
+            ))
         })?;
         let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
-        let name = obj.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+        let name = obj
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
         if id.is_empty() || name.is_empty() {
             return Err(StorageError::InvalidPath(format!(
                 "Terminal profile at index {} requires non-empty string 'id' and 'name'.",
                 idx
             )));
         }
-        let panes = obj
-            .get("panes")
-            .and_then(|v| v.as_array())
-            .ok_or_else(|| {
-                StorageError::InvalidPath(format!(
-                    "Terminal profile '{}' must contain a 'panes' array.",
-                    name
-                ))
-            })?;
+        let panes = obj.get("panes").and_then(|v| v.as_array()).ok_or_else(|| {
+            StorageError::InvalidPath(format!(
+                "Terminal profile '{}' must contain a 'panes' array.",
+                name
+            ))
+        })?;
         if panes.len() > MAX_PANES_PER_PROFILE {
             return Err(StorageError::InvalidPath(format!(
                 "Terminal profile '{}' has too many panes (max {}).",
@@ -1121,8 +1129,11 @@ mod tests {
         let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
         mgr.create_note("Recipes/Apple Pie", Some("# Pie\nBake with fresh apple."))
             .unwrap();
-        mgr.create_note("Work/Groceries", Some("Buy green Apple and bananas\nNo citrus"))
-            .unwrap();
+        mgr.create_note(
+            "Work/Groceries",
+            Some("Buy green Apple and bananas\nNo citrus"),
+        )
+        .unwrap();
         mgr.create_note("Archive/Old.mdx", Some("apple cider notes from last year"))
             .unwrap();
         mgr.create_note("Unrelated", Some("Nothing matches here"))
@@ -1360,8 +1371,8 @@ mod tests {
             { "id": "p1", "name": "Same", "askBeforeRun": false, "panes": [] },
             { "id": "p2", "name": "New", "askBeforeRun": false, "askBeforeRunOnStartup": false, "panes": [] }
         ]);
-        let hardened = enforce_confirm_on_changed_profiles(Some(&curr_profiles), &next_profiles)
-            .unwrap();
+        let hardened =
+            enforce_confirm_on_changed_profiles(Some(&curr_profiles), &next_profiles).unwrap();
         assert_eq!(hardened[0]["askBeforeRun"], false);
         assert_eq!(hardened[1]["askBeforeRun"], true);
         assert_eq!(hardened[1]["askBeforeRunOnStartup"], true);

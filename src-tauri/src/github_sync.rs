@@ -568,8 +568,8 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
                             fetch_blob_bytes(client, &token, &target, remote_sha).await?;
                         let remote_val: serde_json::Value = serde_json::from_slice(&remote_bytes)
                             .map_err(|_| {
-                                "Remote terminal-profiles.json is invalid JSON.".to_string()
-                            })?;
+                            "Remote terminal-profiles.json is invalid JSON.".to_string()
+                        })?;
                         validate_terminal_profiles_value(&remote_val).map_err(|e| e.to_string())?;
                         let local_bytes = local_files.get(path).map(|v| v.as_slice());
                         let local_text = local_bytes
@@ -619,8 +619,8 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
                     } else if path == "settings/terminal-profiles.json" {
                         let remote_val: serde_json::Value = serde_json::from_slice(&remote_bytes)
                             .map_err(|_| {
-                                "Remote terminal-profiles.json is invalid JSON.".to_string()
-                            })?;
+                            "Remote terminal-profiles.json is invalid JSON.".to_string()
+                        })?;
                         validate_terminal_profiles_value(&remote_val).map_err(|e| e.to_string())?;
                         let remote_pretty = serde_json::to_string_pretty(&remote_val)
                             .unwrap_or_else(|_| String::from_utf8_lossy(&remote_bytes).to_string());

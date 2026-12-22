@@ -250,6 +250,16 @@ export interface PillAiUsageSummary {
   text: string;
   title: string;
   hasError: boolean;
+  alertLevel?: "none" | "warning" | "critical";
+  peakPercent?: number | null;
+}
+
+export interface PillNoticeEvent {
+  id: string;
+  kind: "quota-warning" | "quota-critical" | "quota-reset" | "terminal-done" | "terminal-failed";
+  title: string;
+  detail?: string;
+  durationMs: number;
 }
 
 export interface PillAudioSample {
@@ -257,4 +267,120 @@ export interface PillAudioSample {
   left: number;
   right: number;
   peak: number;
+}
+
+export interface ProjectFileEntry {
+  name: string;
+  relPath: string;
+  isDir: boolean;
+  size: number;
+  ext: string;
+}
+
+export interface ProjectFilePreview {
+  relPath: string;
+  content: string;
+  size: number;
+  lineCount: number;
+  truncated: boolean;
+  isBinary: boolean;
+  language: string;
+}
+
+export interface EnvKeyDiff {
+  key: string;
+  inEnv: boolean;
+  inExample: boolean;
+  isEmptyInEnv: boolean;
+  exampleHint: string | null;
+  maskedValue: string | null;
+}
+
+export interface EnvComparison {
+  envRel: string;
+  exampleRel: string;
+  envExists: boolean;
+  exampleExists: boolean;
+  keys: EnvKeyDiff[];
+}
+
+export interface ClipboardEntry {
+  id: string;
+  text: string;
+  preview: string;
+  createdAt: string;
+  pinned: boolean;
+  redacted: boolean;
+  charCount: number;
+}
+
+export type MediaKind = "image" | "audioVideo";
+export type ImageOutputFormat = "jpeg" | "webp" | "png" | "bmp";
+export type AudioOutputFormat = "mp3" | "m4a" | "wav" | "ogg" | "flac";
+
+export interface MediaFileInfo {
+  path: string;
+  name: string;
+  ext: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  durationSecs: number | null;
+  error: string | null;
+}
+
+export interface ImageConvertRequest {
+  jobId: string;
+  paths: string[];
+  format: ImageOutputFormat;
+  quality: number;
+  scale: number;
+  outputDir: string | null;
+  overwrite: boolean;
+}
+
+export interface AudioExtractRequest {
+  jobId: string;
+  paths: string[];
+  format: AudioOutputFormat;
+  bitrateKbps: number;
+  outputDir: string | null;
+  overwrite: boolean;
+  customFfmpegPath: string | null;
+}
+
+export interface AudioRuntimeStatus {
+  available: boolean;
+  ffmpegPath: string | null;
+  ffprobePath: string | null;
+  version: string | null;
+  customPathError: string | null;
+  error: string | null;
+}
+
+export interface MediaJobProgressEvent {
+  jobId: string;
+  path: string;
+  status: "running" | "done" | "error" | "cancelled";
+  progress: number;
+  outputPath: string | null;
+  outputSize: number | null;
+  error: string | null;
+}
+
+export interface MediaItemResult {
+  path: string;
+  ok: boolean;
+  cancelled: boolean;
+  outputPath: string | null;
+  outputSize: number | null;
+  error: string | null;
+}
+
+export interface MediaBatchResult {
+  jobId: string;
+  succeeded: number;
+  failed: number;
+  cancelled: boolean;
+  items: MediaItemResult[];
 }

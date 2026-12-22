@@ -1,0 +1,226 @@
+import { fuzzyFilter } from "./fuzzy";
+import type { AudioOutputFormat, ImageOutputFormat } from "../types";
+
+export type MediaToolId = "image-converter" | "audio-extractor" | "dev-utilities";
+export type MediaCategory = "all" | "image" | "audio" | "dev";
+
+export interface MediaToolMeta {
+  id: MediaToolId;
+  name: string;
+  shortName: string;
+  subtitle: string;
+  description: string;
+  category: Exclude<MediaCategory, "all">;
+  acceptedExtensions: readonly string[];
+  outputFormats: readonly string[];
+  maxSizeLabel: string;
+  keywords: string;
+}
+
+export const IMAGE_ACCEPTED_EXTS = [
+  "png",
+  "jpg",
+  "jpeg",
+  "bmp",
+  "tif",
+  "tiff",
+  "gif",
+  "webp",
+] as const;
+
+export const AUDIO_VIDEO_ACCEPTED_EXTS = [
+  "mp4",
+  "mov",
+  "webm",
+  "mkv",
+  "mp3",
+  "wav",
+  "ogg",
+  "flac",
+] as const;
+
+export const IMAGE_FORMAT_OPTIONS: readonly {
+  id: ImageOutputFormat;
+  label: string;
+  ext: string;
+  lossless: boolean;
+}[] = [
+  { id: "jpeg", label: "JPEG — photos, small files", ext: "jpg", lossless: false },
+  { id: "webp", label: "WebP — lossless (pure Rust)", ext: "webp", lossless: true },
+  { id: "png", label: "PNG — lossless, transparency", ext: "png", lossless: true },
+  { id: "bmp", label: "BMP — uncompressed", ext: "bmp", lossless: true },
+];
+
+export const AUDIO_FORMAT_OPTIONS: readonly {
+  id: AudioOutputFormat;
+  label: string;
+  ext: string;
+  lossless: boolean;
+}[] = [
+  { id: "mp3", label: "MP3 — best compatibility", ext: "mp3", lossless: false },
+  { id: "m4a", label: "M4A — AAC audio", ext: "m4a", lossless: false },
+  { id: "wav", label: "WAV — uncompressed PCM", ext: "wav", lossless: true },
+  { id: "ogg", label: "OGG — Vorbis audio", ext: "ogg", lossless: false },
+  { id: "flac", label: "FLAC — lossless", ext: "flac", lossless: true },
+];
+
+export const AUDIO_BITRATE_OPTIONS: readonly { value: number; label: string }[] = [
+  { value: 96, label: "96 kbps (compact)" },
+  { value: 128, label: "128 kbps (standard)" },
+  { value: 192, label: "192 kbps (recommended)" },
+  { value: 256, label: "256 kbps (high)" },
+  { value: 320, label: "320 kbps (maximum)" },
+];
+
+export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
+  {
+    id: "image-converter",
+    name: "Transfer file local",
+    shortName: "Image converter",
+    subtitle: "Convert image in local Rust runtime, no server upload required",
+    description:
+      "Batch-convert images between PNG, JPEG, WebP, BMP, TIFF, and GIF with quality and scale controls.",
+    category: "image",
+    acceptedExtensions: ["png", "jpeg", "bmp", "tiff", "gif", "webp"],
+    outputFormats: ["JPEG", "WebP", "PNG", "BMP"],
+    maxSizeLabel: "Up to 500 MB each",
+    keywords:
+      "transfer file local image convert resize scale quality png jpg jpeg bmp tiff gif webp photo picture transparent",
+  },
+  {
+    id: "audio-extractor",
+    name: "Audio Extractor",
+    shortName: "Audio extractor",
+    subtitle: "Extract audio in local Rust runtime, no server upload required",
+    description:
+      "Extract stereo 48 kHz audio tracks from videos or re-encode audio files to MP3, M4A, WAV, OGG, or FLAC.",
+    category: "audio",
+    acceptedExtensions: ["mp4", "mov", "webm", "mkv", "mp3", "wav", "ogg", "flac"],
+    outputFormats: ["MP3", "M4A", "WAV", "OGG", "FLAC"],
+    maxSizeLabel: "Up to 2 GB each",
+    keywords:
+      "audio extractor video sound track mp4 mov webm mkv mp3 m4a aac wav ogg vorbis flac lossless bitrate stereo",
+  },
+  {
+    id: "dev-utilities",
+    name: "Dev utilities",
+    shortName: "Dev utilities",
+    subtitle: "Fast local transforms and ephemeral clipboard history",
+    description:
+      "Format JSON, decode JWT, encode Base64/URL, convert timestamps, test regex, generate UUID/SHA-256, and search local clipboard history.",
+    category: "dev",
+    acceptedExtensions: [],
+    outputFormats: ["JSON", "JWT", "Base64", "URL", "Time", "Regex", "SHA-256"],
+    maxSizeLabel: "Local only · never syncs",
+    keywords:
+      "dev utilities json format minify jwt decode base64 url encode timestamp unix iso regex uuid sha256 hash clipboard history",
+  },
+];
+
+export function filterMediaTools(query: string, category: MediaCategory = "all"): MediaToolMeta[] {
+  const byCategory =
+    category === "all"
+      ? [...MEDIA_TOOLS]
+      : MEDIA_TOOLS.filter((tool) => tool.category === category);
+  const terms = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (terms.length === 0) return byCategory;
+  const getText = (tool: MediaToolMeta) =>
+    `${tool.name} ${tool.shortName} ${tool.description} ${tool.acceptedExtensions.join(" ")} ${tool.outputFormats.join(" ")} ${tool.keywords}`;
+  const matched = byCategory.filter((tool) => {
+    const haystack = getText(tool).toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+  return fuzzyFilter(matched, query, getText);
+}
+
+export function isLosslessImageFormat(format: ImageOutputFormat): boolean {
+  return IMAGE_FORMAT_OPTIONS.find((f) => f.id === format)?.lossless ?? false;
+}
+
+export function isLosslessAudioFormat(format: AudioOutputFormat): boolean {
+  return AUDIO_FORMAT_OPTIONS.find((f) => f.id === format)?.lossless ?? false;
+}
+
+export function getFileExtension(path: string): string {
+  const lastSep = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  const fileName = lastSep >= 0 ? path.slice(lastSep + 1) : path;
+  const dot = fileName.lastIndexOf(".");
+  if (dot <= 0 || dot === fileName.length - 1) return "";
+  return fileName.slice(dot + 1).toLowerCase();
+}
+
+export function filterSupportedPaths(
+  paths: readonly string[],
+  accepted: readonly string[],
+): { valid: string[]; rejected: string[] } {
+  const allowed = new Set(accepted.map((e) => e.toLowerCase()));
+  const valid: string[] = [];
+  const rejected: string[] = [];
+  for (const path of paths) {
+    const ext = getFileExtension(path);
+    if (ext && allowed.has(ext)) {
+      valid.push(path);
+    } else {
+      rejected.push(path);
+    }
+  }
+  return { valid, rejected };
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  const decimals = idx === 0 || value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  if (Number(value.toFixed(decimals)) >= 1024 && idx < units.length - 1) {
+    return `1.00 ${units[idx + 1]}`;
+  }
+  return `${value.toFixed(decimals)} ${units[idx]}`;
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+export function formatSavings(inputBytes: number, outputBytes: number | null | undefined): string | null {
+  if (
+    !Number.isFinite(inputBytes) ||
+    inputBytes <= 0 ||
+    typeof outputBytes !== "number" ||
+    !Number.isFinite(outputBytes) ||
+    outputBytes <= 0
+  ) {
+    return null;
+  }
+  const diffPct = ((inputBytes - outputBytes) / inputBytes) * 100;
+  if (Math.abs(diffPct) < 0.5) return "same size";
+  return diffPct > 0
+    ? `-${Math.round(diffPct)}%`
+    : `+${Math.round(Math.abs(diffPct))}%`;
+}
+
+/**
+ * Picks the best multimedia tool when files are dropped onto the hub view.
+ * Returns null if no dropped path matches a supported image/audio/video format.
+ */
+export function detectDroppedTool(paths: readonly string[]): MediaToolId | null {
+  const imageCount = filterSupportedPaths(paths, IMAGE_ACCEPTED_EXTS).valid.length;
+  const audioCount = filterSupportedPaths(paths, AUDIO_VIDEO_ACCEPTED_EXTS).valid.length;
+  if (imageCount === 0 && audioCount === 0) return null;
+  return audioCount > imageCount ? "audio-extractor" : "image-converter";
+}

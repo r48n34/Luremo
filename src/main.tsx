@@ -45,10 +45,16 @@ const DetachedNoteWindow = lazy(() =>
 const DesktopPill = lazy(() =>
   import("./components/Pill/DesktopPill").then((m) => ({ default: m.DesktopPill })),
 );
+const ScratchpadWindow = lazy(() =>
+  import("./components/Scratchpad/ScratchpadWindow").then((m) => ({
+    default: m.ScratchpadWindow,
+  })),
+);
 
 const injectedWindow = (window as { __RBOX_WINDOW__?: string }).__RBOX_WINDOW__;
 const queryWindow = new URLSearchParams(window.location.search).get("window");
 const isPillWindow = injectedWindow === "pill" || queryWindow === "pill";
+const isScratchpadWindow = injectedWindow === "scratchpad" || queryWindow === "scratchpad";
 
 if (isPillWindow) {
   document.documentElement.classList.add("is-pill-window");
@@ -64,6 +70,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
       <Suspense fallback={null}>
         {isPillWindow ? (
           <DesktopPill />
+        ) : isScratchpadWindow ? (
+          <ScratchpadWindow />
         ) : detachedNotePath ? (
           <DetachedNoteWindow notePath={detachedNotePath} />
         ) : (

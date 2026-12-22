@@ -3,20 +3,31 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
 import type {
   AppSettings,
+  AudioExtractRequest,
+  AudioRuntimeStatus,
+  ClipboardEntry,
   ConflictResolution,
   DeviceCodeStart,
   DevicePollResult,
+  EnvComparison,
   GitBranchInfo,
   GitCommitInfo,
   GitHubRepo,
   GitHubUser,
+  ImageConvertRequest,
+  MediaBatchResult,
+  MediaFileInfo,
+  MediaKind,
   CommitSettingsPreview,
   NoteDocument,
   NoteSearchRequest,
   NoteSearchResult,
   PillAiUsageSummary,
   PillConfig,
+  PillNoticeEvent,
   PillWeatherSnapshot,
+  ProjectFileEntry,
+  ProjectFilePreview,
   SyncRepoTarget,
   SyncReport,
   SyncStatusSummary,
@@ -86,9 +97,66 @@ export const api = {
   publishAiUsageSummary: (summary: PillAiUsageSummary | null) =>
     invoke<void>("publish_ai_usage_summary", { summary }),
   getAiUsageSummary: () => invoke<PillAiUsageSummary | null>("get_ai_usage_summary"),
+  emitPillNotice: (notice: PillNoticeEvent) => invoke<void>("emit_pill_notice", { notice }),
+  sendOsNotification: (title: string, body: string) =>
+    invoke<void>("send_os_notification", { title, body }),
   openMainWindow: (view?: string) => invoke<void>("open_main_window", { view: view ?? null }),
   showPillContextMenu: () => invoke<void>("show_pill_context_menu"),
   setWindowZoom: (scaleFactor: number) => invoke<void>("set_window_zoom", { scaleFactor }),
+
+  // Read-only Project File Browser & .env Diff
+  listProjectDir: (root: string, relDir: string, includeIgnored = false) =>
+    invoke<ProjectFileEntry[]>("list_project_dir", { root, relDir, includeIgnored }),
+  listProjectFilesIndex: (root: string) =>
+    invoke<string[]>("list_project_files_index", { root }),
+  readProjectFilePreview: (root: string, relPath: string) =>
+    invoke<ProjectFilePreview>("read_project_file_preview", { root, relPath }),
+  compareEnvFiles: (root: string, envRel: string, exampleRel: string) =>
+    invoke<EnvComparison>("compare_env_files", { root, envRel, exampleRel }),
+
+  // Local-only Clipboard History
+  getClipboardHistory: () => invoke<ClipboardEntry[]>("get_clipboard_history"),
+  getClipboardPaused: () => invoke<boolean>("get_clipboard_paused"),
+  setClipboardPaused: (paused: boolean) => invoke<boolean>("set_clipboard_paused", { paused }),
+  setClipboardSecretMode: (mode: "skip" | "mask") =>
+    invoke<string>("set_clipboard_secret_mode", { mode }),
+  pinClipboardEntry: (id: string, pinned: boolean) =>
+    invoke<void>("pin_clipboard_entry", { id, pinned }),
+  deleteClipboardEntry: (id: string) => invoke<void>("delete_clipboard_entry", { id }),
+  clearClipboardHistory: (keepPinned: boolean) =>
+    invoke<void>("clear_clipboard_history", { keepPinned }),
+  copyClipboardEntry: (id: string) => invoke<void>("copy_clipboard_entry", { id }),
+
+  // Global Scratchpad
+  toggleScratchpadWindow: () => invoke<boolean>("toggle_scratchpad_window"),
+  readScratchpad: () => invoke<string>("read_scratchpad"),
+  saveScratchpad: (content: string) => invoke<void>("save_scratchpad", { content }),
+  setScratchpadPin: (pinned: boolean) => invoke<void>("set_scratchpad_pin", { pinned }),
+  sendScratchpadToVault: (title: string, content: string) =>
+    invoke<NoteDocument>("send_scratchpad_to_vault", { title, content }),
+  getScratchpadShortcutStatus: () =>
+    invoke<[string | null, string | null]>("get_scratchpad_shortcut_status"),
+  setScratchpadShortcut: (shortcut: string) =>
+    invoke<string>("set_scratchpad_shortcut", { shortcut }),
+
+  // Multimedia (Rust runtime)
+  probeMediaFiles: (paths: string[], kind: MediaKind, customFfmpegPath?: string | null) =>
+    invoke<MediaFileInfo[]>("probe_media_files", {
+      paths,
+      kind,
+      customFfmpegPath: customFfmpegPath?.trim() ? customFfmpegPath.trim() : null,
+    }),
+  getDefaultMediaOutputDir: () => invoke<string | null>("get_default_media_output_dir"),
+  checkAudioRuntime: (customFfmpegPath?: string | null) =>
+    invoke<AudioRuntimeStatus>("check_audio_runtime", {
+      customFfmpegPath: customFfmpegPath?.trim() ? customFfmpegPath.trim() : null,
+    }),
+  convertImages: (request: ImageConvertRequest) =>
+    invoke<MediaBatchResult>("convert_images", { request }),
+  extractAudio: (request: AudioExtractRequest) =>
+    invoke<MediaBatchResult>("extract_audio", { request }),
+  cancelMediaJob: (jobId: string) => invoke<boolean>("cancel_media_job", { jobId }),
+  revealMediaInOs: (path: string) => invoke<void>("reveal_media_in_os", { path }),
 
   // File Manager & Code IDEs
   openFolderInExplorer: (path: string) =>
@@ -124,6 +192,47 @@ export const api = {
       filters: [
         { name: "Applications", extensions: ["exe", "cmd", "bat", "app"] },
         { name: "All Files", extensions: ["*"] },
+      ],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+  pickMediaImages: async (): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: true,
+      title: "Select Images to Convert",
+      filters: [
+        {
+          name: "Images",
+          extensions: ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp"],
+        },
+      ],
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
+  pickMediaAudioVideo: async (): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: true,
+      title: "Select Videos or Audio Files",
+      filters: [
+        {
+          name: "Video & Audio",
+          extensions: ["mp4", "mov", "webm", "mkv", "mp3", "wav", "ogg", "flac"],
+        },
+      ],
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
+  pickFfmpegExecutable: async (): Promise<string | null> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: false,
+      title: "Locate FFmpeg Executable",
+      filters: [
+        { name: "FFmpeg Binary", extensions: ["exe", "*"] },
       ],
     });
     return typeof selected === "string" ? selected : null;

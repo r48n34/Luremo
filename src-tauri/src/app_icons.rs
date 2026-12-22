@@ -52,7 +52,9 @@ fn file_modified_nanos(path: &Path) -> Option<u128> {
 }
 
 fn cache_key(path: &str) -> String {
-    let trimmed = path.trim().replace('/', if cfg!(windows) { "\\" } else { "/" });
+    let trimmed = path
+        .trim()
+        .replace('/', if cfg!(windows) { "\\" } else { "/" });
     if cfg!(windows) {
         trimmed.to_ascii_lowercase()
     } else {
@@ -241,7 +243,7 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
         fn drop(&mut self) {
             if !self.0.is_invalid() {
                 unsafe {
-                    let _ = DeleteObject(HGDIOBJ(self.0.0));
+                    let _ = DeleteObject(HGDIOBJ(self.0 .0));
                 }
             }
         }
@@ -290,8 +292,9 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
             return trimmed;
         }
         let mut out = vec![0u16; needed as usize];
-        let written =
-            unsafe { ExpandEnvironmentStringsW(PCWSTR(trimmed.as_ptr()), Some(out.as_mut_slice())) };
+        let written = unsafe {
+            ExpandEnvironmentStringsW(PCWSTR(trimmed.as_ptr()), Some(out.as_mut_slice()))
+        };
         if written == 0 {
             trimmed
         } else {
@@ -613,7 +616,9 @@ mod tests {
     #[test]
     fn rejects_non_app_and_relative_paths() {
         assert!(!is_allowed_app_path(Path::new("relative.exe")));
-        assert!(!is_allowed_app_path(Path::new(r"C:\does-not-exist-rbox.exe")));
+        assert!(!is_allowed_app_path(Path::new(
+            r"C:\does-not-exist-rbox.exe"
+        )));
         let dir = tempfile::tempdir().expect("tempdir");
         let txt = dir.path().join("notes.txt");
         std::fs::write(&txt, "hi").expect("write");
@@ -661,10 +666,7 @@ mod tests {
             assert!(info.height > 0 && info.height <= ICON_SIZE);
             assert_eq!(info.color_type, png::ColorType::Rgba);
             assert!(opaque > 0, "Expected non-empty alpha for {raw}");
-            assert!(
-                unique_rgb.len() >= 2,
-                "Expected multi-color icon for {raw}"
-            );
+            assert!(unique_rgb.len() >= 2, "Expected multi-color icon for {raw}");
             println!(
                 "OK: {} -> {}x{} ({} bytes, opaque={}/{}, colors={})",
                 target.file_name().unwrap_or_default().to_string_lossy(),
@@ -677,7 +679,10 @@ mod tests {
             );
             extracted_count += 1;
         }
-        assert!(extracted_count > 0, "Expected at least one local executable");
+        assert!(
+            extracted_count > 0,
+            "Expected at least one local executable"
+        );
     }
 
     #[cfg(windows)]
@@ -726,7 +731,9 @@ mod tests {
             link.SetPath(PCWSTR(exe_w.as_ptr())).expect("SetPath");
             let persist: IPersistFile = link.cast().expect("IPersistFile");
             let lnk_w = to_wide(&lnk_path);
-            persist.Save(PCWSTR(lnk_w.as_ptr()), true).expect("Save lnk");
+            persist
+                .Save(PCWSTR(lnk_w.as_ptr()), true)
+                .expect("Save lnk");
             if hr == S_OK || hr == S_FALSE {
                 CoUninitialize();
             }
@@ -734,6 +741,9 @@ mod tests {
 
         let exe_url = extract_icon_data_url(target_exe).expect("exe icon");
         let lnk_url = extract_icon_data_url(&lnk_path).expect("lnk icon");
-        assert_eq!(exe_url, lnk_url, "Shortcut icon should match target exe icon");
+        assert_eq!(
+            exe_url, lnk_url,
+            "Shortcut icon should match target exe icon"
+        );
     }
 }

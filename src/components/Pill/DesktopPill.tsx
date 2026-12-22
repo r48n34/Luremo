@@ -36,6 +36,7 @@ import type {
   PillAiUsageSummary,
   PillAudioSample,
   PillConfig,
+  PillNoticeEvent,
   PillWeatherSnapshot,
   ThemeMode,
 } from "../../types";
@@ -73,6 +74,8 @@ export function DesktopPill() {
   const [stats, setStats] = useState<MachineStats | null>(null);
   const [weather, setWeather] = useState<PillWeatherSnapshot | null>(null);
   const [usage, setUsage] = useState<PillAiUsageSummary | null>(null);
+  const [notice, setNotice] = useState<PillNoticeEvent | null>(null);
+  const noticeTimerRef = useRef<number | undefined>(undefined);
   const [now, setNow] = useState(() => new Date());
   const [bars, setBars] = useState<number[]>(IDLE_BARS);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -198,11 +201,23 @@ export function DesktopPill() {
       }),
     );
 
+    register(
+      listen<PillNoticeEvent>("rbox-pill-notice", (e) => {
+        setNotice(e.payload);
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = window.setTimeout(
+          () => setNotice(null),
+          Math.max(1500, Math.min(15000, e.payload.durationMs || 5000)),
+        );
+      }),
+    );
+
     return () => {
       active = false;
       cancelAnimationFrame(dragRafRef.current);
       window.clearTimeout(openTimerRef.current);
       window.clearTimeout(closeTimerRef.current);
+      window.clearTimeout(noticeTimerRef.current);
       for (const fn of unlisteners) fn();
     };
   }, []);
@@ -717,9 +732,24 @@ export function DesktopPill() {
           </span>
         )}
 
+        {notice && (
+          <span
+            className={`pill-notice-chip is-${notice.kind}`}
+            title={notice.detail ? `${notice.title} — ${notice.detail}` : notice.title}
+            onClick={(e) => {
+              e.stopPropagation();
+              const view = notice.kind.startsWith("quota-") ? "usage" : "terminal";
+              setNotice(null);
+              void api.openMainWindow(view);
+            }}
+          >
+            {notice.title}
+          </span>
+        )}
+
         {items.aiUsage && (
           <span
-            className="pill-ai-chip"
+            className={`pill-ai-chip ${usage?.alertLevel === "critical" ? "is-critical" : usage?.alertLevel === "warning" ? "is-warning" : ""}`}
             title={usage?.title ?? "Double-click to open AI usage"}
             onDoubleClick={handleOpenView("usage")}
           >

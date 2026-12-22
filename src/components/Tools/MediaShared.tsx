@@ -1,0 +1,454 @@
+import { listen } from "@tauri-apps/api/event";
+import { FolderOpen, Trash2, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { filterSupportedPaths } from "../../lib/mediaTools";
+import { api } from "../../lib/tauri";
+import { useLocal } from "../../lib/workbench";
+import type { MediaFileInfo, MediaJobProgressEvent, MediaKind } from "../../types";
+
+export interface QueuedMediaItem extends MediaFileInfo {
+  status: "ready" | "running" | "done" | "error" | "cancelled";
+  progress: number;
+  outputPath: string | null;
+  outputSize: number | null;
+  jobError: string | null;
+}
+
+interface UseMediaQueueOptions {
+  kind: MediaKind;
+  acceptedExts: readonly string[];
+  acceptedLabel: string;
+  customFfmpegPath?: string;
+  onNotify: (kind: "info" | "success" | "error", text: string) => void;
+  onBusyChange?: (busy: boolean) => void;
+}
+
+export function useMediaQueue({
+  kind,
+  acceptedExts,
+  acceptedLabel,
+  customFfmpegPath,
+  onNotify,
+  onBusyChange,
+}: UseMediaQueueOptions) {
+  const [queue, setQueue] = useState<QueuedMediaItem[]>([]);
+  const [runningJobId, setRunningJobId] = useState<string | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const isBusy = Boolean(runningJobId);
+
+  useEffect(() => {
+    onBusyChange?.(isBusy);
+  }, [isBusy, onBusyChange]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<MediaJobProgressEvent>("media-job-progress", (event) => {
+      const payload = event.payload;
+      if (payload.jobId !== activeJobIdRef.current) return;
+      setQueue((prev) =>
+        prev.map((item) =>
+          item.path === payload.path
+            ? {
+                ...item,
+                status: payload.status,
+                progress: payload.progress,
+                outputPath: payload.outputPath ?? item.outputPath,
+                outputSize: payload.outputSize ?? item.outputSize,
+                jobError: payload.error,
+              }
+            : item,
+        ),
+      );
+    }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  const addPaths = useCallback(
+    async (rawPaths: string[]) => {
+      if (rawPaths.length === 0) return;
+      if (activeJobIdRef.current) {
+        onNotify("info", "Wait for the active batch to finish or cancel it before adding files.");
+        return;
+      }
+      const { valid, rejected } = filterSupportedPaths(rawPaths, acceptedExts);
+      if (rejected.length > 0) {
+        onNotify(
+          "error",
+          `Skipped ${rejected.length} unsupported file(s). Accepted: ${acceptedLabel}.`,
+        );
+      }
+      if (valid.length === 0) return;
+
+      try {
+        const probed = await api.probeMediaFiles(valid, kind, customFfmpegPath);
+        setQueue((prev) => {
+          const existing = new Set(prev.map((item) => item.path.toLowerCase()));
+          const additions: QueuedMediaItem[] = [];
+          for (const info of probed) {
+            const key = info.path.toLowerCase();
+            if (existing.has(key)) continue;
+            existing.add(key);
+            additions.push({
+              ...info,
+              status: info.error ? "error" : "ready",
+              progress: 0,
+              outputPath: null,
+              outputSize: null,
+              jobError: info.error,
+            });
+          }
+          return [...prev, ...additions];
+        });
+      } catch (err) {
+        onNotify("error", String(err));
+      }
+    },
+    [acceptedExts, acceptedLabel, customFfmpegPath, kind, onNotify],
+  );
+
+  const resetForRun = useCallback((jobId: string) => {
+    activeJobIdRef.current = jobId;
+    setRunningJobId(jobId);
+    setQueue((prev) =>
+      prev.map((item) =>
+        item.error
+          ? item
+          : {
+              ...item,
+              status: "ready",
+              progress: 0,
+              outputPath: null,
+              outputSize: null,
+              jobError: null,
+            },
+      ),
+    );
+  }, []);
+
+  const finishRun = useCallback(() => {
+    activeJobIdRef.current = null;
+    setRunningJobId(null);
+  }, []);
+
+  const cancelJob = useCallback(async () => {
+    const id = activeJobIdRef.current;
+    if (!id) return;
+    try {
+      await api.cancelMediaJob(id);
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  }, [onNotify]);
+
+  const removeItem = useCallback((path: string) => {
+    setQueue((prev) => prev.filter((item) => item.path !== path));
+  }, []);
+
+  const clearQueue = useCallback(() => {
+    setQueue([]);
+  }, []);
+
+  const readyItems = queue.filter((item) => !item.error);
+
+  return {
+    queue,
+    readyItems,
+    runningJobId,
+    isBusy,
+    addPaths,
+    resetForRun,
+    finishRun,
+    cancelJob,
+    removeItem,
+    clearQueue,
+  };
+}
+
+interface MediaQueueCardProps {
+  ariaLabel: string;
+  items: QueuedMediaItem[];
+  readyCount: number;
+  isBusy: boolean;
+  revealTitle: string;
+  renderDetail: (item: QueuedMediaItem) => string;
+  renderRunningLabel: (item: QueuedMediaItem) => string;
+  minProgressBarWidth: number;
+  onRemove: (path: string) => void;
+  onNotify: (kind: "info" | "success" | "error", text: string) => void;
+}
+
+export function MediaQueueCard({
+  ariaLabel,
+  items,
+  readyCount,
+  isBusy,
+  revealTitle,
+  renderDetail,
+  renderRunningLabel,
+  minProgressBarWidth,
+  onRemove,
+  onNotify,
+}: MediaQueueCardProps) {
+  if (items.length === 0) return null;
+  const doneCount = items.filter((item) => item.status === "done").length;
+
+  return (
+    <div className="media-queue-card" aria-label={ariaLabel}>
+      <div className="media-queue-head">
+        <span>{items.length} file(s) attached</span>
+        <small>
+          {doneCount > 0 ? `${doneCount} done · ` : ""}
+          {readyCount} ready
+        </small>
+      </div>
+      <div className="media-queue-list">
+        {items.map((item) => (
+          <div className={`media-queue-row is-${item.status}`} key={item.path}>
+            <div className="media-queue-meta">
+              <strong title={item.path}>{item.name}</strong>
+              <small>{renderDetail(item)}</small>
+              {item.jobError && item.status !== "cancelled" && (
+                <span className="media-queue-error">{item.jobError}</span>
+              )}
+              {item.status === "running" && (
+                <div className="media-progress-bar" aria-hidden="true">
+                  <div style={{ width: `${Math.max(minProgressBarWidth, item.progress)}%` }} />
+                </div>
+              )}
+            </div>
+            <span className={`media-status-badge is-${item.status}`}>
+              {item.status === "ready"
+                ? "Ready"
+                : item.status === "running"
+                  ? renderRunningLabel(item)
+                  : item.status === "done"
+                    ? "Done"
+                    : item.status === "cancelled"
+                      ? "Cancelled"
+                      : "Error"}
+            </span>
+            {item.outputPath && (
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title={revealTitle}
+                aria-label={revealTitle}
+                onClick={() =>
+                  void api
+                    .revealMediaInOs(item.outputPath!)
+                    .catch((err) => onNotify("error", String(err)))
+                }
+              >
+                <FolderOpen size={14} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title="Remove from queue"
+              aria-label={`Remove ${item.name}`}
+              disabled={isBusy}
+              onClick={() => onRemove(item.path)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function useMediaOutputDir(
+  storageKey: string,
+  onNotify: (kind: "info" | "success" | "error", text: string) => void,
+) {
+  const [customDir, setCustomDir] = useLocal<string>(storageKey, "");
+  const [defaultDir, setDefaultDir] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getDefaultMediaOutputDir()
+      .then((dir) => {
+        if (active) setDefaultDir(dir);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const effectiveDir = customDir.trim() || defaultDir || null;
+  const isCustom = Boolean(customDir.trim());
+
+  const pickOutputDir = useCallback(async () => {
+    try {
+      const dir = await api.pickFolder("Select Export Folder");
+      if (dir) setCustomDir(dir);
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  }, [onNotify, setCustomDir]);
+
+  const resetOutputDir = useCallback(() => {
+    setCustomDir("");
+  }, [setCustomDir]);
+
+  const openOutputDir = useCallback(async () => {
+    if (!effectiveDir) return;
+    try {
+      await api.openFolderInExplorer(effectiveDir);
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  }, [effectiveDir, onNotify]);
+
+  return {
+    effectiveDir,
+    defaultDir,
+    isCustom,
+    pickOutputDir,
+    resetOutputDir,
+    openOutputDir,
+  };
+}
+
+interface MediaOutputRowProps {
+  outputDir: string | null;
+  isCustom: boolean;
+  overwrite: boolean;
+  disabled: boolean;
+  onPickOutputDir: () => void;
+  onResetOutputDir: () => void;
+  onOpenOutputDir: () => void;
+  onChangeOverwrite: (next: boolean) => void;
+}
+
+export function MediaOutputRow({
+  outputDir,
+  isCustom,
+  overwrite,
+  disabled,
+  onPickOutputDir,
+  onResetOutputDir,
+  onOpenOutputDir,
+  onChangeOverwrite,
+}: MediaOutputRowProps) {
+  const displayLabel = outputDir ?? "Downloads folder";
+  return (
+    <div className="media-output-row">
+      <div className="media-output-dest">
+        <small>
+          Export folder:{" "}
+          <strong title={displayLabel}>
+            {displayLabel}
+            {!isCustom && outputDir ? " (Downloads)" : ""}
+          </strong>
+        </small>
+        <button
+          type="button"
+          className="aui-btn aui-btn-sm"
+          disabled={disabled}
+          onClick={onPickOutputDir}
+        >
+          <FolderOpen size={13} /> Choose folder…
+        </button>
+        {outputDir && (
+          <button
+            type="button"
+            className="aui-btn aui-btn-sm"
+            onClick={onOpenOutputDir}
+          >
+            Open
+          </button>
+        )}
+        {isCustom && (
+          <button
+            type="button"
+            className="aui-btn aui-btn-sm"
+            disabled={disabled}
+            onClick={onResetOutputDir}
+          >
+            Reset to Downloads
+          </button>
+        )}
+      </div>
+      <label className="media-check">
+        <input
+          type="checkbox"
+          checked={overwrite}
+          disabled={disabled}
+          onChange={(e) => onChangeOverwrite(e.target.checked)}
+        />
+        <span>Overwrite existing</span>
+      </label>
+    </div>
+  );
+}
+
+interface MediaActionFooterProps {
+  hasItems: boolean;
+  isBusy: boolean;
+  submitDisabled: boolean;
+  submitLabel: string;
+  onClear: () => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+}
+
+export function MediaActionFooter({
+  hasItems,
+  isBusy,
+  submitDisabled,
+  submitLabel,
+  onClear,
+  onCancel,
+  onSubmit,
+}: MediaActionFooterProps) {
+  return (
+    <>
+      <div className="media-action-note">
+        Everything runs locally in Rust runtime, files never leave this device.
+      </div>
+      <footer className="media-action-footer">
+        <button
+          type="button"
+          className="aui-btn"
+          disabled={!hasItems || isBusy}
+          onClick={onClear}
+        >
+          <Trash2 size={14} /> Clear queue
+        </button>
+        {isBusy ? (
+          <button
+            type="button"
+            className="aui-btn aui-btn-danger"
+            onClick={onCancel}
+          >
+            <X size={14} /> Cancel
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="aui-btn aui-btn-primary"
+            disabled={submitDisabled}
+            onClick={onSubmit}
+          >
+            <Upload size={14} /> {submitLabel}
+          </button>
+        )}
+      </footer>
+    </>
+  );
+}

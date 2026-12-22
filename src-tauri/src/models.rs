@@ -494,6 +494,75 @@ pub struct PillAiUsageSummary {
     pub text: String,
     pub title: String,
     pub has_error: bool,
+    #[serde(default)]
+    pub alert_level: Option<String>,
+    #[serde(default)]
+    pub peak_percent: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillNoticeEvent {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub detail: Option<String>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFileEntry {
+    pub name: String,
+    pub rel_path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub ext: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFilePreview {
+    pub rel_path: String,
+    pub content: String,
+    pub size: u64,
+    pub line_count: usize,
+    pub truncated: bool,
+    pub is_binary: bool,
+    pub language: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvKeyDiff {
+    pub key: String,
+    pub in_env: bool,
+    pub in_example: bool,
+    pub is_empty_in_env: bool,
+    pub example_hint: Option<String>,
+    pub masked_value: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvComparison {
+    pub env_rel: String,
+    pub example_rel: String,
+    pub env_exists: bool,
+    pub example_exists: bool,
+    pub keys: Vec<EnvKeyDiff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardEntry {
+    pub id: String,
+    pub text: String,
+    pub preview: String,
+    pub created_at: String,
+    pub pinned: bool,
+    pub redacted: bool,
+    pub char_count: usize,
 }
 
 #[cfg(test)]

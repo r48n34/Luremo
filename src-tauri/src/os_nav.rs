@@ -552,7 +552,7 @@ fn split_args(raw: &str) -> Vec<String> {
     args
 }
 
-fn resolve_command_path(command: &str) -> Option<PathBuf> {
+pub(crate) fn resolve_command_path(command: &str) -> Option<PathBuf> {
     let candidate = Path::new(command);
     if candidate.is_absolute() || command.contains('/') || command.contains('\\') {
         return candidate.exists().then(|| candidate.to_path_buf());
@@ -656,6 +656,11 @@ mod tests {
         assert!(open_external_terminal(&file.to_string_lossy(), None).is_err());
         assert!(open_external_terminal(".", None).is_err());
         assert!(open_folder_in_ide(&dir.path().to_string_lossy(), "powershell.exe", None).is_err());
-        assert!(open_folder_in_ide(&dir.path().to_string_lossy(), r"\\server\share\ide.exe", None).is_err());
+        assert!(open_folder_in_ide(
+            &dir.path().to_string_lossy(),
+            r"\\server\share\ide.exe",
+            None
+        )
+        .is_err());
     }
 }

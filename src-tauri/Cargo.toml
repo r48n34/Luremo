@@ -25,6 +25,7 @@ sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 png = "0.18"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "webp"] }
 walkdir = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
@@ -43,6 +44,9 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-notification = "2"
+arboard = "3"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61", features = [

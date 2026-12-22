@@ -1,0 +1,207 @@
+import { useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";
+import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
+import { api } from "../../lib/tauri";
+
+export function ScratchpadWindow() {
+  const [content, setContent] = useState("");
+  const [pinned, setPinned] = useState(true);
+  const [status, setStatus] = useState("Local only");
+  const [shortcutLabel, setShortcutLabel] = useState("Esc to hide");
+  const saveTimerRef = useRef<number | undefined>(undefined);
+  const loadedRef = useRef(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("scratchpadShortcut");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed === "string" && parsed.trim()) {
+          setShortcutLabel(`${parsed.replace("CmdOrCtrl", "Ctrl")} to toggle`);
+        }
+      }
+    } catch {
+      // ignore localStorage read errors
+    }
+    void api
+      .getSettings()
+      .then((s) => {
+        const root = document.documentElement;
+        root.dataset.theme = s.theme === "paper" ? "light" : s.theme;
+        root.dataset.palette = s.theme;
+      })
+      .catch(() => undefined);
+
+    void api
+      .readScratchpad()
+      .then((text) => {
+        setContent(text);
+        loadedRef.current = true;
+      })
+      .catch((err) => {
+        setStatus(`Load error: ${String(err)}`);
+      });
+
+    return () => {
+      window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void getCurrentWindow().hide().catch(() => undefined);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const scheduleSave = (next: string) => {
+    setContent(next);
+    if (!loadedRef.current) return;
+    setStatus("Saving…");
+    window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      void api
+        .saveScratchpad(next)
+        .then(() => setStatus("Saved locally"))
+        .catch((err) => setStatus(`Save failed: ${String(err)}`));
+    }, 250);
+  };
+
+  const togglePin = () => {
+    const next = !pinned;
+    setPinned(next);
+    void api.setScratchpadPin(next).catch(() => undefined);
+  };
+
+  const handleFormatJson = () => {
+    const res = formatJson(content, 2);
+    if (res.ok) {
+      scheduleSave(res.value);
+      setStatus("Formatted JSON");
+    } else {
+      setStatus(res.error);
+    }
+  };
+
+  const handleDecodeB64 = () => {
+    const res = decodeBase64Utf8(content.trim());
+    if (res.ok) {
+      scheduleSave(res.value);
+      setStatus("Decoded Base64");
+    } else {
+      setStatus(res.error);
+    }
+  };
+
+  const handleSendToVault = () => {
+    const trimmed = content.trim();
+    if (!trimmed) return;
+    const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
+    void api
+      .sendScratchpadToVault(`Scratchpad-${stamp}`, content)
+      .then((doc) => {
+        setStatus(`Saved to Vault: ${doc.name}`);
+      })
+      .catch((err) => setStatus(`Vault error: ${String(err)}`));
+  };
+
+  const words = content.trim() ? content.trim().split(/\s+/).length : 0;
+
+  return (
+    <div className="scratchpad-shell">
+      <header
+        className="scratchpad-header"
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          void getCurrentWindow().startDragging().catch(() => undefined);
+        }}
+      >
+        <strong>Scratchpad</strong>
+        <span className="scratchpad-meta">
+          {words}w · {content.length}c
+        </span>
+        <div className="scratchpad-actions">
+          <button
+            type="button"
+            className="aui-icon-btn"
+            title="Format JSON"
+            onClick={handleFormatJson}
+          >
+            <Braces size={13} />
+          </button>
+          <button
+            type="button"
+            className="aui-btn aui-btn-sm"
+            title="Decode Base64"
+            onClick={handleDecodeB64}
+          >
+            B64
+          </button>
+          <button
+            type="button"
+            className="aui-icon-btn"
+            title="Copy all"
+            onClick={() =>
+              void navigator.clipboard
+                .writeText(content)
+                .then(() => setStatus("Copied"))
+                .catch(() => setStatus("Copy failed"))
+            }
+          >
+            <Copy size={13} />
+          </button>
+          <button
+            type="button"
+            className="aui-icon-btn"
+            title="Save as Vault note"
+            onClick={handleSendToVault}
+          >
+            <FilePlus size={13} />
+          </button>
+          <button
+            type="button"
+            className="aui-icon-btn"
+            title="Clear scratchpad"
+            onClick={() => scheduleSave("")}
+          >
+            <Trash2 size={13} />
+          </button>
+          <button
+            type="button"
+            className={`aui-icon-btn ${pinned ? "is-active" : ""}`}
+            title={pinned ? "Unpin always on top" : "Pin always on top"}
+            aria-pressed={pinned}
+            onClick={togglePin}
+          >
+            <Pin size={13} />
+          </button>
+          <button
+            type="button"
+            className="aui-icon-btn"
+            title="Hide (Esc)"
+            onClick={() => void getCurrentWindow().hide().catch(() => undefined)}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </header>
+      <textarea
+        className="scratchpad-editor"
+        autoFocus
+        spellCheck={false}
+        placeholder="Jot down notes, paste JSON, snippets, or AI responses… (Esc to hide)"
+        value={content}
+        onChange={(e) => scheduleSave(e.target.value)}
+      />
+      <footer className="scratchpad-footer">
+        <span>{status}</span>
+        <span>{shortcutLabel}</span>
+      </footer>
+    </div>
+  );
+}
