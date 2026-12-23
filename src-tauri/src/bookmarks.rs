@@ -199,7 +199,10 @@ pub fn extract_html_title(html: &str) -> Option<String> {
         let start = offset + rel;
         let after_name = start + 6;
         let next = lower.as_bytes().get(after_name).copied();
-        if !matches!(next, Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')) {
+        if !matches!(
+            next,
+            Some(b'>') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+        ) {
             offset = after_name;
             continue;
         }

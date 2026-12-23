@@ -135,7 +135,9 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
 
   const updateSettings = useCallback(
     (patch: Partial<RecordingSettings>) => {
-      setRawSettings((prev) => normalizeRecordingSettings({ ...normalizeRecordingSettings(prev), ...patch }));
+      setRawSettings((prev) =>
+        normalizeRecordingSettings({ ...normalizeRecordingSettings(prev), ...patch }),
+      );
     },
     [setRawSettings],
   );
@@ -180,9 +182,7 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
   const startTimer = useCallback(() => {
     stopTimer();
     timerRef.current = window.setInterval(() => {
-      const activeMs = segmentStartedAtRef.current
-        ? Date.now() - segmentStartedAtRef.current
-        : 0;
+      const activeMs = segmentStartedAtRef.current ? Date.now() - segmentStartedAtRef.current : 0;
       setElapsedMs(accumulatedMsRef.current + activeMs);
     }, 100);
   }, [stopTimer]);
@@ -652,10 +652,7 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
 
       <section className={`rec-stage is-${phase}`} aria-label="Sound recorder">
         <div className="rec-status-row">
-          <span
-            className={`rec-status-dot is-${phase}`}
-            aria-hidden="true"
-          />
+          <span className={`rec-status-dot is-${phase}`} aria-hidden="true" />
           <span className="rec-status-label">
             {phase === "starting"
               ? "Starting microphone…"
@@ -673,10 +670,7 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
           {formatRecordingClock(elapsedMs)}
         </div>
 
-        <div
-          className={`rec-meter ${phase === "paused" ? "is-paused" : ""}`}
-          aria-hidden="true"
-        >
+        <div className={`rec-meter ${phase === "paused" ? "is-paused" : ""}`} aria-hidden="true">
           {meterBars.map((level, idx) => (
             <span
               key={idx}
@@ -769,7 +763,10 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
             <div className="rec-settings-group">
               <span className="media-inspector-label">Save to</span>
               <div className="media-dest-line">
-                <span className="media-dest-path" title={outputDir.effectiveDir ?? "Downloads folder"}>
+                <span
+                  className="media-dest-path"
+                  title={outputDir.effectiveDir ?? "Downloads folder"}
+                >
                   {folderLabel}
                 </span>
                 <div className="media-dest-actions">
@@ -822,7 +819,9 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
                       role="radio"
                       aria-checked={settings.format === opt.id}
                       disabled={isBusy || !supported}
-                      title={supported ? opt.hint : `${opt.shortLabel} is not supported by this WebView`}
+                      title={
+                        supported ? opt.hint : `${opt.shortLabel} is not supported by this WebView`
+                      }
                       className={`segmented-btn ${settings.format === opt.id ? "is-active" : ""}`}
                       onClick={() => updateSettings({ format: opt.id })}
                     >
@@ -881,11 +880,7 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
 
             <div className="rec-settings-group">
               <span className="media-inspector-label">Channels</span>
-              <div
-                className="segmented rec-two-grid"
-                role="radiogroup"
-                aria-label="Channels"
-              >
+              <div className="segmented rec-two-grid" role="radiogroup" aria-label="Channels">
                 {([1, 2] as const).map((ch) => (
                   <button
                     key={ch}
@@ -904,11 +899,7 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
 
             <div className="rec-settings-group">
               <span className="media-inspector-label">Sample rate</span>
-              <div
-                className="segmented rec-three-grid"
-                role="radiogroup"
-                aria-label="Sample rate"
-              >
+              <div className="segmented rec-three-grid" role="radiogroup" aria-label="Sample rate">
                 {RECORDING_SAMPLE_RATES.map((rate) => (
                   <button
                     key={rate.value}
@@ -999,16 +990,10 @@ export function SoundRecorderTool({ onBusyChange, onNotify }: SoundRecorderToolP
         <section className="media-queue-panel rec-recent" aria-label="Saved recordings">
           <div className="media-queue-head">
             <div className="media-queue-summary">
-              <strong>
-                Saved {recent.length === 1 ? "recording" : "recordings"}
-              </strong>
+              <strong>Saved {recent.length === 1 ? "recording" : "recordings"}</strong>
               <span>{recent.length}</span>
             </div>
-            <button
-              type="button"
-              className="media-text-btn"
-              onClick={() => setRecent([])}
-            >
+            <button type="button" className="media-text-btn" onClick={() => setRecent([])}>
               Clear list
             </button>
           </div>

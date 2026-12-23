@@ -170,8 +170,8 @@ function TerminalPaneCard({
   onRemove: () => void;
 }) {
   const hasLegacyCwd = isLegacyAbsoluteCwd(pane.cwd);
-  const [advancedOpen, setAdvancedOpen] = useState(
-    () => Boolean(hasLegacyCwd || pane.cwd.trim() || pane.env?.trim() || pane.shell),
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    Boolean(hasLegacyCwd || pane.cwd.trim() || pane.env?.trim() || pane.shell),
   );
   const steps = pane.steps ?? [blankStep("")];
   const badgeColor = termColorHex(pane.color || profileColor);
@@ -277,7 +277,8 @@ function TerminalPaneCard({
           </span>
         </div>
         <small style={{ display: "block", marginBottom: 6, color: "var(--aui-ink-muted)" }}>
-          Commands are synced in plaintext with GitHub and stored unencrypted locally. Keep secrets out of commands.
+          Commands are synced in plaintext with GitHub and stored unencrypted locally. Keep secrets
+          out of commands.
         </small>
         <div className="term-step-list">
           {steps.map((step, si) => (
@@ -395,7 +396,8 @@ function TerminalPaneCard({
               onChange={(e) => patch({ env: e.target.value })}
             />
             <small>
-              Per-terminal values override profile environment variables. Synced in plaintext with GitHub and stored unencrypted locally—do not put API keys, tokens, or passwords here.
+              Per-terminal values override profile environment variables. Synced in plaintext with
+              GitHub and stored unencrypted locally—do not put API keys, tokens, or passwords here.
             </small>
           </label>
         </div>
@@ -644,9 +646,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           className="aui-btn aui-btn-primary"
           disabled={!selectedRoot}
           title={
-            selectedRoot
-              ? `Run in ${selectedRoot}`
-              : "Add or select a directory on the left first"
+            selectedRoot ? `Run in ${selectedRoot}` : "Add or select a directory on the left first"
           }
           onClick={() => startOnRoot(p, selectedRoot)}
         >
@@ -807,7 +807,8 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                     </div>
                   ) : (
                     <small>
-                      Default folder for every terminal. Supports <code>{"${workspaceFolder}"}</code>.
+                      Default folder for every terminal. Supports{" "}
+                      <code>{"${workspaceFolder}"}</code>.
                     </small>
                   )}
                 </label>
@@ -823,7 +824,9 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                   onChange={(e) => set({ ...draft, env: e.target.value })}
                 />
                 <small>
-                  Applied to every terminal; per-terminal values win. Synced in plaintext with GitHub and stored unencrypted locally—do not put API keys, tokens, or passwords here.
+                  Applied to every terminal; per-terminal values win. Synced in plaintext with
+                  GitHub and stored unencrypted locally—do not put API keys, tokens, or passwords
+                  here.
                 </small>
               </label>
             </div>
@@ -835,7 +838,9 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                 </span>
                 <div>
                   <h2>Terminals</h2>
-                  <p>Each terminal runs its own commands. In split layout they open side by side.</p>
+                  <p>
+                    Each terminal runs its own commands. In split layout they open side by side.
+                  </p>
                 </div>
               </div>
               <button
@@ -893,9 +898,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                     nextPanes.splice(i + 1, 0, copy);
                     set({ ...draft, panes: nextPanes });
                   }}
-                  onRemove={() =>
-                    set({ ...draft, panes: draft.panes.filter((_, n) => n !== i) })
-                  }
+                  onRemove={() => set({ ...draft, panes: draft.panes.filter((_, n) => n !== i) })}
                 />
               ))}
             </div>

@@ -133,7 +133,9 @@ export function tokenizeMarkdown(source: string): MdToken[] {
     } else if (inFence) {
       tokens.push({ kind: "code-block", text: line });
     } else {
-      const mdxImportMatch = line.match(/^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)\r?$/);
+      const mdxImportMatch = line.match(
+        /^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)\r?$/,
+      );
       const headingMatch = line.match(/^(\s*#{1,6}\s+)(.*)$/);
       const hrMatch = line.match(/^\s*(?:---+|\*\*\*+|___+)\s*$/);
       const quoteMatch = line.match(/^(\s*(?:>\s*)+)(.*)$/);

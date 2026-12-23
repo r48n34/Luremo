@@ -77,13 +77,7 @@ import {
   SYNC_STRATEGY_OPTIONS,
   type SyncIntervalUnit,
 } from "../../lib/settingsSync";
-import type {
-  AppSettings,
-  EditorMode,
-  PillConfig,
-  PillDockPreset,
-  PillItemId,
-} from "../../types";
+import type { AppSettings, EditorMode, PillConfig, PillDockPreset, PillItemId } from "../../types";
 
 const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
 
@@ -105,13 +99,23 @@ const PILL_PREVIEW_SNAPSHOT = {
   noteCount: 14,
   recentNotes: [
     { path: "work/sprint-notes.md", title: "Sprint Notes", modifiedAt: "2026-12-23T06:00:00Z" },
-    { path: "ideas/pill-carousel.md", title: "Pill Carousel POC", modifiedAt: "2026-12-22T15:00:00Z" },
+    {
+      path: "ideas/pill-carousel.md",
+      title: "Pill Carousel POC",
+      modifiedAt: "2026-12-22T15:00:00Z",
+    },
     { path: "daily/standup.md", title: "Daily Standup", modifiedAt: "2026-12-21T09:00:00Z" },
   ],
   bookmarkCount: 6,
   bookmarks: [
     { id: "1", title: "GitHub", host: "github.com", url: "https://github.com", pinned: true },
-    { id: "2", title: "Tauri Docs", host: "v2.tauri.app", url: "https://v2.tauri.app", pinned: false },
+    {
+      id: "2",
+      title: "Tauri Docs",
+      host: "v2.tauri.app",
+      url: "https://v2.tauri.app",
+      pinned: false,
+    },
   ],
   terminalProfileCount: 3,
   terminalProfiles: ["PowerShell", "Claude Code", "Dev Server"],
@@ -235,7 +239,9 @@ interface SettingsPanelProps {
   ides: IdeEntry[];
   onChangeIdes: (next: IdeEntry[] | ((prev: IdeEntry[]) => IdeEntry[])) => void;
   aiLaunchers: AiCliLauncher[];
-  onChangeAiLaunchers: (next: AiCliLauncher[] | ((prev: AiCliLauncher[]) => AiCliLauncher[])) => void;
+  onChangeAiLaunchers: (
+    next: AiCliLauncher[] | ((prev: AiCliLauncher[]) => AiCliLauncher[]),
+  ) => void;
   osNotifyEnabled: boolean;
   onChangeOsNotifyEnabled: (enabled: boolean) => void;
   clipboardSecretMode: "skip" | "mask";
@@ -291,8 +297,7 @@ export function SettingsPanel({
   const activeSection: SettingsSectionId = VALID_SECTIONS.has(rawSection)
     ? rawSection
     : "appearance";
-  const sectionMeta =
-    SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0];
+  const sectionMeta = SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0];
 
   const contentRef = useRef<HTMLDivElement>(null);
   const ideCardRef = useRef<HTMLDivElement>(null);
@@ -589,8 +594,8 @@ export function SettingsPanel({
                     Interface Zoom ({formatZoomPercent(zoom)})
                   </div>
                   <div className="settings-row-desc">
-                    Scale the whole app like VS Code using <code>Ctrl++</code> /{" "}
-                    <code>Ctrl+-</code> to zoom and <code>Ctrl+0</code> to reset.
+                    Scale the whole app like VS Code using <code>Ctrl++</code> / <code>Ctrl+-</code>{" "}
+                    to zoom and <code>Ctrl+0</code> to reset.
                   </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -659,8 +664,7 @@ export function SettingsPanel({
                 <div className="settings-row-info">
                   <div className="settings-row-title">Top-Left Home Button Target</div>
                   <div className="settings-row-desc">
-                    Select which page opens when you click the Luremo button in the top-left
-                    corner.
+                    Select which page opens when you click the Luremo button in the top-left corner.
                   </div>
                 </div>
                 <select
@@ -751,9 +755,7 @@ export function SettingsPanel({
               <div className="aui-card-header">
                 <div>
                   <h3 className="aui-card-title">Menu Order & Visibility</h3>
-                  <p className="aui-card-desc">
-                    Drag rows or use arrow buttons to change order.
-                  </p>
+                  <p className="aui-card-desc">Drag rows or use arrow buttons to change order.</p>
                 </div>
                 <button
                   type="button"
@@ -808,7 +810,8 @@ export function SettingsPanel({
                         e.preventDefault();
                         const rawId =
                           draggingId ?? (e.dataTransfer.getData("text/plain") as RibbonItemId);
-                        const position = dropTarget?.id === item.id ? dropTarget.position : "before";
+                        const position =
+                          dropTarget?.id === item.id ? dropTarget.position : "before";
                         if (rawId && RIBBON_META.has(rawId)) {
                           onChangeRibbonMenu(
                             reorderRibbonMenu(ribbonMenu, rawId, item.id, position),
@@ -839,7 +842,9 @@ export function SettingsPanel({
                           title={`Move ${meta.label} up`}
                           aria-label={`Move ${meta.label} up`}
                           disabled={idx === 0}
-                          onClick={() => onChangeRibbonMenu(moveRibbonItem(ribbonMenu, item.id, -1))}
+                          onClick={() =>
+                            onChangeRibbonMenu(moveRibbonItem(ribbonMenu, item.id, -1))
+                          }
                         >
                           <ArrowUp size={13} />
                         </button>
@@ -1008,7 +1013,10 @@ export function SettingsPanel({
 
                 <div className="settings-row">
                   <div className="settings-row-info">
-                    <div className="settings-row-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                    <div
+                      className="settings-row-title"
+                      style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+                    >
                       {pillConfig.locked ? <Lock size={13} /> : <Unlock size={13} />}
                       Lock Pill Position
                     </div>
@@ -1209,9 +1217,7 @@ export function SettingsPanel({
                     max={PILL_MAX_OPACITY}
                     step={5}
                     value={pillConfig.opacity}
-                    onChange={(e) =>
-                      void onUpdatePillConfig({ opacity: Number(e.target.value) })
-                    }
+                    onChange={(e) => void onUpdatePillConfig({ opacity: Number(e.target.value) })}
                   />
                 </div>
 
@@ -1269,7 +1275,11 @@ export function SettingsPanel({
                       RAM, and Disk metrics.
                     </div>
                   </div>
-                  <div className="pill-settings-chips" role="group" aria-label="Pill visual accents">
+                  <div
+                    className="pill-settings-chips"
+                    role="group"
+                    aria-label="Pill visual accents"
+                  >
                     <button
                       type="button"
                       role="switch"
@@ -1307,8 +1317,9 @@ export function SettingsPanel({
                     </p>
                   </div>
                   {(() => {
-                    const rec = PILL_STYLE_PRESETS.find((p) => p.id === pillConfig.style)
-                      ?.recommendedAnimation;
+                    const rec = PILL_STYLE_PRESETS.find(
+                      (p) => p.id === pillConfig.style,
+                    )?.recommendedAnimation;
                     if (!rec || pillConfig.animation === rec) return null;
                     const recLabel = PILL_ANIMATIONS.find((a) => a.id === rec)?.label;
                     return (
@@ -1452,11 +1463,7 @@ export function SettingsPanel({
                                     disabled={idx === enabledSections.length - 1}
                                     onClick={() =>
                                       void onUpdatePillConfig({
-                                        panelSections: movePillPanelSection(
-                                          enabledSections,
-                                          id,
-                                          1,
-                                        ),
+                                        panelSections: movePillPanelSection(enabledSections, id, 1),
                                       })
                                     }
                                   >
@@ -1483,10 +1490,7 @@ export function SettingsPanel({
 
                         {disabledSections.length > 0 && (
                           <>
-                            <div
-                              className="pill-carousel-settings-label"
-                              style={{ marginTop: 10 }}
-                            >
+                            <div className="pill-carousel-settings-label" style={{ marginTop: 10 }}>
                               Add more left-panel features
                             </div>
                             <div className="pill-settings-chips">
@@ -1560,9 +1564,7 @@ export function SettingsPanel({
                 <div className="settings-row settings-row-stacked">
                   <div className="settings-row-info">
                     <div className="settings-row-title">Pill Display Items</div>
-                    <div className="settings-row-desc">
-                      Toggle individual metrics on or off.
-                    </div>
+                    <div className="settings-row-desc">Toggle individual metrics on or off.</div>
                   </div>
                   <div
                     className="pill-settings-chips"
@@ -1593,8 +1595,8 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Visualizer Source</div>
                     <div className="settings-row-desc">
-                      Drive the equalizer bars from live Windows system audio peaks (auto-falls
-                      back to activity pulse when unavailable) or CPU/network activity.
+                      Drive the equalizer bars from live Windows system audio peaks (auto-falls back
+                      to activity pulse when unavailable) or CPU/network activity.
                     </div>
                   </div>
                   <div className="segmented" role="group" aria-label="Pill visualizer source">
@@ -1904,9 +1906,13 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Global Scratchpad</div>
                     <div className="settings-row-desc">
-                      Floating local-only scratchpad. Rebind hotkey (e.g. <code>CmdOrCtrl+Shift+Space</code>) or open directly.
+                      Floating local-only scratchpad. Rebind hotkey (e.g.{" "}
+                      <code>CmdOrCtrl+Shift+Space</code>) or open directly.
                       {shortcutStatus && !shortcutError && (
-                        <> Active: <code>{shortcutStatus}</code>.</>
+                        <>
+                          {" "}
+                          Active: <code>{shortcutStatus}</code>.
+                        </>
                       )}
                     </div>
                     {shortcutError && (
@@ -1956,7 +1962,8 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Clipboard Secret Handling</div>
                     <div className="settings-row-desc">
-                      Decide what happens when copied text looks like an API key, token, or private key.
+                      Decide what happens when copied text looks like an API key, token, or private
+                      key.
                     </div>
                   </div>
                   <div className="segmented" role="group" aria-label="Clipboard secret mode">
@@ -1981,7 +1988,8 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Background OS Notifications</div>
                     <div className="settings-row-desc">
-                      Send native OS notifications for AI quota alerts and finished terminal jobs when Luremo is unfocused.
+                      Send native OS notifications for AI quota alerts and finished terminal jobs
+                      when Luremo is unfocused.
                     </div>
                   </div>
                   <button
@@ -1998,7 +2006,8 @@ export function SettingsPanel({
                 <div className="settings-row-info" style={{ marginBottom: 10 }}>
                   <div className="settings-row-title">AI CLI Launchers</div>
                   <div className="settings-row-desc">
-                    Quick-launch commands shown under AI Agents in Terminals and <code>Ctrl+K</code>. Stored locally.
+                    Quick-launch commands shown under AI Agents in Terminals and <code>Ctrl+K</code>
+                    . Stored locally.
                   </div>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 10 }}>

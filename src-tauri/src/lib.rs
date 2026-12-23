@@ -321,7 +321,11 @@ async fn open_note_window(
 }
 
 fn editor_window_label(root: &str) -> String {
-    let normalized = root.trim().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let normalized = root
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
     let mut hasher = Sha256::new();
     hasher.update(normalized.as_bytes());
     let digest = hex::encode(hasher.finalize());
@@ -859,7 +863,7 @@ pub fn run() {
         .manage(pill::PillRuntime::default())
         .manage(clipboard::ClipboardState::default())
         .manage(hotkeys::HotkeyRegistry::default())
-        .manage(scratchpad::ScratchpadRuntime::default())
+        .manage(scratchpad::ScratchpadRuntime)
         .manage(screenshot::ScreenshotRuntime::default())
         .manage(weather::WeatherState::default())
         .manage(media::MediaState::default())

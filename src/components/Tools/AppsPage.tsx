@@ -139,7 +139,10 @@ export function Apps({ work }: { work: Workbench }) {
   }
 
   const normalized = useMemo(() => normalizeAppCatalog(catalog), [catalog]);
-  const pinnedPaths = useMemo(() => new Set(work.apps.map((a) => a.path.toLowerCase())), [work.apps]);
+  const pinnedPaths = useMemo(
+    () => new Set(work.apps.map((a) => a.path.toLowerCase())),
+    [work.apps],
+  );
 
   const unpinned = useMemo(
     () => normalized.filter((a) => !pinnedPaths.has(a.path.toLowerCase())),
@@ -165,10 +168,7 @@ export function Apps({ work }: { work: Workbench }) {
     [unpinned, query, selectedGroup, selectedLetter],
   );
 
-  const groupedAvailable = useMemo(
-    () => groupAppsByFolder(filteredAvailable),
-    [filteredAvailable],
-  );
+  const groupedAvailable = useMemo(() => groupAppsByFolder(filteredAvailable), [filteredAvailable]);
 
   // If "General" isn't present after catalog loads, expand the first folder group automatically.
   useEffect(() => {
@@ -319,7 +319,11 @@ export function Apps({ work }: { work: Workbench }) {
                       title={`Launch ${a.name}\n${a.path}`}
                       onClick={() => work.launch(a)}
                     >
-                      <AppTile name={a.name} initials={getAppInitials(a.name)} icon={appIcons[a.path]} />
+                      <AppTile
+                        name={a.name}
+                        initials={getAppInitials(a.name)}
+                        icon={appIcons[a.path]}
+                      />
                       <span className="app-card-meta">
                         <span className="app-card-name">{a.name}</span>
                         <span className="app-card-sub">{group}</span>

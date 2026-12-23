@@ -1,4 +1,11 @@
-import { Fragment, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from "react";
+import {
+  Fragment,
+  type CSSProperties,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import {
   Cloud,
   CloudFog,
@@ -251,9 +258,7 @@ export function PillSurface({
               <span className="pill-label is-up" aria-label="Upload">
                 ↑
               </span>
-              <span className="pill-value is-speed">
-                {stats ? formatPillSpeed(stats.up) : "—"}
-              </span>
+              <span className="pill-value is-speed">{stats ? formatPillSpeed(stats.up) : "—"}</span>
             </span>
           )}
         </span>
@@ -363,9 +368,7 @@ export function PillSurface({
 
         {segments.map((seg, idx) => (
           <Fragment key={seg.key}>
-            {config.showDividers && idx > 0 && (
-              <span className="pill-divider" aria-hidden="true" />
-            )}
+            {config.showDividers && idx > 0 && <span className="pill-divider" aria-hidden="true" />}
             <span className="pill-segment">{seg.node}</span>
           </Fragment>
         ))}

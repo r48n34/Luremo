@@ -93,9 +93,7 @@ function sameDropAction(a: NoteDropAction | null, b: NoteDropAction | null): boo
   if (a.kind === "into" && b.kind === "into") return a.targetDir === b.targetDir;
   if (a.kind === "reorder" && b.kind === "reorder") {
     return (
-      a.parentDir === b.parentDir &&
-      a.targetPath === b.targetPath &&
-      a.position === b.position
+      a.parentDir === b.parentDir && a.targetPath === b.targetPath && a.position === b.position
     );
   }
   return false;
@@ -151,7 +149,10 @@ export function NoteTree({
   const [query, setQuery] = useState("");
   const [rawPrefs, setRawPrefs] = useLocal<NoteTreePrefs>("noteTreePrefs", DEFAULT_NOTE_TREE_PREFS);
   const prefs = useMemo(() => normalizeNoteTreePrefs(rawPrefs), [rawPrefs]);
-  const [rawCustomOrder, setRawCustomOrder] = useLocal<NoteTreeCustomOrder>("noteTreeCustomOrder", {});
+  const [rawCustomOrder, setRawCustomOrder] = useLocal<NoteTreeCustomOrder>(
+    "noteTreeCustomOrder",
+    {},
+  );
   const customOrder = useMemo(() => normalizeCustomOrder(rawCustomOrder), [rawCustomOrder]);
   const updatePrefs = (patch: Partial<NoteTreePrefs>) => {
     setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), ...patch }));
@@ -341,7 +342,8 @@ export function NoteTree({
       const tpl = getNoteTemplate(templateId);
       const ext = tpl?.ext ?? (creatingKind === "mdx" ? "mdx" : "md");
       const target = /\.mdx?$/i.test(raw) ? raw : ext === "mdx" ? `${raw}.mdx` : raw;
-      const content = tpl && tpl.id !== "blank-md" ? tpl.build(cleanTemplateTitle(target)) : undefined;
+      const content =
+        tpl && tpl.id !== "blank-md" ? tpl.build(cleanTemplateTitle(target)) : undefined;
       await onCreateNote(target, content);
     } else {
       await onCreateFolder(raw);
@@ -499,12 +501,7 @@ export function NoteTree({
 
     // Same-folder reorder (notes or folders)
     const currentLeaves = snapshotVisibleLeaves(targetDir);
-    const nextLeaves = placeLeafInOrderList(
-      currentLeaves,
-      sourceLeaf,
-      targetLeaf,
-      action.position,
-    );
+    const nextLeaves = placeLeafInOrderList(currentLeaves, sourceLeaf, targetLeaf, action.position);
     setRawCustomOrder((prev) => ({
       ...normalizeCustomOrder(prev),
       [targetDir]: nextLeaves,
@@ -599,7 +596,9 @@ export function NoteTree({
     const onPointerMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pending.pointerId) return;
       if (!pending.active) {
-        if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX) {
+        if (
+          Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX
+        ) {
           return;
         }
         pending.active = true;
@@ -704,9 +703,15 @@ export function NoteTree({
         }}
       >
         {isMdx ? (
-          <FileCode2 size={isCompact ? 13 : 14} style={{ flexShrink: 0, color: "var(--aui-accent)" }} />
+          <FileCode2
+            size={isCompact ? 13 : 14}
+            style={{ flexShrink: 0, color: "var(--aui-accent)" }}
+          />
         ) : (
-          <FileText size={isCompact ? 13 : 14} style={{ flexShrink: 0, color: "var(--aui-ink-muted)" }} />
+          <FileText
+            size={isCompact ? 13 : 14}
+            style={{ flexShrink: 0, color: "var(--aui-ink-muted)" }}
+          />
         )}
         <div className="tree-item-body">
           <span className="tree-item-label">{entry.name}</span>
@@ -739,7 +744,8 @@ export function NoteTree({
   };
 
   const renderNode = (entry: VaultEntry, depth: number) => {
-    const isExpanded = query.trim() || prefs.format !== "all" ? true : (expandedDirs[entry.path] ?? true);
+    const isExpanded =
+      query.trim() || prefs.format !== "all" ? true : (expandedDirs[entry.path] ?? true);
     const isRenaming = renamingPath === entry.path;
 
     if (isRenaming) {
@@ -866,13 +872,9 @@ export function NoteTree({
             type="button"
             className={`aui-icon-btn ${sidebarMode === "search" ? "is-active-tool" : ""}`}
             title={
-              sidebarMode === "search"
-                ? "Back to files"
-                : "Search note contents (Ctrl+Shift+F)"
+              sidebarMode === "search" ? "Back to files" : "Search note contents (Ctrl+Shift+F)"
             }
-            aria-label={
-              sidebarMode === "search" ? "Back to files" : "Search note contents"
-            }
+            aria-label={sidebarMode === "search" ? "Back to files" : "Search note contents"}
             aria-pressed={sidebarMode === "search"}
             onClick={() => {
               if (sidebarMode === "search") {
@@ -914,383 +916,401 @@ export function NoteTree({
         />
       ) : (
         <>
-
-      {viewOpen && (
-        <div ref={viewPopoverRef} className="tree-view-popover" role="region" aria-label="Note tree display options">
-          <div className="tree-view-row">
-            <span className="tree-view-label">Display</span>
-            <div className="segmented tree-segmented">
-              {(
-                [
-                  ["tree", "Tree"],
-                  ["compact", "Compact"],
-                  ["list", "List"],
-                ] as [NoteTreeDisplay, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`segmented-btn ${prefs.display === id ? "is-active" : ""}`}
-                  onClick={() => updatePrefs({ display: id })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="tree-view-row">
-            <span className="tree-view-label">Format</span>
-            <div className="segmented tree-segmented">
-              {(
-                [
-                  ["all", "All"],
-                  ["md", "MD"],
-                  ["mdx", "MDX"],
-                ] as [NoteTreeFormat, string][]
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`segmented-btn ${prefs.format === id ? "is-active" : ""}`}
-                  onClick={() => updatePrefs({ format: id })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="tree-view-row">
-            <label className="tree-view-label" htmlFor="tree-sort-select">
-              Sort
-            </label>
-            <select
-              id="tree-sort-select"
-              className="aui-input tree-sort-select"
-              value={prefs.sort}
-              onChange={(e) => updatePrefs({ sort: e.target.value as NoteTreeSort })}
+          {viewOpen && (
+            <div
+              ref={viewPopoverRef}
+              className="tree-view-popover"
+              role="region"
+              aria-label="Note tree display options"
             >
-              <option value="name-asc">Name (A–Z)</option>
-              <option value="name-desc">Name (Z–A)</option>
-              <option value="modified-desc">Recently modified</option>
-              <option value="modified-asc">Oldest modified</option>
-              <option value="custom">Custom order</option>
-            </select>
-          </div>
+              <div className="tree-view-row">
+                <span className="tree-view-label">Display</span>
+                <div className="segmented tree-segmented">
+                  {(
+                    [
+                      ["tree", "Tree"],
+                      ["compact", "Compact"],
+                      ["list", "List"],
+                    ] as [NoteTreeDisplay, string][]
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`segmented-btn ${prefs.display === id ? "is-active" : ""}`}
+                      onClick={() => updatePrefs({ display: id })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div className="tree-view-footer">
-            <label className="tree-meta-toggle">
+              <div className="tree-view-row">
+                <span className="tree-view-label">Format</span>
+                <div className="segmented tree-segmented">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["md", "MD"],
+                      ["mdx", "MDX"],
+                    ] as [NoteTreeFormat, string][]
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`segmented-btn ${prefs.format === id ? "is-active" : ""}`}
+                      onClick={() => updatePrefs({ format: id })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="tree-view-row">
+                <label className="tree-view-label" htmlFor="tree-sort-select">
+                  Sort
+                </label>
+                <select
+                  id="tree-sort-select"
+                  className="aui-input tree-sort-select"
+                  value={prefs.sort}
+                  onChange={(e) => updatePrefs({ sort: e.target.value as NoteTreeSort })}
+                >
+                  <option value="name-asc">Name (A–Z)</option>
+                  <option value="name-desc">Name (Z–A)</option>
+                  <option value="modified-desc">Recently modified</option>
+                  <option value="modified-asc">Oldest modified</option>
+                  <option value="custom">Custom order</option>
+                </select>
+              </div>
+
+              <div className="tree-view-footer">
+                <label className="tree-meta-toggle">
+                  <input
+                    type="checkbox"
+                    checked={prefs.showMeta}
+                    onChange={(e) => updatePrefs({ showMeta: e.target.checked })}
+                  />
+                  <span>Show badges & meta</span>
+                </label>
+                {prefs.display !== "list" && (
+                  <div className="tree-expand-actions">
+                    <button
+                      type="button"
+                      className="aui-icon-btn"
+                      title="Expand all folders"
+                      aria-label="Expand all folders"
+                      onClick={() => setAllDirsExpanded(true)}
+                    >
+                      <ChevronsUpDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="aui-icon-btn"
+                      title="Collapse all folders"
+                      aria-label="Collapse all folders"
+                      onClick={() => setAllDirsExpanded(false)}
+                    >
+                      <ChevronsDownUp size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="sidebar-search">
+            <div className="aui-input-wrap">
+              <span className="aui-input-icon">
+                <Search size={13} />
+              </span>
               <input
-                type="checkbox"
-                checked={prefs.showMeta}
-                onChange={(e) => updatePrefs({ showMeta: e.target.checked })}
+                className="aui-input has-icon"
+                placeholder="Filter notes..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
               />
-              <span>Show badges & meta</span>
-            </label>
-            {prefs.display !== "list" && (
-              <div className="tree-expand-actions">
-                <button
-                  type="button"
-                  className="aui-icon-btn"
-                  title="Expand all folders"
-                  aria-label="Expand all folders"
-                  onClick={() => setAllDirsExpanded(true)}
-                >
-                  <ChevronsUpDown size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="aui-icon-btn"
-                  title="Collapse all folders"
-                  aria-label="Collapse all folders"
-                  onClick={() => setAllDirsExpanded(false)}
-                >
-                  <ChevronsDownUp size={13} />
-                </button>
+            </div>
+            {(hasActiveFilter || prefs.showMeta) && (
+              <div className="tree-filter-strip">
+                <span>
+                  {prefs.format !== "all" ? `${prefs.format.toUpperCase()} · ` : ""}
+                  {visibleCount} {visibleCount === 1 ? "note" : "notes"}
+                </span>
+                <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  {query.trim() && (
+                    <button
+                      type="button"
+                      className="tree-filter-clear"
+                      onClick={() => openContentSearch({ query: query.trim() })}
+                    >
+                      Search text
+                    </button>
+                  )}
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      className="tree-filter-clear"
+                      onClick={() => {
+                        setQuery("");
+                        updatePrefs({ format: "all" });
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
-        </div>
-      )}
 
-      <div className="sidebar-search">
-        <div className="aui-input-wrap">
-          <span className="aui-input-icon">
-            <Search size={13} />
-          </span>
-          <input
-            className="aui-input has-icon"
-            placeholder="Filter notes..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-        {(hasActiveFilter || prefs.showMeta) && (
-          <div className="tree-filter-strip">
-            <span>
-              {prefs.format !== "all" ? `${prefs.format.toUpperCase()} · ` : ""}
-              {visibleCount} {visibleCount === 1 ? "note" : "notes"}
-            </span>
-            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              {query.trim() && (
-                <button
-                  type="button"
-                  className="tree-filter-clear"
-                  onClick={() => openContentSearch({ query: query.trim() })}
-                >
-                  Search text
-                </button>
-              )}
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  className="tree-filter-clear"
-                  onClick={() => {
-                    setQuery("");
-                    updatePrefs({ format: "all" });
-                  }}
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div
-        ref={listRef}
-        className={`sidebar-content ${isRootDropIntoActive ? "is-root-drop-target" : ""}`}
-      >
-        {creatingKind && (
-          <form className="tree-inline-form is-stacked" onSubmit={submitCreate}>
-            <div className="tree-inline-row">
-              <input
-                className="aui-input"
-                autoFocus
-                placeholder={
-                  creatingKind === "note"
-                    ? createPrefix
-                      ? `${createPrefix}/Note title`
-                      : "New note (.md or .mdx)..."
-                    : creatingKind === "mdx"
-                      ? createPrefix
-                        ? `${createPrefix}/Note.mdx`
-                        : "New MDX note title..."
-                      : "New folder name..."
-                }
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setCreatingKind(null);
-                }}
-              />
-              <button type="submit" className="aui-btn aui-btn-primary aui-btn-sm">
-                Add
-              </button>
-            </div>
-            {(creatingKind === "note" || creatingKind === "mdx") && (
-              <select
-                className="aui-input tree-template-select"
-                aria-label="Note template"
-                value={templateId}
-                onChange={(e) => setTemplateId(e.target.value)}
-              >
-                {NOTE_TEMPLATES.map((tpl) => (
-                  <option key={tpl.id} value={tpl.id}>
-                    {tpl.label}
-                  </option>
-                ))}
-              </select>
-            )}
-          </form>
-        )}
-
-        {prefs.display === "list" ? (
-          flatNotes.length === 0 ? (
-            <div style={{ padding: "24px 10px", textAlign: "center", color: "var(--aui-ink-muted)", fontSize: 12.5 }}>
-              {hasActiveFilter ? "No matching notes." : "No notes yet. Create your first note above."}
-            </div>
-          ) : (
-            flatNotes.map(({ entry, parentDir }) =>
-              renamingPath === entry.path ? (
-                <form
-                  key={entry.path}
-                  className="tree-inline-form"
-                  onSubmit={submitRename}
-                >
+          <div
+            ref={listRef}
+            className={`sidebar-content ${isRootDropIntoActive ? "is-root-drop-target" : ""}`}
+          >
+            {creatingKind && (
+              <form className="tree-inline-form is-stacked" onSubmit={submitCreate}>
+                <div className="tree-inline-row">
                   <input
                     className="aui-input"
                     autoFocus
-                    value={renameValue}
-                    onChange={(e) => setRenameValue(e.target.value)}
-                    onBlur={() => setRenamingPath(null)}
+                    placeholder={
+                      creatingKind === "note"
+                        ? createPrefix
+                          ? `${createPrefix}/Note title`
+                          : "New note (.md or .mdx)..."
+                        : creatingKind === "mdx"
+                          ? createPrefix
+                            ? `${createPrefix}/Note.mdx`
+                            : "New MDX note title..."
+                          : "New folder name..."
+                    }
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Escape") setRenamingPath(null);
+                      if (e.key === "Escape") setCreatingKind(null);
                     }}
                   />
-                </form>
-              ) : (
-                renderNoteRow(entry, 0, parentDir)
-              ),
-            )
-          )
-        ) : filteredEntries.length === 0 ? (
-          <div style={{ padding: "24px 10px", textAlign: "center", color: "var(--aui-ink-muted)", fontSize: 12.5 }}>
-            {hasActiveFilter ? "No matching notes." : "No notes yet. Create your first note above."}
-          </div>
-        ) : (
-          filteredEntries.map((entry) => renderNode(entry, 0))
-        )}
-
-        {isDraggingNestedEntry && (
-          <div className={`tree-root-drop-slot ${isRootDropIntoActive ? "is-active" : ""}`}>
-            <FolderUp size={13} />
-            <span>Drop here to move to Vault Root</span>
-          </div>
-        )}
-      </div>
-
-      {dragState && (
-        <div
-          ref={ghostRef}
-          className="tree-drag-ghost"
-          aria-hidden="true"
-          style={{
-            transform: `translate3d(${dragState.x + 12}px, ${dragState.y - 14}px, 0)`,
-          }}
-        >
-          {dragState.isDir ? (
-            <Folder size={13} />
-          ) : dragState.isMdx ? (
-            <FileCode2 size={13} />
-          ) : (
-            <FileText size={13} />
-          )}
-          <span className="tree-drag-ghost-name">{dragState.name}</span>
-          {dropAction?.kind === "into" && (
-            <span className="tree-drag-ghost-dest">
-              {dropAction.targetDir === ""
-                ? "Vault Root"
-                : dropAction.targetDir.split("/").pop() || dropAction.targetDir}
-            </span>
-          )}
-          {dropAction?.kind === "reorder" &&
-            dropAction.parentDir.toLowerCase() !== dragState.fromDir.toLowerCase() && (
-              <span className="tree-drag-ghost-dest">
-                {dropAction.parentDir === ""
-                  ? "Vault Root"
-                  : dropAction.parentDir.split("/").pop() || dropAction.parentDir}
-              </span>
+                  <button type="submit" className="aui-btn aui-btn-primary aui-btn-sm">
+                    Add
+                  </button>
+                </div>
+                {(creatingKind === "note" || creatingKind === "mdx") && (
+                  <select
+                    className="aui-input tree-template-select"
+                    aria-label="Note template"
+                    value={templateId}
+                    onChange={(e) => setTemplateId(e.target.value)}
+                  >
+                    {NOTE_TEMPLATES.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </form>
             )}
-        </div>
-      )}
 
-      {openMenu && (
-        <div
-          ref={menuRef}
-          className="tree-menu"
-          role="menu"
-          aria-label={`Actions for ${openMenu.entry.name}`}
-          style={{ top: openMenu.top, left: openMenu.left }}
-        >
-          {openMenu.entry.isDir ? (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="tree-menu-item"
-                onClick={() => {
-                  const path = openMenu.entry.path;
-                  setOpenMenu(null);
-                  startCreate("note", path);
+            {prefs.display === "list" ? (
+              flatNotes.length === 0 ? (
+                <div
+                  style={{
+                    padding: "24px 10px",
+                    textAlign: "center",
+                    color: "var(--aui-ink-muted)",
+                    fontSize: 12.5,
+                  }}
+                >
+                  {hasActiveFilter
+                    ? "No matching notes."
+                    : "No notes yet. Create your first note above."}
+                </div>
+              ) : (
+                flatNotes.map(({ entry, parentDir }) =>
+                  renamingPath === entry.path ? (
+                    <form key={entry.path} className="tree-inline-form" onSubmit={submitRename}>
+                      <input
+                        className="aui-input"
+                        autoFocus
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onBlur={() => setRenamingPath(null)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") setRenamingPath(null);
+                        }}
+                      />
+                    </form>
+                  ) : (
+                    renderNoteRow(entry, 0, parentDir)
+                  ),
+                )
+              )
+            ) : filteredEntries.length === 0 ? (
+              <div
+                style={{
+                  padding: "24px 10px",
+                  textAlign: "center",
+                  color: "var(--aui-ink-muted)",
+                  fontSize: 12.5,
                 }}
               >
-                <FilePlus size={13} />
-                <span>New note inside</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="tree-menu-item"
-                onClick={() => {
-                  const path = openMenu.entry.path;
-                  setOpenMenu(null);
-                  openContentSearch({
-                    scope: { mode: "folders", folders: [path], files: [] },
-                  });
-                }}
-              >
-                <FileSearch size={13} />
-                <span>Search in folder</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="tree-menu-item"
-                onClick={() => {
-                  const path = openMenu.entry.path;
-                  setOpenMenu(null);
-                  openContentSearch({
-                    scope: { mode: "files", folders: [], files: [path] },
-                  });
-                }}
-              >
-                <FileSearch size={13} />
-                <span>Search in note</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="tree-menu-item"
-                onClick={() => {
-                  const path = openMenu.entry.path;
-                  setOpenMenu(null);
-                  void onRevealInOs(path);
-                }}
-              >
-                <ExternalLink size={13} />
-                <span>Reveal in OS</span>
-              </button>
-            </>
+                {hasActiveFilter
+                  ? "No matching notes."
+                  : "No notes yet. Create your first note above."}
+              </div>
+            ) : (
+              filteredEntries.map((entry) => renderNode(entry, 0))
+            )}
+
+            {isDraggingNestedEntry && (
+              <div className={`tree-root-drop-slot ${isRootDropIntoActive ? "is-active" : ""}`}>
+                <FolderUp size={13} />
+                <span>Drop here to move to Vault Root</span>
+              </div>
+            )}
+          </div>
+
+          {dragState && (
+            <div
+              ref={ghostRef}
+              className="tree-drag-ghost"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${dragState.x + 12}px, ${dragState.y - 14}px, 0)`,
+              }}
+            >
+              {dragState.isDir ? (
+                <Folder size={13} />
+              ) : dragState.isMdx ? (
+                <FileCode2 size={13} />
+              ) : (
+                <FileText size={13} />
+              )}
+              <span className="tree-drag-ghost-name">{dragState.name}</span>
+              {dropAction?.kind === "into" && (
+                <span className="tree-drag-ghost-dest">
+                  {dropAction.targetDir === ""
+                    ? "Vault Root"
+                    : dropAction.targetDir.split("/").pop() || dropAction.targetDir}
+                </span>
+              )}
+              {dropAction?.kind === "reorder" &&
+                dropAction.parentDir.toLowerCase() !== dragState.fromDir.toLowerCase() && (
+                  <span className="tree-drag-ghost-dest">
+                    {dropAction.parentDir === ""
+                      ? "Vault Root"
+                      : dropAction.parentDir.split("/").pop() || dropAction.parentDir}
+                  </span>
+                )}
+            </div>
           )}
-          <button
-            type="button"
-            role="menuitem"
-            className="tree-menu-item"
-            onClick={() => {
-              const target = openMenu.entry;
-              setOpenMenu(null);
-              startRename(target);
-            }}
-          >
-            <Pencil size={13} />
-            <span>Rename</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            className="tree-menu-item danger"
-            onClick={() => {
-              const target = openMenu.entry;
-              setOpenMenu(null);
-              const prompt = target.isDir
-                ? `Delete folder "${target.name}" and all notes inside?`
-                : `Delete note "${target.name}"?`;
-              if (window.confirm(prompt)) {
-                void onDeleteEntry(target.path);
-              }
-            }}
-          >
-            <Trash2 size={13} />
-            <span>Delete</span>
-          </button>
-        </div>
-      )}
+
+          {openMenu && (
+            <div
+              ref={menuRef}
+              className="tree-menu"
+              role="menu"
+              aria-label={`Actions for ${openMenu.entry.name}`}
+              style={{ top: openMenu.top, left: openMenu.left }}
+            >
+              {openMenu.entry.isDir ? (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item"
+                    onClick={() => {
+                      const path = openMenu.entry.path;
+                      setOpenMenu(null);
+                      startCreate("note", path);
+                    }}
+                  >
+                    <FilePlus size={13} />
+                    <span>New note inside</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item"
+                    onClick={() => {
+                      const path = openMenu.entry.path;
+                      setOpenMenu(null);
+                      openContentSearch({
+                        scope: { mode: "folders", folders: [path], files: [] },
+                      });
+                    }}
+                  >
+                    <FileSearch size={13} />
+                    <span>Search in folder</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item"
+                    onClick={() => {
+                      const path = openMenu.entry.path;
+                      setOpenMenu(null);
+                      openContentSearch({
+                        scope: { mode: "files", folders: [], files: [path] },
+                      });
+                    }}
+                  >
+                    <FileSearch size={13} />
+                    <span>Search in note</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item"
+                    onClick={() => {
+                      const path = openMenu.entry.path;
+                      setOpenMenu(null);
+                      void onRevealInOs(path);
+                    }}
+                  >
+                    <ExternalLink size={13} />
+                    <span>Reveal in OS</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="tree-menu-item"
+                onClick={() => {
+                  const target = openMenu.entry;
+                  setOpenMenu(null);
+                  startRename(target);
+                }}
+              >
+                <Pencil size={13} />
+                <span>Rename</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="tree-menu-item danger"
+                onClick={() => {
+                  const target = openMenu.entry;
+                  setOpenMenu(null);
+                  const prompt = target.isDir
+                    ? `Delete folder "${target.name}" and all notes inside?`
+                    : `Delete note "${target.name}"?`;
+                  if (window.confirm(prompt)) {
+                    void onDeleteEntry(target.path);
+                  }
+                }}
+              >
+                <Trash2 size={13} />
+                <span>Delete</span>
+              </button>
+            </div>
+          )}
         </>
       )}
     </>

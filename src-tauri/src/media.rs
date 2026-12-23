@@ -1343,12 +1343,7 @@ pub(crate) fn sanitize_recording_stem(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| {
-            if c.is_control()
-                || matches!(
-                    c,
-                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
-                )
-            {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
                 '-'
             } else {
                 c
@@ -1394,7 +1389,9 @@ pub fn start_recording_file(
         return Err(format!("Unsupported recording format: .{ext}"));
     }
     let output_dir = resolve_effective_output_dir(&app, request.output_dir.as_deref())?
-        .ok_or_else(|| "Could not determine Downloads folder. Please choose a folder first.".to_string())?;
+        .ok_or_else(|| {
+            "Could not determine Downloads folder. Please choose a folder first.".to_string()
+        })?;
     let stem = sanitize_recording_stem(&request.file_name);
     let path = allocate_unique_file_path(&output_dir, &stem, &ext)?;
 
@@ -1488,7 +1485,9 @@ pub fn finish_recording_file(
     let fallback_size = rec.bytes_written;
     drop(rec);
 
-    let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(fallback_size);
+    let size_bytes = fs::metadata(&path)
+        .map(|m| m.len())
+        .unwrap_or(fallback_size);
     Ok(RecordingFileResult {
         path: path.to_string_lossy().to_string(),
         size_bytes,

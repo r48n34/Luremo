@@ -36,7 +36,9 @@ test("resolveZoomAction handles Ctrl/Cmd +, =, -, _, 0, and numpad keys", () => 
   expect(resolveZoomAction({ ...base, key: "0", code: "Digit0" })).toBe("reset");
   expect(resolveZoomAction({ ...base, key: "0", code: "Numpad0" })).toBe("reset");
 
-  expect(resolveZoomAction({ ...base, ctrlKey: false, metaKey: true, key: "=", code: "Equal" })).toBe("in");
+  expect(
+    resolveZoomAction({ ...base, ctrlKey: false, metaKey: true, key: "=", code: "Equal" }),
+  ).toBe("in");
   expect(resolveZoomAction({ ...base, altKey: true, key: "=", code: "Equal" })).toBeNull();
   expect(resolveZoomAction({ ...base, ctrlKey: false, key: "=", code: "Equal" })).toBeNull();
   expect(resolveZoomAction({ ...base, isComposing: true, key: "=", code: "Equal" })).toBeNull();

@@ -41,13 +41,7 @@ export function TopBar({
 }: TopBarProps) {
   const providerMeta = getAiProviderMeta(config.aiUsageProvider);
   const badge = formatUsageBadge(usageMetrics, visibleFields);
-  const usageLabel = usageLoading
-    ? "…"
-    : badge
-      ? badge.text
-      : usageError
-        ? "Error"
-        : "—";
+  const usageLabel = usageLoading ? "…" : badge ? badge.text : usageError ? "Error" : "—";
   const usageTitle = usageError
     ? `${providerMeta.label}: ${usageError}\nClick to configure or check in AI usage.`
     : badge

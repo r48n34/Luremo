@@ -124,11 +124,7 @@ export function getThemeMeta(theme: ThemeMode): ThemeMeta {
 }
 
 export function filterThemes(query: string): readonly ThemeMeta[] {
-  const tokens = query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (tokens.length === 0) return THEME_CATALOG;
   return THEME_CATALOG.filter((t) => {
     const haystack = [t.id, t.label, t.mode, t.description, ...t.keywords].join(" ").toLowerCase();

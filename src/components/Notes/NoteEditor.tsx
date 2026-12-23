@@ -92,7 +92,8 @@ const INSERT_VARIANTS: readonly InsertVariant[] = [
     id: "table",
     label: "Table (3×2)",
     group: "Blocks",
-    before: "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Cell | Cell | Cell |\n| Cell | Cell | Cell |\n",
+    before:
+      "| Column 1 | Column 2 | Column 3 |\n| --- | --- | --- |\n| Cell | Cell | Cell |\n| Cell | Cell | Cell |\n",
   },
   { id: "hr", label: "Divider (---)", group: "Blocks", before: "\n---\n\n" },
   { id: "link", label: "External link", group: "Blocks", before: "[", after: "](https://)" },
@@ -158,7 +159,9 @@ export function NoteEditor({
   const ctxSeqRef = useRef(0);
   const [highlightEnabled, setHighlightEnabled] = useLocal("editorHighlight", true);
   const [proseWidth, setProseWidth] = useLocal<ProseWidth>("editorProseWidth", "standard");
-  const safeProseWidth: ProseWidth = PROSE_WIDTH_ORDER.includes(proseWidth) ? proseWidth : "standard";
+  const safeProseWidth: ProseWidth = PROSE_WIDTH_ORDER.includes(proseWidth)
+    ? proseWidth
+    : "standard";
   const [storedSplitRatio, setSplitRatio] = useLocal("editorSplitRatio", SPLIT_DEFAULT);
   const splitRatio = clampSplitRatio(storedSplitRatio);
   const [isDraggingSplit, setIsDraggingSplit] = useState(false);
@@ -275,7 +278,8 @@ export function NoteEditor({
   const source = editorMode === "edit" ? "" : tab?.content;
   const previewHtml = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
   const highlightTokens = useMemo(
-    () => (highlightEnabled && editorMode !== "preview" && tab ? tokenizeMarkdown(tab.content) : []),
+    () =>
+      highlightEnabled && editorMode !== "preview" && tab ? tokenizeMarkdown(tab.content) : [],
     [highlightEnabled, editorMode, tab?.content],
   );
 
@@ -677,7 +681,9 @@ export function NoteEditor({
                 type="button"
                 className={`aui-icon-btn ${highlightEnabled ? "is-active-tool" : ""}`}
                 aria-pressed={highlightEnabled}
-                title={highlightEnabled ? "Disable syntax highlighting" : "Enable syntax highlighting"}
+                title={
+                  highlightEnabled ? "Disable syntax highlighting" : "Enable syntax highlighting"
+                }
                 onClick={() => setHighlightEnabled((v) => !v)}
               >
                 <Highlighter size={14} />
@@ -692,7 +698,9 @@ export function NoteEditor({
               aria-label={PROSE_WIDTH_LABELS[safeProseWidth]}
               onClick={() =>
                 setProseWidth(
-                  PROSE_WIDTH_ORDER[(PROSE_WIDTH_ORDER.indexOf(safeProseWidth) + 1) % PROSE_WIDTH_ORDER.length],
+                  PROSE_WIDTH_ORDER[
+                    (PROSE_WIDTH_ORDER.indexOf(safeProseWidth) + 1) % PROSE_WIDTH_ORDER.length
+                  ],
                 )
               }
             >

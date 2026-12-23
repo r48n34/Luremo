@@ -158,7 +158,11 @@ html.is-pill-window[data-pill-placement="right"] #root {
 
 .pill-stage[data-pill-style="sky"] {
   --pill-bg: linear-gradient(135deg, #0ea5e9 0%, #38bdf8 54%, #0284c7 100%);
-  --pill-panel-bg: linear-gradient(160deg, rgba(12, 132, 199, 0.96) 0%, rgba(14, 165, 233, 0.95) 100%);
+  --pill-panel-bg: linear-gradient(
+    160deg,
+    rgba(12, 132, 199, 0.96) 0%,
+    rgba(14, 165, 233, 0.95) 100%
+  );
   --pill-border: rgba(255, 255, 255, 0.4);
   --pill-inset-bg: rgba(255, 255, 255, 0.16);
   --pill-inset-hover: rgba(255, 255, 255, 0.24);
@@ -331,7 +335,12 @@ html.is-pill-window[data-pill-placement="right"] #root {
 }
 
 .pill-stage[data-pill-style="glass"] {
-  --pill-bg: linear-gradient(135deg, rgba(28, 34, 48, 0.68) 0%, rgba(51, 65, 85, 0.56) 52%, rgba(30, 41, 59, 0.66) 100%);
+  --pill-bg: linear-gradient(
+    135deg,
+    rgba(28, 34, 48, 0.68) 0%,
+    rgba(51, 65, 85, 0.56) 52%,
+    rgba(30, 41, 59, 0.66) 100%
+  );
   --pill-panel-bg: rgba(24, 30, 44, 0.92);
   --pill-border: rgba(255, 255, 255, 0.34);
   --pill-divider: rgba(255, 255, 255, 0.22);
@@ -671,7 +680,8 @@ html.is-pill-window[data-pill-placement="right"] #root {
   pointer-events: none;
   z-index: 0;
 }
-.desktop-pill-shell[data-pill-animation="border-beam"]:not([data-pill-shape="split"]) > .desktop-pill {
+.desktop-pill-shell[data-pill-animation="border-beam"]:not([data-pill-shape="split"])
+  > .desktop-pill {
   border-color: transparent;
 }
 
@@ -802,7 +812,9 @@ html.is-pill-window[data-pill-placement="right"] #root {
   opacity: var(--pill-opacity, 1);
   border-radius: inherit;
 }
-.pill-stage[data-pill-style="glass"] .desktop-pill-shell[data-pill-shape="split"] .pill-segment::before {
+.pill-stage[data-pill-style="glass"]
+  .desktop-pill-shell[data-pill-shape="split"]
+  .pill-segment::before {
   backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
 }
@@ -829,13 +841,17 @@ html.is-pill-window[data-pill-placement="right"] #root {
   gap: var(--p-v-gap);
 }
 
-.pill-stage[data-pill-orientation="vertical"] .desktop-pill-shell[data-pill-shape="split"] > .desktop-pill {
+.pill-stage[data-pill-orientation="vertical"]
+  .desktop-pill-shell[data-pill-shape="split"]
+  > .desktop-pill {
   padding: 0;
   gap: 5px;
   width: var(--p-v-width);
 }
 
-.pill-stage[data-pill-orientation="vertical"] .desktop-pill-shell[data-pill-shape="split"] .pill-segment {
+.pill-stage[data-pill-orientation="vertical"]
+  .desktop-pill-shell[data-pill-shape="split"]
+  .pill-segment {
   height: auto;
   width: 100%;
   justify-content: center;
@@ -990,14 +1006,30 @@ html.is-pill-window[data-pill-placement="right"] #root {
   letter-spacing: 0.015em;
 }
 
-.pill-label.is-cpu { color: var(--pill-cpu); }
-.pill-label.is-gpu { color: var(--pill-gpu); }
-.pill-label.is-ram { color: var(--pill-ram); }
-.pill-label.is-up { color: var(--pill-up); }
-.pill-label.is-down { color: var(--pill-down); }
-.pill-label.is-disk { color: var(--pill-disk); }
-.pill-label.is-uptime { color: var(--pill-uptime); }
-.pill-label.is-ai { color: var(--pill-ai); }
+.pill-label.is-cpu {
+  color: var(--pill-cpu);
+}
+.pill-label.is-gpu {
+  color: var(--pill-gpu);
+}
+.pill-label.is-ram {
+  color: var(--pill-ram);
+}
+.pill-label.is-up {
+  color: var(--pill-up);
+}
+.pill-label.is-down {
+  color: var(--pill-down);
+}
+.pill-label.is-disk {
+  color: var(--pill-disk);
+}
+.pill-label.is-uptime {
+  color: var(--pill-uptime);
+}
+.pill-label.is-ai {
+  color: var(--pill-ai);
+}
 
 .pill-value {
   font-size: var(--p-val-fs);
@@ -1007,11 +1039,21 @@ html.is-pill-window[data-pill-placement="right"] #root {
   font-variant-numeric: tabular-nums;
 }
 
-.pill-value.is-pct { min-width: 31px; }
-.pill-value.is-speed { min-width: 68px; }
-.pill-value.is-speed-lg { min-width: 74px; }
-.pill-value.is-uptime { min-width: 44px; }
-.pill-value.is-ai { min-width: 42px; }
+.pill-value.is-pct {
+  min-width: 31px;
+}
+.pill-value.is-speed {
+  min-width: 68px;
+}
+.pill-value.is-speed-lg {
+  min-width: 74px;
+}
+.pill-value.is-uptime {
+  min-width: 44px;
+}
+.pill-value.is-ai {
+  min-width: 42px;
+}
 
 .pill-download-block,
 .pill-single-metric {
@@ -1101,13 +1143,15 @@ html.is-pill-window[data-pill-placement="right"] #root {
   0% {
     transform: translate3d(-140%, 0, 0) skewX(-24deg);
   }
-  45%, 100% {
+  45%,
+  100% {
     transform: translate3d(260%, 0, 0) skewX(-24deg);
   }
 }
 
 @keyframes pill-breathe-glow {
-  0%, 100% {
+  0%,
+  100% {
     filter: drop-shadow(0 0 2px var(--pill-accent-glow));
     opacity: 1;
   }
@@ -1118,18 +1162,37 @@ html.is-pill-window[data-pill-placement="right"] #root {
 }
 
 @keyframes pill-star-twinkle-a {
-  0%, 100% { opacity: 0.22; transform: scale(0.96); }
-  50% { opacity: 0.95; transform: scale(1.04); }
+  0%,
+  100% {
+    opacity: 0.22;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.04);
+  }
 }
 
 @keyframes pill-star-twinkle-b {
-  0%, 100% { opacity: 0.9; transform: scale(1.03); }
-  50% { opacity: 0.16; transform: scale(0.95); }
+  0%,
+  100% {
+    opacity: 0.9;
+    transform: scale(1.03);
+  }
+  50% {
+    opacity: 0.16;
+    transform: scale(0.95);
+  }
 }
 
 @keyframes pill-load-pulse {
-  0%, 100% { opacity: calc(0.18 + var(--pill-load) * 0.24); }
-  50% { opacity: calc(0.32 + var(--pill-load) * 0.56); }
+  0%,
+  100% {
+    opacity: calc(0.18 + var(--pill-load) * 0.24);
+  }
+  50% {
+    opacity: calc(0.32 + var(--pill-load) * 0.56);
+  }
 }
 
 /* 1. Aurora Flow */
@@ -1238,16 +1301,13 @@ html.is-pill-window[data-pill-placement="right"] #root {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(
-    ellipse at 50% 50%,
-    var(--pill-accent-glow) 0%,
-    transparent 74%
-  );
+  background: radial-gradient(ellipse at 50% 50%, var(--pill-accent-glow) 0%, transparent 74%);
   animation: pill-load-pulse 2.2s ease-in-out infinite;
   animation-duration: calc(max(0.85s, (2.6s - var(--pill-load) * 1.6s)) * var(--pill-anim-scale));
 }
 
-.desktop-pill-shell[data-pill-shape="split"][data-pill-animation="pulse-sync"] .pill-segment::after {
+.desktop-pill-shell[data-pill-shape="split"][data-pill-animation="pulse-sync"]
+  .pill-segment::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -1260,9 +1320,15 @@ html.is-pill-window[data-pill-placement="right"] #root {
 
 /* Subtle live animation on Settings style preset cards */
 @keyframes pill-swatch-drift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }
 
 .pill-preset-swatch.is-animated {
@@ -1570,7 +1636,9 @@ html.is-pill-window[data-pill-placement="right"] #root {
 
 .pill-hover-panel.pill-carousel.is-preview {
   animation: none;
-  box-shadow: var(--aui-shadow-card), inset 0 1px 0 var(--pill-highlight);
+  box-shadow:
+    var(--aui-shadow-card),
+    inset 0 1px 0 var(--pill-highlight);
 }
 
 .pill-carousel-heading {
@@ -1835,7 +1903,10 @@ html.is-pill-window[data-pill-placement="right"] #root {
   background: var(--pill-muted);
   opacity: 0.42;
   cursor: pointer;
-  transition: width 160ms var(--aui-ease), opacity 160ms var(--aui-ease), background 160ms var(--aui-ease);
+  transition:
+    width 160ms var(--aui-ease),
+    opacity 160ms var(--aui-ease),
+    background 160ms var(--aui-ease);
 }
 
 .pill-carousel-dot:hover {
@@ -1850,13 +1921,17 @@ html.is-pill-window[data-pill-placement="right"] #root {
 
 /* Quota threshold alerts & transient pill notices */
 .pill-ai-chip.is-warning {
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.55), 0 0 10px rgba(245, 158, 11, 0.28);
+  box-shadow:
+    0 0 0 1px rgba(245, 158, 11, 0.55),
+    0 0 10px rgba(245, 158, 11, 0.28);
   border-radius: 999px;
   padding-inline: 6px;
 }
 
 .pill-ai-chip.is-critical {
-  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.7), 0 0 12px rgba(239, 68, 68, 0.35);
+  box-shadow:
+    0 0 0 1px rgba(239, 68, 68, 0.7),
+    0 0 12px rgba(239, 68, 68, 0.35);
   border-radius: 999px;
   padding-inline: 6px;
   animation: aui-pulse 1.4s ease-in-out infinite;

@@ -51,7 +51,9 @@ export function ScratchpadWindow() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        void getCurrentWindow().hide().catch(() => undefined);
+        void getCurrentWindow()
+          .hide()
+          .catch(() => undefined);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -117,7 +119,9 @@ export function ScratchpadWindow() {
         className="scratchpad-header"
         onMouseDown={(e) => {
           if ((e.target as HTMLElement).closest("button")) return;
-          void getCurrentWindow().startDragging().catch(() => undefined);
+          void getCurrentWindow()
+            .startDragging()
+            .catch(() => undefined);
         }}
       >
         <strong>Scratchpad</strong>
@@ -183,7 +187,11 @@ export function ScratchpadWindow() {
             type="button"
             className="aui-icon-btn"
             title="Hide (Esc)"
-            onClick={() => void getCurrentWindow().hide().catch(() => undefined)}
+            onClick={() =>
+              void getCurrentWindow()
+                .hide()
+                .catch(() => undefined)
+            }
           >
             <X size={14} />
           </button>

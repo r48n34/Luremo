@@ -8,7 +8,7 @@ use std::{
 };
 use tauri::{
     ipc::{Channel, Response},
-    State,
+    Manager, State,
 };
 
 fn default_run_action() -> String {
@@ -327,7 +327,6 @@ fn shell_command(
 #[tauri::command]
 pub async fn start_terminal(
     window: tauri::WebviewWindow,
-    state: State<'_, Sessions>,
     pane: Pane,
     job: bool,
     cols: u16,
@@ -336,19 +335,26 @@ pub async fn start_terminal(
     exit: Channel<u32>,
 ) -> Result<String, String> {
     crate::require_main_or_editor_window(&window)?;
-    let sessions = state.inner().clone();
+    let sessions = window.state::<Sessions>().inner().clone();
     let owner_window = window.label().to_string();
-    spawn(sessions, owner_window, pane, job, cols, rows, output, exit).await
+    spawn(
+        sessions,
+        owner_window,
+        pane,
+        job,
+        size(cols, rows),
+        output,
+        exit,
+    )
+    .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn spawn(
     sessions: Sessions,
     owner_window: String,
     pane: Pane,
     job: bool,
-    cols: u16,
-    rows: u16,
+    initial_size: PtySize,
     output: Channel<Response>,
     exit: Channel<u32>,
 ) -> Result<String, String> {
@@ -361,7 +367,7 @@ async fn spawn(
         };
         let command = shell_command(&pane, job, interactive_steps)?;
         let pair = native_pty_system()
-            .openpty(size(cols, rows))
+            .openpty(initial_size)
             .map_err(|e| e.to_string())?;
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let mut input = pair.master.take_writer().map_err(|e| e.to_string())?;
@@ -582,8 +588,7 @@ mod tests {
                 "test".into(),
                 pane,
                 job,
-                100,
-                32,
+                size(100, 32),
                 Channel::new(move |v| {
                     if let InvokeResponseBody::Raw(raw) = v {
                         // ConPTY waits for the emulator to report its initial cursor.

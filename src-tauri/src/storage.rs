@@ -352,7 +352,10 @@ impl StorageManager {
         Ok(Some(value))
     }
 
-    pub fn save_bookmarks(&self, bookmarks: &serde_json::Value) -> StorageResult<serde_json::Value> {
+    pub fn save_bookmarks(
+        &self,
+        bookmarks: &serde_json::Value,
+    ) -> StorageResult<serde_json::Value> {
         validate_bookmarks_value(bookmarks)?;
         let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.bookmarks_file(), bookmarks)?;
@@ -849,9 +852,9 @@ pub fn validate_terminal_profiles_value(value: &serde_json::Value) -> StorageRes
 }
 
 pub fn validate_bookmarks_value(value: &serde_json::Value) -> StorageResult<()> {
-    let arr = value.as_array().ok_or_else(|| {
-        StorageError::InvalidPath("Bookmarks must be a JSON array.".to_string())
-    })?;
+    let arr = value
+        .as_array()
+        .ok_or_else(|| StorageError::InvalidPath("Bookmarks must be a JSON array.".to_string()))?;
     if arr.len() > MAX_BOOKMARKS {
         return Err(StorageError::InvalidPath(format!(
             "Too many bookmarks (max {}).",

@@ -32,11 +32,7 @@ import {
 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  evaluateQuotaAlerts,
-  resolveHighestPercent,
-  useAiQuotaAlertConfig,
-} from "./lib/aiAlerts";
+import { evaluateQuotaAlerts, resolveHighestPercent, useAiQuotaAlertConfig } from "./lib/aiAlerts";
 import { useAiLaunchers, type AiCliLauncher } from "./lib/aiLaunchers";
 import { dispatchNotice } from "./lib/notify";
 import type { ProjectFileViewRequest } from "./components/Tools/ProjectFileViewer";
@@ -96,9 +92,7 @@ const TerminalSidebar = lazy(() =>
     default: m.TerminalSidebar,
   })),
 );
-const Apps = lazy(() =>
-  import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })),
-);
+const Apps = lazy(() => import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })));
 const BookmarksPage = lazy(() =>
   import("./components/Tools/BookmarksPage").then((m) => ({ default: m.BookmarksPage })),
 );
@@ -111,9 +105,7 @@ const Monitor = lazy(() =>
 const Projects = lazy(() =>
   import("./components/Tools/Projects").then((m) => ({ default: m.Projects })),
 );
-const Jobs = lazy(() =>
-  import("./components/Tools/Projects").then((m) => ({ default: m.Jobs })),
-);
+const Jobs = lazy(() => import("./components/Tools/Projects").then((m) => ({ default: m.Jobs })));
 const SyncPanel = lazy(() =>
   import("./components/Sync/SyncPanel").then((m) => ({ default: m.SyncPanel })),
 );
@@ -272,7 +264,10 @@ export function App() {
   const { zoom, setZoom, zoomIn, zoomOut, resetZoom, applyAction: applyZoomAction } = useAppZoom();
   const showZoomToast = useCallback((nextZoom: number) => {
     const text = `Zoom ${formatZoomPercent(nextZoom)}`;
-    setToasts((prev) => [...prev.filter((t) => t.id !== "app-zoom").slice(-3), { id: "app-zoom", kind: "info", text }]);
+    setToasts((prev) => [
+      ...prev.filter((t) => t.id !== "app-zoom").slice(-3),
+      { id: "app-zoom", kind: "info", text },
+    ]);
     window.clearTimeout(zoomToastTimerRef.current);
     zoomToastTimerRef.current = window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== "app-zoom"));
@@ -303,9 +298,9 @@ export function App() {
     setMonitorPollingEnabled(anyMonitorVisible || mainView === "monitor");
   }, [anyMonitorVisible, mainView]);
   useEffect(() => () => setMonitorPollingEnabled(false), []);
-  const [usageSnapshots, setUsageSnapshots] = useState<Partial<Record<AiProviderId, UsageMetric[]>>>(
-    {},
-  );
+  const [usageSnapshots, setUsageSnapshots] = useState<
+    Partial<Record<AiProviderId, UsageMetric[]>>
+  >({});
   const [usageErrors, setUsageErrors] = useState<Partial<Record<AiProviderId, string>>>({});
   const [usageCheckedAt, setUsageCheckedAt] = useState<Partial<Record<AiProviderId, string>>>({});
   const [usageLoadingByProvider, setUsageLoadingByProvider] = useState<
@@ -335,7 +330,13 @@ export function App() {
       peakPercent: peak?.value ?? null,
     };
     void api.publishAiUsageSummary(summary).catch(() => undefined);
-  }, [aiAlertConfig, topBarConfig.aiUsageProvider, usageErrors, usagePrefs.visibleFields, usageSnapshots]);
+  }, [
+    aiAlertConfig,
+    topBarConfig.aiUsageProvider,
+    usageErrors,
+    usagePrefs.visibleFields,
+    usageSnapshots,
+  ]);
 
   useEffect(() => {
     void api.setClipboardSecretMode(clipboardSecretMode).catch(() => undefined);
@@ -549,7 +550,8 @@ export function App() {
           title: "Transfer file local (Image Converter)",
           subtitle: "Tools · PNG, JPEG, WebP, BMP, TIFF, GIF",
           icon: <ImageIcon size={15} />,
-          searchText: "tools multimedia transfer file local convert image png jpeg jpg webp bmp tiff gif resize",
+          searchText:
+            "tools multimedia transfer file local convert image png jpeg jpg webp bmp tiff gif resize",
           run: () => {
             setMediaTool("image-converter");
             setMainView("tools");
@@ -561,7 +563,8 @@ export function App() {
           title: "Audio Extractor",
           subtitle: "Tools · MP4, MOV, WebM, MKV → MP3, M4A, WAV, OGG, FLAC",
           icon: <Music size={15} />,
-          searchText: "tools multimedia audio extractor video mp4 mov webm mkv mp3 m4a aac wav ogg flac",
+          searchText:
+            "tools multimedia audio extractor video mp4 mov webm mkv mp3 m4a aac wav ogg flac",
           run: () => {
             setMediaTool("audio-extractor");
             setMainView("tools");
@@ -573,7 +576,8 @@ export function App() {
           title: "Sound Recorder",
           subtitle: "Tools · Record microphone to WAV, WebM, OGG, or M4A",
           icon: <Mic size={15} />,
-          searchText: "tools multimedia sound recorder microphone mic voice record audio wav webm ogg m4a",
+          searchText:
+            "tools multimedia sound recorder microphone mic voice record audio wav webm ogg m4a",
           run: () => {
             setMediaTool("sound-recorder");
             setMainView("tools");
@@ -585,7 +589,8 @@ export function App() {
           title: "Dev utilities",
           subtitle: "Tools · JSON, JWT, Base64, URL, Regex, Timestamp, Clipboard",
           icon: <Wrench size={15} />,
-          searchText: "tools dev utilities json jwt base64 url regex timestamp uuid sha256 clipboard history",
+          searchText:
+            "tools dev utilities json jwt base64 url regex timestamp uuid sha256 clipboard history",
           run: () => {
             setMediaTool("dev-utilities");
             setMainView("tools");
@@ -1009,7 +1014,13 @@ export function App() {
       void runSyncRef.current();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [conflicts.length, exitPrompt, isSyncing, settings.autoSyncIntervalSecs, syncStatus?.connected]);
+  }, [
+    conflicts.length,
+    exitPrompt,
+    isSyncing,
+    settings.autoSyncIntervalSecs,
+    syncStatus?.connected,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -1719,7 +1730,9 @@ export function App() {
                   aiLaunchers={aiLaunchers}
                   onCloseSession={closeTerminalSession}
                   onOpenExplorer={(path) => {
-                    void api.openFolderInExplorer(path).catch((err) => notify("error", String(err)));
+                    void api
+                      .openFolderInExplorer(path)
+                      .catch((err) => notify("error", String(err)));
                   }}
                   onOpenExternalTerminal={(path) => {
                     void api
@@ -1750,9 +1763,7 @@ export function App() {
                   onOpenFilePreview={(root, relPath) =>
                     setFileViewReq({ root, relPath, mode: "file" })
                   }
-                  onCompareEnv={(root) =>
-                    setFileViewReq({ root, relPath: ".env", mode: "env" })
-                  }
+                  onCompareEnv={(root) => setFileViewReq({ root, relPath: ".env", mode: "env" })}
                   onLaunchAiCli={launchAiCli}
                 />
               </Suspense>
@@ -2053,7 +2064,9 @@ export function App() {
       {(busy || toasts.length > 0) && (
         <div className="toast-stack" role="status" aria-live="polite">
           {busy && (
-            <div className="toast-item">{isSyncing ? "Syncing with GitHub…" : "Updating vault…"}</div>
+            <div className="toast-item">
+              {isSyncing ? "Syncing with GitHub…" : "Updating vault…"}
+            </div>
           )}
           {toasts.map((t) => (
             <div key={t.id} className={`toast-item ${t.kind}`}>

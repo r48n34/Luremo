@@ -37,19 +37,14 @@ interface SyncPanelProps {
   onRefreshStatus: () => Promise<void>;
   onSyncNow: () => Promise<void>;
   onApplySettings: (next: AppSettings) => Promise<void>;
-  onResolveConflict: (
-    item: ConflictItem,
-    resolution: ConflictResolution
-  ) => Promise<void>;
+  onResolveConflict: (item: ConflictItem, resolution: ConflictResolution) => Promise<void>;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
   onOpenSettings: () => void;
 }
 
 const NEW_REPO_URL = "https://github.com/new";
-const FINE_GRAINED_TOKEN_URL =
-  "https://github.com/settings/personal-access-tokens/new";
-const MANAGE_TOKENS_URL =
-  "https://github.com/settings/personal-access-tokens";
+const FINE_GRAINED_TOKEN_URL = "https://github.com/settings/personal-access-tokens/new";
+const MANAGE_TOKENS_URL = "https://github.com/settings/personal-access-tokens";
 
 export function SyncPanel({
   syncStatus,
@@ -69,7 +64,7 @@ export function SyncPanel({
   const [deviceStart, setDeviceStart] = useState<DeviceCodeStart | null>(null);
   const [deviceMessage, setDeviceMessage] = useState<string>("");
   const [showTokenBox, setShowTokenBox] = useState(
-    !GITHUB_BROWSER_SIGN_IN_ENABLED || !githubClientId.trim()
+    !GITHUB_BROWSER_SIGN_IN_ENABLED || !githubClientId.trim(),
   );
   const [tokenInput, setTokenInput] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
@@ -127,7 +122,7 @@ export function SyncPanel({
       setShowTokenBox(true);
       onNotify(
         "info",
-        "GitHub browser sign-in is temporarily disabled. Use Quick Connect with Token below."
+        "GitHub browser sign-in is temporarily disabled. Use Quick Connect with Token below.",
       );
       return;
     }
@@ -137,7 +132,7 @@ export function SyncPanel({
       setShowTokenBox(true);
       onNotify(
         "info",
-        "No OAuth Client ID set yet. Use Quick Connect with GitHub Token below, or add an OAuth Client ID in Settings."
+        "No OAuth Client ID set yet. Use Quick Connect with GitHub Token below, or add an OAuth Client ID in Settings.",
       );
       return;
     }
@@ -169,20 +164,15 @@ export function SyncPanel({
           if (res.status === "authorized") {
             setDeviceStart(null);
             setAuthBusy(false);
-            onNotify(
-              "success",
-              `Signed in as @${res.user?.login ?? "GitHub user"}`
-            );
+            onNotify("success", `Signed in as @${res.user?.login ?? "GitHub user"}`);
             await onRefreshStatus();
             return;
           }
           if (res.status === "pending" || res.status === "slow_down") {
-            const nextSec = res.interval ?? (res.status === "slow_down" ? intervalSec + 5 : intervalSec);
+            const nextSec =
+              res.interval ?? (res.status === "slow_down" ? intervalSec + 5 : intervalSec);
             setDeviceMessage(res.message ?? "Waiting for approval...");
-            pollTimerRef.current = window.setTimeout(
-              () => void pollOnce(nextSec),
-              nextSec * 1000
-            );
+            pollTimerRef.current = window.setTimeout(() => void pollOnce(nextSec), nextSec * 1000);
             return;
           }
           setDeviceStart(null);
@@ -198,7 +188,7 @@ export function SyncPanel({
 
       pollTimerRef.current = window.setTimeout(
         () => void pollOnce(start.interval),
-        start.interval * 1000
+        start.interval * 1000,
       );
     } catch (e) {
       if (pollRunIdRef.current === runId && mountedRef.current) {
@@ -255,7 +245,7 @@ export function SyncPanel({
       const target = await api.githubCreateSyncRepo(
         newRepoName.trim(),
         newRepoPrivate,
-        "Personal notes and settings synced by Luremo"
+        "Personal notes and settings synced by Luremo",
       );
       setShowRepoPicker(false);
       onNotify("success", `Created & connected ${target.owner}/${target.repo}`);
@@ -310,7 +300,7 @@ export function SyncPanel({
   };
 
   const filteredRepos = repos.filter((r) =>
-    r.fullName.toLowerCase().includes(repoSearch.trim().toLowerCase())
+    r.fullName.toLowerCase().includes(repoSearch.trim().toLowerCase()),
   );
 
   return (
@@ -344,7 +334,8 @@ export function SyncPanel({
               <div>
                 <h2 className="aui-card-title">Step 1 · Sign in to GitHub</h2>
                 <p className="aui-card-desc">
-                  Your credentials are stored in your OS credential store (Windows Credential Manager / macOS Keychain / Linux Secret Service).
+                  Your credentials are stored in your OS credential store (Windows Credential
+                  Manager / macOS Keychain / Linux Secret Service).
                 </p>
               </div>
               <span className="aui-badge accent">Secure</span>
@@ -371,11 +362,7 @@ export function SyncPanel({
                     Quick Connect with Token
                   </button>
                   {!githubClientId.trim() && (
-                    <button
-                      type="button"
-                      className="aui-btn"
-                      onClick={onOpenSettings}
-                    >
+                    <button type="button" className="aui-btn" onClick={onOpenSettings}>
                       Configure OAuth Client ID
                     </button>
                   )}
@@ -384,7 +371,9 @@ export function SyncPanel({
                 <div>
                   <div className="device-code-box">
                     <div>
-                      <div style={{ fontSize: 11.5, color: "var(--aui-ink-muted)", marginBottom: 4 }}>
+                      <div
+                        style={{ fontSize: 11.5, color: "var(--aui-ink-muted)", marginBottom: 4 }}
+                      >
                         Enter this one-time code on GitHub:
                       </div>
                       <div className="device-code-value">{deviceStart.userCode}</div>
@@ -417,7 +406,15 @@ export function SyncPanel({
                       </button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      fontSize: 12.5,
+                      color: "var(--aui-ink-muted)",
+                    }}
+                  >
                     <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <RefreshCw size={13} className="spin" />
                       {deviceMessage}
@@ -437,102 +434,120 @@ export function SyncPanel({
                 </div>
               ))}
 
-            {(!GITHUB_BROWSER_SIGN_IN_ENABLED || showTokenBox) && (() => {
-              const trimmedToken = tokenInput.trim();
-              const isClassicToken = /^ghp_/i.test(trimmedToken);
-              const isFineGrainedToken = /^github_pat_/i.test(trimmedToken);
-              return (
-                <div className="token-guide-wrap">
-                  <div className="token-security-card">
-                    <div className="token-security-header">
-                      <ShieldCheck size={15} className="token-security-icon" />
-                      <strong>Use a single-repo fine-grained token (recommended)</strong>
+            {(!GITHUB_BROWSER_SIGN_IN_ENABLED || showTokenBox) &&
+              (() => {
+                const trimmedToken = tokenInput.trim();
+                const isClassicToken = /^ghp_/i.test(trimmedToken);
+                const isFineGrainedToken = /^github_pat_/i.test(trimmedToken);
+                return (
+                  <div className="token-guide-wrap">
+                    <div className="token-security-card">
+                      <div className="token-security-header">
+                        <ShieldCheck size={15} className="token-security-icon" />
+                        <strong>Use a single-repo fine-grained token (recommended)</strong>
+                      </div>
+                      <p className="token-security-intro">
+                        Restrict your token so it can only access your dedicated notes repository,
+                        not your other GitHub projects.
+                      </p>
+                      <ol className="token-guide-steps">
+                        <li>
+                          Create a private notes repo first (for example <code>luremo-notes</code>),
+                          if you do not have one yet.
+                        </li>
+                        <li>
+                          Open <strong>Fine-grained personal access tokens</strong> and name it{" "}
+                          <code>Luremo Notes Sync</code> with an expiration (for example 90 days).
+                        </li>
+                        <li>
+                          Under <strong>Repository access</strong>, select{" "}
+                          <strong>Only select repositories</strong> and pick only your notes repo.
+                        </li>
+                        <li>
+                          Under <strong>Permissions → Repository permissions</strong>, set{" "}
+                          <strong>Contents</strong> to <strong>Read and write</strong>. Leave all
+                          other permissions off. (Metadata: Read-only is added automatically.)
+                        </li>
+                        <li>
+                          Click <strong>Generate token</strong> and paste the{" "}
+                          <code>github_pat_...</code> token below.
+                        </li>
+                      </ol>
+                      <div className="token-guide-actions">
+                        <button
+                          type="button"
+                          className="aui-btn aui-btn-sm"
+                          onClick={() => void api.openExternalUrl(NEW_REPO_URL)}
+                        >
+                          <ExternalLink size={13} />
+                          Create Private Notes Repo
+                        </button>
+                        <button
+                          type="button"
+                          className="aui-btn aui-btn-sm aui-btn-primary"
+                          onClick={() => void api.openExternalUrl(FINE_GRAINED_TOKEN_URL)}
+                        >
+                          <ExternalLink size={13} />
+                          Open Fine-Grained Token Page
+                        </button>
+                      </div>
                     </div>
-                    <p className="token-security-intro">
-                      Restrict your token so it can only access your dedicated notes repository, not your other GitHub projects.
-                    </p>
-                    <ol className="token-guide-steps">
-                      <li>
-                        Create a private notes repo first (for example <code>luremo-notes</code>), if you do not have one yet.
-                      </li>
-                      <li>
-                        Open <strong>Fine-grained personal access tokens</strong> and name it <code>Luremo Notes Sync</code> with an expiration (for example 90 days).
-                      </li>
-                      <li>
-                        Under <strong>Repository access</strong>, select <strong>Only select repositories</strong> and pick only your notes repo.
-                      </li>
-                      <li>
-                        Under <strong>Permissions → Repository permissions</strong>, set <strong>Contents</strong> to <strong>Read and write</strong>. Leave all other permissions off. (Metadata: Read-only is added automatically.)
-                      </li>
-                      <li>
-                        Click <strong>Generate token</strong> and paste the <code>github_pat_...</code> token below.
-                      </li>
-                    </ol>
-                    <div className="token-guide-actions">
+
+                    <form className="form-row" onSubmit={handleTokenLogin}>
+                      <input
+                        className="aui-input"
+                        type="password"
+                        style={{ fontFamily: "var(--aui-font-mono)" }}
+                        placeholder="Paste your github_pat_... token here"
+                        value={tokenInput}
+                        onChange={(e) => setTokenInput(e.target.value)}
+                      />
                       <button
-                        type="button"
-                        className="aui-btn aui-btn-sm"
-                        onClick={() => void api.openExternalUrl(NEW_REPO_URL)}
+                        type="submit"
+                        className="aui-btn aui-btn-primary"
+                        disabled={authBusy || !trimmedToken}
                       >
-                        <ExternalLink size={13} />
-                        Create Private Notes Repo
+                        {authBusy ? "Verifying..." : "Connect"}
                       </button>
-                      <button
-                        type="button"
-                        className="aui-btn aui-btn-sm aui-btn-primary"
-                        onClick={() => void api.openExternalUrl(FINE_GRAINED_TOKEN_URL)}
-                      >
-                        <ExternalLink size={13} />
-                        Open Fine-Grained Token Page
-                      </button>
-                    </div>
+                    </form>
+
+                    {isFineGrainedToken && (
+                      <div className="token-kind-hint is-good" role="status">
+                        <ShieldCheck size={13} />
+                        <span>
+                          Fine-grained token detected. Make sure Repository access is limited to
+                          only your notes repository.
+                        </span>
+                      </div>
+                    )}
+
+                    {isClassicToken && (
+                      <div className="token-kind-hint is-warn" role="alert">
+                        <AlertTriangle size={13} />
+                        <span>
+                          Classic token (<code>ghp_...</code>) detected. Classic tokens grant broad
+                          access across repositories; prefer a fine-grained token (
+                          <code>github_pat_...</code>) scoped to one repo.
+                        </span>
+                      </div>
+                    )}
                   </div>
-
-                  <form className="form-row" onSubmit={handleTokenLogin}>
-                    <input
-                      className="aui-input"
-                      type="password"
-                      style={{ fontFamily: "var(--aui-font-mono)" }}
-                      placeholder="Paste your github_pat_... token here"
-                      value={tokenInput}
-                      onChange={(e) => setTokenInput(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="aui-btn aui-btn-primary"
-                      disabled={authBusy || !trimmedToken}
-                    >
-                      {authBusy ? "Verifying..." : "Connect"}
-                    </button>
-                  </form>
-
-                  {isFineGrainedToken && (
-                    <div className="token-kind-hint is-good" role="status">
-                      <ShieldCheck size={13} />
-                      <span>
-                        Fine-grained token detected. Make sure Repository access is limited to only your notes repository.
-                      </span>
-                    </div>
-                  )}
-
-                  {isClassicToken && (
-                    <div className="token-kind-hint is-warn" role="alert">
-                      <AlertTriangle size={13} />
-                      <span>
-                        Classic token (<code>ghp_...</code>) detected. Classic tokens grant broad access across repositories; prefer a fine-grained token (<code>github_pat_...</code>) scoped to one repo.
-                      </span>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+                );
+              })()}
           </div>
         )}
 
         {/* Signed In Account Banner */}
         {syncStatus?.connected && syncStatus.user && (
           <div className="aui-card">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
               <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                 <img
                   src={syncStatus.user.avatarUrl}
@@ -551,7 +566,16 @@ export function SyncPanel({
                       @{syncStatus.user.login}
                     </span>
                   </div>
-                  <div style={{ fontSize: 12, color: "var(--aui-ink-muted)", display: "flex", alignItems: "center", gap: 8, marginTop: 2 }}>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "var(--aui-ink-muted)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      marginTop: 2,
+                    }}
+                  >
                     <span className="aui-badge success">Connected</span>
                     {syncStatus.repo && (
                       <span style={{ fontFamily: "var(--aui-font-mono)" }}>
@@ -614,13 +638,20 @@ export function SyncPanel({
 
         {/* Step 2: Create or Select Repository */}
         {syncStatus?.connected && (!syncStatus.repo || showRepoPicker) && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 14 }}>
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+              gap: 14,
+            }}
+          >
             <div className="aui-card">
               <div className="aui-card-header">
                 <div>
                   <h2 className="aui-card-title">Create New Sync Repo</h2>
                   <p className="aui-card-desc">
-                    Creates a private repository automatically. If you use a single-repo fine-grained token, use Connect Existing Repo instead.
+                    Creates a private repository automatically. If you use a single-repo
+                    fine-grained token, use Connect Existing Repo instead.
                   </p>
                 </div>
                 <span className="aui-badge accent">1-Click</span>
@@ -637,8 +668,23 @@ export function SyncPanel({
                     placeholder="luremo-sync"
                   />
                 </div>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 10 }}>
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, cursor: "pointer" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    marginTop: 10,
+                  }}
+                >
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: 12.5,
+                      cursor: "pointer",
+                    }}
+                  >
                     <button
                       type="button"
                       role="switch"
@@ -662,7 +708,8 @@ export function SyncPanel({
                   <div className="token-kind-hint is-warn" role="alert" style={{ marginTop: 10 }}>
                     <AlertTriangle size={13} />
                     <span>
-                      Public repositories expose all synced notes, settings, terminal commands, and environment variables (and deleted items remain in Git history).
+                      Public repositories expose all synced notes, settings, terminal commands, and
+                      environment variables (and deleted items remain in Git history).
                     </span>
                   </div>
                 )}
@@ -695,7 +742,15 @@ export function SyncPanel({
                 style={{ marginBottom: 8 }}
               />
 
-              <div style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div
+                style={{
+                  maxHeight: 190,
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
                 {loadingRepos ? (
                   <div style={{ padding: 14, fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
                     Loading repositories...
@@ -720,7 +775,11 @@ export function SyncPanel({
                       onClick={() => void handleSelectRepo(r)}
                     >
                       {connectingRepoId === r.id ? (
-                        <RefreshCw size={14} className="spin" style={{ color: "var(--aui-ink-muted)" }} />
+                        <RefreshCw
+                          size={14}
+                          className="spin"
+                          style={{ color: "var(--aui-ink-muted)" }}
+                        />
                       ) : (
                         <FolderGit2 size={14} style={{ color: "var(--aui-ink-muted)" }} />
                       )}
@@ -752,9 +811,7 @@ export function SyncPanel({
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <AlertTriangle size={16} style={{ color: "var(--aui-warning)" }} />
                     <div>
-                      <h3 className="aui-card-title">
-                        Conflict in {item.displayName}
-                      </h3>
+                      <h3 className="aui-card-title">Conflict in {item.displayName}</h3>
                       <p className="aui-card-desc">
                         {item.repoPath === "settings/terminal-profiles.json"
                           ? "Remote terminal profiles changed. Review commands, working directories, and environment variables before accepting—new or changed profiles will require confirmation before running."
@@ -905,7 +962,8 @@ export function SyncPanel({
 
             {syncStatus.history.length === 0 ? (
               <div style={{ fontSize: 12.5, color: "var(--aui-ink-muted)" }}>
-                No sync runs recorded yet. Click <strong>Sync Now</strong> to push your vault & settings.
+                No sync runs recorded yet. Click <strong>Sync Now</strong> to push your vault &
+                settings.
               </div>
             ) : (
               <div className="step-trail">
@@ -918,7 +976,8 @@ export function SyncPanel({
                         <AlertTriangle
                           size={14}
                           style={{
-                            color: h.status === "error" ? "var(--aui-danger)" : "var(--aui-warning)",
+                            color:
+                              h.status === "error" ? "var(--aui-danger)" : "var(--aui-warning)",
                             flexShrink: 0,
                           }}
                         />

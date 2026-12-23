@@ -1,8 +1,4 @@
-import {
-  RIBBON_ITEMS,
-  type RibbonItemId,
-  type RibbonMenuItem,
-} from "../../lib/preferences";
+import { RIBBON_ITEMS, type RibbonItemId, type RibbonMenuItem } from "../../lib/preferences";
 import { RefreshCw, Settings } from "lucide-react";
 import type { MainView } from "../../types";
 
@@ -87,9 +83,7 @@ export function ActivityRibbon({
           strokeWidth={1.75}
           className={syncIndicator === "syncing" ? "spin" : undefined}
         />
-        {syncIndicator !== "disconnected" && (
-          <span className={`ribbon-dot ${syncIndicator}`} />
-        )}
+        {syncIndicator !== "disconnected" && <span className={`ribbon-dot ${syncIndicator}`} />}
       </button>
     </aside>
   );

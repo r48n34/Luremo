@@ -34,7 +34,8 @@ export function normalizeBookmarkUrl(raw: string): string | null {
     if (!parsed.hostname) return null;
     // Require a dot, localhost, or IPv6 literal for bare hostnames so typos like "foo" are rejected
     const host = parsed.hostname;
-    const isLocal = host === "localhost" || host.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+    const isLocal =
+      host === "localhost" || host.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
     if (!isLocal && !host.includes(".")) return null;
     const href = parsed.toString();
     return href.length <= MAX_BOOKMARK_URL_LEN ? href : null;
@@ -87,7 +88,7 @@ export function getBookmarkInitials(title: string, url = ""): string {
   const source = title.trim() || getBookmarkHost(url);
   const words = source
     .replace(/[()[\]{}]/g, " ")
-    .split(/[\s\-_.\/]+/)
+    .split(/[-\s_./]+/)
     .filter(Boolean);
   if (words.length === 0) return "?";
   if (words.length === 1) return Array.from(words[0]).slice(0, 2).join("").toUpperCase();
@@ -121,11 +122,10 @@ export function normalizeBookmarks(raw: unknown): Bookmark[] {
       typeof entry.group === "string" && entry.group.trim()
         ? entry.group.trim()
         : DEFAULT_BOOKMARK_GROUP;
-    const note = typeof entry.note === "string" && entry.note.trim() ? entry.note.trim() : undefined;
+    const note =
+      typeof entry.note === "string" && entry.note.trim() ? entry.note.trim() : undefined;
     const createdAt =
-      typeof entry.createdAt === "number" && Number.isFinite(entry.createdAt)
-        ? entry.createdAt
-        : 0;
+      typeof entry.createdAt === "number" && Number.isFinite(entry.createdAt) ? entry.createdAt : 0;
     out.push({
       id,
       title,

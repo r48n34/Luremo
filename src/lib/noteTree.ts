@@ -1,12 +1,7 @@
 import { isMdxPath } from "./noteFormat";
 import type { VaultEntry } from "../types";
 
-export type NoteTreeSort =
-  | "name-asc"
-  | "name-desc"
-  | "modified-desc"
-  | "modified-asc"
-  | "custom";
+export type NoteTreeSort = "name-asc" | "name-desc" | "modified-desc" | "modified-asc" | "custom";
 export type NoteTreeFormat = "all" | "md" | "mdx";
 export type NoteTreeDisplay = "tree" | "compact" | "list";
 export type NoteTreeCustomOrder = Record<string, string[]>;
@@ -40,7 +35,9 @@ export function normalizeNoteTreePrefs(raw: unknown): NoteTreePrefs {
   const obj = raw as Partial<NoteTreePrefs>;
   return {
     sort: VALID_SORTS.has(obj.sort as NoteTreeSort) ? (obj.sort as NoteTreeSort) : "name-asc",
-    format: VALID_FORMATS.has(obj.format as NoteTreeFormat) ? (obj.format as NoteTreeFormat) : "all",
+    format: VALID_FORMATS.has(obj.format as NoteTreeFormat)
+      ? (obj.format as NoteTreeFormat)
+      : "all",
     display: VALID_DISPLAYS.has(obj.display as NoteTreeDisplay)
       ? (obj.display as NoteTreeDisplay)
       : "tree",
@@ -103,7 +100,8 @@ export const NOTE_TEMPLATES: readonly NoteTemplate[] = [
     id: "blank-mdx",
     label: "Blank MDX (.mdx)",
     ext: "mdx",
-    build: (title) => `---\ntitle: ${yamlScalar(title)}\ndate: ${todayIsoDate()}\n---\n\n# ${title}\n\n`,
+    build: (title) =>
+      `---\ntitle: ${yamlScalar(title)}\ndate: ${todayIsoDate()}\n---\n\n# ${title}\n\n`,
   },
   {
     id: "doc-mdx",
@@ -261,9 +259,7 @@ export function renameCustomOrderEntries(
   if (oldParent.toLowerCase() === newParent.toLowerCase()) {
     const list = next[oldParent];
     if (list) {
-      next[oldParent] = list.map((l) =>
-        l.toLowerCase() === oldLeaf.toLowerCase() ? newLeaf : l,
-      );
+      next[oldParent] = list.map((l) => (l.toLowerCase() === oldLeaf.toLowerCase() ? newLeaf : l));
     }
   } else {
     const oldList = next[oldParent];

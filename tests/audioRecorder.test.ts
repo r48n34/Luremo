@@ -17,8 +17,7 @@ test("buildWavHeader encodes valid 44-byte RIFF/WAVE PCM metadata", () => {
   const header = buildWavHeader(96000, 48000, 2, 16);
   expect(header.byteLength).toBe(44);
   const view = new DataView(header.buffer);
-  const ascii = (start: number, end: number) =>
-    String.fromCharCode(...header.subarray(start, end));
+  const ascii = (start: number, end: number) => String.fromCharCode(...header.subarray(start, end));
 
   expect(ascii(0, 4)).toBe("RIFF");
   expect(view.getUint32(4, true)).toBe(96036);
@@ -51,10 +50,7 @@ test("interleaveFloat32ToInt16Pcm clamps and interleaves stereo channels", () =>
 });
 
 test("concatUint8Arrays and bytesToBase64 round-trip cleanly", () => {
-  const merged = concatUint8Arrays([
-    new Uint8Array([72, 101]),
-    new Uint8Array([108, 108, 111]),
-  ]);
+  const merged = concatUint8Arrays([new Uint8Array([72, 101]), new Uint8Array([108, 108, 111])]);
   expect(Array.from(merged)).toEqual([72, 101, 108, 108, 111]);
   expect(bytesToBase64(merged)).toBe("SGVsbG8=");
 });
@@ -64,9 +60,7 @@ test("buildRecordingFileStem sanitizes invalid filename characters", () => {
   expect(buildRecordingFileStem("Meeting: Q4/Notes*", date)).toBe(
     "Meeting- Q4-Notes-_2026-12-23_15-08-05",
   );
-  expect(buildRecordingFileStem("   ...  ", date)).toBe(
-    "Recording_2026-12-23_15-08-05",
-  );
+  expect(buildRecordingFileStem("   ...  ", date)).toBe("Recording_2026-12-23_15-08-05");
 });
 
 test("formatRecordingClock handles sub-second, minute, and hour values", () => {
@@ -77,8 +71,7 @@ test("formatRecordingClock handles sub-second, minute, and hour values", () => {
 });
 
 test("resolveSupportedMimeType and getSupportedRecordingFormats detect capabilities", () => {
-  const fakeSupport = (mime: string) =>
-    mime === "audio/webm;codecs=opus" || mime === "audio/mp4";
+  const fakeSupport = (mime: string) => mime === "audio/webm;codecs=opus" || mime === "audio/mp4";
   expect(resolveSupportedMimeType("wav", fakeSupport)).toBe("audio/wav");
   expect(resolveSupportedMimeType("webm", fakeSupport)).toBe("audio/webm;codecs=opus");
   expect(resolveSupportedMimeType("ogg", fakeSupport)).toBeNull();

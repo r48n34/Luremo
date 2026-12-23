@@ -59,7 +59,7 @@ describe("codeOutline", () => {
       { name: "Title", kind: "heading", line: 1 },
       { name: "Setup", kind: "heading", line: 2 },
     ]);
-    expect(extractCodeOutline("[package]\nname = \"app\"\n[[bin]]", "toml")).toEqual([
+    expect(extractCodeOutline('[package]\nname = "app"\n[[bin]]', "toml")).toEqual([
       { name: "package", kind: "section", line: 1 },
       { name: "bin", kind: "section", line: 3 },
     ]);

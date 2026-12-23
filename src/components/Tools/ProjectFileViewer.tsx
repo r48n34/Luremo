@@ -37,12 +37,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
-export function ProjectFileViewer({
-  request,
-  ides,
-  onClose,
-  onNotify,
-}: ProjectFileViewerProps) {
+export function ProjectFileViewer({ request, ides, onClose, onNotify }: ProjectFileViewerProps) {
   const [mode, setMode] = useState<"file" | "env">(request.mode ?? "file");
   const [preview, setPreview] = useState<ProjectFilePreview | null>(null);
   const [envDiff, setEnvDiff] = useState<EnvComparison | null>(null);
@@ -137,9 +132,7 @@ export function ProjectFileViewer({
 
   useEffect(() => {
     const targetLine =
-      matchLines.length > 0
-        ? matchLines[activeMatchIdx % matchLines.length]
-        : request.line;
+      matchLines.length > 0 ? matchLines[activeMatchIdx % matchLines.length] : request.line;
     if (!targetLine || mode !== "file") return;
     requestAnimationFrame(() => {
       const el = lineRefs.current.get(targetLine);
@@ -172,8 +165,7 @@ export function ProjectFileViewer({
     navigator.userAgent.includes("Windows") ? "\\" : "/",
   );
   const preferredIde = ides.find((i) => i.command.trim().length > 0);
-  const isEnvFile =
-    request.relPath.endsWith(".env") || request.relPath.includes(".env.");
+  const isEnvFile = request.relPath.endsWith(".env") || request.relPath.includes(".env.");
 
   const copyText = (text: string, label: string) => {
     void navigator.clipboard
@@ -191,9 +183,7 @@ export function ProjectFileViewer({
         <header className="pfv-header">
           <div className="pfv-title">
             <FileCode2 size={15} />
-            <strong title={fullPath}>
-              {mode === "env" ? ".env Comparison" : request.relPath}
-            </strong>
+            <strong title={fullPath}>{mode === "env" ? ".env Comparison" : request.relPath}</strong>
             {mode === "file" && preview && (
               <span className="term-badge">
                 {preview.language} · {formatBytes(preview.size)}
@@ -437,17 +427,21 @@ export function ProjectFileViewer({
               )}
             </div>
           ) : preview?.isBinary ? (
-            <div className="pfv-state">Binary file ({formatBytes(preview.size)}) — preview disabled.</div>
+            <div className="pfv-state">
+              Binary file ({formatBytes(preview.size)}) — preview disabled.
+            </div>
           ) : (
             <div className={`pfv-code ${wrap ? "is-wrap" : ""}`}>
               {isEnvFile && (
                 <div className="pfv-truncated-banner">
-                  Raw environment file preview — avoid sharing screenshots or copying secrets into web tools. Use Compare .env for masked key diffs.
+                  Raw environment file preview — avoid sharing screenshots or copying secrets into
+                  web tools. Use Compare .env for masked key diffs.
                 </div>
               )}
               {preview?.truncated && (
                 <div className="pfv-truncated-banner">
-                  Showing first 512 KiB of {formatBytes(preview.size)}. Open in your editor to view the full file.
+                  Showing first 512 KiB of {formatBytes(preview.size)}. Open in your editor to view
+                  the full file.
                 </div>
               )}
               {tokenizedLines.map((tokens, idx) => {
@@ -464,11 +458,16 @@ export function ProjectFileViewer({
                   >
                     <span className="pfv-gutter">{lineNum}</span>
                     <span className="pfv-line-text">
-                      {tokens.length === 0 ? "\u00a0" : tokens.map((t, ti) => (
-                        <span key={ti} className={t.kind === "plain" ? undefined : `tok-${t.kind}`}>
-                          {t.text}
-                        </span>
-                      ))}
+                      {tokens.length === 0
+                        ? "\u00a0"
+                        : tokens.map((t, ti) => (
+                            <span
+                              key={ti}
+                              className={t.kind === "plain" ? undefined : `tok-${t.kind}`}
+                            >
+                              {t.text}
+                            </span>
+                          ))}
                     </span>
                   </div>
                 );

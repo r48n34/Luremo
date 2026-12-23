@@ -73,7 +73,8 @@ export function filterApps(
     if (group && app.group !== group) return false;
     if (letter && app.letter !== letter) return false;
     if (tokens.length === 0) return true;
-    const haystack = `${app.name} ${app.group} ${term.includes("\\") || term.includes("/") ? app.path : ""}`.toLowerCase();
+    const haystack =
+      `${app.name} ${app.group} ${term.includes("\\") || term.includes("/") ? app.path : ""}`.toLowerCase();
     return tokens.every((tok) => haystack.includes(tok));
   });
 }

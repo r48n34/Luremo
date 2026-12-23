@@ -20,7 +20,9 @@ export async function dispatchNotice(opts: DispatchNoticeOptions): Promise<void>
         : "info";
 
   const isFocused =
-    typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
+    typeof document !== "undefined" &&
+    document.visibilityState === "visible" &&
+    document.hasFocus();
 
   opts.inAppNotify(toastKind, text);
 

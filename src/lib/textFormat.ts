@@ -379,11 +379,7 @@ export function applyLineBlock(
   };
 }
 
-export function applyLinkFormat(
-  text: string,
-  rawStart: number,
-  rawEnd: number,
-): TextEditResult {
+export function applyLinkFormat(text: string, rawStart: number, rawEnd: number): TextEditResult {
   const { start, end } = trimSelectionBounds(text, rawStart, rawEnd);
   const selected = text.slice(start, end);
   const placeholder = "https://";
@@ -458,7 +454,7 @@ export function transformTextCase(
   } else {
     insert = selected
       .toLowerCase()
-      .replace(/(^|[\s\-_/(\[])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
+      .replace(/(^|[-\s_/[(])(\p{L})/gu, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
   }
   return {
     replaceStart: start,

@@ -225,19 +225,13 @@ export function TerminalSidebar({
     }, 140);
   };
 
-  const openSubmenuFromItem = (
-    id: ContextSubmenuId,
-    el: HTMLElement,
-    itemCount: number,
-  ) => {
+  const openSubmenuFromItem = (id: ContextSubmenuId, el: HTMLElement, itemCount: number) => {
     cancelSubmenuClose();
     const rect = el.getBoundingClientRect();
     const subWidth = 236;
     const estHeight = Math.min(340, 20 + itemCount * 36);
     const fitsRight = rect.right + 4 + subWidth <= window.innerWidth - 8;
-    const left = fitsRight
-      ? rect.right + 4
-      : Math.max(8, rect.left - subWidth - 4);
+    const left = fitsRight ? rect.right + 4 : Math.max(8, rect.left - subWidth - 4);
     const top = Math.max(8, Math.min(rect.top - 5, window.innerHeight - estHeight - 8));
     setSubmenu({ id, top, left });
   };
@@ -303,7 +297,12 @@ export function TerminalSidebar({
     setActive("");
   };
 
-  const openProfileMenuAt = (root: string, anchorLeft: number, anchorTop: number, anchorBottom: number) => {
+  const openProfileMenuAt = (
+    root: string,
+    anchorLeft: number,
+    anchorTop: number,
+    anchorBottom: number,
+  ) => {
     const menuWidth = 224;
     const estHeight = Math.min(320, 110 + profiles.length * 42);
     const left = Math.min(Math.max(8, anchorLeft), window.innerWidth - menuWidth - 8);
@@ -321,10 +320,7 @@ export function TerminalSidebar({
     openProfileMenuAt(root, rect.left, rect.top, rect.bottom);
   };
 
-  const enabledLaunchers = useMemo(
-    () => aiLaunchers.filter((l) => l.enabled),
-    [aiLaunchers],
-  );
+  const enabledLaunchers = useMemo(() => aiLaunchers.filter((l) => l.enabled), [aiLaunchers]);
 
   const openContextMenu = (e: React.MouseEvent<HTMLDivElement>, root: string) => {
     e.preventDefault();
@@ -449,7 +445,9 @@ export function TerminalSidebar({
     const onPointerMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pending.pointerId) return;
       if (!pending.active) {
-        if (Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX) {
+        if (
+          Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX
+        ) {
           return;
         }
         pending.active = true;
@@ -484,8 +482,7 @@ export function TerminalSidebar({
 
       const nextTarget = resolveRootDropSlot(rows, pending.key, ev.clientY);
       const prev = dropTargetRef.current;
-      const changed =
-        prev?.key !== nextTarget?.key || prev?.position !== nextTarget?.position;
+      const changed = prev?.key !== nextTarget?.key || prev?.position !== nextTarget?.position;
       if (changed) {
         dropTargetRef.current = nextTarget;
         setDropTarget(nextTarget);
@@ -690,7 +687,11 @@ export function TerminalSidebar({
   return (
     <>
       <div className="sidebar-header">
-        <div className="segmented term-sidebar-tabs" role="tablist" aria-label="Project sidebar tabs">
+        <div
+          className="segmented term-sidebar-tabs"
+          role="tablist"
+          aria-label="Project sidebar tabs"
+        >
           <button
             type="button"
             role="tab"
@@ -733,174 +734,183 @@ export function TerminalSidebar({
         />
       ) : (
         <>
-
-      {adding && (
-        <form
-          className="term-sidebar-add"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitDraftPath();
-          }}
-        >
-          <div className="term-sidebar-add-row">
-            <input
-              ref={addInputRef}
-              className="aui-input"
-              placeholder="Paste project root path…"
-              value={draftPath}
-              onChange={(e) => setDraftPath(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setAdding(false);
-                  setDraftPath("");
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="aui-icon-btn"
-              title="Browse folder"
-              aria-label="Browse folder"
-              onClick={() => void pickDirectory()}
-            >
-              <FolderOpen size={14} />
-            </button>
-          </div>
-          <div className="term-sidebar-add-actions">
-            <button type="submit" className="aui-btn aui-btn-primary aui-btn-sm" disabled={!draftPath.trim()}>
-              Add
-            </button>
-            <button
-              type="button"
-              className="aui-btn aui-btn-sm"
-              onClick={() => {
-                setAdding(false);
-                setDraftPath("");
-              }}
-            >
-              Cancel
-            </button>
-            {vault && !hasVaultRoot && (
-              <button
-                type="button"
-                className="aui-btn aui-btn-sm term-vault-quick-btn"
-                onClick={() => {
-                  addRoot(vault);
-                  setAdding(false);
-                  setDraftPath("");
-                  setActive("");
-                }}
-              >
-                Use vault
-              </button>
-            )}
-          </div>
-        </form>
-      )}
-
-      {roots.length > 0 && (
-        <div className="sidebar-search">
-          <div className="aui-input-wrap">
-            <span className="aui-input-icon">
-              <Search size={13} />
-            </span>
-            <input
-              className="aui-input has-icon"
-              placeholder="Filter directories…"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-        </div>
-      )}
-
-      <div className="sidebar-content">
-        {roots.length === 0 ? (
-          <div className="term-sidebar-empty">
-            <p>Add a project directory to select it and run reusable terminal profiles inside it.</p>
+          {adding && (
             <form
-              className="term-sidebar-empty-form"
+              className="term-sidebar-add"
               onSubmit={(e) => {
                 e.preventDefault();
                 submitDraftPath();
               }}
             >
-              <input
-                className="aui-input"
-                placeholder="D:\path\to\project"
-                value={draftPath}
-                onChange={(e) => setDraftPath(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="aui-btn aui-btn-primary aui-btn-sm"
-                disabled={!draftPath.trim()}
-              >
-                <Plus size={13} />
-                Add
-              </button>
-            </form>
-            <div className="term-sidebar-empty-actions">
-              <button type="button" className="aui-btn aui-btn-sm" onClick={() => void pickDirectory()}>
-                <FolderOpen size={13} />
-                Browse folder…
-              </button>
-              {vault && (
+              <div className="term-sidebar-add-row">
+                <input
+                  ref={addInputRef}
+                  className="aui-input"
+                  placeholder="Paste project root path…"
+                  value={draftPath}
+                  onChange={(e) => setDraftPath(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setAdding(false);
+                      setDraftPath("");
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  title="Browse folder"
+                  aria-label="Browse folder"
+                  onClick={() => void pickDirectory()}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              </div>
+              <div className="term-sidebar-add-actions">
+                <button
+                  type="submit"
+                  className="aui-btn aui-btn-primary aui-btn-sm"
+                  disabled={!draftPath.trim()}
+                >
+                  Add
+                </button>
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
                   onClick={() => {
-                    addRoot(vault);
-                    setActive("");
+                    setAdding(false);
+                    setDraftPath("");
                   }}
                 >
-                  Add Notes Vault
+                  Cancel
                 </button>
-              )}
-            </div>
-          </div>
-        ) : filteredRoots.length === 0 ? (
-          <div className="term-sidebar-no-match">No directories match "{query}".</div>
-        ) : (
-          <div ref={listRef} className="term-root-list">
-            {pinnedList.length > 0 && (
-              <>
-                <div className="term-root-section-label">
-                  <Pin size={11} /> Pinned
-                </div>
-                {pinnedList.map(renderRootGroup)}
-                {unpinnedList.length > 0 && (
-                  <div className="term-root-section-label term-root-section-spaced">
-                    Directories
-                  </div>
+                {vault && !hasVaultRoot && (
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm term-vault-quick-btn"
+                    onClick={() => {
+                      addRoot(vault);
+                      setAdding(false);
+                      setDraftPath("");
+                      setActive("");
+                    }}
+                  >
+                    Use vault
+                  </button>
                 )}
-              </>
+              </div>
+            </form>
+          )}
+
+          {roots.length > 0 && (
+            <div className="sidebar-search">
+              <div className="aui-input-wrap">
+                <span className="aui-input-icon">
+                  <Search size={13} />
+                </span>
+                <input
+                  className="aui-input has-icon"
+                  placeholder="Filter directories…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="sidebar-content">
+            {roots.length === 0 ? (
+              <div className="term-sidebar-empty">
+                <p>
+                  Add a project directory to select it and run reusable terminal profiles inside it.
+                </p>
+                <form
+                  className="term-sidebar-empty-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    submitDraftPath();
+                  }}
+                >
+                  <input
+                    className="aui-input"
+                    placeholder="D:\path\to\project"
+                    value={draftPath}
+                    onChange={(e) => setDraftPath(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="aui-btn aui-btn-primary aui-btn-sm"
+                    disabled={!draftPath.trim()}
+                  >
+                    <Plus size={13} />
+                    Add
+                  </button>
+                </form>
+                <div className="term-sidebar-empty-actions">
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => void pickDirectory()}
+                  >
+                    <FolderOpen size={13} />
+                    Browse folder…
+                  </button>
+                  {vault && (
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => {
+                        addRoot(vault);
+                        setActive("");
+                      }}
+                    >
+                      Add Notes Vault
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : filteredRoots.length === 0 ? (
+              <div className="term-sidebar-no-match">No directories match "{query}".</div>
+            ) : (
+              <div ref={listRef} className="term-root-list">
+                {pinnedList.length > 0 && (
+                  <>
+                    <div className="term-root-section-label">
+                      <Pin size={11} /> Pinned
+                    </div>
+                    {pinnedList.map(renderRootGroup)}
+                    {unpinnedList.length > 0 && (
+                      <div className="term-root-section-label term-root-section-spaced">
+                        Directories
+                      </div>
+                    )}
+                  </>
+                )}
+                {unpinnedList.map(renderRootGroup)}
+              </div>
             )}
-            {unpinnedList.map(renderRootGroup)}
-          </div>
-        )}
 
-        {detachedSessions.length > 0 && (
-          <div className="term-sidebar-section">
-            <div className="term-sidebar-section-label">Other sessions</div>
-            <div className="term-session-list">
-              {detachedSessions.map((s) => renderSessionRow(s))}
-            </div>
-          </div>
-        )}
+            {detachedSessions.length > 0 && (
+              <div className="term-sidebar-section">
+                <div className="term-sidebar-section-label">Other sessions</div>
+                <div className="term-session-list">
+                  {detachedSessions.map((s) => renderSessionRow(s))}
+                </div>
+              </div>
+            )}
 
-        {jobSessions.length > 0 && (
-          <div className="term-sidebar-section">
-            <div className="term-sidebar-section-label">
-              <Clock3 size={11} /> Scheduled jobs
-            </div>
-            <div className="term-session-list">
-              {jobSessions.map((s) => renderSessionRow(s))}
-            </div>
+            {jobSessions.length > 0 && (
+              <div className="term-sidebar-section">
+                <div className="term-sidebar-section-label">
+                  <Clock3 size={11} /> Scheduled jobs
+                </div>
+                <div className="term-session-list">
+                  {jobSessions.map((s) => renderSessionRow(s))}
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
         </>
       )}
 
@@ -967,7 +977,9 @@ export function TerminalSidebar({
             role="menuitem"
             aria-haspopup="menu"
             aria-expanded={submenu?.id === "profiles"}
-            onMouseEnter={(e) => openSubmenuFromItem("profiles", e.currentTarget, profiles.length + 1)}
+            onMouseEnter={(e) =>
+              openSubmenuFromItem("profiles", e.currentTarget, profiles.length + 1)
+            }
             onMouseLeave={scheduleSubmenuClose}
             onClick={(e) => openSubmenuFromItem("profiles", e.currentTarget, profiles.length + 1)}
           >
@@ -1130,9 +1142,7 @@ export function TerminalSidebar({
                   <TermIcon name={p.icon} size={14} color={p.color} />
                   <span className="term-menu-item-body">
                     <strong>{p.name}</strong>
-                    <small>
-                      {p.description || `${p.panes.map((t) => t.name).join(" · ")}`}
-                    </small>
+                    <small>{p.description || `${p.panes.map((t) => t.name).join(" · ")}`}</small>
                   </span>
                   {p.pinned && <Pin size={11} className="term-menu-pin" aria-label="Pinned" />}
                 </button>
@@ -1331,9 +1341,12 @@ export function TerminalSidebar({
               0,
             );
             const metaParts = [
-              p.description || `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`,
+              p.description ||
+                `${p.panes.map((t) => t.name).join(" · ")} · ${p.split ? "Split" : "Tabs"}`,
               cmdCount > 0 ? `${cmdCount} cmd${cmdCount === 1 ? "" : "s"}` : "",
-              envKeys.length > 0 ? `env: ${envKeys.slice(0, 3).join(", ")}${envKeys.length > 3 ? "…" : ""}` : "",
+              envKeys.length > 0
+                ? `env: ${envKeys.slice(0, 3).join(", ")}${envKeys.length > 3 ? "…" : ""}`
+                : "",
               blockedKeys.length > 0 ? "blocked env" : "",
             ].filter(Boolean);
             return (
@@ -1344,7 +1357,13 @@ export function TerminalSidebar({
                 role="menuitem"
                 title={[
                   cmdCount > 0
-                    ? `Commands:\n${p.panes.flatMap((t) => getPaneSteps(t).filter((s) => s.command.trim()).map((s) => `[${s.action}] ${s.command.trim()}`)).join("\n")}`
+                    ? `Commands:\n${p.panes
+                        .flatMap((t) =>
+                          getPaneSteps(t)
+                            .filter((s) => s.command.trim())
+                            .map((s) => `[${s.action}] ${s.command.trim()}`),
+                        )
+                        .join("\n")}`
                     : "",
                   envKeys.length > 0 ? `Env keys: ${envKeys.join(", ")}` : "",
                   blockedKeys.length > 0 ? `Blocked env: ${blockedKeys.join(", ")}` : "",

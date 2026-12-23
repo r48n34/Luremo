@@ -54,7 +54,9 @@ export function extractCodeOutline(content: string, language: string): OutlineSy
     }
 
     if (lang === "rs") {
-      const mFn = trimmed.match(/^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      const mFn = trimmed.match(
+        /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)/,
+      );
       if (mFn) {
         push(mFn[1], "function", lineNum);
         continue;
@@ -105,12 +107,16 @@ export function extractCodeOutline(content: string, language: string): OutlineSy
     }
 
     if (lang === "ts" || lang === "tsx" || lang === "js" || lang === "jsx") {
-      const mFn = trimmed.match(/^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      const mFn = trimmed.match(
+        /^(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)/,
+      );
       if (mFn) {
         push(mFn[1], "function", lineNum);
         continue;
       }
-      const mCls = trimmed.match(/^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/);
+      const mCls = trimmed.match(
+        /^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z_$][A-Za-z0-9_$]*)/,
+      );
       if (mCls) {
         push(mCls[1], "class", lineNum);
         continue;
@@ -130,7 +136,9 @@ export function extractCodeOutline(content: string, language: string): OutlineSy
         push(mEnum[1], "enum", lineNum);
         continue;
       }
-      const mConstFn = trimmed.match(/^(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/);
+      const mConstFn = trimmed.match(
+        /^(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*=>/,
+      );
       if (mConstFn) {
         push(mConstFn[1], "function", lineNum);
         continue;

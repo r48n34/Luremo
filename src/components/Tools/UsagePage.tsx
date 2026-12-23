@@ -145,9 +145,7 @@ function ProviderCard({
             className={`aui-icon-btn usage-pin-btn ${isTopBarPinned ? "is-pinned" : ""}`}
             aria-pressed={isTopBarPinned}
             aria-label={
-              isTopBarPinned
-                ? `${title} is shown in the top bar`
-                : `Show ${title} in the top bar`
+              isTopBarPinned ? `${title} is shown in the top bar` : `Show ${title} in the top bar`
             }
             title={isTopBarPinned ? "Shown in top bar" : `Show ${title} in top bar`}
             onClick={() => onPinTopBar(provider)}
@@ -214,7 +212,11 @@ function ProviderCard({
             onChange={(e) => setKey(e.target.value)}
           />
           <div className="usage-key-actions">
-            <button type="submit" className="aui-btn aui-btn-primary aui-btn-sm" disabled={!key.trim() || busy}>
+            <button
+              type="submit"
+              className="aui-btn aui-btn-primary aui-btn-sm"
+              disabled={!key.trim() || busy}
+            >
               Save and check
             </button>
             <button
@@ -267,7 +269,9 @@ function ProviderCard({
               {visibleFields.reset && m.reset && (
                 <span className="usage-metric-reset">
                   Resets{" "}
-                  {new Date(typeof m.reset === "number" ? m.reset * 1000 : m.reset).toLocaleString()}
+                  {new Date(
+                    typeof m.reset === "number" ? m.reset * 1000 : m.reset,
+                  ).toLocaleString()}
                 </span>
               )}
             </div>
@@ -367,12 +371,7 @@ export function Usage({
     : [];
   const refreshingAny = refreshTargets.some((id) => Boolean(loadingByProvider?.[id]));
 
-  const orderedProviders = sortProvidersByConnection(
-    AI_PROVIDERS,
-    keys ?? [],
-    snapshots,
-    errors,
-  );
+  const orderedProviders = sortProvidersByConnection(AI_PROVIDERS, keys ?? [], snapshots, errors);
   const visibleProviders = orderedProviders.filter((item) => prefs.visibleProviders[item.id]);
   const hiddenProviderCount = AI_PROVIDERS.length - visibleProviders.length;
   const hiddenFieldCount = USAGE_FIELDS.filter((f) => !prefs.visibleFields[f.id]).length;
@@ -469,7 +468,11 @@ export function Usage({
             {visibleProviders.length === 0 ? (
               <div className="usage-empty">
                 <p>No providers are currently visible.</p>
-                <button type="button" className="aui-btn aui-btn-sm" onClick={() => setTab("customize")}>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => setTab("customize")}
+                >
                   Open Customize
                 </button>
               </div>
@@ -617,14 +620,17 @@ export function Usage({
                 <div className="usage-section-head">
                   <h2>Quota alerts</h2>
                   <p>
-                    Highlight the Desktop Pill and notify once per reset window when quota usage crosses your thresholds.
+                    Highlight the Desktop Pill and notify once per reset window when quota usage
+                    crosses your thresholds.
                   </p>
                 </div>
                 <div className="usage-list">
                   <div className="usage-list-row">
                     <div className="usage-list-info">
                       <div className="usage-list-title">Enable threshold alerts</div>
-                      <div className="usage-list-desc">Alert on warning and critical usage percentages.</div>
+                      <div className="usage-list-desc">
+                        Alert on warning and critical usage percentages.
+                      </div>
                     </div>
                     <button
                       type="button"
@@ -667,14 +673,18 @@ export function Usage({
                   <div className="usage-list-row">
                     <div className="usage-list-info">
                       <div className="usage-list-title">Notify on quota reset</div>
-                      <div className="usage-list-desc">Fire a gentle pulse when a high-usage window resets.</div>
+                      <div className="usage-list-desc">
+                        Fire a gentle pulse when a high-usage window resets.
+                      </div>
                     </div>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={alertConfig.notifyOnReset}
                       className={`aui-switch ${alertConfig.notifyOnReset ? "is-on" : ""}`}
-                      onClick={() => onUpdateAlertConfig({ notifyOnReset: !alertConfig.notifyOnReset })}
+                      onClick={() =>
+                        onUpdateAlertConfig({ notifyOnReset: !alertConfig.notifyOnReset })
+                      }
                     />
                   </div>
                 </div>

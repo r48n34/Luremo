@@ -346,11 +346,7 @@ export function PillHoverCarousel({
                 </div>
               )}
             </div>
-            <button
-              type="button"
-              className="pill-carousel-cta"
-              onClick={() => openTarget("usage")}
-            >
+            <button type="button" className="pill-carousel-cta" onClick={() => openTarget("usage")}>
               Open AI usage dashboard →
             </button>
           </div>
@@ -359,7 +355,9 @@ export function PillHoverCarousel({
         {activeId === "notes" && (
           <div className="pill-carousel-stack">
             <div className="pill-carousel-meta-row">
-              <strong>{snapshot ? `${snapshot.noteCount} notes in vault` : "Loading vault…"}</strong>
+              <strong>
+                {snapshot ? `${snapshot.noteCount} notes in vault` : "Loading vault…"}
+              </strong>
               <button type="button" className="pill-panel-link" onClick={() => openTarget("notes")}>
                 Open Vault →
               </button>

@@ -741,7 +741,10 @@ button.tool-card:hover,
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 .monitor-toggle-chip:hover {
   border-color: var(--aui-border-strong);
@@ -1190,7 +1193,10 @@ button.tool-card:hover,
   color: var(--aui-ink-secondary);
   font-size: 12px;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 .apps-chip:hover {
   border-color: var(--aui-border-strong);
@@ -1229,7 +1235,9 @@ button.tool-card:hover,
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 .apps-alpha-btn:hover {
   background: var(--aui-hover);
@@ -1255,7 +1263,9 @@ button.tool-card:hover,
   background: var(--aui-surface);
   box-shadow: var(--aui-shadow-card);
   min-width: 0;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease);
 }
 .app-card:hover {
   border-color: var(--aui-border-strong);
@@ -1362,7 +1372,9 @@ button.tool-card:hover,
   font-weight: 600;
   cursor: pointer;
   text-align: left;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
 }
 .apps-group-header:hover {
   background: var(--aui-hover);
@@ -1694,7 +1706,9 @@ button.tool-card:hover,
   user-select: none;
   -webkit-user-select: none;
   min-width: 0;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
 }
 .term-root-row.is-draggable {
   cursor: grab;
@@ -1893,7 +1907,9 @@ body.is-term-root-dragging * {
   font-size: 12px;
   cursor: pointer;
   min-width: 0;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 .term-session-item:hover {
   background: var(--aui-hover);
@@ -2352,7 +2368,9 @@ body.is-term-root-dragging * {
   border: 1px solid rgba(128, 128, 128, 0.35);
   background: transparent;
   cursor: pointer;
-  transition: transform var(--aui-dur-fast) var(--aui-ease), box-shadow var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    transform var(--aui-dur-fast) var(--aui-ease),
+    box-shadow var(--aui-dur-fast) var(--aui-ease);
 }
 .term-swatch:hover {
   transform: scale(1.1);
@@ -2370,7 +2388,9 @@ body.is-term-root-dragging * {
   border-color: var(--aui-border-strong);
 }
 .term-swatch.is-selected {
-  box-shadow: 0 0 0 2px var(--aui-canvas), 0 0 0 4px var(--aui-accent);
+  box-shadow:
+    0 0 0 2px var(--aui-canvas),
+    0 0 0 4px var(--aui-accent);
 }
 .term-editor-commands {
   display: flex;
@@ -3101,15 +3121,37 @@ body.is-term-root-dragging * {
   white-space: pre;
 }
 
-.tok-keyword { color: var(--aui-accent); font-weight: 600; }
-.tok-string { color: var(--aui-success); }
-.tok-comment { color: var(--aui-ink-muted); font-style: italic; }
-.tok-number { color: var(--aui-warning); }
-.tok-type { color: #38bdf8; }
-.tok-key { color: var(--aui-accent); }
-.tok-diff-add { color: var(--aui-success); background: var(--aui-success-soft); }
-.tok-diff-del { color: var(--aui-danger); background: var(--aui-danger-soft); }
-.tok-diff-hunk { color: var(--aui-warning); }
+.tok-keyword {
+  color: var(--aui-accent);
+  font-weight: 600;
+}
+.tok-string {
+  color: var(--aui-success);
+}
+.tok-comment {
+  color: var(--aui-ink-muted);
+  font-style: italic;
+}
+.tok-number {
+  color: var(--aui-warning);
+}
+.tok-type {
+  color: #38bdf8;
+}
+.tok-key {
+  color: var(--aui-accent);
+}
+.tok-diff-add {
+  color: var(--aui-success);
+  background: var(--aui-success-soft);
+}
+.tok-diff-del {
+  color: var(--aui-danger);
+  background: var(--aui-danger-soft);
+}
+.tok-diff-hunk {
+  color: var(--aui-warning);
+}
 
 .pfv-env-wrap {
   padding: 16px;
@@ -3158,10 +3200,22 @@ body.is-term-root-dragging * {
   font-weight: 600;
 }
 
-.pfv-env-status.is-ok { background: var(--aui-success-soft); color: var(--aui-success); }
-.pfv-env-status.is-miss { background: var(--aui-danger-soft); color: var(--aui-danger); }
-.pfv-env-status.is-warn { background: var(--aui-warning-soft); color: var(--aui-warning); }
-.pfv-env-status.is-extra { background: var(--aui-accent-soft); color: var(--aui-accent); }
+.pfv-env-status.is-ok {
+  background: var(--aui-success-soft);
+  color: var(--aui-success);
+}
+.pfv-env-status.is-miss {
+  background: var(--aui-danger-soft);
+  color: var(--aui-danger);
+}
+.pfv-env-status.is-warn {
+  background: var(--aui-warning-soft);
+  color: var(--aui-warning);
+}
+.pfv-env-status.is-extra {
+  background: var(--aui-accent-soft);
+  color: var(--aui-accent);
+}
 
 /* Dev Utilities & Clipboard History */
 .util-shell {
@@ -3603,7 +3657,9 @@ body.is-term-root-dragging * {
   overflow: hidden;
   background: var(--aui-surface);
   border: 1px solid var(--aui-border);
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .media-gallery-card:hover .media-gallery-media {
@@ -3617,7 +3673,9 @@ body.is-term-root-dragging * {
   justify-content: center;
   color: var(--aui-ink-secondary);
   transform: scale(1);
-  transition: transform 200ms var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    transform 200ms var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .media-gallery-card:hover .media-gallery-icon {
@@ -3653,7 +3711,9 @@ body.is-term-root-dragging * {
 .media-gallery-arrow {
   color: var(--aui-ink-muted);
   flex-shrink: 0;
-  transition: transform var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    transform var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .media-gallery-card:hover .media-gallery-arrow {
@@ -3708,7 +3768,9 @@ body.is-term-root-dragging * {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .media-back-btn:hover {
@@ -3790,7 +3852,9 @@ body.is-term-root-dragging * {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease);
 }
 
 .media-text-btn:hover:not(:disabled) {
@@ -3962,7 +4026,9 @@ body.is-term-root-dragging * {
   border-radius: var(--aui-radius-md);
   background: var(--aui-surface);
   overflow: hidden;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), box-shadow var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    box-shadow var(--aui-dur-fast) var(--aui-ease);
 }
 
 .media-queue-panel.is-drag-over {
@@ -4416,7 +4482,9 @@ body.is-term-root-dragging * {
   max-width: 6px;
   border-radius: 999px;
   background: var(--aui-accent);
-  transition: height 80ms linear, opacity 80ms linear;
+  transition:
+    height 80ms linear,
+    opacity 80ms linear;
 }
 
 .rec-controls {
@@ -4471,7 +4539,9 @@ body.is-term-root-dragging * {
   color: var(--aui-ink-muted);
   font-size: 12.5px;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .rec-meta-btn:hover {

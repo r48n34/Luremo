@@ -175,7 +175,10 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
   expect(PILL_PANEL_SECTIONS.length).toBe(9);
   expect(normalizePillPanelSections(undefined)).toEqual(["monitor", "usage", "notes"]);
   expect(normalizePillPanelSections([])).toEqual(["monitor"]);
-  expect(normalizePillPanelSections(["notes", "bogus", "notes", "sync"])).toEqual(["notes", "sync"]);
+  expect(normalizePillPanelSections(["notes", "bogus", "notes", "sync"])).toEqual([
+    "notes",
+    "sync",
+  ]);
   expect(togglePillPanelSection(["monitor"], "monitor")).toEqual(["monitor"]);
   expect(togglePillPanelSection(["monitor", "usage"], "bookmarks")).toEqual([
     "monitor",
@@ -291,11 +294,7 @@ test("visualizer bar math stays bounded and responds to load and audio peaks", (
   );
   expect(audioBars.length).toBe(6);
   expect(audioBars[2]).toBeGreaterThan(0.5);
-  const decayed = computeAudioBars(
-    { active: true, left: 0, right: 0, peak: 0 },
-    audioBars,
-    0.4,
-  );
+  const decayed = computeAudioBars({ active: true, left: 0, right: 0, peak: 0 }, audioBars, 0.4);
   expect(decayed[2]).toBeLessThan(audioBars[2]);
   expect(decayed[2]).toBeGreaterThan(0.16);
 });

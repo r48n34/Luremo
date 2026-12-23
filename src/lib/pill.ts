@@ -73,7 +73,8 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
     id: "glass",
     label: "Frosted Glass",
     description: "Translucent crystal with specular edge",
-    swatchBg: "linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.16) 100%)",
+    swatchBg:
+      "linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.16) 100%)",
     swatchBorder: "rgba(255, 255, 255, 0.42)",
     swatchInk: "#f8fafc",
     swatchAccent: "#e0f2fe",
@@ -252,7 +253,11 @@ export const PILL_DOCK_PRESETS: readonly PillOptionMeta<PillDockPreset>[] = [
 ] as const;
 
 export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] = [
-  { id: "monitor", label: "System monitor", description: "CPU, GPU, RAM, network, disks & weather" },
+  {
+    id: "monitor",
+    label: "System monitor",
+    description: "CPU, GPU, RAM, network, disks & weather",
+  },
   { id: "usage", label: "AI usage", description: "Active provider quota & alert status" },
   { id: "notes", label: "Notes Vault", description: "Recent notes & vault count" },
   { id: "bookmarks", label: "Bookmarks", description: "Pinned & saved websites" },

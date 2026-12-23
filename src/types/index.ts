@@ -226,13 +226,7 @@ export type PillStyle =
   | "lavender"
   | "minimal"
   | "theme";
-export type PillShape =
-  | "capsule"
-  | "rounded"
-  | "squircle"
-  | "sharp"
-  | "chamfer"
-  | "split";
+export type PillShape = "capsule" | "rounded" | "squircle" | "sharp" | "chamfer" | "split";
 export type PillOrientation = "horizontal" | "vertical";
 export type PillDockPreset =
   | "taskbar"
@@ -545,11 +539,7 @@ export type ScreenshotMode = "region" | "lastRegion";
 
 export type ScreenshotFormat = "png" | "jpeg" | "webp";
 
-export type SubfolderPattern =
-  | "none"
-  | "yearMonth"
-  | "yearSlashMonth"
-  | "yearMonthDay";
+export type SubfolderPattern = "none" | "yearMonth" | "yearSlashMonth" | "yearMonthDay";
 
 export type DuplicateAction = "appendNumber" | "overwrite";
 

@@ -380,12 +380,7 @@ fn primary_work_area(app: &AppHandle) -> Option<(i32, i32, i32, i32)> {
 
         let mut wa = RECT::default();
         if unsafe {
-            SystemParametersInfoW(
-                SPI_GETWORKAREA,
-                0,
-                &mut wa as *mut RECT as *mut c_void,
-                0,
-            )
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut wa as *mut RECT as *mut c_void, 0)
         } != 0
         {
             return Some((wa.left, wa.top, wa.right, wa.bottom));
@@ -566,7 +561,10 @@ fn windows_tray_adjacent_position(width_px: i32, height_px: i32) -> Option<(i32,
 
 pub fn handle_pill_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
     let runtime = app.state::<PillRuntime>();
-    if runtime.is_locked() || runtime.is_dragging.load(Ordering::SeqCst) || runtime.is_move_suppressed() {
+    if runtime.is_locked()
+        || runtime.is_dragging.load(Ordering::SeqCst)
+        || runtime.is_move_suppressed()
+    {
         return;
     }
     let seq = runtime.move_seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1131,7 +1129,7 @@ pub async fn get_pill_panel_snapshot(
                     })
                 })
                 .collect();
-            parsed.sort_by(|a, b| b.pinned.cmp(&a.pinned));
+            parsed.sort_by_key(|bookmark| std::cmp::Reverse(bookmark.pinned));
             snap.bookmarks = parsed.into_iter().take(5).collect();
         }
 
@@ -1383,9 +1381,14 @@ pub fn show_pill_context_menu(window: tauri::WebviewWindow, app: AppHandle) -> R
     } else {
         "Reset Position"
     };
-    let reset_item =
-        MenuItem::with_id(&app, "pill_reset_pos", reset_label, !is_locked, None::<&str>)
-            .map_err(|e| e.to_string())?;
+    let reset_item = MenuItem::with_id(
+        &app,
+        "pill_reset_pos",
+        reset_label,
+        !is_locked,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
     let sep = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
     let hide_item = MenuItem::with_id(&app, "pill_hide", "Hide Pill", true, None::<&str>)
         .map_err(|e| e.to_string())?;

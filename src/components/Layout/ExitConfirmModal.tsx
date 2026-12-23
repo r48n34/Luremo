@@ -67,7 +67,8 @@ export function ExitConfirmModal({
               Unsaved changes before exit
             </h2>
             <p className="exit-modal-subtitle">
-              Some notes or settings have updates that are not saved yet. Save all changes before leaving Luremo?
+              Some notes or settings have updates that are not saved yet. Save all changes before
+              leaving Luremo?
             </p>
           </div>
         </div>
@@ -82,7 +83,9 @@ export function ExitConfirmModal({
                   {pending.unsavedNotes.length === 1 ? "unsaved note" : "unsaved notes"}
                 </strong>
                 <div className="exit-pending-detail">
-                  {previewNotes.map((n) => (n.failed ? `${n.name} (save failed)` : n.name)).join(", ")}
+                  {previewNotes
+                    .map((n) => (n.failed ? `${n.name} (save failed)` : n.name))
+                    .join(", ")}
                   {extraNotes > 0 ? ` +${extraNotes} more` : ""}
                 </div>
               </div>
@@ -111,7 +114,8 @@ export function ExitConfirmModal({
               <div className="exit-pending-body">
                 <strong>
                   {pending.unsyncedChanges}{" "}
-                  {pending.unsyncedChanges === 1 ? "local change" : "local changes"} not yet synced to GitHub
+                  {pending.unsyncedChanges === 1 ? "local change" : "local changes"} not yet synced
+                  to GitHub
                 </strong>
                 <div className="exit-pending-detail">
                   Notes or settings updated since your last cloud sync.
@@ -140,12 +144,7 @@ export function ExitConfirmModal({
         )}
 
         <div className="exit-modal-actions">
-          <button
-            type="button"
-            className="aui-btn"
-            disabled={saving}
-            onClick={onCancel}
-          >
+          <button type="button" className="aui-btn" disabled={saving} onClick={onCancel}>
             Cancel
           </button>
           <button

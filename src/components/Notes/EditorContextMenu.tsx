@@ -231,8 +231,18 @@ export function EditorContextMenu({
     accent?: "highlight";
   }[] = [
     { kind: "bold", label: "Bold", title: "Bold (**text**)", icon: <Bold size={14} /> },
-    { kind: "italic", label: "Italic", title: "Italic (*text*, Ctrl+I)", icon: <Italic size={14} /> },
-    { kind: "underline", label: "Underline", title: "Underline (<u>text</u>)", icon: <Underline size={14} /> },
+    {
+      kind: "italic",
+      label: "Italic",
+      title: "Italic (*text*, Ctrl+I)",
+      icon: <Italic size={14} />,
+    },
+    {
+      kind: "underline",
+      label: "Underline",
+      title: "Underline (<u>text</u>)",
+      icon: <Underline size={14} />,
+    },
     {
       kind: "strike",
       label: "Strikethrough",
@@ -260,7 +270,12 @@ export function EditorContextMenu({
     { kind: "h3", label: "Heading 3", title: "Heading 3 (###)", icon: <Heading3 size={14} /> },
     { kind: "quote", label: "Blockquote", title: "Blockquote (>)", icon: <Quote size={14} /> },
     { kind: "bullet", label: "Bullet list", title: "Bullet list (-)", icon: <List size={14} /> },
-    { kind: "task", label: "Task item", title: "Task item (- [ ])", icon: <CheckSquare size={14} /> },
+    {
+      kind: "task",
+      label: "Task item",
+      title: "Task item (- [ ])",
+      icon: <CheckSquare size={14} />,
+    },
   ];
 
   return (

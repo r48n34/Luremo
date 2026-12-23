@@ -175,15 +175,68 @@ export function CommandPalette({
     }
     if (trimmed.startsWith("=")) {
       const q = trimmed.slice(1).trim().toLowerCase();
-      const utils: { id: string; title: string; subtitle: string; tab: UtilitiesTab; tool?: UtilityToolId }[] = [
-        { id: "util:json", title: "JSON Format / Minify", subtitle: "Tools · Dev utilities", tab: "transforms", tool: "json" },
-        { id: "util:jwt", title: "JWT Decoder", subtitle: "Decode header & payload", tab: "transforms", tool: "jwt" },
-        { id: "util:base64", title: "Base64 Encode / Decode", subtitle: "UTF-8 safe", tab: "transforms", tool: "base64" },
-        { id: "util:url", title: "URL Encode / Decode", subtitle: "Query component helper", tab: "transforms", tool: "url" },
-        { id: "util:time", title: "Timestamp Converter", subtitle: "Unix ↔ ISO 8601", tab: "transforms", tool: "time" },
-        { id: "util:regex", title: "Regex Tester", subtitle: "Match & capture groups", tab: "transforms", tool: "regex" },
-        { id: "util:hash", title: "UUID v4 & SHA-256", subtitle: "Generate & hash", tab: "transforms", tool: "hash" },
-        { id: "util:clip", title: "Clipboard History", subtitle: "Local-only ephemeral history", tab: "clipboard" },
+      const utils: {
+        id: string;
+        title: string;
+        subtitle: string;
+        tab: UtilitiesTab;
+        tool?: UtilityToolId;
+      }[] = [
+        {
+          id: "util:json",
+          title: "JSON Format / Minify",
+          subtitle: "Tools · Dev utilities",
+          tab: "transforms",
+          tool: "json",
+        },
+        {
+          id: "util:jwt",
+          title: "JWT Decoder",
+          subtitle: "Decode header & payload",
+          tab: "transforms",
+          tool: "jwt",
+        },
+        {
+          id: "util:base64",
+          title: "Base64 Encode / Decode",
+          subtitle: "UTF-8 safe",
+          tab: "transforms",
+          tool: "base64",
+        },
+        {
+          id: "util:url",
+          title: "URL Encode / Decode",
+          subtitle: "Query component helper",
+          tab: "transforms",
+          tool: "url",
+        },
+        {
+          id: "util:time",
+          title: "Timestamp Converter",
+          subtitle: "Unix ↔ ISO 8601",
+          tab: "transforms",
+          tool: "time",
+        },
+        {
+          id: "util:regex",
+          title: "Regex Tester",
+          subtitle: "Match & capture groups",
+          tab: "transforms",
+          tool: "regex",
+        },
+        {
+          id: "util:hash",
+          title: "UUID v4 & SHA-256",
+          subtitle: "Generate & hash",
+          tab: "transforms",
+          tool: "hash",
+        },
+        {
+          id: "util:clip",
+          title: "Clipboard History",
+          subtitle: "Local-only ephemeral history",
+          tab: "clipboard",
+        },
       ];
       return utils
         .filter((u) => !q || u.title.toLowerCase().includes(q) || u.id.includes(q))

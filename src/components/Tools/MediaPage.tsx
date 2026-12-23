@@ -1,5 +1,13 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowLeft, ArrowRight, Image as ImageIcon, Mic, Music, Search, Wrench } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Image as ImageIcon,
+  Mic,
+  Music,
+  Search,
+  Wrench,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MEDIA_TOOLS,
@@ -90,15 +98,21 @@ export function MediaPage({
   }, []);
 
   const handleImageBusy = useCallback((busy: boolean) => {
-    setBusyTools((prev) => (prev["image-converter"] === busy ? prev : { ...prev, "image-converter": busy }));
+    setBusyTools((prev) =>
+      prev["image-converter"] === busy ? prev : { ...prev, "image-converter": busy },
+    );
   }, []);
 
   const handleAudioBusy = useCallback((busy: boolean) => {
-    setBusyTools((prev) => (prev["audio-extractor"] === busy ? prev : { ...prev, "audio-extractor": busy }));
+    setBusyTools((prev) =>
+      prev["audio-extractor"] === busy ? prev : { ...prev, "audio-extractor": busy },
+    );
   }, []);
 
   const handleRecorderBusy = useCallback((busy: boolean) => {
-    setBusyTools((prev) => (prev["sound-recorder"] === busy ? prev : { ...prev, "sound-recorder": busy }));
+    setBusyTools((prev) =>
+      prev["sound-recorder"] === busy ? prev : { ...prev, "sound-recorder": busy },
+    );
   }, []);
 
   useEffect(() => {
@@ -125,10 +139,7 @@ export function MediaPage({
             }
             const inferred = detectDroppedTool(payload.paths);
             if (!inferred) {
-              onNotify(
-                "error",
-                "No supported image, audio, or video files found in the drop.",
-              );
+              onNotify("error", "No supported image, audio, or video files found in the drop.");
               return;
             }
             const handler = dropHandlersRef.current[inferred];
@@ -157,10 +168,7 @@ export function MediaPage({
     };
   }, [onNotify, selectTool]);
 
-  const filteredTools = useMemo(
-    () => filterMediaTools(query, category),
-    [query, category],
-  );
+  const filteredTools = useMemo(() => filterMediaTools(query, category), [query, category]);
 
   const renderToolIcon = (id: MediaToolId) => {
     if (id === "image-converter") return <ImageIcon size={40} strokeWidth={1.35} />;
@@ -201,7 +209,11 @@ export function MediaPage({
                 />
               </div>
 
-              <div className="segmented media-cat-segmented" role="group" aria-label="Filter by tool category">
+              <div
+                className="segmented media-cat-segmented"
+                role="group"
+                aria-label="Filter by tool category"
+              >
                 {CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
@@ -242,9 +254,7 @@ export function MediaPage({
                       onClick={() => selectTool(tool.id)}
                     >
                       <span className="media-gallery-media" aria-hidden="true">
-                        <span className="media-gallery-icon">
-                          {renderToolIcon(tool.id)}
-                        </span>
+                        <span className="media-gallery-icon">{renderToolIcon(tool.id)}</span>
                       </span>
                       <span className="media-gallery-meta">
                         <span className="media-gallery-title-row">
@@ -256,9 +266,7 @@ export function MediaPage({
                             aria-hidden="true"
                           />
                         </span>
-                        {isRunning && (
-                          <span className="media-gallery-count">Running</span>
-                        )}
+                        {isRunning && <span className="media-gallery-count">Running</span>}
                       </span>
                     </button>
                   );
@@ -268,11 +276,7 @@ export function MediaPage({
           </>
         ) : (
           <nav className="media-subnav" aria-label="Tools navigation">
-            <button
-              type="button"
-              className="media-back-btn"
-              onClick={() => selectTool(null)}
-            >
+            <button type="button" className="media-back-btn" onClick={() => selectTool(null)}>
               <ArrowLeft size={14} />
               All tools
             </button>
@@ -318,10 +322,7 @@ export function MediaPage({
 
         {visited["sound-recorder"] && (
           <div hidden={activeTool !== "sound-recorder"}>
-            <SoundRecorderTool
-              onBusyChange={handleRecorderBusy}
-              onNotify={onNotify}
-            />
+            <SoundRecorderTool onBusyChange={handleRecorderBusy} onNotify={onNotify} />
           </div>
         )}
 

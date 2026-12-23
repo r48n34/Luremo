@@ -14,7 +14,10 @@ export interface DetectedIde {
 }
 
 function commandKey(raw: string): string {
-  return raw.trim().replace(/[\\/]+/g, "\\").toLowerCase();
+  return raw
+    .trim()
+    .replace(/[\\/]+/g, "\\")
+    .toLowerCase();
 }
 
 export function normalizeIdeEntries(raw: unknown): IdeEntry[] {
@@ -42,12 +45,8 @@ export function mergeDetectedIdes(
   detected: readonly DetectedIde[],
   makeId: () => string = () => crypto.randomUUID(),
 ): { entries: IdeEntry[]; addedCount: number } {
-  const seenCommands = new Set(
-    existing.map((e) => commandKey(e.command)).filter(Boolean),
-  );
-  const seenNames = new Set(
-    existing.map((e) => e.name.trim().toLowerCase()).filter(Boolean),
-  );
+  const seenCommands = new Set(existing.map((e) => commandKey(e.command)).filter(Boolean));
+  const seenNames = new Set(existing.map((e) => e.name.trim().toLowerCase()).filter(Boolean));
   const next = [...existing];
   let addedCount = 0;
 

@@ -13,21 +13,13 @@ function ThemeSwatches({ swatches }: { swatches: ThemeMeta["swatches"] }) {
   return (
     <span className="theme-swatches" aria-hidden="true">
       {swatches.map((color, idx) => (
-        <span
-          key={idx}
-          className="theme-swatch-dot"
-          style={{ backgroundColor: color }}
-        />
+        <span key={idx} className="theme-swatch-dot" style={{ backgroundColor: color }} />
       ))}
     </span>
   );
 }
 
-export function ThemeSelect({
-  value,
-  onChange,
-  ariaLabel = "Theme",
-}: ThemeSelectProps) {
+export function ThemeSelect({ value, onChange, ariaLabel = "Theme" }: ThemeSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -176,9 +168,7 @@ export function ThemeSelect({
               aria-autocomplete="list"
               aria-expanded="true"
               aria-controls={listboxId}
-              aria-activedescendant={
-                activeOption ? `${baseId}-opt-${activeOption.id}` : undefined
-              }
+              aria-activedescendant={activeOption ? `${baseId}-opt-${activeOption.id}` : undefined}
               aria-label="Search themes by name or keyword"
               className="theme-select-search-input"
               placeholder="Search themes or keywords..."

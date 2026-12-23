@@ -81,7 +81,15 @@ export function WindowControls() {
       >
         {maximized ? (
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-            <rect x="1.2" y="2.8" width="6" height="6" rx="0.6" stroke="currentColor" strokeWidth="1.05" />
+            <rect
+              x="1.2"
+              y="2.8"
+              width="6"
+              height="6"
+              rx="0.6"
+              stroke="currentColor"
+              strokeWidth="1.05"
+            />
             <path
               d="M3.2 2.8V1.8c0-.33.27-.6.6-.6h4.4c.33 0 .6.27.6.6v4.4c0 .33-.27.6-.6.6H7.2"
               stroke="currentColor"
@@ -90,7 +98,15 @@ export function WindowControls() {
           </svg>
         ) : (
           <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
-            <rect x="1.2" y="1.2" width="7.6" height="7.6" rx="0.7" stroke="currentColor" strokeWidth="1.05" />
+            <rect
+              x="1.2"
+              y="1.2"
+              width="7.6"
+              height="7.6"
+              rx="0.7"
+              stroke="currentColor"
+              strokeWidth="1.05"
+            />
           </svg>
         )}
       </button>

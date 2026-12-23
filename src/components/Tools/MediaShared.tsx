@@ -273,20 +273,10 @@ export function MediaFilesStage({
           {totalBytes > 0 && <span>{formatBytes(totalBytes)}</span>}
         </div>
         <div className="media-queue-head-actions">
-          <button
-            type="button"
-            className="aui-btn aui-btn-sm"
-            disabled={isBusy}
-            onClick={onBrowse}
-          >
+          <button type="button" className="aui-btn aui-btn-sm" disabled={isBusy} onClick={onBrowse}>
             <Plus size={13} /> Add files
           </button>
-          <button
-            type="button"
-            className="media-text-btn"
-            disabled={isBusy}
-            onClick={onClear}
-          >
+          <button type="button" className="media-text-btn" disabled={isBusy} onClick={onClear}>
             Clear
           </button>
         </div>
@@ -351,9 +341,7 @@ export function MediaFilesStage({
         ))}
       </div>
 
-      {isDragOver && (
-        <div className="media-drop-hint-bar">Release to add files to queue</div>
-      )}
+      {isDragOver && <div className="media-drop-hint-bar">Release to add files to queue</div>}
     </section>
   );
 }

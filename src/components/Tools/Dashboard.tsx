@@ -143,7 +143,11 @@ export function Monitor({
               <div className="tool-grid stats">
                 {visibleMetrics.map(({ id, statKey, label, isPercent }) => {
                   const values = samples.map((x) =>
-                    statKey === "used" ? (x.total > 0 ? (x.used / x.total) * 100 : 0) : (x[statKey] ?? 0),
+                    statKey === "used"
+                      ? x.total > 0
+                        ? (x.used / x.total) * 100
+                        : 0
+                      : (x[statKey] ?? 0),
                   );
                   const scale = isPercent ? 100 : Math.max(1, ...values);
                   return (

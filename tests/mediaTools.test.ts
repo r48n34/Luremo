@@ -64,12 +64,7 @@ test("filterMediaTools matches by tool title, task, format, and category", () =>
 
 test("filterSupportedPaths separates accepted and rejected files", () => {
   const imgs = filterSupportedPaths(
-    [
-      "C:\\pics\\photo.PNG",
-      "C:/pics/clip.mp4",
-      "C:\\pics\\scan.tiff",
-      "C:\\pics\\readme",
-    ],
+    ["C:\\pics\\photo.PNG", "C:/pics/clip.mp4", "C:\\pics\\scan.tiff", "C:\\pics\\readme"],
     IMAGE_ACCEPTED_EXTS,
   );
   expect(imgs.valid).toEqual(["C:\\pics\\photo.PNG", "C:\\pics\\scan.tiff"]);

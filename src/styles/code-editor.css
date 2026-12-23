@@ -69,7 +69,8 @@ body.is-ce-resizing-y {
   color: var(--aui-ink-muted);
   font-size: 12px;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease),
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
     color var(--aui-dur-fast) var(--aui-ease);
 }
 

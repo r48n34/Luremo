@@ -105,10 +105,7 @@ export function BookmarksPage({
 
   const hasQuery = Boolean(query.trim());
 
-  const filtered = useMemo(
-    () => filterBookmarks(bookmarks, query, null, null),
-    [bookmarks, query],
-  );
+  const filtered = useMemo(() => filterBookmarks(bookmarks, query, null, null), [bookmarks, query]);
 
   const pinnedItems = useMemo(() => filtered.filter((b) => b.pinned), [filtered]);
   const savedItems = useMemo(
@@ -395,12 +392,7 @@ export function BookmarksPage({
           >
             <div className="bm-modal-head">
               <h2>{form.id ? "Edit bookmark" : "Add bookmark"}</h2>
-              <button
-                type="button"
-                className="aui-icon-btn"
-                aria-label="Close"
-                onClick={closeForm}
-              >
+              <button type="button" className="aui-icon-btn" aria-label="Close" onClick={closeForm}>
                 <X size={15} />
               </button>
             </div>

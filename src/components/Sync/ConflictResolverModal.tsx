@@ -57,11 +57,7 @@ export function ConflictResolverModal({
         if (e.target === e.currentTarget && !resolving) onDismiss();
       }}
     >
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        className="modal-card conflict-modal-card"
-      >
+      <div ref={dialogRef} tabIndex={-1} className="modal-card conflict-modal-card">
         <div className="exit-modal-header">
           <div className="exit-modal-icon" aria-hidden="true">
             <AlertTriangle size={18} />
@@ -71,7 +67,8 @@ export function ConflictResolverModal({
               {conflicts.length} sync {conflicts.length === 1 ? "conflict" : "conflicts"} found
             </h2>
             <p className="exit-modal-subtitle">
-              These files changed both on this device and on GitHub. Choose which version to keep for each file.
+              These files changed both on this device and on GitHub. Choose which version to keep
+              for each file.
             </p>
           </div>
         </div>
@@ -119,7 +116,9 @@ export function ConflictResolverModal({
                 <div className="token-kind-hint is-warn" role="alert">
                   <AlertTriangle size={13} />
                   <span>
-                    Review all commands, working directories, and environment variables before accepting. Newly added or changed profiles will require confirmation before running.
+                    Review all commands, working directories, and environment variables before
+                    accepting. Newly added or changed profiles will require confirmation before
+                    running.
                   </span>
                 </div>
               )}
@@ -139,7 +138,9 @@ export function ConflictResolverModal({
                 <div>
                   <div className="form-label conflict-col-label">
                     <span>GitHub (Cloud)</span>
-                    <span className="conflict-col-meta">{countLines(item.remoteContent)} lines</span>
+                    <span className="conflict-col-meta">
+                      {countLines(item.remoteContent)} lines
+                    </span>
                   </div>
                   <div className="decision-diff-box">
                     {item.repoPath === "settings/terminal-profiles.json" ||
@@ -202,21 +203,11 @@ export function ConflictResolverModal({
         </div>
 
         <div className="exit-modal-actions">
-          <button
-            type="button"
-            className="aui-btn"
-            disabled={resolving}
-            onClick={onOpenSyncPanel}
-          >
+          <button type="button" className="aui-btn" disabled={resolving} onClick={onOpenSyncPanel}>
             <ExternalLink size={13} />
             Open GitHub Sync
           </button>
-          <button
-            type="button"
-            className="aui-btn"
-            disabled={resolving}
-            onClick={onDismiss}
-          >
+          <button type="button" className="aui-btn" disabled={resolving} onClick={onDismiss}>
             Decide later
           </button>
         </div>

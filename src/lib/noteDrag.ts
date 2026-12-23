@@ -3,7 +3,10 @@ import type { OpenTab, VaultEntry } from "../types";
 
 export const NOTE_DRAG_MIME = "application/x-rbox-note";
 
-export function findNoteByTarget(entries: readonly VaultEntry[], target: string): VaultEntry | null {
+export function findNoteByTarget(
+  entries: readonly VaultEntry[],
+  target: string,
+): VaultEntry | null {
   const norm = stripNoteExtension(target.trim().replace(/\\/g, "/")).toLowerCase();
   if (!norm) return null;
   const search = (list: readonly VaultEntry[]): VaultEntry | null => {
@@ -47,8 +50,14 @@ export function moveNoteTargetPath(notePath: string, targetDir: string): string 
 }
 
 export function isSameOrDescendantPath(dirPath: string, candidatePath: string): boolean {
-  const cleanDir = dirPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
-  const cleanCandidate = candidatePath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+  const cleanDir = dirPath
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "")
+    .toLowerCase();
+  const cleanCandidate = candidatePath
+    .replace(/\\/g, "/")
+    .replace(/^\/+|\/+$/g, "")
+    .toLowerCase();
   if (!cleanDir) return false;
   return cleanCandidate === cleanDir || cleanCandidate.startsWith(`${cleanDir}/`);
 }
@@ -143,7 +152,12 @@ export function resolveNoteDropAction(
         ) {
           return null;
         }
-        return { kind: "reorder", parentDir: rowParentDir, targetPath: rowPath, position: "before" };
+        return {
+          kind: "reorder",
+          parentDir: rowParentDir,
+          targetPath: rowPath,
+          position: "before",
+        };
       }
       if (ratio > 0.75) {
         const siblings = hit.getSiblings?.(rowParentDir) ?? [];
@@ -207,10 +221,7 @@ export interface NoteDropZoneHit {
  * Resolves the destination directory path ("" for vault root) for a dragged note,
  * or null if dropping there is invalid or a no-op (same parent folder).
  */
-export function resolveNoteDropDir(
-  sourceNotePath: string,
-  hit: NoteDropZoneHit,
-): string | null {
+export function resolveNoteDropDir(sourceNotePath: string, hit: NoteDropZoneHit): string | null {
   if (!sourceNotePath) return null;
   let candidate: string | null = null;
   if (hit.folderPath != null) {

@@ -1,7 +1,11 @@
 import { fuzzyFilter } from "./fuzzy";
 import type { AudioOutputFormat, ImageOutputFormat } from "../types";
 
-export type MediaToolId = "image-converter" | "audio-extractor" | "sound-recorder" | "dev-utilities";
+export type MediaToolId =
+  | "image-converter"
+  | "audio-extractor"
+  | "sound-recorder"
+  | "dev-utilities";
 export type MediaCategory = "all" | "image" | "audio" | "dev";
 
 export interface MediaToolMeta {
@@ -131,7 +135,11 @@ export const AUDIO_FORMAT_OPTIONS: readonly {
   },
 ];
 
-export const AUDIO_BITRATE_OPTIONS: readonly { value: number; shortLabel: string; label: string }[] = [
+export const AUDIO_BITRATE_OPTIONS: readonly {
+  value: number;
+  shortLabel: string;
+  label: string;
+}[] = [
   { value: 96, shortLabel: "96", label: "96 kbps (compact)" },
   { value: 128, shortLabel: "128", label: "128 kbps (standard)" },
   { value: 192, shortLabel: "192", label: "192 kbps (recommended)" },
@@ -203,11 +211,7 @@ export function filterMediaTools(query: string, category: MediaCategory = "all")
     category === "all"
       ? [...MEDIA_TOOLS]
       : MEDIA_TOOLS.filter((tool) => tool.category === category);
-  const terms = query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) return byCategory;
   const getText = (tool: MediaToolMeta) =>
     `${tool.name} ${tool.shortName} ${tool.description} ${tool.acceptedExtensions.join(" ")} ${tool.outputFormats.join(" ")} ${tool.keywords}`;
@@ -278,7 +282,10 @@ export function formatDuration(seconds: number | null | undefined): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
 }
 
-export function formatSavings(inputBytes: number, outputBytes: number | null | undefined): string | null {
+export function formatSavings(
+  inputBytes: number,
+  outputBytes: number | null | undefined,
+): string | null {
   if (
     !Number.isFinite(inputBytes) ||
     inputBytes <= 0 ||
@@ -290,9 +297,7 @@ export function formatSavings(inputBytes: number, outputBytes: number | null | u
   }
   const diffPct = ((inputBytes - outputBytes) / inputBytes) * 100;
   if (Math.abs(diffPct) < 0.5) return "same size";
-  return diffPct > 0
-    ? `-${Math.round(diffPct)}%`
-    : `+${Math.round(Math.abs(diffPct))}%`;
+  return diffPct > 0 ? `-${Math.round(diffPct)}%` : `+${Math.round(Math.abs(diffPct))}%`;
 }
 
 /**

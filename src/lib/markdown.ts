@@ -97,7 +97,12 @@ export function parseMdxDocument(source: string): ParsedMdxDocument {
       continue;
     }
     const trimmed = line.trim();
-    if (!inFence && /^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)$/.test(trimmed)) {
+    if (
+      !inFence &&
+      /^(?:import\s+.+\s+from\s+["'][^"']+["'];?|export\s+(?:const|let|var|default)\s+.+)$/.test(
+        trimmed,
+      )
+    ) {
       imports.push(trimmed);
       continue;
     }
@@ -156,7 +161,15 @@ export function renderMarkdown(source: string): string {
 
   return DOMPurify.sanitize(parts.join("\n"), {
     ADD_TAGS: ["details", "summary", "mark"],
-    ADD_ATTR: ["data-wikilink", "data-mdx-frontmatter", "data-mdx-imports", "data-mdx-component", "open", "target", "rel"],
+    ADD_ATTR: [
+      "data-wikilink",
+      "data-mdx-frontmatter",
+      "data-mdx-imports",
+      "data-mdx-component",
+      "open",
+      "target",
+      "rel",
+    ],
     FORBID_TAGS: ["style", "form", "button", "textarea", "select", "dialog", "svg", "math"],
     FORBID_ATTR: ["style"],
   });
@@ -211,9 +224,7 @@ function transformMdxBlocks(
           if (CALLOUT_TAGS.has(lower)) {
             const rawKind = (props.type || (lower === "callout" ? "info" : lower)).toLowerCase();
             const kind =
-              rawKind === "tip" || rawKind === "warning" || rawKind === "danger"
-                ? rawKind
-                : "info";
+              rawKind === "tip" || rawKind === "warning" || rawKind === "danger" ? rawKind : "info";
             const title = props.title || tag;
             return pushBlock(
               `<aside class="mdx-callout is-${kind}" data-mdx-component="${escapeAttr(tag)}"><div class="mdx-callout-title">${escapeHtml(title)}</div><div class="mdx-callout-body">${renderInnerMd(inner)}</div></aside>`,
@@ -222,9 +233,10 @@ function transformMdxBlocks(
 
           if (lower === "details") {
             const title = props.title || "Details";
-            const isOpen = /(?:^|\s)open(?:\s*=\s*(?:\{\s*true\s*\}|"true"|'true'|""|''))?(?=\s|$)/i.test(
-              rawAttrs,
-            );
+            const isOpen =
+              /(?:^|\s)open(?:\s*=\s*(?:\{\s*true\s*\}|"true"|'true'|""|''))?(?=\s|$)/i.test(
+                rawAttrs,
+              );
             const openAttr = isOpen ? " open" : "";
             return pushBlock(
               `<details class="mdx-details" data-mdx-component="Details"${openAttr}><summary>${escapeHtml(title)}</summary><div class="mdx-details-body">${renderInnerMd(inner)}</div></details>`,
@@ -340,7 +352,11 @@ function enhanceInline(md: string): string {
 }
 
 function escapeAttr(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function escapeHtml(s: string): string {

@@ -162,7 +162,11 @@ export function UtilitiesPage({
       {tab === "transforms" ? (
         <div className="util-shell">
           <div className="util-toolbar">
-            <div className="segmented util-tool-segmented" role="group" aria-label="Transform tools">
+            <div
+              className="segmented util-tool-segmented"
+              role="group"
+              aria-label="Transform tools"
+            >
               {TOOL_LABELS.map((item) => (
                 <button
                   key={item.id}
@@ -403,9 +407,7 @@ export function UtilitiesPage({
                       <div className="util-regex-row" key={`${m.index}-${i}`}>
                         <span className="util-regex-idx">@{m.index}</span>
                         <code>{m.match}</code>
-                        {m.groups.length > 0 && (
-                          <small>groups: {JSON.stringify(m.groups)}</small>
-                        )}
+                        {m.groups.length > 0 && <small>groups: {JSON.stringify(m.groups)}</small>}
                       </div>
                     ))
                   ) : (
@@ -491,9 +493,7 @@ export function UtilitiesPage({
           <div className="util-clip-list">
             {filteredClips.length === 0 ? (
               <div className="util-pane-empty">
-                {clipPaused
-                  ? "Clipboard capture is paused."
-                  : "No matching clipboard entries yet."}
+                {clipPaused ? "Clipboard capture is paused." : "No matching clipboard entries yet."}
               </div>
             ) : (
               filteredClips.map((entry) => (

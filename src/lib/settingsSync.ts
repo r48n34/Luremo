@@ -91,7 +91,8 @@ export const CLOSE_BEHAVIOR_OPTIONS: readonly {
   {
     id: "tray",
     label: "Close to system tray",
-    description: "Hiding the window keeps Luremo running in the system tray (and keeps the desktop pill active).",
+    description:
+      "Hiding the window keeps Luremo running in the system tray (and keeps the desktop pill active).",
   },
   {
     id: "saveAndClose",

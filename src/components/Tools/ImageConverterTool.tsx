@@ -187,9 +187,7 @@ export function ImageConverterTool({
               <label className="media-inspector-label" htmlFor="img-quality">
                 Quality
               </label>
-              <span className="media-value-readout">
-                {lossless ? "Lossless" : `${quality}%`}
-              </span>
+              <span className="media-value-readout">{lossless ? "Lossless" : `${quality}%`}</span>
             </div>
             <input
               id="img-quality"
@@ -218,7 +216,11 @@ export function ImageConverterTool({
               </span>
             </div>
             <div className="media-scale-row">
-              <div className="segmented media-scale-presets" role="group" aria-label="Scale presets">
+              <div
+                className="segmented media-scale-presets"
+                role="group"
+                aria-label="Scale presets"
+              >
                 {SCALE_PRESETS.map((preset) => (
                   <button
                     key={preset}

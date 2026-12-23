@@ -314,8 +314,14 @@ test("apps helpers extract folders, deduplicate, group, and filter cleanly", () 
   expect(getAppInitials("Notepad")).toBe("NO");
 
   const catalog = normalizeAppCatalog([
-    ["Code", "C:\\Users\\a\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\VS Code\\Code.lnk"],
-    ["Code", "c:\\users\\a\\appdata\\roaming\\microsoft\\windows\\start menu\\programs\\vs code\\code.lnk"],
+    [
+      "Code",
+      "C:\\Users\\a\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\VS Code\\Code.lnk",
+    ],
+    [
+      "Code",
+      "c:\\users\\a\\appdata\\roaming\\microsoft\\windows\\start menu\\programs\\vs code\\code.lnk",
+    ],
     ["Discord", "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Discord.lnk"],
     ["7-Zip", "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\7-Zip\\7-Zip.lnk"],
   ]);
@@ -408,9 +414,9 @@ test("settings sync helpers merge selectively, preserve vaultPath, and validate 
 
   expect(resolveCloseBehavior({ minimizeToTray: true })).toBe("tray");
   expect(resolveCloseBehavior({ minimizeToTray: false })).toBe("saveAndClose");
-  expect(
-    resolveCloseBehavior({ minimizeToTray: true, closeBehavior: "closeWithoutSaving" }),
-  ).toBe("closeWithoutSaving");
+  expect(resolveCloseBehavior({ minimizeToTray: true, closeBehavior: "closeWithoutSaving" })).toBe(
+    "closeWithoutSaving",
+  );
   expect(resolveCloseBehavior({ minimizeToTray: false, closeBehavior: "tray" })).toBe("tray");
 });
 
@@ -477,7 +483,12 @@ test("terminal directories support pinning to top and reordering immutably withi
   expect(isRootPinned(pinned, "D:\\One")).toBe(false);
 
   pinned = togglePinnedRoot(pinned, "D:\\One");
-  expect(sortRootsPinnedFirst(roots, pinned)).toEqual(["D:\\One", "D:\\Three", "D:\\Two", "D:\\Four"]);
+  expect(sortRootsPinnedFirst(roots, pinned)).toEqual([
+    "D:\\One",
+    "D:\\Three",
+    "D:\\Two",
+    "D:\\Four",
+  ]);
 
   // Drag reorder preserves immutability and supports Windows case-insensitive matching
   expect(reorderProjectRoots(roots, "d:/four", "D:\\Two", "before")).toEqual([
@@ -503,19 +514,13 @@ test("terminal directories support pinning to top and reordering immutably withi
     "D:\\Four",
   ]);
   // Moving the last pinned item down cannot cross into unpinned
-  expect(sortRootsPinnedFirst(moveProjectRootInSection(roots, pinned, "D:\\Three", 1), pinned)).toEqual([
-    "D:\\One",
-    "D:\\Three",
-    "D:\\Two",
-    "D:\\Four",
-  ]);
+  expect(
+    sortRootsPinnedFirst(moveProjectRootInSection(roots, pinned, "D:\\Three", 1), pinned),
+  ).toEqual(["D:\\One", "D:\\Three", "D:\\Two", "D:\\Four"]);
   // Unpinned moves cleanly within unpinned
-  expect(sortRootsPinnedFirst(moveProjectRootInSection(roots, pinned, "D:\\Four", -1), pinned)).toEqual([
-    "D:\\One",
-    "D:\\Three",
-    "D:\\Four",
-    "D:\\Two",
-  ]);
+  expect(
+    sortRootsPinnedFirst(moveProjectRootInSection(roots, pinned, "D:\\Four", -1), pinned),
+  ).toEqual(["D:\\One", "D:\\Three", "D:\\Four", "D:\\Two"]);
 
   // Unpinning returns directory to normal section
   pinned = togglePinnedRoot(pinned, "D:\\THREE");
@@ -560,7 +565,9 @@ test("reusable profile helpers resolve relative subfolders, override legacy abso
 });
 
 test("expanded profile settings resolve workspaceFolder, env overrides, steps, shells, and normalization", () => {
-  expect(parseEnvText("# comment\nAPI_URL=http://localhost:3000/a=b\nMODE=dev mode\nBAD KEY=x\n")).toEqual({
+  expect(
+    parseEnvText("# comment\nAPI_URL=http://localhost:3000/a=b\nMODE=dev mode\nBAD KEY=x\n"),
+  ).toEqual({
     API_URL: "http://localhost:3000/a=b",
     MODE: "dev mode",
   });
@@ -638,7 +645,12 @@ test("expanded profile settings resolve workspaceFolder, env overrides, steps, s
     rich,
     { id: "bad-no-name" },
     null,
-    { id: "legacy", name: "Old", split: false, panes: [{ name: "Sh", cwd: "", shell: "cmd", command: "dir" }] },
+    {
+      id: "legacy",
+      name: "Old",
+      split: false,
+      panes: [{ name: "Sh", cwd: "", shell: "cmd", command: "dir" }],
+    },
   ]);
   expect(normalized.length).toBe(2);
   expect(normalized[0].icon).toBe("book");
@@ -747,12 +759,10 @@ test("sortProvidersByConnection puts connected providers first while preserving 
 
   // Connected API key stays at the top even during a transient fetch error
   expect(
-    sortProvidersByConnection(
-      AI_PROVIDERS,
-      ["router"],
-      undefined,
-      { codex: "missing", router: "timeout" },
-    ).map((p) => p.id),
+    sortProvidersByConnection(AI_PROVIDERS, ["router"], undefined, {
+      codex: "missing",
+      router: "timeout",
+    }).map((p) => p.id),
   ).toEqual(["agy", "router", "codex", "go", "claude", "command", "openai"]);
 
   // Previously loaded CLI provider stays at the top if a refresh later fails
@@ -946,13 +956,19 @@ test("regression guards: Unicode find/replace, fuzzy long strings, $ in cwd, NaN
 
   const badJob = { ...job, mode: "interval" as const, minutes: Number.NaN, next: Number.NaN };
   expect(Number.isFinite(nextRun(badJob, start))).toBe(true);
-  const futureInterval = { ...job, mode: "interval" as const, minutes: 10, next: start + 60 * 60000 };
+  const futureInterval = {
+    ...job,
+    mode: "interval" as const,
+    minutes: 10,
+    next: start + 60 * 60000,
+  };
   expect(nextRun(futureInterval, start)).toBe(start + 10 * 60000);
 
-  const imported = parseImportedSettings(
-    JSON.stringify({ autoSyncIntervalSecs: 1e309, fontSize: 15 }),
-  );
-  expect(imported?.autoSyncIntervalSecs).toBe(0);
+  // Pass the overflowing number directly to JSON.parse. JSON.stringify turns Infinity into null.
+  for (const value of ["1e309", "null"]) {
+    const imported = parseImportedSettings(`{"autoSyncIntervalSecs":${value},"fontSize":15}`);
+    expect(imported?.autoSyncIntervalSecs).toBe(0);
+  }
   const importedHuge = parseImportedSettings(
     JSON.stringify({ autoSyncIntervalSecs: 999999999, fontSize: 15 }),
   );
@@ -984,7 +1000,17 @@ test("regression guards: Unicode find/replace, fuzzy long strings, $ in cwd, NaN
   ]);
   expect(badge?.title).not.toContain("Invalid Date");
   const stats = formatStatusBarStats(
-    { cpu: Number.NaN, gpu: Number.POSITIVE_INFINITY, used: 10, total: 5, cores: 4, up: -50, down: -10, uptime: 10, disks: [] },
+    {
+      cpu: Number.NaN,
+      gpu: Number.POSITIVE_INFINITY,
+      used: 10,
+      total: 5,
+      cores: 4,
+      up: -50,
+      down: -10,
+      uptime: 10,
+      disks: [],
+    },
     defaultMonitorVisibility(),
   );
   expect(stats.find((s) => s.id === "memory")?.value).toBe("100%");
@@ -1061,21 +1087,27 @@ test("isTerminalCopyShortcut matches Ctrl+Shift+C and Cmd+C without hijacking Ct
   expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, key: "c" })).toBe(true);
   expect(isTerminalCopyShortcut({ ...base, metaKey: true, key: "c" })).toBe(true);
   expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, key: "c" })).toBe(false);
-  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, altKey: true, key: "C" })).toBe(false);
-  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, metaKey: true, key: "C" })).toBe(false);
-  expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, isComposing: true, key: "C" })).toBe(false);
+  expect(
+    isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, altKey: true, key: "C" }),
+  ).toBe(false);
+  expect(
+    isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, metaKey: true, key: "C" }),
+  ).toBe(false);
+  expect(
+    isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, isComposing: true, key: "C" }),
+  ).toBe(false);
   expect(isTerminalCopyShortcut({ ...base, ctrlKey: true, shiftKey: true, key: "V" })).toBe(false);
   expect(isTerminalCopyShortcut({ ...base, shiftKey: true, key: "C" })).toBe(false);
 });
 
 test("findTerminalUrls detects http/https URLs and trims trailing punctuation", () => {
-  expect(
-    findTerminalUrls("  → Local:   http://localhost:8998/mailtrex/"),
-  ).toEqual([
+  expect(findTerminalUrls("  → Local:   http://localhost:8998/mailtrex/")).toEqual([
     { url: "http://localhost:8998/mailtrex/", start: 13, end: 44 },
   ]);
   expect(
-    findTerminalUrls("See (https://en.wikipedia.org/wiki/Foo_(bar)), or http://10.64.156.89:8998/mailtrex/."),
+    findTerminalUrls(
+      "See (https://en.wikipedia.org/wiki/Foo_(bar)), or http://10.64.156.89:8998/mailtrex/.",
+    ),
   ).toEqual([
     { url: "https://en.wikipedia.org/wiki/Foo_(bar)", start: 5, end: 44 },
     { url: "http://10.64.156.89:8998/mailtrex/", start: 50, end: 84 },

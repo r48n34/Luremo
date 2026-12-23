@@ -59,8 +59,7 @@ export const api = {
   // Vault & Notes
   getVaultTree: () => invoke<VaultEntry[]>("get_vault_tree"),
   readNote: (path: string) => invoke<NoteDocument>("read_note", { path }),
-  saveNote: (path: string, content: string) =>
-    invoke<NoteDocument>("save_note", { path, content }),
+  saveNote: (path: string, content: string) => invoke<NoteDocument>("save_note", { path, content }),
   createNote: (path: string, content?: string) =>
     invoke<NoteDocument>("create_note", { path, content: content ?? null }),
   createNoteFolder: (path: string) => invoke<string>("create_note_folder", { path }),
@@ -72,20 +71,17 @@ export const api = {
   revealNoteInOs: (path: string) => invoke<void>("reveal_note_in_os", { path }),
   openNoteWindow: (path: string, x?: number, y?: number) =>
     invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),
-  openCodeEditorWindow: (root: string) =>
-    invoke<void>("open_code_editor_window", { root }),
+  openCodeEditorWindow: (root: string) => invoke<void>("open_code_editor_window", { root }),
   confirmExitApp: () => invoke<void>("confirm_exit_app"),
 
   // Settings & Synced Terminal Profiles (local directories stay excluded)
   getSettings: () => invoke<AppSettings>("get_settings"),
-  saveSettings: (settings: AppSettings) =>
-    invoke<AppSettings>("save_settings", { settings }),
+  saveSettings: (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings }),
   getTerminalProfiles: () => invoke<unknown[] | null>("get_terminal_profiles"),
   saveTerminalProfiles: (profiles: unknown[]) =>
     invoke<unknown[]>("save_terminal_profiles", { profiles }),
   getBookmarks: () => invoke<unknown[] | null>("get_bookmarks"),
-  saveBookmarks: (bookmarks: unknown[]) =>
-    invoke<unknown[]>("save_bookmarks", { bookmarks }),
+  saveBookmarks: (bookmarks: unknown[]) => invoke<unknown[]>("save_bookmarks", { bookmarks }),
   fetchBookmarkTitle: (url: string) => invoke<string>("fetch_bookmark_title", { url }),
 
   // Startup & Desktop Pill
@@ -140,8 +136,7 @@ export const api = {
   // Read-only Project File Browser & .env Diff
   listProjectDir: (root: string, relDir: string, includeIgnored = false) =>
     invoke<ProjectFileEntry[]>("list_project_dir", { root, relDir, includeIgnored }),
-  listProjectFilesIndex: (root: string) =>
-    invoke<string[]>("list_project_files_index", { root }),
+  listProjectFilesIndex: (root: string) => invoke<string[]>("list_project_files_index", { root }),
   readProjectFilePreview: (root: string, relPath: string) =>
     invoke<ProjectFilePreview>("read_project_file_preview", { root, relPath }),
   compareEnvFiles: (root: string, envRel: string, exampleRel: string) =>
@@ -204,8 +199,7 @@ export const api = {
       id,
       headerBase64: headerBase64 ?? null,
     }),
-  discardRecordingFile: (id: string) =>
-    invoke<void>("discard_recording_file", { id }),
+  discardRecordingFile: (id: string) => invoke<void>("discard_recording_file", { id }),
   revealMediaInOs: (path: string) => invoke<void>("reveal_media_in_os", { path }),
 
   // Screenshots (ShareX-style local capture)
@@ -214,8 +208,7 @@ export const api = {
     invoke<ScreenshotConfig>("save_screenshot_config", { config }),
   getDefaultScreenshotDir: () => invoke<string>("get_default_screenshot_dir"),
   getScreenshotHistory: () => invoke<ScreenshotHistoryItem[]>("get_screenshot_history"),
-  getScreenshotThumbnail: (id: string) =>
-    invoke<string | null>("get_screenshot_thumbnail", { id }),
+  getScreenshotThumbnail: (id: string) => invoke<string | null>("get_screenshot_thumbnail", { id }),
   getScreenshotPreview: (id: string) => invoke<string>("get_screenshot_preview", { id }),
   deleteScreenshotEntry: (id: string, deleteFile = false) =>
     invoke<void>("delete_screenshot_entry", { id, deleteFile }),
@@ -235,16 +228,13 @@ export const api = {
       delayOverrideSecs: delayOverrideSecs ?? null,
       fromMainUi,
     }),
-  getScreenshotHotkeyStatuses: () =>
-    invoke<HotkeyStatus[]>("get_screenshot_hotkey_statuses"),
+  getScreenshotHotkeyStatuses: () => invoke<HotkeyStatus[]>("get_screenshot_hotkey_statuses"),
   setScreenshotHotkey: (actionId: string, enabled: boolean, shortcut: string) =>
     invoke<HotkeyStatus>("set_screenshot_hotkey", { actionId, enabled, shortcut }),
 
   // File Manager & Code IDEs
-  openFolderInExplorer: (path: string) =>
-    invoke<void>("open_folder_in_explorer", { path }),
-  detectInstalledIdes: () =>
-    invoke<{ name: string; command: string }[]>("detect_installed_ides"),
+  openFolderInExplorer: (path: string) => invoke<void>("open_folder_in_explorer", { path }),
+  detectInstalledIdes: () => invoke<{ name: string; command: string }[]>("detect_installed_ides"),
   openFolderInIde: (folder: string, command: string, args?: string) =>
     invoke<void>("open_folder_in_ide", {
       folder,
@@ -313,9 +303,7 @@ export const api = {
       directory: false,
       multiple: false,
       title: "Locate FFmpeg Executable",
-      filters: [
-        { name: "FFmpeg Binary", extensions: ["exe", "*"] },
-      ],
+      filters: [{ name: "FFmpeg Binary", extensions: ["exe", "*"] }],
     });
     return typeof selected === "string" ? selected : null;
   },
@@ -331,8 +319,7 @@ export const api = {
     invoke<DeviceCodeStart>("github_device_flow_start", { clientId }),
   githubDeviceFlowPoll: (clientId: string, deviceCode: string) =>
     invoke<DevicePollResult>("github_device_flow_poll", { clientId, deviceCode }),
-  githubLoginWithToken: (token: string) =>
-    invoke<GitHubUser>("github_login_with_token", { token }),
+  githubLoginWithToken: (token: string) => invoke<GitHubUser>("github_login_with_token", { token }),
   githubLogout: () => invoke<void>("github_logout"),
   githubListRepos: () => invoke<GitHubRepo[]>("github_list_repos"),
   githubCreateSyncRepo: (name: string, isPrivate: boolean, description?: string) =>
@@ -350,11 +337,7 @@ export const api = {
     invoke<CommitSettingsPreview>("github_preview_commit_settings", { commitSha }),
   githubPushSettingsNow: () => invoke<string>("github_push_settings_now"),
   syncNow: () => invoke<SyncReport>("sync_now"),
-  resolveSyncConflict: (
-    repoPath: string,
-    resolution: ConflictResolution,
-    remoteContent: string
-  ) =>
+  resolveSyncConflict: (repoPath: string, resolution: ConflictResolution, remoteContent: string) =>
     invoke<void>("resolve_sync_conflict", {
       repoPath,
       resolution,

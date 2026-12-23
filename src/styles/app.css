@@ -129,7 +129,9 @@ select:focus-visible {
   justify-content: center;
   padding: 0;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .win-btn:hover {
@@ -168,7 +170,9 @@ select:focus-visible {
   border: 1px solid transparent;
   background: transparent;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .top-bar-brand:hover {
@@ -221,7 +225,10 @@ select:focus-visible {
   font-size: 12px;
   cursor: pointer;
   min-width: 0;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .top-search-btn:hover {
@@ -271,7 +278,10 @@ select:focus-visible {
   cursor: pointer;
   min-width: 0;
   max-width: 100%;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .top-usage-chip:hover {
@@ -325,7 +335,10 @@ select:focus-visible {
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .top-usage-refresh:hover:not(:disabled) {
@@ -392,7 +405,10 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .ribbon-btn:hover {
@@ -415,10 +431,19 @@ select:focus-visible {
   border-radius: 99px;
   border: 1.5px solid var(--aui-surface);
 }
-.ribbon-dot.synced { background: var(--aui-success); }
-.ribbon-dot.pending { background: var(--aui-warning); }
-.ribbon-dot.error { background: var(--aui-danger); }
-.ribbon-dot.syncing { background: var(--aui-accent); animation: aui-pulse 1.1s infinite; }
+.ribbon-dot.synced {
+  background: var(--aui-success);
+}
+.ribbon-dot.pending {
+  background: var(--aui-warning);
+}
+.ribbon-dot.error {
+  background: var(--aui-danger);
+}
+.ribbon-dot.syncing {
+  background: var(--aui-accent);
+  animation: aui-pulse 1.1s infinite;
+}
 
 /* ---- Collapsible Resizable Sidebar ---- */
 .sidebar {
@@ -504,7 +529,9 @@ select:focus-visible {
   background: var(--aui-inset);
   color: var(--aui-ink);
   font-size: 12.5px;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease);
 }
 
 .aui-input.has-icon {
@@ -535,7 +562,9 @@ select:focus-visible {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .aui-icon-btn:hover {
@@ -563,7 +592,10 @@ select:focus-visible {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), transform var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    transform var(--aui-dur-fast) var(--aui-ease);
 }
 
 .aui-btn:hover:not(:disabled) {
@@ -695,7 +727,9 @@ select:focus-visible {
   cursor: pointer;
   user-select: none;
   font-size: 13px;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .tree-item:hover {
@@ -847,7 +881,10 @@ body.is-note-dragging * {
   height: 22px;
   flex-shrink: 0;
   opacity: 0.45;
-  transition: opacity var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    opacity var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .tree-item:hover .tree-menu-btn,
@@ -890,7 +927,9 @@ body.is-note-dragging * {
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .tree-menu-item:hover {
@@ -1482,7 +1521,9 @@ body.is-note-dragging * {
   cursor: pointer;
   max-width: 190px;
   flex-shrink: 0;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .tab-item.is-dragging {
@@ -1571,7 +1612,9 @@ body.is-note-dragging * {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .segmented-btn:hover {
@@ -2240,9 +2283,16 @@ body.is-note-dragging * {
   border-radius: 99px;
   flex-shrink: 0;
 }
-.step-dot.done { background: var(--aui-success); }
-.step-dot.active { background: var(--aui-accent); animation: aui-pulse 1s infinite; }
-.step-dot.error { background: var(--aui-danger); }
+.step-dot.done {
+  background: var(--aui-success);
+}
+.step-dot.active {
+  background: var(--aui-accent);
+  animation: aui-pulse 1s infinite;
+}
+.step-dot.error {
+  background: var(--aui-danger);
+}
 
 .step-label {
   font-weight: 500;
@@ -2818,7 +2868,10 @@ body.is-note-dragging * {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .status-monitor-btn:hover {
@@ -2937,8 +2990,12 @@ body.is-note-dragging * {
   max-width: 360px;
 }
 
-.toast-item.error { border-color: rgba(239, 68, 68, 0.45); }
-.toast-item.success { border-color: rgba(34, 197, 94, 0.4); }
+.toast-item.error {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+.toast-item.success {
+  border-color: rgba(34, 197, 94, 0.4);
+}
 
 .spin {
   animation: aui-spin 0.9s linear infinite;
@@ -3023,7 +3080,10 @@ body.is-note-dragging * {
   background: var(--aui-canvas);
   color: var(--aui-ink-secondary);
   cursor: pointer;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .pill-preset-card:hover:not(:disabled) {
@@ -3108,9 +3168,12 @@ body.is-note-dragging * {
   background:
     radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.14), transparent 45%),
     radial-gradient(circle at 80% 80%, rgba(45, 212, 191, 0.12), transparent 48%),
-    radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px),
-    var(--aui-canvas);
-  background-size: auto, auto, 18px 18px, auto;
+    radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px), var(--aui-canvas);
+  background-size:
+    auto,
+    auto,
+    18px 18px,
+    auto;
   overflow-x: auto;
 }
 
@@ -3118,9 +3181,12 @@ body.is-note-dragging * {
   background:
     radial-gradient(circle at 20% 20%, rgba(37, 99, 235, 0.08), transparent 45%),
     radial-gradient(circle at 80% 80%, rgba(16, 185, 129, 0.08), transparent 48%),
-    radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px),
-    var(--aui-inset);
-  background-size: auto, auto, 18px 18px, auto;
+    radial-gradient(rgba(15, 23, 42, 0.08) 1px, transparent 1px), var(--aui-inset);
+  background-size:
+    auto,
+    auto,
+    18px 18px,
+    auto;
 }
 
 .pill-preview-caption {
@@ -3177,7 +3243,10 @@ body.is-note-dragging * {
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .pill-dock-cell:hover:not(:disabled) {
@@ -3232,7 +3301,10 @@ body.is-note-dragging * {
   background: var(--aui-canvas);
   color: var(--aui-ink-secondary);
   cursor: pointer;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .pill-shape-card:hover {
@@ -3274,7 +3346,16 @@ body.is-note-dragging * {
 .pill-shape-glyph.is-chamfer {
   border: none;
   background: currentColor;
-  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+  clip-path: polygon(
+    6px 0,
+    calc(100% - 6px) 0,
+    100% 6px,
+    100% calc(100% - 6px),
+    calc(100% - 6px) 100%,
+    6px 100%,
+    0 calc(100% - 6px),
+    0 6px
+  );
   position: relative;
 }
 .pill-shape-glyph.is-chamfer::after {
@@ -3282,7 +3363,16 @@ body.is-note-dragging * {
   position: absolute;
   inset: 1.5px;
   background: var(--aui-surface);
-  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+  clip-path: polygon(
+    5px 0,
+    calc(100% - 5px) 0,
+    100% 5px,
+    100% calc(100% - 5px),
+    calc(100% - 5px) 100%,
+    5px 100%,
+    0 calc(100% - 5px),
+    0 5px
+  );
 }
 .pill-shape-glyph.is-split {
   border: none;
@@ -3319,7 +3409,10 @@ body.is-note-dragging * {
   background: var(--aui-canvas);
   color: var(--aui-ink-secondary);
   cursor: pointer;
-  transition: border-color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    border-color var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .pill-anim-card:hover {
@@ -3482,7 +3575,10 @@ body.is-note-dragging * {
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
 }
 
 .settings-nav-item:hover {
@@ -3615,7 +3711,9 @@ body.is-note-dragging * {
   border: 1px solid var(--aui-border-strong);
   background: var(--aui-inset);
   cursor: pointer;
-  transition: background var(--aui-dur-fast) var(--aui-ease), border-color var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
   padding: 0;
   flex-shrink: 0;
 }
@@ -3628,7 +3726,9 @@ body.is-note-dragging * {
   height: 14px;
   border-radius: 99px;
   background: var(--aui-ink-muted);
-  transition: transform var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    transform var(--aui-dur-fast) var(--aui-ease),
+    background var(--aui-dur-fast) var(--aui-ease);
 }
 .aui-switch.is-on {
   background: var(--aui-accent);
@@ -3664,7 +3764,9 @@ body.is-note-dragging * {
   border-bottom: 1px solid var(--aui-border-subtle);
   background: var(--aui-canvas);
   cursor: grab;
-  transition: background var(--aui-dur-fast) var(--aui-ease), opacity var(--aui-dur-fast) var(--aui-ease);
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    opacity var(--aui-dur-fast) var(--aui-ease);
 }
 
 .ribbon-config-row:last-child {
@@ -4099,7 +4201,8 @@ body.is-note-dragging * {
 @media (prefers-reduced-motion: no-preference) {
   .editor-ctx-tool,
   .editor-ctx-case-btn {
-    transition: background var(--aui-dur-fast) var(--aui-ease),
+    transition:
+      background var(--aui-dur-fast) var(--aui-ease),
       color var(--aui-dur-fast) var(--aui-ease),
       border-color var(--aui-dur-fast) var(--aui-ease);
   }

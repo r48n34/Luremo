@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronDown,
-  ChevronRight,
-  FileCode2,
-  FileText,
-  Folder,
-  Search,
-  X,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, FileCode2, FileText, Folder, Search, X } from "lucide-react";
 import { isMdxPath } from "../../lib/noteFormat";
 import {
   collectVaultFolders,
@@ -41,7 +33,10 @@ function HighlightedText({
   query: string;
   matchCase: boolean;
 }) {
-  const parts = useMemo(() => splitHighlightParts(text, query, matchCase), [text, query, matchCase]);
+  const parts = useMemo(
+    () => splitHighlightParts(text, query, matchCase),
+    [text, query, matchCase],
+  );
   return (
     <>
       {parts.map((part, idx) =>
@@ -193,14 +188,16 @@ export function NoteSearchPanel({
   const filteredScopeNotes = useMemo(() => {
     const q = scopeFilter.trim().toLowerCase();
     return q
-      ? allNotes.filter(
-          (n) => n.name.toLowerCase().includes(q) || n.path.toLowerCase().includes(q),
-        )
+      ? allNotes.filter((n) => n.name.toLowerCase().includes(q) || n.path.toLowerCase().includes(q))
       : allNotes;
   }, [allNotes, scopeFilter]);
 
   const activeScopeCount =
-    scopeMode === "folders" ? selectedFolders.length : scopeMode === "files" ? selectedFiles.length : 0;
+    scopeMode === "folders"
+      ? selectedFolders.length
+      : scopeMode === "files"
+        ? selectedFiles.length
+        : 0;
 
   return (
     <div className="note-search-panel">
@@ -333,7 +330,11 @@ export function NoteSearchPanel({
         )}
 
         {scopeMode !== "all" && pickerOpen && (
-          <div className="note-search-picker" role="region" aria-label={`Select ${scopeMode} to search`}>
+          <div
+            className="note-search-picker"
+            role="region"
+            aria-label={`Select ${scopeMode} to search`}
+          >
             <input
               className="aui-input note-search-picker-filter"
               placeholder={scopeMode === "folders" ? "Filter folders..." : "Filter files..."}
@@ -372,7 +373,10 @@ export function NoteSearchPanel({
                     {isMdxPath(note.path) ? (
                       <FileCode2 size={12} style={{ flexShrink: 0, color: "var(--aui-accent)" }} />
                     ) : (
-                      <FileText size={12} style={{ flexShrink: 0, color: "var(--aui-ink-muted)" }} />
+                      <FileText
+                        size={12}
+                        style={{ flexShrink: 0, color: "var(--aui-ink-muted)" }}
+                      />
                     )}
                     <span className="note-search-picker-label" title={note.path}>
                       {note.name}
@@ -429,11 +433,7 @@ export function NoteSearchPanel({
       </div>
 
       <div className="sidebar-content note-search-results">
-        {error && (
-          <div className="note-search-empty note-search-error">
-            Search failed: {error}
-          </div>
-        )}
+        {error && <div className="note-search-empty note-search-error">Search failed: {error}</div>}
 
         {!error && needsScopePick && (
           <div className="note-search-empty">

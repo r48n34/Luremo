@@ -19,8 +19,7 @@ export function fuzzyScore(query: string, target: string): number {
 
   const subIdx = t.indexOf(q);
   if (subIdx !== -1) {
-    const boundaryBonus =
-      subIdx === 0 || BOUNDARY_RE.test(t[subIdx - 1]) ? 120 : 0;
+    const boundaryBonus = subIdx === 0 || BOUNDARY_RE.test(t[subIdx - 1]) ? 120 : 0;
     return Math.max(1, 350 + boundaryBonus - subIdx * 2);
   }
 
@@ -42,11 +41,7 @@ export function fuzzyScore(query: string, target: string): number {
   return qi === q.length ? Math.max(1, score - t.length * 0.25) : 0;
 }
 
-export function fuzzyFilter<T>(
-  items: T[],
-  query: string,
-  getText: (item: T) => string
-): T[] {
+export function fuzzyFilter<T>(items: T[], query: string, getText: (item: T) => string): T[] {
   const trimmed = query.trim();
   if (!trimmed) return items;
 

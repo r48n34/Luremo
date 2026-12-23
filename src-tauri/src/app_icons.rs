@@ -191,7 +191,7 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     use windows::{
         core::{Interface, PCWSTR},
         Win32::{
-            Foundation::{RPC_E_CHANGED_MODE, SIZE, S_FALSE, S_OK},
+            Foundation::{SIZE, S_FALSE, S_OK},
             Graphics::Gdi::{
                 CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, GetObjectW, BITMAP,
                 BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
@@ -221,13 +221,7 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     impl ComGuard {
         fn init() -> Self {
             let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            if hr == S_OK || hr == S_FALSE {
-                Self(true)
-            } else if hr == RPC_E_CHANGED_MODE {
-                Self(false)
-            } else {
-                Self(false)
-            }
+            Self(hr == S_OK || hr == S_FALSE)
         }
     }
     impl Drop for ComGuard {
@@ -356,11 +350,8 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     fn bgra_to_rgba(bgra: &[u8], unpremultiply: bool) -> (Vec<u8>, bool) {
         let mut has_alpha = false;
         let mut all_premultiplied = true;
-        for px in bgra.chunks_exact(4) {
-            let b = px[0];
-            let g = px[1];
-            let r = px[2];
-            let a = px[3];
+        let (pixels, _) = bgra.as_chunks::<4>();
+        for &[b, g, r, a] in pixels {
             if a > 0 {
                 has_alpha = true;
             }
@@ -371,8 +362,7 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
 
         let should_unpremultiply = unpremultiply && has_alpha && all_premultiplied;
         let mut rgba = Vec::with_capacity(bgra.len());
-        for px in bgra.chunks_exact(4) {
-            let (b, g, r, a) = (px[0], px[1], px[2], px[3]);
+        for &[b, g, r, a] in pixels {
             if should_unpremultiply && a > 0 && a < 255 {
                 let af = a as u32;
                 let half = af / 2;
@@ -648,10 +638,10 @@ mod tests {
             let (rgba, w, h) = extract_rgba(target).expect("icon rgba");
             let mut opaque = 0usize;
             let mut unique_rgb = HashSet::new();
-            for px in rgba.chunks_exact(4) {
-                if px[3] > 0 {
+            for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+                if a > 0 {
                     opaque += 1;
-                    unique_rgb.insert((px[0], px[1], px[2]));
+                    unique_rgb.insert((r, g, b));
                 }
             }
             let url = extract_icon_data_url(target).expect("icon data url");

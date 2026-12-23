@@ -1,6 +1,4 @@
-export type TransformResult =
-  | { ok: true; value: string }
-  | { ok: false; error: string };
+export type TransformResult = { ok: true; value: string } | { ok: false; error: string };
 
 export function formatJson(raw: string, indent = 2): TransformResult {
   if (!raw.trim()) return { ok: false, error: "Enter JSON input first." };
@@ -36,7 +34,8 @@ export function encodeBase64Utf8(raw: string): TransformResult {
 export function decodeBase64Utf8(raw: string): TransformResult {
   const cleaned = raw.trim().replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
   if (!cleaned) return { ok: false, error: "Enter Base64 input first." };
-  const padded = cleaned.length % 4 === 0 ? cleaned : cleaned + "=".repeat(4 - (cleaned.length % 4));
+  const padded =
+    cleaned.length % 4 === 0 ? cleaned : cleaned + "=".repeat(4 - (cleaned.length % 4));
   try {
     const binary = atob(padded);
     const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
@@ -70,7 +69,9 @@ export interface DecodedJwt {
   isExpired: boolean | null;
 }
 
-export function decodeJwt(token: string): { ok: true; value: DecodedJwt } | { ok: false; error: string } {
+export function decodeJwt(
+  token: string,
+): { ok: true; value: DecodedJwt } | { ok: false; error: string } {
   const parts = token.trim().split(".");
   if (parts.length < 2 || parts.length > 3) {
     return { ok: false, error: "JWT must have 2 or 3 dot-separated segments." };

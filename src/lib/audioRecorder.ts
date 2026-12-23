@@ -1,8 +1,4 @@
-import type {
-  RecordingChannels,
-  RecordingFormat,
-  RecordingSampleRate,
-} from "../types";
+import type { RecordingChannels, RecordingFormat, RecordingSampleRate } from "../types";
 
 export interface RecordingSettings {
   format: RecordingFormat;
@@ -229,7 +225,9 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(parts.join(""));
 }
 
-export function normalizeRecordingSettings(raw: Partial<RecordingSettings> | null | undefined): RecordingSettings {
+export function normalizeRecordingSettings(
+  raw: Partial<RecordingSettings> | null | undefined,
+): RecordingSettings {
   const format: RecordingFormat =
     raw?.format && RECORDING_FORMAT_OPTIONS.some((opt) => opt.id === raw.format)
       ? raw.format
@@ -251,9 +249,7 @@ export function normalizeRecordingSettings(raw: Partial<RecordingSettings> | nul
     bitrateKbps,
     deviceId: typeof raw?.deviceId === "string" ? raw.deviceId : "",
     filePrefix:
-      typeof raw?.filePrefix === "string"
-        ? raw.filePrefix
-        : DEFAULT_RECORDING_SETTINGS.filePrefix,
+      typeof raw?.filePrefix === "string" ? raw.filePrefix : DEFAULT_RECORDING_SETTINGS.filePrefix,
     echoCancellation:
       typeof raw?.echoCancellation === "boolean"
         ? raw.echoCancellation

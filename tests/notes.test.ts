@@ -151,17 +151,42 @@ test("note drag helpers move notes across folders and detect drops outside windo
   expect(moveNoteTargetPath("Inbox/Todo.md", "inbox")).toBeNull();
 
   // resolveNoteDropDir distinguishes folder rows, sibling notes, root space, and outside
-  expect(resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "My Items", inRootContainer: true })).toBeNull();
-  expect(resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "My Items", inRootContainer: true })).toBeNull();
-  expect(resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "Projects", inRootContainer: true })).toBe("Projects");
-  expect(resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "Projects", inRootContainer: true })).toBe("Projects");
-  expect(resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "My Items/Sub", inRootContainer: true })).toBe("My Items/Sub");
-  expect(resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "", inRootContainer: true })).toBe("");
+  expect(
+    resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "My Items", inRootContainer: true }),
+  ).toBeNull();
+  expect(
+    resolveNoteDropDir("My Items/Good md.mdx", {
+      noteParentDir: "My Items",
+      inRootContainer: true,
+    }),
+  ).toBeNull();
+  expect(
+    resolveNoteDropDir("My Items/Good md.mdx", { folderPath: "Projects", inRootContainer: true }),
+  ).toBe("Projects");
+  expect(
+    resolveNoteDropDir("My Items/Good md.mdx", {
+      noteParentDir: "Projects",
+      inRootContainer: true,
+    }),
+  ).toBe("Projects");
+  expect(
+    resolveNoteDropDir("My Items/Good md.mdx", {
+      folderPath: "My Items/Sub",
+      inRootContainer: true,
+    }),
+  ).toBe("My Items/Sub");
+  expect(
+    resolveNoteDropDir("My Items/Good md.mdx", { noteParentDir: "", inRootContainer: true }),
+  ).toBe("");
   expect(resolveNoteDropDir("My Items/Good md.mdx", { inRootContainer: true })).toBe("");
   expect(resolveNoteDropDir("My Items/Good md.mdx", { inRootContainer: false })).toBeNull();
   expect(resolveNoteDropDir("Welcome.md", { inRootContainer: true })).toBeNull();
-  expect(resolveNoteDropDir("Welcome.md", { folderPath: "My Items", inRootContainer: true })).toBe("My Items");
-  expect(resolveNoteDropDir("Welcome.md", { noteParentDir: "My Items", inRootContainer: true })).toBe("My Items");
+  expect(resolveNoteDropDir("Welcome.md", { folderPath: "My Items", inRootContainer: true })).toBe(
+    "My Items",
+  );
+  expect(
+    resolveNoteDropDir("Welcome.md", { noteParentDir: "My Items", inRootContainer: true }),
+  ).toBe("My Items");
 
   const tabs = [
     { path: "a.md", name: "a", content: "", savedContent: "", modifiedAt: "" },
@@ -318,7 +343,9 @@ test("MDX parser extracts frontmatter and imports and tokenizer handles MDX loss
 });
 
 test("noteTree helpers normalize prefs, filter by format, sort, flatten, and build templates", () => {
-  expect(normalizeNoteTreePrefs({ sort: "invalid", format: "mdx", display: "list", showMeta: 1 })).toEqual({
+  expect(
+    normalizeNoteTreePrefs({ sort: "invalid", format: "mdx", display: "list", showMeta: 1 }),
+  ).toEqual({
     sort: "name-asc",
     format: "mdx",
     display: "list",
@@ -423,14 +450,20 @@ test("textFormat toggles inline effects cleanly and detects nested active styles
   expect(getActiveInlineFormats(bolded.text, bolded.start, bolded.end).italic).toBe(false);
 
   // Stack highlight on top of bold
-  const both = applyEditResult(bolded.text, applyInlineFormat(bolded.text, bolded.start, bolded.end, "highlight"));
+  const both = applyEditResult(
+    bolded.text,
+    applyInlineFormat(bolded.text, bolded.start, bolded.end, "highlight"),
+  );
   expect(both.text).toBe("Toggle **==the sidebar==** now");
   const activeBoth = getActiveInlineFormats(both.text, both.start, both.end);
   expect(activeBoth.bold).toBe(true);
   expect(activeBoth.highlight).toBe(true);
 
   // Toggle bold off while leaving highlight intact AND keeping inner words selected
-  const onlyHl = applyEditResult(both.text, applyInlineFormat(both.text, both.start, both.end, "bold"));
+  const onlyHl = applyEditResult(
+    both.text,
+    applyInlineFormat(both.text, both.start, both.end, "bold"),
+  );
   expect(onlyHl.text).toBe("Toggle ==the sidebar== now");
   expect(onlyHl.text.slice(onlyHl.start, onlyHl.end)).toBe("the sidebar");
   expect(getActiveInlineFormats(onlyHl.text, onlyHl.start, onlyHl.end).bold).toBe(false);
@@ -445,7 +478,10 @@ test("textFormat toggles inline effects cleanly and detects nested active styles
   expect(unwrapOuter.text.slice(unwrapOuter.start, unwrapOuter.end)).toBe("the sidebar");
 
   // Trailing whitespace is trimmed outside markers
-  const spaced = applyEditResult("hello world", applyInlineFormat("hello world", 0, 6, "underline"));
+  const spaced = applyEditResult(
+    "hello world",
+    applyInlineFormat("hello world", 0, 6, "underline"),
+  );
   expect(spaced.text).toBe("<u>hello</u> world");
 
   // Clear formatting strips nested markers
@@ -471,7 +507,10 @@ test("textFormat applies line blocks, links, code blocks, case transforms, and c
   const multi = "one\ntwo";
   const bullets = applyEditResult(multi, applyLineBlock(multi, 0, multi.length, "bullet"));
   expect(bullets.text).toBe("- one\n- two");
-  const tasks = applyEditResult(bullets.text, applyLineBlock(bullets.text, 0, bullets.text.length, "task"));
+  const tasks = applyEditResult(
+    bullets.text,
+    applyLineBlock(bullets.text, 0, bullets.text.length, "task"),
+  );
   expect(tasks.text).toBe("- [ ] one\n- [ ] two");
 
   // Link selects placeholder URL
@@ -482,7 +521,10 @@ test("textFormat applies line blocks, links, code blocks, case transforms, and c
   // Code block wraps and toggles off
   const fenced = applyEditResult("const x = 1;", applyCodeBlockFormat("const x = 1;", 0, 12));
   expect(fenced.text).toBe("```\nconst x = 1;\n```");
-  const unfenced = applyEditResult(fenced.text, applyCodeBlockFormat(fenced.text, fenced.start, fenced.end));
+  const unfenced = applyEditResult(
+    fenced.text,
+    applyCodeBlockFormat(fenced.text, fenced.start, fenced.end),
+  );
   expect(unfenced.text).toBe("const x = 1;");
 
   // Case transforms
@@ -491,7 +533,10 @@ test("textFormat applies line blocks, links, code blocks, case transforms, and c
   expect(transformTextCase("toggle the sidebar", 0, 18, "title").insert).toBe("Toggle The Sidebar");
 
   // Menu position clamps and flips inside viewport
-  expect(computeContextMenuPosition(100, 100, 240, 280, 1200, 800)).toEqual({ left: 100, top: 100 });
+  expect(computeContextMenuPosition(100, 100, 240, 280, 1200, 800)).toEqual({
+    left: 100,
+    top: 100,
+  });
   const flipped = computeContextMenuPosition(1150, 760, 240, 280, 1200, 800);
   expect(flipped.left).toBe(952);
   expect(flipped.top).toBe(474);
@@ -524,7 +569,9 @@ test("cursor at index 0 with leading newline stays on line 1, and bare tasks/CRL
 
 test("noteTree custom order sorts folders and notes, reorders leaves, and migrates keys on rename/move", () => {
   expect(normalizeNoteTreePrefs({ sort: "custom" }).sort).toBe("custom");
-  expect(normalizeCustomOrder({ "My Items\\": ["b.md", "", 42 as unknown as string, "a.md"] })).toEqual({
+  expect(
+    normalizeCustomOrder({ "My Items\\": ["b.md", "", 42 as unknown as string, "a.md"] }),
+  ).toEqual({
     "My Items": ["b.md", "a.md"],
   });
 
@@ -690,9 +737,7 @@ test("noteSearch searches titles and content, respects scope and case, overlays 
   expect(hit?.titleMatched).toBe(true);
   expect(hit?.matchCount).toBe(2);
   expect(hit?.parentDir).toBe("Recipes");
-  expect(hit?.matches).toEqual([
-    { line: 3, text: "I like green apple and red Apple." },
-  ]);
+  expect(hit?.matches).toEqual([{ line: 3, text: "I like green apple and red Apple." }]);
 
   const caseSensitive = searchNoteContent(
     "Recipes/Apple Pie.md",

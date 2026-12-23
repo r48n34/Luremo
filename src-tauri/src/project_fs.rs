@@ -148,10 +148,7 @@ fn should_include_rel(
     exclude_patterns: &[String],
 ) -> bool {
     let rel_lower = rel_path.to_ascii_lowercase();
-    let name_lower = rel_lower
-        .rsplit('/')
-        .next()
-        .unwrap_or(&rel_lower);
+    let name_lower = rel_lower.rsplit('/').next().unwrap_or(&rel_lower);
     if !include_patterns.is_empty()
         && !include_patterns
             .iter()
@@ -174,7 +171,9 @@ fn is_noisy_content_file(rel_path: &str) -> bool {
         .next()
         .unwrap_or(rel_path)
         .to_ascii_lowercase();
-    NOISY_CONTENT_FILES.contains(&name_lower.as_str()) || name_lower.ends_with(".min.js") || name_lower.ends_with(".min.css")
+    NOISY_CONTENT_FILES.contains(&name_lower.as_str())
+        || name_lower.ends_with(".min.js")
+        || name_lower.ends_with(".min.css")
 }
 
 fn has_git_repo(start_dir: &Path) -> bool {
@@ -826,7 +825,9 @@ fn search_global_inner(
             {
                 let snippet: String = line.trim().chars().take(MAX_SEARCH_LINE_CHARS).collect();
                 let trim_delta = line.len().saturating_sub(line.trim_start().len());
-                let trimmed_col = col.saturating_sub(line[..trim_delta].chars().count()).max(1);
+                let trimmed_col = col
+                    .saturating_sub(line[..trim_delta].chars().count())
+                    .max(1);
                 content_matches.push(ProjectTextMatch {
                     rel_path: rel_path.clone(),
                     line: idx + 1,
@@ -1104,8 +1105,11 @@ mod tests {
         let root = dir.path().to_string_lossy().to_string();
         fs::create_dir_all(dir.path().join("src")).unwrap();
         fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
-        fs::write(dir.path().join("src/main.rs"), "fn main() {\n    println!(\"needle\");\n}\n")
-            .unwrap();
+        fs::write(
+            dir.path().join("src/main.rs"),
+            "fn main() {\n    println!(\"needle\");\n}\n",
+        )
+        .unwrap();
         fs::write(dir.path().join("node_modules/pkg/index.js"), "needle").unwrap();
         fs::write(dir.path().join("bin.dat"), b"needle\0bytes").unwrap();
 

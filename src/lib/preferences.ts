@@ -1,4 +1,14 @@
-import { Activity, AppWindow, Bookmark, Camera, Clock3, FileText, Gauge, SquareTerminal, Wrench } from "lucide-react";
+import {
+  Activity,
+  AppWindow,
+  Bookmark,
+  Camera,
+  Clock3,
+  FileText,
+  Gauge,
+  SquareTerminal,
+  Wrench,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLocal } from "./workbench";
 
@@ -26,15 +36,50 @@ export interface RibbonMenuItem {
 }
 
 export const RIBBON_ITEMS: readonly RibbonItemMeta[] = [
-  { id: "notes", label: "Notes Vault", description: "Browse and edit Markdown notes", icon: FileText },
-  { id: "apps", label: "Applications", description: "Pin and launch desktop shortcuts", icon: AppWindow },
-  { id: "bookmarks", label: "Bookmarks", description: "Save and pin frequently accessed websites", icon: Bookmark },
-  { id: "terminal", label: "Terminals", description: "Multi-pane terminal sessions", icon: SquareTerminal },
+  {
+    id: "notes",
+    label: "Notes Vault",
+    description: "Browse and edit Markdown notes",
+    icon: FileText,
+  },
+  {
+    id: "apps",
+    label: "Applications",
+    description: "Pin and launch desktop shortcuts",
+    icon: AppWindow,
+  },
+  {
+    id: "bookmarks",
+    label: "Bookmarks",
+    description: "Save and pin frequently accessed websites",
+    icon: Bookmark,
+  },
+  {
+    id: "terminal",
+    label: "Terminals",
+    description: "Multi-pane terminal sessions",
+    icon: SquareTerminal,
+  },
   { id: "jobs", label: "Scheduled jobs", description: "Run scripts on a schedule", icon: Clock3 },
   { id: "usage", label: "AI usage", description: "Check CLI and API provider usage", icon: Gauge },
-  { id: "monitor", label: "System monitor", description: "CPU, GPU, memory, network, and storage", icon: Activity },
-  { id: "screenshot", label: "Screenshots", description: "Capture screen, configure hotkeys, and browse history", icon: Camera },
-  { id: "tools", label: "Tools", description: "Media converters, audio extractor, and dev utilities", icon: Wrench },
+  {
+    id: "monitor",
+    label: "System monitor",
+    description: "CPU, GPU, memory, network, and storage",
+    icon: Activity,
+  },
+  {
+    id: "screenshot",
+    label: "Screenshots",
+    description: "Capture screen, configure hotkeys, and browse history",
+    icon: Camera,
+  },
+  {
+    id: "tools",
+    label: "Tools",
+    description: "Media converters, audio extractor, and dev utilities",
+    icon: Wrench,
+  },
 ] as const;
 
 const RIBBON_IDS = new Set<string>(RIBBON_ITEMS.map((item) => item.id));
@@ -127,10 +172,7 @@ export function useRibbonMenu() {
 
 export type ActiveRibbonItem = RibbonItemId | "sync" | "settings";
 
-export function shouldShowSidebar(
-  mainView: ActiveRibbonItem,
-  sidebarOpen: boolean,
-): boolean {
+export function shouldShowSidebar(mainView: ActiveRibbonItem, sidebarOpen: boolean): boolean {
   return sidebarOpen && (mainView === "notes" || mainView === "terminal");
 }
 
@@ -508,7 +550,10 @@ export function toggleMonitorItem(
 }
 
 export function useMonitorVisibility() {
-  const [raw, setRaw] = useLocal<MonitorVisibility>("monitorVisibility", defaultMonitorVisibility());
+  const [raw, setRaw] = useLocal<MonitorVisibility>(
+    "monitorVisibility",
+    defaultMonitorVisibility(),
+  );
   const visibility = normalizeMonitorVisibility(raw);
   const toggle = (id: MonitorItemId) =>
     setRaw((prev) => toggleMonitorItem(normalizeMonitorVisibility(prev), id));
@@ -549,7 +594,8 @@ export interface StatusBarStatItem {
   warn: boolean;
 }
 
-const formatGiB = (n: number) => `${(Number.isFinite(n) && n > 0 ? n / 1073741824 : 0).toFixed(1)} GiB`;
+const formatGiB = (n: number) =>
+  `${(Number.isFinite(n) && n > 0 ? n / 1073741824 : 0).toFixed(1)} GiB`;
 const formatShortSpeed = (n: number) => {
   const safe = Number.isFinite(n) && n > 0 ? n : 0;
   return safe >= 1048576 ? `${(safe / 1048576).toFixed(1)}M/s` : `${(safe / 1024).toFixed(0)}K/s`;

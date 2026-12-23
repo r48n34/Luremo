@@ -178,7 +178,9 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   const handleChangeContent = useCallback(
     (path: string, content: string) => {
       saves.schedule(path, content);
-      setTab((prev) => (prev && prev.path === path ? { ...prev, content, saveFailed: false } : prev));
+      setTab((prev) =>
+        prev && prev.path === path ? { ...prev, content, saveFailed: false } : prev,
+      );
     },
     [saves],
   );
