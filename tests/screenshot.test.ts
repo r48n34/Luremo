@@ -6,9 +6,11 @@ import {
   findHotkeyConflicts,
   formatSubfolderPreview,
   keyboardEventToAccelerator,
+  mergeScreenshotCapture,
   previewFilenamePattern,
   sanitizePreviewSegment,
 } from "../src/lib/screenshot";
+import { createScreenshotSettings } from "../src/lib/screenshotSettings";
 import type { ScreenshotHistoryItem } from "../src/types";
 
 test("screenshot section is registered in ribbon and home targets", () => {
@@ -42,6 +44,8 @@ test("sanitizePreviewSegment strips illegal chars and reserved device names", ()
   expect(sanitizePreviewSegment("CON")).toBe("_CON");
   expect(sanitizePreviewSegment("a<b>c:d/e\\f|g?h*i")).toBe("a_b_c_d_e_f_g_h_i");
   expect(sanitizePreviewSegment("   ...   ")).toBe("screenshot");
+  expect(sanitizePreviewSegment("a\u007fb")).toBe("a_b");
+  expect(sanitizePreviewSegment("a📷b", 2)).toBe("a📷");
 });
 
 test("keyboardEventToAccelerator converts valid shortcuts and rejects bare letters", () => {
@@ -148,4 +152,76 @@ test("filterScreenshotHistory filters by query and missing files", () => {
   expect(filterScreenshotHistory(items, "beta", "all").map((i) => i.id)).toEqual(["2"]);
   expect(filterScreenshotHistory(items, "jpeg", "all").map((i) => i.id)).toEqual(["2"]);
   expect(filterScreenshotHistory(items, "", "missing").map((i) => i.id)).toEqual(["2"]);
+
+  const capture = { item: items[1], removedIds: ["1"], lastRegion: null, warning: null };
+  expect(mergeScreenshotCapture(items, capture)).toEqual([items[1]]);
+  expect(mergeScreenshotCapture([], capture)).toEqual([items[1]]);
+});
+
+test("flushing delayed screenshot settings saves the latest edit once", async () => {
+  const writes: string[] = [];
+  const store = createScreenshotSettings(
+    defaultScreenshotConfig(),
+    async (config) => {
+      writes.push(config.filenamePattern);
+      return config;
+    },
+    () => {},
+    () => {},
+  );
+  store.update({ filenamePattern: "s" }, 250);
+  store.update({ filenamePattern: "shot" }, 250);
+  expect(await store.flush()).toBe(true);
+  expect(await store.flush()).toBe(true);
+  expect(writes).toEqual(["shot"]);
+});
+
+test("queued settings saves preserve newer edits and independent native updates", async () => {
+  const writes: number[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const store = createScreenshotSettings(
+    defaultScreenshotConfig(),
+    async (config) => {
+      writes.push(config.delaySecs);
+      await gate;
+      return config;
+    },
+    () => {},
+    () => {},
+  );
+  const first = store.update({ delaySecs: 1 });
+  const last = store.update({ delaySecs: 5 });
+  const lastRegion = { x: -30, y: 100, width: 20, height: 20 };
+  store.syncNative({ lastRegion });
+  await Promise.resolve();
+  expect(writes).toEqual([1]);
+  release();
+  await first;
+  expect(store.current.delaySecs).toBe(5);
+  await last;
+  expect(writes).toEqual([1, 5]);
+  expect(store.current.lastRegion).toEqual(lastRegion);
+});
+
+test("failed optimistic settings writes restore the last confirmed values", async () => {
+  const errors: unknown[] = [];
+  const store = createScreenshotSettings(
+    defaultScreenshotConfig(),
+    async (config) => {
+      if (config.saveDir) throw new Error("invalid folder");
+      return config;
+    },
+    () => {},
+    (error) => errors.push(error),
+  );
+  await store.update({ format: "jpeg" });
+  const pending = store.update({ saveDir: "relative" });
+  expect(store.current.saveDir).toBe("relative");
+  expect(await pending).toBe(false);
+  expect(store.current.saveDir).toBeNull();
+  expect(store.current.format).toBe("jpeg");
+  expect(errors).toHaveLength(1);
 });

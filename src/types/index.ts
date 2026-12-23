@@ -609,6 +609,8 @@ export interface ScreenshotHistoryItem {
 export interface ScreenshotCaptureResult {
   item: ScreenshotHistoryItem;
   warning: string | null;
+  removedIds: string[];
+  lastRegion: SavedRegion | null;
 }
 
 export interface HotkeyStatus {

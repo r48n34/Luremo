@@ -1,5 +1,6 @@
 import type {
   HotkeyBinding,
+  ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotFormat,
   ScreenshotHistoryItem,
@@ -8,9 +9,7 @@ import type {
   SubfolderPattern,
 } from "../types";
 
-export type ScreenshotHotkeyActionId =
-  | "screenshot.region"
-  | "screenshot.lastRegion";
+export type ScreenshotHotkeyActionId = "screenshot.region" | "screenshot.lastRegion";
 
 export interface ScreenshotHotkeyMeta {
   actionId: ScreenshotHotkeyActionId;
@@ -121,10 +120,13 @@ export function formatExt(format: ScreenshotFormat): string {
 }
 
 export function sanitizePreviewSegment(raw: string, maxChars = 120): string {
-  const replaced = raw.replace(/[\x00-\x1f<>:"/\\|?*]/g, "_");
+  const replaced = raw.replace(/[\p{Cc}<>:"/\\|?*]/gu, "_");
   const collapsed = replaced.trim().split(/\s+/).join("_");
   const trimmed = collapsed.replace(/^[. _]+|[. _]+$/g, "");
-  const shortened = trimmed.slice(0, maxChars).replace(/^[. _]+|[. _]+$/g, "");
+  const shortened = Array.from(trimmed)
+    .slice(0, maxChars)
+    .join("")
+    .replace(/^[. _]+|[. _]+$/g, "");
   if (!shortened) return "screenshot";
   const stem = shortened.toUpperCase().split(".")[0];
   if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem)) {
@@ -172,7 +174,9 @@ export function previewFilenamePattern(
   const mi = String(now.getMinutes()).padStart(2, "0");
   const s = String(now.getSeconds()).padStart(2, "0");
 
-  const rawPattern = config.filenamePattern.trim() || "screenshot_%y-%mo-%d_%h-%mi-%s";
+  const rawPattern =
+    Array.from(config.filenamePattern.trim()).slice(0, 120).join("") ||
+    "screenshot_%y-%mo-%d_%h-%mi-%s";
   const tokenMap: Record<string, string> = {
     "%mode": modeToken,
     "%rand": rand,
@@ -335,8 +339,7 @@ export function keyboardEventToAccelerator(e: {
   if (e.altKey) mods.push("Alt");
   if (e.shiftKey) mods.push("Shift");
 
-  const isStandaloneAllowed =
-    /^F([1-9]|1[0-9]|2[0-4])$/.test(mainKey) || mainKey === "PrintScreen";
+  const isStandaloneAllowed = /^F([1-9]|1[0-9]|2[0-4])$/.test(mainKey) || mainKey === "PrintScreen";
   if (mods.length === 0 && !isStandaloneAllowed) {
     return null;
   }
@@ -363,15 +366,25 @@ export function filterScreenshotHistory(
   });
 }
 
+export function mergeScreenshotCapture(
+  items: readonly ScreenshotHistoryItem[],
+  { item, removedIds }: ScreenshotCaptureResult,
+): ScreenshotHistoryItem[] {
+  const removed = new Set(removedIds);
+  removed.add(item.id);
+  return [item, ...items.filter((old) => !removed.has(old.id))];
+}
+
+const timestampFormatter = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
 export function formatScreenshotTimestamp(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+  return Number.isNaN(d.getTime()) ? iso : timestampFormatter.format(d);
 }

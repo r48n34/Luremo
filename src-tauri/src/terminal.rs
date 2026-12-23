@@ -108,6 +108,17 @@ impl Drop for Session {
 #[derive(Clone, Default)]
 pub struct Sessions(Arc<Mutex<HashMap<String, Session>>>);
 
+fn owned_session<'a>(
+    sessions: &'a HashMap<String, Session>,
+    id: &str,
+    owner: &str,
+) -> Result<Option<&'a Session>, String> {
+    match sessions.get(id) {
+        Some(session) if session.owner_window != owner => Err("Session ended".into()),
+        session => Ok(session),
+    }
+}
+
 impl Sessions {
     pub fn close_all(&self) {
         let sessions: Vec<Session> = {
@@ -486,11 +497,11 @@ pub fn terminal_input(
     data: String,
 ) -> Result<(), String> {
     crate::require_main_or_editor_window(&window)?;
-    let mut sessions = state
+    let sessions = state
         .0
         .lock()
         .map_err(|_| "Terminal state unavailable".to_string())?;
-    let session = sessions.get_mut(&id).ok_or("Session ended")?;
+    let session = owned_session(&sessions, &id, window.label())?.ok_or("Session ended")?;
     session.writer.try_send(data).map_err(|e| e.to_string())
 }
 
@@ -503,9 +514,12 @@ pub fn resize_terminal(
     rows: u16,
 ) -> Result<(), String> {
     crate::require_main_or_editor_window(&window)?;
-    let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(session) = sessions.get_mut(&id) {
-        let _ = session.master.resize(size(cols, rows));
+    let sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(session) = owned_session(&sessions, &id, window.label())? {
+        session
+            .master
+            .resize(size(cols, rows))
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -517,11 +531,11 @@ pub async fn close_terminal(
     id: String,
 ) -> Result<(), String> {
     crate::require_main_or_editor_window(&window)?;
-    let session = state
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&id);
+    let session = {
+        let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        owned_session(&sessions, &id, window.label())?;
+        sessions.remove(&id)
+    };
     if let Some(session) = session {
         // Detach drop so Windows ConPTY teardown never blocks IPC or window close.
         std::thread::spawn(move || drop(session));
@@ -600,7 +614,9 @@ mod tests {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 }
                 let map = state.0.lock().unwrap();
-                let session = &map[&key];
+                assert!(owned_session(&map, &key, "other-window").is_err());
+                assert!(owned_session(&map, "missing", "test").unwrap().is_none());
+                let session = owned_session(&map, &key, "test").unwrap().unwrap();
                 session.master.resize(size(90, 25)).unwrap();
                 session
                     .writer

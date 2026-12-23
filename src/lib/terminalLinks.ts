@@ -26,7 +26,12 @@ function overlapsAny(start: number, end: number, spans: { start: number; end: nu
 
 function isLikelyFalsePositive(rawPath: string): boolean {
   const lower = rawPath.toLowerCase();
-  if (lower.startsWith("http:") || lower.startsWith("https:") || lower.startsWith("ws:") || lower.startsWith("wss:")) {
+  if (
+    lower.startsWith("http:") ||
+    lower.startsWith("https:") ||
+    lower.startsWith("ws:") ||
+    lower.startsWith("wss:")
+  ) {
     return true;
   }
   // Ignore pure numeric dotted tokens like "12.34:56" or "1.0.2:8080"
@@ -40,7 +45,9 @@ function isLikelyFalsePositive(rawPath: string): boolean {
   // Ignore common TLD:port matches without directory separators (e.g. "example.com:443")
   if (!rawPath.includes("/") && !rawPath.includes("\\")) {
     const ext = rawPath.split(".").pop()?.toLowerCase() ?? "";
-    if (["com", "org", "net", "io", "dev", "app", "local", "internal", "exe", "dll"].includes(ext)) {
+    if (
+      ["com", "org", "net", "io", "dev", "app", "local", "internal", "exe", "dll"].includes(ext)
+    ) {
       return true;
     }
   }
@@ -48,7 +55,7 @@ function isLikelyFalsePositive(rawPath: string): boolean {
 }
 
 export function findTerminalFileLinks(text: string): TerminalFileLink[] {
-  if (!text) return [];
+  if (!text.includes(":") && !text.includes("(") && !text.includes("File")) return [];
 
   const blocked: { start: number; end: number }[] = [];
   for (const m of text.matchAll(HTTP_URL_RE)) {
@@ -99,26 +106,28 @@ export function findTerminalFileLinks(text: string): TerminalFileLink[] {
   return results;
 }
 
-export function normalizeRelativeLinkPath(root: string, linkPath: string): string | null {
-  const cleanRoot = root.replace(/\\/g, "/").replace(/\/+$/, "");
-  const cleanLink = linkPath.replace(/\\/g, "/").trim();
-  if (!cleanLink) return null;
+export function normalizeRelativeLinkPath(
+  root: string,
+  linkPath: string,
+  cwd = root,
+): string | null {
+  const base = root.replace(/\\/g, "/").replace(/\/+$/, "");
+  const link = linkPath.trim().replace(/\\/g, "/");
+  if (!root.trim() || !link || link.includes("\0")) return null;
 
-  // Absolute path inside root
-  const isWinAbs = /^[A-Za-z]:\//.test(cleanLink);
-  const isPosixAbs = cleanLink.startsWith("/");
-  if (isWinAbs || isPosixAbs) {
-    const cmpRoot = isWinAbs ? cleanRoot.toLowerCase() : cleanRoot;
-    const cmpLink = isWinAbs ? cleanLink.toLowerCase() : cleanLink;
-    if (cmpLink.startsWith(cmpRoot + "/")) {
-      return cleanLink.slice(cleanRoot.length + 1);
-    }
-    return null;
-  }
+  const absolute = /^(?:[a-z]:)?\//i.test(link);
+  const full = absolute ? link : cwd.replace(/\\/g, "/").replace(/\/+$/, "") + "/" + link;
+  const prefix = base + "/";
+  const windows = /^[a-z]:/i.test(base) || base.startsWith("//");
+  const contained = windows
+    ? full.toLowerCase().startsWith(prefix.toLowerCase())
+    : full.startsWith(prefix);
+  if (!contained) return null;
 
-  const stripped = cleanLink.replace(/^\.\//, "");
-  if (!stripped || stripped.split("/").some((part) => part === "..")) {
-    return null;
-  }
-  return stripped;
+  const parts = full
+    .slice(prefix.length)
+    .split("/")
+    .filter((part) => part && part !== ".");
+  if (!parts.length || parts.some((part) => part === ".." || part.includes(":"))) return null;
+  return parts.join("/");
 }

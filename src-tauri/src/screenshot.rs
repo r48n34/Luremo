@@ -8,15 +8,18 @@ use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ExtendedColorType, ImageEncoder, Rgb, RgbImage, RgbaImage};
+use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+
+mod history;
+use history::{load_history_from_meta, load_history_raw_from_meta};
 
 pub const CAPTURED_EVENT: &str = "screenshot-captured";
 
@@ -278,6 +281,8 @@ pub struct ScreenshotHistoryItem {
 pub struct ScreenshotCaptureResult {
     pub item: ScreenshotHistoryItem,
     pub warning: Option<String>,
+    pub removed_ids: Vec<String>,
+    pub last_region: Option<SavedRegion>,
 }
 
 #[derive(Default)]
@@ -310,6 +315,35 @@ fn is_valid_entry_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+fn replace_file(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
+    // On Windows, a reader without FILE_SHARE_DELETE temporarily blocks atomic replacement.
+    // Retry the rename only. Never truncate the destination or re-encode the image.
+    #[cfg(windows)]
+    let tmp = {
+        use windows_sys::Win32::Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION,
+        };
+        let mut tmp = tmp;
+        for delay in [10, 20, 40, 80] {
+            match tmp.persist(path) {
+                Ok(_) => return Ok(()),
+                Err(e)
+                    if matches!(
+                        e.error.raw_os_error().map(|n| n as u32),
+                        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+                    ) =>
+                {
+                    tmp = e.file;
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
+                Err(e) => return Err(e.error),
+            }
+        }
+        tmp
+    };
+    tmp.persist(path).map(|_| ()).map_err(|e| e.error)
+}
+
 fn write_bytes_atomic(path: &Path, bytes: &[u8], create_only: bool) -> Result<(), String> {
     let parent = path
         .parent()
@@ -326,8 +360,7 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8], create_only: bool) -> Result<()
         tmp.persist_noclobber(path)
             .map_err(|e| format!("Could not save file: {}", e.error))?;
     } else {
-        tmp.persist(path)
-            .map_err(|e| format!("Could not save file: {}", e.error))?;
+        replace_file(tmp, path).map_err(|e| format!("Could not save file: {e}"))?;
     }
     Ok(())
 }
@@ -348,25 +381,33 @@ fn write_json_owner_only<T: Serialize>(path: &Path, value: &T) -> Result<(), Str
             .set_permissions(fs::Permissions::from_mode(0o600));
     }
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
-    tmp.persist(path).map_err(|e| e.error.to_string())?;
-    Ok(())
+    replace_file(tmp, path).map_err(|e| e.to_string())
 }
 
-pub fn load_config(app: &AppHandle) -> ScreenshotConfig {
-    let meta = app.state::<AppState>().storage.meta_dir();
-    load_config_from_meta(&meta)
+fn load_config(app: &AppHandle) -> Result<ScreenshotConfig, String> {
+    load_config_from_meta(&app.state::<AppState>().storage.meta_dir())
 }
 
-fn load_config_from_meta(meta_dir: &Path) -> ScreenshotConfig {
-    let path = screenshot_config_path(meta_dir);
-    if !path.exists() {
-        return ScreenshotConfig::default();
+fn load_config_from_meta(meta_dir: &Path) -> Result<ScreenshotConfig, String> {
+    match fs::read(screenshot_config_path(meta_dir)) {
+        Ok(raw) => serde_json::from_slice::<ScreenshotConfig>(&raw)
+            .map(ScreenshotConfig::normalized)
+            .map_err(|e| format!("Invalid screenshot settings: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ScreenshotConfig::default()),
+        Err(e) => Err(format!("Could not load screenshot settings: {e}")),
     }
-    fs::read_to_string(&path)
-        .ok()
-        .and_then(|raw| serde_json::from_str::<ScreenshotConfig>(&raw).ok())
-        .map(ScreenshotConfig::normalized)
-        .unwrap_or_default()
+}
+
+fn update_config(
+    runtime: &ScreenshotRuntime,
+    meta_dir: &Path,
+    update: impl FnOnce(&mut ScreenshotConfig),
+) -> Result<ScreenshotConfig, String> {
+    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = load_config_from_meta(meta_dir)?;
+    update(&mut cfg);
+    write_json_owner_only(&screenshot_config_path(meta_dir), &cfg)?;
+    Ok(cfg)
 }
 
 fn save_config_to_meta(
@@ -384,62 +425,14 @@ fn save_config_to_meta(
             return Err("Save directory must be an absolute path.".to_string());
         }
     }
-    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    write_json_owner_only(&screenshot_config_path(meta_dir), &normalized)?;
-    Ok(normalized)
-}
-
-fn update_last_region_in_meta(
-    runtime: &ScreenshotRuntime,
-    meta_dir: &Path,
-    region: SavedRegion,
-) -> Result<(), String> {
-    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut cfg = load_config_from_meta(meta_dir);
-    cfg.last_region = Some(region);
-    write_json_owner_only(&screenshot_config_path(meta_dir), &cfg)
-}
-
-fn load_history_raw_from_meta(meta_dir: &Path) -> Vec<ScreenshotHistoryItem> {
-    let path = screenshot_history_path(meta_dir);
-    if !path.exists() {
-        return Vec::new();
-    }
-    let Ok(raw) = fs::read_to_string(&path) else {
-        return Vec::new();
-    };
-    let Ok(values) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else {
-        return Vec::new();
-    };
-    let mut items = Vec::with_capacity(values.len());
-    for mut val in values {
-        // Silently normalize any legacy mode from earlier builds (fullscreen/window/monitor).
-        if let Some(mode) = val.get("mode").and_then(|m| m.as_str()) {
-            if mode != "region" && mode != "lastRegion" {
-                val["mode"] = serde_json::json!("region");
-            }
-        }
-        if let Ok(item) = serde_json::from_value::<ScreenshotHistoryItem>(val) {
-            items.push(item);
-        }
-    }
-    items
-}
-
-fn load_history_from_meta(meta_dir: &Path) -> Vec<ScreenshotHistoryItem> {
-    let mut items = load_history_raw_from_meta(meta_dir);
-    for item in &mut items {
-        item.file_exists = item
-            .file_path
-            .as_deref()
-            .is_some_and(|p| Path::new(p).is_file());
-        item.has_thumbnail = screenshot_thumb_path(meta_dir, &item.id).is_file();
-    }
-    items
-}
-
-fn save_history_to_meta(meta_dir: &Path, items: &[ScreenshotHistoryItem]) -> Result<(), String> {
-    write_json_owner_only(&screenshot_history_path(meta_dir), &items)
+    // These fields have independent writers (native capture and the shortcut registry).
+    update_config(runtime, meta_dir, |cfg| {
+        *cfg = ScreenshotConfig {
+            last_region: cfg.last_region.take(),
+            hotkeys: std::mem::take(&mut cfg.hotkeys),
+            ..normalized
+        };
+    })
 }
 
 pub fn default_screenshot_dir(app: &AppHandle) -> PathBuf {
@@ -663,15 +656,21 @@ fn encode_image(
 
 fn write_thumbnail(meta_dir: &Path, id: &str, img: &RgbaImage) -> Result<bool, String> {
     let (w, h) = img.dimensions();
-    let thumb_rgba = if w > THUMB_MAX_WIDTH || h > THUMB_MAX_HEIGHT {
-        DynamicImage::ImageRgba8(img.clone())
-            .resize(THUMB_MAX_WIDTH, THUMB_MAX_HEIGHT, FilterType::Triangle)
-            .to_rgba8()
+    let resized;
+    let thumb = if w > THUMB_MAX_WIDTH || h > THUMB_MAX_HEIGHT {
+        let scale = (THUMB_MAX_WIDTH as f64 / w as f64).min(THUMB_MAX_HEIGHT as f64 / h as f64);
+        resized = image::imageops::resize(
+            img,
+            ((w as f64 * scale).round() as u32).max(1),
+            ((h as f64 * scale).round() as u32).max(1),
+            FilterType::Triangle,
+        );
+        &resized
     } else {
-        img.clone()
+        img
     };
-    let (tw, th) = thumb_rgba.dimensions();
-    let rgb = flatten_rgba_to_rgb(&thumb_rgba, Rgb([24, 24, 28]));
+    let (tw, th) = thumb.dimensions();
+    let rgb = flatten_rgba_to_rgb(thumb, Rgb([24, 24, 28]));
     let mut out = Vec::new();
     JpegEncoder::new_with_quality(&mut out, 80)
         .write_image(rgb.as_raw(), tw, th, ExtendedColorType::Rgb8)
@@ -715,7 +714,8 @@ fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
     }
 }
 
-fn send_capture_notification(app: &AppHandle, item: &ScreenshotHistoryItem) {
+fn send_capture_notification(app: &AppHandle, result: &ScreenshotCaptureResult) {
+    let item = &result.item;
     #[cfg(desktop)]
     {
         use tauri_plugin_notification::NotificationExt;
@@ -726,6 +726,8 @@ fn send_capture_notification(app: &AppHandle, item: &ScreenshotHistoryItem) {
             )
         } else if item.copied_to_clipboard {
             format!("{}×{} · Copied to clipboard", item.width, item.height)
+        } else if item.file_path.is_none() {
+            "Only a thumbnail is available in history.".to_string()
         } else {
             format!("{} ({}×{})", item.file_name, item.width, item.height)
         };
@@ -733,7 +735,10 @@ fn send_capture_notification(app: &AppHandle, item: &ScreenshotHistoryItem) {
             .notification()
             .builder()
             .title("Screenshot captured")
-            .body(body)
+            .body(match &result.warning {
+                Some(warning) => format!("{body} · {warning}"),
+                None => body,
+            })
             .show();
     }
     #[cfg(not(desktop))]
@@ -747,6 +752,7 @@ fn finalize_capture(
     config: &ScreenshotConfig,
     img: RgbaImage,
     mode: ScreenshotMode,
+    mut warnings: Vec<String>,
 ) -> Result<ScreenshotCaptureResult, String> {
     let runtime = app.state::<ScreenshotRuntime>();
     let meta_dir = app.state::<AppState>().storage.meta_dir();
@@ -755,7 +761,6 @@ fn finalize_capture(
     let now_utc = Utc::now().to_rfc3339();
     let id = uuid::Uuid::new_v4().to_string();
     let rand_hex = &id[..4];
-    let mut warnings: Vec<String> = Vec::new();
 
     let stem = expand_filename_pattern(
         &config.filename_pattern,
@@ -766,13 +771,15 @@ fn finalize_capture(
         rand_hex,
     );
 
-    let (saved_path, file_name, size_bytes) = if config.save_to_file {
+    let save = || -> Result<_, String> {
         let encoded = encode_image(&img, config.format, config.jpeg_quality)?;
         let size = encoded.len() as u64;
         let mut dir = resolve_base_save_dir(app, config)?;
         if let Some(sub) = subfolder_for_time(config.subfolder_pattern, &now_local) {
             dir = dir.join(sub);
         }
+        // Serialize replacement with deletion of a previous capture at this path.
+        let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
         let (path, name) = save_encoded_with_duplicate_policy(
             &dir,
             &stem,
@@ -780,10 +787,22 @@ fn finalize_capture(
             &encoded,
             config.duplicate_action,
         )?;
-        (Some(path.to_string_lossy().to_string()), name, size)
+        Ok((path.to_string_lossy().to_string(), name, size))
+    };
+    let saved = if config.save_to_file {
+        match save() {
+            Ok(result) => Some(result),
+            Err(err) => {
+                warnings.push(format!("Screenshot was not saved: {err}"));
+                None
+            }
+        }
     } else {
-        let name = format!("{stem}.{}", config.format.extension());
-        (None, name, 0)
+        None
+    };
+    let (saved_path, file_name, size_bytes) = match saved {
+        Some((path, name, size)) => (Some(path), name, size),
+        None => (None, format!("{stem}.{}", config.format.extension()), 0),
     };
 
     let has_thumbnail = match write_thumbnail(&meta_dir, &id, &img) {
@@ -800,13 +819,14 @@ fn finalize_capture(
             Ok(()) => copied_to_clipboard = true,
             Err(err) => warnings.push(err),
         }
-        if config.copy_file_path_to_clipboard && saved_path.is_some() {
+        if copied_to_clipboard && config.copy_file_path_to_clipboard && saved_path.is_some() {
             warnings.push(
                 "Both image and file path copy were enabled; image was kept on the clipboard."
                     .to_string(),
             );
         }
-    } else if config.copy_file_path_to_clipboard {
+    }
+    if !copied_to_clipboard && config.copy_file_path_to_clipboard {
         if let Some(ref p) = saved_path {
             match copy_text_to_clipboard(p) {
                 Ok(()) => copied_to_clipboard = true,
@@ -815,6 +835,9 @@ fn finalize_capture(
         }
     }
 
+    if saved_path.is_none() && !copied_to_clipboard && !has_thumbnail {
+        return Err(warnings.join(" "));
+    }
     let item = ScreenshotHistoryItem {
         id,
         file_exists: saved_path.is_some(),
@@ -830,20 +853,14 @@ fn finalize_capture(
         has_thumbnail,
     };
 
-    {
-        let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut history = load_history_raw_from_meta(&meta_dir);
-        history.insert(0, item.clone());
-        while history.len() > MAX_HISTORY_ITEMS {
-            if let Some(removed) = history.pop() {
-                let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &removed.id));
-            }
-        }
-        save_history_to_meta(&meta_dir, &history)?;
-    }
-
+    let removed_ids = history::record_capture(&runtime, &meta_dir, &item).map_err(|err| {
+        let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &item.id));
+        format!("Could not update screenshot history: {err}")
+    })?;
     let result = ScreenshotCaptureResult {
-        item: item.clone(),
+        item,
+        removed_ids,
+        last_region: config.last_region.clone(),
         warning: if warnings.is_empty() {
             None
         } else {
@@ -852,31 +869,31 @@ fn finalize_capture(
     };
 
     if config.show_notification {
-        send_capture_notification(app, &item);
+        send_capture_notification(app, &result);
     }
 
     let _ = app.emit(CAPTURED_EVENT, &result);
     Ok(result)
 }
 
-fn restore_main_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        if win.is_minimized().unwrap_or(false) {
-            let _ = win.unminimize();
-        }
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
-}
-
-/// Apply irreversible block-average mosaic redaction to a tightly-packed 32-bit BGRA buffer.
-pub fn pixelate_bgra_buffer(buf: &mut [u8], width: u32, height: u32, block: u32) {
-    let w = width as usize;
-    let h = height as usize;
+/// Pixelate a rectangle in the current canvas, preserving earlier redactions.
+pub fn pixelate_bgra_buffer(
+    buf: &mut [u8],
+    stride: usize,
+    rect: (usize, usize, usize, usize),
+    block: u32,
+) {
+    let (left, top, w, h) = rect;
     let step = block.max(2) as usize;
-    if w == 0 || h == 0 || buf.len() < w * h * 4 {
+    if w == 0
+        || h == 0
+        || stride == 0
+        || left.saturating_add(w) > stride
+        || top.saturating_add(h) > buf.len() / 4 / stride
+    {
         return;
     }
+    let buf = &mut buf[(top * stride + left) * 4..];
     let mut by = 0usize;
     while by < h {
         let y_end = (by + step).min(h);
@@ -888,7 +905,7 @@ pub fn pixelate_bgra_buffer(buf: &mut [u8], width: u32, height: u32, block: u32)
             let mut sum_r = 0u64;
             let mut count = 0u64;
             for y in by..y_end {
-                let row = y * w * 4;
+                let row = y * stride * 4;
                 for x in bx..x_end {
                     let i = row + x * 4;
                     sum_b += buf[i] as u64;
@@ -905,7 +922,7 @@ pub fn pixelate_bgra_buffer(buf: &mut [u8], width: u32, height: u32, block: u32)
             let avg_g = sum_g.checked_div(count).unwrap_or(0) as u8;
             let avg_r = sum_r.checked_div(count).unwrap_or(0) as u8;
             for y in by..y_end {
-                let row = y * w * 4;
+                let row = y * stride * 4;
                 for x in bx..x_end {
                     let i = row + x * 4;
                     buf[i] = avg_b;
@@ -935,40 +952,52 @@ pub fn apply_ellipse_mask(img: &mut RgbaImage) {
         let dy = (y as f64 + 0.5 - cy) / ry;
         let dist_sq = dx * dx + dy * dy;
         if dist_sq > 1.0 {
-            px[3] = 0;
+            px.0 = [0; 4];
         }
     }
 }
 
-fn point_in_polygon(px: f64, py: f64, poly: &[(i32, i32)]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let xi = poly[i].0 as f64;
-        let yi = poly[i].1 as f64;
-        let xj = poly[j].0 as f64;
-        let yj = poly[j].1 as f64;
-        let intersects = ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
-        if intersects {
-            inside = !inside;
+fn polygon_crossings(poly: &[(i32, i32)], y: usize, crossings: &mut Vec<usize>) {
+    let py = y as f64 + 0.5;
+    crossings.clear();
+    for (&(x0, y0), &(x1, y1)) in poly.iter().zip(poly.iter().cycle().skip(1)) {
+        let (y0, y1) = (y0 as f64, y1 as f64);
+        if (y0 > py) != (y1 > py) {
+            let x = x0 as f64 + (x1 as f64 - x0 as f64) * (py - y0) / (y1 - y0);
+            crossings.push((x - 0.5).ceil() as usize);
         }
-        j = i;
     }
-    inside
+    crossings.sort_unstable();
 }
 
-/// Mask an RGBA image to an arbitrary closed polygon (coords relative to image origin).
+#[cfg(any(windows, test))]
+fn polygon_has_pixels(poly: &[(i32, i32)], height: usize) -> bool {
+    let mut crossings = Vec::new();
+    (0..height).any(|y| {
+        polygon_crossings(poly, y, &mut crossings);
+        crossings
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .any(|[left, right]| left < right)
+    })
+}
+
+/// Use even-odd scanlines at pixel centers. Erase RGB as well as alpha so
+/// transparent PNG pixels cannot disclose the desktop outside the selection.
 pub fn apply_polygon_mask(img: &mut RgbaImage, poly: &[(i32, i32)]) {
-    if poly.len() < 3 {
-        return;
-    }
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        if !point_in_polygon(x as f64 + 0.5, y as f64 + 0.5, poly) {
-            px[3] = 0;
+    let mut crossings = Vec::new();
+    for (y, row) in img.rows_mut().enumerate() {
+        polygon_crossings(poly, y, &mut crossings);
+        let mut edges = crossings.iter().peekable();
+        let mut inside = false;
+        for (x, px) in row.enumerate() {
+            while edges.next_if(|&&edge| edge <= x).is_some() {
+                inside = !inside;
+            }
+            if !inside {
+                px.0 = [0; 4];
+            }
         }
     }
 }
@@ -1093,7 +1122,7 @@ pub fn rasterize_highlighter_mask(
 mod platform {
     use super::{
         apply_ellipse_mask, apply_polygon_mask, dim_bgra_rect_into, pixelate_bgra_buffer,
-        rasterize_highlighter_mask, SavedRegion, ScreenshotConfig,
+        polygon_has_pixels, rasterize_highlighter_mask, SavedRegion, ScreenshotConfig,
     };
     use image::RgbaImage;
     use std::ffi::c_void;
@@ -1104,16 +1133,16 @@ mod platform {
     };
     use windows::Win32::Graphics::Dwm::DwmFlush;
     use windows::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
-        CreateEllipticRgn, CreateFontW, CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC,
-        DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, GdiFlush, GetDC, GetDIBits,
-        GetDeviceCaps, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, InvalidateRect,
-        LineTo, MonitorFromPoint, MoveToEx, Polygon, Polyline, ReleaseDC, RoundRect, SelectClipRgn,
-        SelectObject, SetBkMode, SetDIBits, SetTextColor, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
-        BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-        DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HBITMAP, HDC,
-        HFONT, HGDIOBJ, HOLLOW_BRUSH, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-        OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT, WINDING,
+        BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateEllipticRgn, CreateFontW,
+        CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse,
+        EndPaint, FillRect, GdiFlush, GetDC, GetDeviceCaps, GetMonitorInfoW, GetStockObject,
+        GetTextExtentPoint32W, InvalidateRect, LineTo, MonitorFromPoint, MoveToEx, Polygon,
+        Polyline, ReleaseDC, RoundRect, SelectClipRgn, SelectObject, SetBkMode, SetTextColor,
+        StretchBlt, ALTERNATE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY,
+        CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER,
+        DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HBITMAP, HDC, HFONT, HGDIOBJ,
+        HOLLOW_BRUSH, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
+        PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
@@ -1156,17 +1185,6 @@ mod platform {
             if !self.0.is_invalid() {
                 unsafe {
                     let _ = DeleteDC(self.0);
-                }
-            }
-        }
-    }
-
-    struct OwnedBitmap(HBITMAP);
-    impl Drop for OwnedBitmap {
-        fn drop(&mut self) {
-            if !self.0.is_invalid() {
-                unsafe {
-                    let _ = DeleteObject(HGDIOBJ(self.0 .0));
                 }
             }
         }
@@ -1369,96 +1387,7 @@ mod platform {
         }
     }
 
-    fn read_dc_rect_bgra(src_dc: HDC, x: i32, y: i32, w: u32, h: u32) -> Option<Vec<u8>> {
-        if w == 0 || h == 0 {
-            return None;
-        }
-        unsafe {
-            let tmp_dc = MemDc(CreateCompatibleDC(Some(src_dc)));
-            let tmp_bmp = OwnedBitmap(CreateCompatibleBitmap(src_dc, w as i32, h as i32));
-            if tmp_dc.0.is_invalid() || tmp_bmp.0.is_invalid() {
-                return None;
-            }
-            let prev = SelectObject(tmp_dc.0, HGDIOBJ(tmp_bmp.0 .0));
-            let _sel = SelectGuard { dc: tmp_dc.0, prev };
-            BitBlt(
-                tmp_dc.0,
-                0,
-                0,
-                w as i32,
-                h as i32,
-                Some(src_dc),
-                x,
-                y,
-                SRCCOPY,
-            )
-            .ok()?;
-            let mut bmi = make_bmi(w as i32, h as i32);
-            let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
-            let mut pixels = vec![0u8; byte_len];
-            if GetDIBits(
-                tmp_dc.0,
-                tmp_bmp.0,
-                0,
-                h,
-                Some(pixels.as_mut_ptr() as *mut c_void),
-                &mut bmi,
-                DIB_RGB_COLORS,
-            ) == 0
-            {
-                return None;
-            }
-            Some(pixels)
-        }
-    }
-
-    fn write_bgra_to_dc_rect(dst_dc: HDC, x: i32, y: i32, w: u32, h: u32, bgra: &[u8]) {
-        if w == 0 || h == 0 || bgra.len() < (w as usize) * (h as usize) * 4 {
-            return;
-        }
-        unsafe {
-            let tmp_dc = MemDc(CreateCompatibleDC(Some(dst_dc)));
-            let tmp_bmp = OwnedBitmap(CreateCompatibleBitmap(dst_dc, w as i32, h as i32));
-            if tmp_dc.0.is_invalid() || tmp_bmp.0.is_invalid() {
-                return;
-            }
-            let prev = SelectObject(tmp_dc.0, HGDIOBJ(tmp_bmp.0 .0));
-            let _sel = SelectGuard { dc: tmp_dc.0, prev };
-            let bmi = make_bmi(w as i32, h as i32);
-            if SetDIBits(
-                Some(tmp_dc.0),
-                tmp_bmp.0,
-                0,
-                h,
-                bgra.as_ptr() as *const c_void,
-                &bmi,
-                DIB_RGB_COLORS,
-            ) != 0
-            {
-                let _ = BitBlt(
-                    dst_dc,
-                    x,
-                    y,
-                    w as i32,
-                    h as i32,
-                    Some(tmp_dc.0),
-                    0,
-                    0,
-                    SRCCOPY,
-                );
-            }
-        }
-    }
-
-    fn read_dc_rect_to_rgba(
-        src_dc: HDC,
-        x: i32,
-        y: i32,
-        width: u32,
-        height: u32,
-    ) -> Result<RgbaImage, String> {
-        let mut pixels = read_dc_rect_bgra(src_dc, x, y, width, height)
-            .ok_or_else(|| "Could not read captured bitmap pixels.".to_string())?;
+    fn rgba_from_bgra(mut pixels: Vec<u8>, width: u32, height: u32) -> Result<RgbaImage, String> {
         for chunk in pixels.as_chunks_mut::<4>().0 {
             chunk.swap(0, 2);
             chunk[3] = 255;
@@ -1480,15 +1409,30 @@ mod platform {
                 return Err("Could not acquire screen device context.".to_string());
             }
             let mem_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
-            let bitmap = OwnedBitmap(CreateCompatibleBitmap(
-                screen_dc.0,
-                width as i32,
-                height as i32,
-            ));
-            if mem_dc.0.is_invalid() || bitmap.0.is_invalid() {
-                return Err("Could not allocate capture bitmap.".to_string());
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            if width == 0
+                || height == 0
+                || x < vx
+                || y < vy
+                || i64::from(x) + i64::from(width) > i64::from(vx) + i64::from(vw)
+                || i64::from(y) + i64::from(height) > i64::from(vy) + i64::from(vh)
+            {
+                return Err(
+                    "Last region is outside the current desktop. Select a new region.".into(),
+                );
             }
-            let prev = SelectObject(mem_dc.0, HGDIOBJ(bitmap.0 .0));
+            if mem_dc.0.is_invalid() {
+                return Err("Could not allocate capture DC.".into());
+            }
+            let bitmap = OwnedDibSection::create(mem_dc.0, width as i32, height as i32)
+                .ok_or("Could not allocate capture bitmap.")?;
+            let prev = SelectObject(mem_dc.0, HGDIOBJ(bitmap.bmp.0));
+            if prev.is_invalid() {
+                return Err("Could not select capture bitmap.".into());
+            }
             let _sel = SelectGuard { dc: mem_dc.0, prev };
             BitBlt(
                 mem_dc.0,
@@ -1505,7 +1449,8 @@ mod platform {
             if include_cursor {
                 draw_cursor_into_dc(mem_dc.0, x, y);
             }
-            read_dc_rect_to_rgba(mem_dc.0, 0, 0, width, height)
+            let _ = GdiFlush();
+            rgba_from_bgra(bitmap.as_slice().to_vec(), width, height)
         }
     }
 
@@ -1817,8 +1762,7 @@ mod platform {
     }
 
     unsafe fn draw_highlighter_fast(
-        dc: HDC,
-        dst_bits: Option<*mut u8>,
+        dst_bits: *mut u8,
         vw: i32,
         vh: i32,
         color: (u8, u8, u8),
@@ -1847,35 +1791,15 @@ mod platform {
             return;
         }
         let mask = rasterize_highlighter_mask(bx, by, bw, bh, r, points);
-        if let Some(bits) = dst_bits {
-            let _ = GdiFlush();
-            blend_highlighter_into_dib(
-                bits,
-                vw as usize,
-                vh as usize,
-                (bx, by, bw, bh),
-                color,
-                &mask,
-            );
-            return;
-        }
-        let Some(mut buf) = read_dc_rect_bgra(dc, bx, by, bw as u32, bh as u32) else {
-            return;
-        };
-        let alpha = 96u32;
-        let inv = 255 - alpha;
-        for (i, &m) in mask.iter().enumerate() {
-            if m != 0 {
-                let idx = i * 4;
-                buf[idx] = ((buf[idx] as u32 * inv + color.2 as u32 * alpha + 127) / 255) as u8;
-                buf[idx + 1] =
-                    ((buf[idx + 1] as u32 * inv + color.1 as u32 * alpha + 127) / 255) as u8;
-                buf[idx + 2] =
-                    ((buf[idx + 2] as u32 * inv + color.0 as u32 * alpha + 127) / 255) as u8;
-                buf[idx + 3] = 255;
-            }
-        }
-        write_bgra_to_dc_rect(dc, bx, by, bw as u32, bh as u32, &buf);
+        let _ = GdiFlush();
+        blend_highlighter_into_dib(
+            dst_bits,
+            vw as usize,
+            vh as usize,
+            (bx, by, bw, bh),
+            color,
+            &mask,
+        );
     }
 
     unsafe fn draw_arrow_gdi(
@@ -1930,8 +1854,7 @@ mod platform {
 
     struct RenderCtx {
         dc: HDC,
-        dst_bits: Option<*mut u8>,
-        bg_bits: *const u8,
+        dst_bits: *mut u8,
         vw: i32,
         vh: i32,
         font: HFONT,
@@ -1942,7 +1865,6 @@ mod platform {
         let RenderCtx {
             dc,
             dst_bits,
-            bg_bits,
             vw,
             vh,
             font,
@@ -1977,7 +1899,7 @@ mod platform {
                 width,
                 points,
             } => {
-                draw_highlighter_fast(dc, dst_bits, vw, vh, *color, *width, points);
+                draw_highlighter_fast(dst_bits, vw, vh, *color, *width, points);
             }
             Annotation::Line {
                 color,
@@ -2076,12 +1998,15 @@ mod platform {
                 let cw = ((lx + rw).clamp(0, vw) - cx).max(0) as u32;
                 let ch = ((ly + rh).clamp(0, vh) - cy).max(0) as u32;
                 if cw > 0 && ch > 0 {
-                    if let Some(mut buf) =
-                        copy_rect_from_dib(bg_bits, vw as usize, vh as usize, cx, cy, cw, ch)
-                    {
-                        pixelate_bgra_buffer(&mut buf, cw, ch, *block);
-                        write_bgra_to_dc_rect(dc, cx, cy, cw, ch, &buf);
-                    }
+                    let _ = GdiFlush();
+                    let canvas =
+                        std::slice::from_raw_parts_mut(dst_bits, vw as usize * vh as usize * 4);
+                    pixelate_bgra_buffer(
+                        canvas,
+                        vw as usize,
+                        (cx as usize, cy as usize, cw as usize, ch as usize),
+                        *block,
+                    );
                 }
             }
             Annotation::Step {
@@ -2141,7 +2066,6 @@ mod platform {
         vh: i32,
         scale: f32,
         bg_dc: HDC,
-        bg_bits: *const u8,
         work_dc: HDC,
         work_bits: *mut u8,
         dim_dc: HDC,
@@ -2247,11 +2171,44 @@ mod platform {
             px >= tr.left && px < tr.right && py >= tr.top && py < tr.bottom
         }
 
+        fn update_drag(&mut self, x: i32, y: i32) {
+            self.end_x = x;
+            self.end_y = y;
+            let (points, spacing) = match &mut self.active_annotation {
+                Some(Annotation::Pen { points, .. } | Annotation::Highlighter { points, .. }) => {
+                    (points, 2)
+                }
+                Some(
+                    Annotation::Line { x1, y1, .. }
+                    | Annotation::Arrow { x1, y1, .. }
+                    | Annotation::RectOutline { x1, y1, .. }
+                    | Annotation::EllipseOutline { x1, y1, .. }
+                    | Annotation::SolidMask { x1, y1, .. }
+                    | Annotation::Pixelate { x1, y1, .. },
+                ) => {
+                    *x1 = x;
+                    *y1 = y;
+                    return;
+                }
+                None if self.active_tool == Tool::RegionFreehand => (&mut self.freehand_pts, 3),
+                _ => return,
+            };
+            if points
+                .last()
+                .is_none_or(|&(lx, ly)| (lx - x).abs() + (ly - y).abs() >= spacing)
+            {
+                points.push((x, y));
+            }
+        }
+
         fn selection_rect(&self) -> Option<(i32, i32, i32, i32)> {
             if !self.dragging || !self.active_tool.is_region() {
                 return None;
             }
-            if self.active_tool == Tool::RegionFreehand && self.freehand_pts.len() >= 2 {
+            if self.active_tool == Tool::RegionFreehand {
+                if self.freehand_pts.len() < 3 {
+                    return None;
+                }
                 let mut min_x = i32::MAX;
                 let mut min_y = i32::MAX;
                 let mut max_x = i32::MIN;
@@ -2289,8 +2246,7 @@ mod platform {
             unsafe {
                 let ctx = RenderCtx {
                     dc: self.work_dc,
-                    dst_bits: Some(self.work_bits),
-                    bg_bits: self.bg_bits,
+                    dst_bits: self.work_bits,
                     vw: self.vw,
                     vh: self.vh,
                     font: self.font,
@@ -2333,8 +2289,7 @@ mod platform {
                 );
                 let ctx = RenderCtx {
                     dc: self.work_dc,
-                    dst_bits: Some(self.work_bits),
-                    bg_bits: self.bg_bits,
+                    dst_bits: self.work_bits,
                     vw: self.vw,
                     vh: self.vh,
                     font: self.font,
@@ -2355,10 +2310,10 @@ mod platform {
             }
         }
 
-        fn active_monitor_client_rect(&self) -> RECT {
+        fn monitor_client_rect(&self, x: i32, y: i32) -> Option<RECT> {
             let pt = POINT {
-                x: self.vx + self.cursor_x,
-                y: self.vy + self.cursor_y,
+                x: self.vx + x,
+                y: self.vy + y,
             };
             unsafe {
                 let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -2367,20 +2322,40 @@ mod platform {
                     ..Default::default()
                 };
                 if GetMonitorInfoW(hmon, &mut info).as_bool() {
-                    RECT {
+                    Some(RECT {
                         left: (info.rcMonitor.left - self.vx).clamp(0, self.vw),
                         top: (info.rcMonitor.top - self.vy).clamp(0, self.vh),
                         right: (info.rcMonitor.right - self.vx).clamp(0, self.vw),
                         bottom: (info.rcMonitor.bottom - self.vy).clamp(0, self.vh),
-                    }
+                    })
                 } else {
-                    RECT {
-                        left: 0,
-                        top: 0,
-                        right: self.vw,
-                        bottom: self.vh,
-                    }
+                    None
                 }
+            }
+        }
+
+        fn active_monitor_client_rect(&self) -> RECT {
+            self.monitor_client_rect(self.cursor_x, self.cursor_y)
+                .unwrap_or(RECT {
+                    left: 0,
+                    top: 0,
+                    right: self.vw,
+                    bottom: self.vh,
+                })
+        }
+
+        unsafe fn capture_monitor(&mut self, hwnd: HWND, x: i32, y: i32) {
+            let Some(mon) = self.monitor_client_rect(x, y) else {
+                return;
+            };
+            let (width, height) = (mon.right - mon.left, mon.bottom - mon.top);
+            if width >= 4 && height >= 4 {
+                self.result = Some(CaptureOutcome {
+                    rect: (mon.left, mon.top, width as u32, height as u32),
+                    shape: CaptureShape::Rect,
+                    polygon: Vec::new(),
+                });
+                let _ = DestroyWindow(hwnd);
             }
         }
     }
@@ -2853,8 +2828,7 @@ mod platform {
         if let Some(ref active_ann) = st.active_annotation {
             let ctx = RenderCtx {
                 dc: target_dc,
-                dst_bits: Some(st.back_bits),
-                bg_bits: st.bg_bits,
+                dst_bits: st.back_bits,
                 vw: st.vw,
                 vh: st.vh,
                 font: st.font,
@@ -2893,7 +2867,7 @@ mod platform {
                     let pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
                     let hollow = GetStockObject(HOLLOW_BRUSH);
                     if pts.len() >= 3 {
-                        let rgn = CreatePolygonRgn(&pts, WINDING);
+                        let rgn = CreatePolygonRgn(&pts, ALTERNATE);
                         if !rgn.is_invalid() {
                             SelectClipRgn(target_dc, Some(rgn));
                             let _ = BitBlt(
@@ -3141,17 +3115,7 @@ mod platform {
                 st.rebuild_work_layers();
             }
             ToolbarItem::CaptureMonitor => {
-                let mon = st.active_monitor_client_rect();
-                let mw = (mon.right - mon.left).max(0) as u32;
-                let mh = (mon.bottom - mon.top).max(0) as u32;
-                if mw >= 4 && mh >= 4 {
-                    st.result = Some(CaptureOutcome {
-                        rect: (mon.left, mon.top, mw, mh),
-                        shape: CaptureShape::Rect,
-                        polygon: Vec::new(),
-                    });
-                    let _ = DestroyWindow(hwnd);
-                }
+                st.capture_monitor(hwnd, st.cursor_x, st.cursor_y);
             }
             ToolbarItem::Cancel => {
                 st.result = None;
@@ -3215,41 +3179,8 @@ mod platform {
 
                 if !st.dragging {
                     st.hover_item = st.hit_test_toolbar(x, y);
-                } else if st.active_tool.is_region() {
-                    st.end_x = x;
-                    st.end_y = y;
-                    if st.active_tool == Tool::RegionFreehand {
-                        let add = st
-                            .freehand_pts
-                            .last()
-                            .map(|&(lx, ly)| (lx - x).abs() + (ly - y).abs() >= 3)
-                            .unwrap_or(true);
-                        if add {
-                            st.freehand_pts.push((x, y));
-                        }
-                    }
-                } else if let Some(ref mut ann) = st.active_annotation {
-                    match ann {
-                        Annotation::Pen { points, .. } | Annotation::Highlighter { points, .. } => {
-                            let add = points
-                                .last()
-                                .map(|&(lx, ly)| (lx - x).abs() + (ly - y).abs() >= 2)
-                                .unwrap_or(true);
-                            if add {
-                                points.push((x, y));
-                            }
-                        }
-                        Annotation::Line { x1, y1, .. }
-                        | Annotation::Arrow { x1, y1, .. }
-                        | Annotation::RectOutline { x1, y1, .. }
-                        | Annotation::EllipseOutline { x1, y1, .. }
-                        | Annotation::SolidMask { x1, y1, .. }
-                        | Annotation::Pixelate { x1, y1, .. } => {
-                            *x1 = x;
-                            *y1 = y;
-                        }
-                        Annotation::Step { .. } => {}
-                    }
+                } else {
+                    st.update_drag(x, y);
                 }
 
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -3383,8 +3314,7 @@ mod platform {
 
                 let x = low_word_i16(lparam).clamp(0, st.vw);
                 let y = high_word_i16(lparam).clamp(0, st.vh);
-                st.end_x = x;
-                st.end_y = y;
+                st.update_drag(x, y);
                 let _ = ReleaseCapture();
 
                 if st.active_tool.is_region() {
@@ -3400,6 +3330,13 @@ mod platform {
                             } else {
                                 Vec::new()
                             };
+                            if shape == CaptureShape::Freehand
+                                && !polygon_has_pixels(&polygon, rh as usize)
+                            {
+                                st.freehand_pts.clear();
+                                let _ = InvalidateRect(Some(hwnd), None, false);
+                                return LRESULT(0);
+                            }
                             st.result = Some(CaptureOutcome {
                                 rect: (rx, ry, rw as u32, rh as u32),
                                 shape,
@@ -3443,17 +3380,7 @@ mod platform {
                 if st.is_over_toolbar(x, y) || !st.active_tool.is_region() {
                     return LRESULT(0);
                 }
-                let mon = st.active_monitor_client_rect();
-                let mw = (mon.right - mon.left).max(0) as u32;
-                let mh = (mon.bottom - mon.top).max(0) as u32;
-                if mw >= 4 && mh >= 4 {
-                    st.result = Some(CaptureOutcome {
-                        rect: (mon.left, mon.top, mw, mh),
-                        shape: CaptureShape::Rect,
-                        polygon: Vec::new(),
-                    });
-                    let _ = DestroyWindow(hwnd);
-                }
+                st.capture_monitor(hwnd, x, y);
                 LRESULT(0)
             }
             WM_RBUTTONDOWN => {
@@ -3494,18 +3421,11 @@ mod platform {
                     let _ = DestroyWindow(hwnd);
                     return LRESULT(0);
                 }
+                if st.dragging || st.tb_dragging {
+                    return LRESULT(0);
+                }
                 if vk == VK_RETURN_CODE {
-                    let mon = st.active_monitor_client_rect();
-                    let mw = (mon.right - mon.left).max(0) as u32;
-                    let mh = (mon.bottom - mon.top).max(0) as u32;
-                    if mw >= 4 && mh >= 4 {
-                        st.result = Some(CaptureOutcome {
-                            rect: (mon.left, mon.top, mw, mh),
-                            shape: CaptureShape::Rect,
-                            polygon: Vec::new(),
-                        });
-                        let _ = DestroyWindow(hwnd);
-                    }
+                    st.capture_monitor(hwnd, st.cursor_x, st.cursor_y);
                     return LRESULT(0);
                 }
                 if ctrl && vk == b'Z' as u16 {
@@ -3702,7 +3622,6 @@ mod platform {
                 vh,
                 scale,
                 bg_dc: bg_dc.0,
-                bg_bits: bg_dib.bits,
                 work_dc: work_dc.0,
                 work_bits: work_dib.bits,
                 dim_dc: dim_dc.0,
@@ -3826,22 +3745,14 @@ mod platform {
             if let Some(outcome) = state.result {
                 let (rx, ry, rw, rh) = outcome.rect;
                 let _ = GdiFlush();
-                let mut pixels =
+                let pixels =
                     copy_rect_from_dib(work_dib.bits, vw as usize, vh as usize, rx, ry, rw, rh)
                         .ok_or_else(|| "Could not read captured bitmap pixels.".to_string())?;
-                for chunk in pixels.as_chunks_mut::<4>().0 {
-                    chunk.swap(0, 2);
-                    chunk[3] = 255;
-                }
-                let mut img = RgbaImage::from_raw(rw, rh, pixels)
-                    .ok_or_else(|| "Failed assembling RGBA image buffer.".to_string())?;
+                let mut img = rgba_from_bgra(pixels, rw, rh)?;
                 match outcome.shape {
                     CaptureShape::Rect => {}
                     CaptureShape::Ellipse => apply_ellipse_mask(&mut img),
-                    CaptureShape::Freehand if outcome.polygon.len() >= 3 => {
-                        apply_polygon_mask(&mut img, &outcome.polygon)
-                    }
-                    CaptureShape::Freehand => {}
+                    CaptureShape::Freehand => apply_polygon_mask(&mut img, &outcome.polygon),
                 }
                 let saved = SavedRegion {
                     x: vx + rx,
@@ -4005,78 +3916,72 @@ pub fn trigger_capture_inner(
     }
     let _guard = CaptureGuard(&runtime.capturing);
 
-    let mut config = load_config(app);
+    let mut config = load_config(app)?;
     let delay_secs = delay_override_secs.unwrap_or(config.delay_secs).min(30);
 
-    let main_was_visible = app
-        .get_webview_window("main")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
-    let should_hide_main = config.hide_main_window && main_was_visible;
-    let restore_main = should_hide_main && from_main_ui;
+    // The macOS interactive selector returns the image but no screen origin.
+    // Never silently capture the top-left of the desktop as a substitute.
+    let mode = if cfg!(target_os = "macos") {
+        ScreenshotMode::Region
+    } else {
+        mode
+    };
+    let previous = match mode {
+        ScreenshotMode::LastRegion => Some(
+            config
+                .last_region
+                .as_ref()
+                .ok_or("No previous region saved yet. Capture a region first.")?,
+        ),
+        ScreenshotMode::Region => None,
+    };
 
-    if should_hide_main {
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.hide();
-        }
+    let hidden = app.get_webview_window("main").filter(|win| {
+        config.hide_main_window
+            && win.is_visible().unwrap_or(false)
+            && !win.is_minimized().unwrap_or(false)
+    });
+    if let Some(win) = &hidden {
+        win.hide()
+            .map_err(|e| format!("Could not hide Luremo: {e}"))?;
     }
-
     if delay_secs > 0 {
-        std::thread::sleep(Duration::from_millis((delay_secs as u64) * 1000));
-    } else if should_hide_main {
+        std::thread::sleep(Duration::from_secs(delay_secs.into()));
+    } else if hidden.is_some() {
         platform::wait_for_compositor();
     }
 
-    let captured = match mode {
-        ScreenshotMode::Region => match platform::select_region_native(&config) {
-            Ok(Some((img, saved_region))) => {
-                if restore_main {
-                    restore_main_window(app);
-                }
-                config.last_region = Some(saved_region.clone());
-                let meta_dir = app.state::<AppState>().storage.meta_dir();
-                let _ = update_last_region_in_meta(&runtime, &meta_dir, saved_region);
-                Some(img)
-            }
-            Ok(None) => {
-                if restore_main {
-                    restore_main_window(app);
-                }
-                return Ok(None);
-            }
-            Err(err) => {
-                if restore_main {
-                    restore_main_window(app);
-                }
-                return Err(err);
-            }
-        },
-        ScreenshotMode::LastRegion => {
-            let Some(ref region) = config.last_region else {
-                if restore_main {
-                    restore_main_window(app);
-                }
-                return Err("No previous region saved yet. Capture a region first.".to_string());
-            };
-            let res = platform::capture_rect(
-                region.x,
-                region.y,
-                region.width,
-                region.height,
-                config.include_cursor,
-            );
-            if restore_main {
-                restore_main_window(app);
-            }
-            Some(res?)
-        }
+    let captured = match previous {
+        Some(region) => platform::capture_rect(
+            region.x,
+            region.y,
+            region.width,
+            region.height,
+            config.include_cursor,
+        )
+        .map(|img| Some((img, region.clone()))),
+        None => platform::select_region_native(&config),
     };
-
-    if let Some(img) = captured {
-        finalize_capture(app, &config, img, mode).map(Some)
-    } else {
-        Ok(None)
+    if let Some(win) = hidden {
+        let _ = win.show();
+        if from_main_ui {
+            let _ = win.set_focus();
+        }
     }
+    let Some((img, region)) = captured? else {
+        return Ok(None);
+    };
+    let mut warnings = Vec::new();
+    if mode == ScreenshotMode::Region && config.last_region.as_ref() != Some(&region) {
+        let meta = app.state::<AppState>().storage.meta_dir();
+        match update_config(&runtime, &meta, |cfg| {
+            cfg.last_region = Some(region.clone())
+        }) {
+            Ok(_) => config.last_region = Some(region),
+            Err(err) => warnings.push(format!("Could not remember region: {err}")),
+        }
+    }
+    finalize_capture(app, &config, img, mode, warnings).map(Some)
 }
 
 fn spawn_hotkey_capture(app: &AppHandle, mode: ScreenshotMode) {
@@ -4107,7 +4012,9 @@ fn mode_for_hotkey_id(action_id: &str) -> Option<ScreenshotMode> {
 }
 
 pub fn register_configured_hotkeys(app: &AppHandle) {
-    let cfg = load_config(app);
+    let Ok(cfg) = load_config(app) else {
+        return;
+    };
     for &action_id in ALL_SCREENSHOT_HOTKEYS {
         let Some(binding) = cfg.hotkeys.binding(action_id) else {
             continue;
@@ -4137,7 +4044,7 @@ pub fn get_screenshot_config(
     state: State<'_, AppState>,
 ) -> Result<ScreenshotConfig, String> {
     crate::require_main_window(&window)?;
-    Ok(load_config_from_meta(&state.storage.meta_dir()))
+    load_config_from_meta(&state.storage.meta_dir())
 }
 
 #[tauri::command]
@@ -4158,16 +4065,19 @@ pub fn get_default_screenshot_dir(window: WebviewWindow, app: AppHandle) -> Resu
 }
 
 #[tauri::command]
-pub fn get_screenshot_history(
+pub async fn get_screenshot_history(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Vec<ScreenshotHistoryItem>, String> {
     crate::require_main_window(&window)?;
-    Ok(load_history_from_meta(&state.storage.meta_dir()))
+    let meta_dir = state.storage.meta_dir();
+    tauri::async_runtime::spawn_blocking(move || load_history_from_meta(&meta_dir))
+        .await
+        .map_err(|_| "History task failed.".to_string())?
 }
 
 #[tauri::command]
-pub fn get_screenshot_thumbnail(
+pub async fn get_screenshot_thumbnail(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
@@ -4187,6 +4097,38 @@ pub fn get_screenshot_thumbnail(
     )))
 }
 
+fn saved_screenshot(meta: &Path, id: &str) -> Result<(String, ScreenshotFormat), String> {
+    let item = load_history_raw_from_meta(meta)?
+        .into_iter()
+        .find(|e| e.id == id)
+        .ok_or("Screenshot entry not found.")?;
+    let path = item
+        .file_path
+        .ok_or("No saved file available for this screenshot.")?;
+    if !Path::new(&path).is_file() {
+        return Err("Screenshot file no longer exists on disk.".into());
+    }
+    Ok((path, item.format))
+}
+
+fn read_screenshot(meta: &Path, id: &str) -> Result<(Vec<u8>, ScreenshotFormat), String> {
+    let (path, format) = saved_screenshot(meta, id)?;
+    let file = fs::File::open(path).map_err(|e| format!("Could not open screenshot: {e}"))?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let limit_error = "Screenshot exceeds the 25 MiB preview and copy limit. Reveal it in Explorer/Finder to view.";
+    if size > MAX_PREVIEW_BYTES {
+        return Err(limit_error.into());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.take(MAX_PREVIEW_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Could not read screenshot: {e}"))?;
+    if bytes.len() as u64 > MAX_PREVIEW_BYTES {
+        return Err(limit_error.into());
+    }
+    Ok((bytes, format))
+}
+
 #[tauri::command]
 pub async fn get_screenshot_preview(
     window: WebviewWindow,
@@ -4199,29 +4141,10 @@ pub async fn get_screenshot_preview(
     }
     let meta_dir = state.storage.meta_dir();
     tauri::async_runtime::spawn_blocking(move || {
-        let history = load_history_raw_from_meta(&meta_dir);
-        let item = history
-            .into_iter()
-            .find(|e| e.id == id)
-            .ok_or_else(|| "Screenshot entry not found.".to_string())?;
-        let Some(file_path) = item.file_path else {
-            return Err("This screenshot was copied to clipboard only (no file saved).".to_string());
-        };
-        if is_unc_or_device_path(&file_path) {
-            return Err("Network/UNC screenshot paths are not allowed.".to_string());
-        }
-        let path = Path::new(&file_path);
-        if !path.is_file() {
-            return Err("Screenshot file no longer exists on disk.".to_string());
-        }
-        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-        if meta.len() > MAX_PREVIEW_BYTES {
-            return Err("Screenshot exceeds the 25 MiB preview limit. Reveal it in Explorer/Finder to view.".to_string());
-        }
-        let bytes = fs::read(path).map_err(|e| format!("Failed reading screenshot file: {e}"))?;
+        let (bytes, format) = read_screenshot(&meta_dir, &id)?;
         Ok(format!(
             "data:{};base64,{}",
-            item.format.mime_type(),
+            format.mime_type(),
             BASE64.encode(bytes)
         ))
     })
@@ -4230,7 +4153,7 @@ pub async fn get_screenshot_preview(
 }
 
 #[tauri::command]
-pub fn delete_screenshot_entry(
+pub async fn delete_screenshot_entry(
     window: WebviewWindow,
     state: State<'_, AppState>,
     runtime: State<'_, ScreenshotRuntime>,
@@ -4242,45 +4165,19 @@ pub fn delete_screenshot_entry(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut history = load_history_raw_from_meta(&meta_dir);
-    if let Some(pos) = history.iter().position(|e| e.id == id) {
-        let removed = history.remove(pos);
-        let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &removed.id));
-        if delete_file {
-            if let Some(ref p) = removed.file_path {
-                if !is_unc_or_device_path(p) && Path::new(p).is_file() {
-                    let _ = fs::remove_file(p);
-                }
-            }
-        }
-        save_history_to_meta(&meta_dir, &history)?;
-    }
-    Ok(())
+    history::remove_entries(&runtime, &meta_dir, Some(vec![id]), delete_file)
 }
 
 #[tauri::command]
-pub fn clear_screenshot_history(
+pub async fn clear_screenshot_history(
     window: WebviewWindow,
     state: State<'_, AppState>,
     runtime: State<'_, ScreenshotRuntime>,
     delete_files: bool,
+    ids: Option<Vec<String>>,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
-    let meta_dir = state.storage.meta_dir();
-    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let history = load_history_raw_from_meta(&meta_dir);
-    for item in history {
-        let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &item.id));
-        if delete_files {
-            if let Some(ref p) = item.file_path {
-                if !is_unc_or_device_path(p) && Path::new(p).is_file() {
-                    let _ = fs::remove_file(p);
-                }
-            }
-        }
-    }
-    save_history_to_meta(&meta_dir, &[])
+    history::remove_entries(&runtime, &state.storage.meta_dir(), ids, delete_files)
 }
 
 #[tauri::command]
@@ -4295,29 +4192,10 @@ pub async fn copy_screenshot_image(
     }
     let meta_dir = state.storage.meta_dir();
     tauri::async_runtime::spawn_blocking(move || {
-        let history = load_history_raw_from_meta(&meta_dir);
-        let item = history
-            .into_iter()
-            .find(|e| e.id == id)
-            .ok_or_else(|| "Screenshot entry not found.".to_string())?;
-        let file_path = item
-            .file_path
-            .ok_or_else(|| "No saved file available for this screenshot.".to_string())?;
-        if is_unc_or_device_path(&file_path) {
-            return Err("Network/UNC screenshot paths are not allowed.".to_string());
-        }
-        let path = Path::new(&file_path);
-        if !path.is_file() {
-            return Err("Screenshot file no longer exists on disk.".to_string());
-        }
-        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-        if meta.len() > MAX_PREVIEW_BYTES {
-            return Err("Screenshot exceeds the 25 MiB clipboard copy limit.".to_string());
-        }
-        let bytes = fs::read(path).map_err(|e| format!("Could not read screenshot file: {e}"))?;
+        let (bytes, _) = read_screenshot(&meta_dir, &id)?;
         let rgba = image::load_from_memory(&bytes)
             .map_err(|e| format!("Could not decode screenshot image: {e}"))?
-            .to_rgba8();
+            .into_rgba8();
         copy_rgba_to_clipboard(&rgba)
     })
     .await
@@ -4335,14 +4213,7 @@ pub fn copy_screenshot_path(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let history = load_history_raw_from_meta(&meta_dir);
-    let item = history
-        .into_iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| "Screenshot entry not found.".to_string())?;
-    let file_path = item
-        .file_path
-        .ok_or_else(|| "No saved file path for this screenshot.".to_string())?;
+    let (file_path, _) = saved_screenshot(&meta_dir, &id)?;
     copy_text_to_clipboard(&file_path)
 }
 
@@ -4357,24 +4228,14 @@ pub fn reveal_screenshot_in_os(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let history = load_history_raw_from_meta(&meta_dir);
-    let item = history
-        .into_iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| "Screenshot entry not found.".to_string())?;
-    let file_path = item
-        .file_path
-        .ok_or_else(|| "No saved file path for this screenshot.".to_string())?;
-    if is_unc_or_device_path(&file_path) {
-        return Err("Network/UNC screenshot paths are not allowed.".to_string());
-    }
+    let (file_path, _) = saved_screenshot(&meta_dir, &id)?;
     crate::os_nav::reveal_in_explorer(&file_path)
 }
 
 #[tauri::command]
 pub fn open_screenshot_dir(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     crate::require_main_window(&window)?;
-    let cfg = load_config(&app);
+    let cfg = load_config(&app)?;
     let dir = resolve_base_save_dir(&app, &cfg)?;
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create screenshot folder: {e}"))?;
     crate::os_nav::open_folder_in_explorer(&dir.to_string_lossy())
@@ -4422,43 +4283,38 @@ pub fn set_screenshot_hotkey(
     };
 
     let trimmed = shortcut.trim().to_string();
-    let mut cfg = load_config_from_meta(&state.storage.meta_dir());
-    if let Some(binding) = cfg.hotkeys.binding_mut(&action_id) {
-        binding.enabled = enabled;
-        binding.shortcut = trimmed.clone();
+    if enabled && trimmed.is_empty() {
+        return Err("Record or enter a shortcut before enabling it.".into());
     }
-    save_config_to_meta(&runtime, &state.storage.meta_dir(), cfg)?;
-
-    if !enabled || trimmed.is_empty() {
-        crate::hotkeys::unregister_action(&app, &action_id);
-        return Ok(HotkeyStatus {
-            action_id,
-            shortcut: if trimmed.is_empty() {
-                None
-            } else {
-                Some(trimmed)
-            },
-            active: false,
-            error: None,
-        });
+    let registry = app.state::<crate::hotkeys::HotkeyRegistry>();
+    let previous = registry.status(&action_id);
+    let apply = |shortcut: Option<&str>| {
+        if let Some(key) = shortcut {
+            crate::hotkeys::register_action(&app, &action_id, key, move |handle| {
+                spawn_hotkey_capture(handle, mode)
+            })?;
+        } else {
+            crate::hotkeys::unregister_action(&app, &action_id);
+        }
+        Ok::<_, String>(())
+    };
+    let result = apply(enabled.then_some(trimmed.as_str())).and_then(|_| {
+        update_config(&runtime, &state.storage.meta_dir(), |cfg| {
+            if let Some(binding) = cfg.hotkeys.binding_mut(&action_id) {
+                *binding = HotkeyBinding {
+                    enabled,
+                    shortcut: trimmed,
+                };
+            }
+        })
+    });
+    if let Err(err) = result {
+        let old_key = previous.shortcut.as_deref().filter(|_| previous.active);
+        apply(old_key)
+            .map_err(|restore| format!("{err} Could not restore previous shortcut: {restore}"))?;
+        return Err(err);
     }
-
-    match crate::hotkeys::register_action(&app, &action_id, &trimmed, move |handle| {
-        spawn_hotkey_capture(handle, mode)
-    }) {
-        Ok(reg) => Ok(HotkeyStatus {
-            action_id,
-            shortcut: Some(reg),
-            active: true,
-            error: None,
-        }),
-        Err(err) => Ok(HotkeyStatus {
-            action_id,
-            shortcut: Some(trimmed),
-            active: false,
-            error: Some(err),
-        }),
-    }
+    Ok(registry.status(&action_id))
 }
 
 #[cfg(test)]
@@ -4506,6 +4362,30 @@ mod tests {
             subfolder_for_time(SubfolderPattern::YearMonthDay, &now),
             Some(PathBuf::from("2026-05-07"))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn history_replacement_survives_a_brief_windows_reader_lock() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = screenshot_history_path(dir.path());
+        fs::write(&path, b"[]").unwrap();
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(&path)
+            .unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(reader);
+        });
+        write_json_owner_only(&path, &["shot"]).unwrap();
+        release.join().unwrap();
+        let saved: Vec<String> = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, ["shot"]);
     }
 
     #[test]
@@ -4572,6 +4452,56 @@ mod tests {
     }
 
     #[test]
+    fn preview_and_copy_reject_oversized_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = dir.path();
+        let path = meta.join("shot.png");
+        let item = serde_json::json!([{
+            "id": "test-shot", "filePath": path, "fileName": "shot.png", "mode": "region",
+            "width": 1,"height": 1, "sizeBytes": 1, "format": "png",
+            "createdAt": "", "copiedToClipboard": false,"hasThumbnail": false
+        }]);
+        write_json_owner_only(&screenshot_history_path(meta), &item).unwrap();
+        fs::write(&path, b"ok").unwrap();
+        assert_eq!(read_screenshot(meta, "test-shot").unwrap().0, b"ok");
+        fs::File::create(path)
+            .unwrap()
+            .set_len(MAX_PREVIEW_BYTES + 1)
+            .unwrap();
+        assert!(read_screenshot(meta, "test-shot")
+            .unwrap_err()
+            .contains("25 MiB"));
+    }
+
+    #[test]
+    fn stale_settings_preserve_hotkeys_and_region() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = ScreenshotRuntime::default();
+        let original = update_config(&runtime, dir.path(), |cfg| {
+            cfg.hotkeys.region.shortcut = "F9".into();
+            cfg.last_region = Some(SavedRegion {
+                x: -22,
+                y: 1,
+                width: 10,
+                height: 10,
+            });
+        })
+        .unwrap();
+        let saved = save_config_to_meta(
+            &runtime,
+            dir.path(),
+            ScreenshotConfig {
+                delay_secs: 3,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.delay_secs, 3);
+        assert_eq!(saved.hotkeys, original.hotkeys);
+        assert_eq!(saved.last_region, original.last_region);
+    }
+
+    #[test]
     fn legacy_history_modes_load_safely_as_region() {
         let dir = tempfile::tempdir().unwrap();
         let legacy = serde_json::json!([
@@ -4590,7 +4520,7 @@ mod tests {
             }
         ]);
         write_json_owner_only(&screenshot_history_path(dir.path()), &legacy).unwrap();
-        let loaded = load_history_from_meta(dir.path());
+        let loaded = load_history_from_meta(dir.path()).unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].mode, ScreenshotMode::Region);
     }
@@ -4616,7 +4546,7 @@ mod tests {
                 }
             }
         }
-        pixelate_bgra_buffer(&mut buf, 4, 4, 2);
+        pixelate_bgra_buffer(&mut buf, 4, (0, 0, 4, 4), 2);
         // Top-left 2x2 values: 0, 50, 50, 100 -> average 50
         assert_eq!(&buf[0..4], &[50, 50, 50, 255]);
         assert_eq!(&buf[4..8], &[50, 50, 50, 255]);
@@ -4626,17 +4556,70 @@ mod tests {
     }
 
     #[test]
-    fn ellipse_and_polygon_masks_clear_outer_alpha() {
+    fn pixelate_respects_canvas_stride_and_prior_masks() {
+        let mut buf = [42; 4 * 3 * 4];
+        for start in [20, 36] {
+            buf[start..start + 8].fill(0);
+        }
+        pixelate_bgra_buffer(&mut buf, 4, (1, 1, 2, 2), 2);
+        for (i, pixel) in buf.as_chunks::<4>().0.iter().enumerate() {
+            if [5, 6, 9, 10].contains(&i) {
+                assert_eq!(*pixel, [0, 0, 0, 255]);
+            } else {
+                assert_eq!(*pixel, [42; 4]);
+            }
+        }
+    }
+
+    #[test]
+    fn ellipse_and_polygon_masks_erase_outside_pixels() {
         let mut ell = RgbaImage::from_pixel(20, 20, image::Rgba([255, 0, 0, 255]));
         apply_ellipse_mask(&mut ell);
-        assert_eq!(ell.get_pixel(0, 0)[3], 0);
+        assert_eq!(ell.get_pixel(0, 0).0, [0; 4]);
         assert_eq!(ell.get_pixel(10, 10)[3], 255);
 
         let mut poly_img = RgbaImage::from_pixel(20, 20, image::Rgba([0, 255, 0, 255]));
         let tri = vec![(10, 2), (18, 18), (2, 18)];
         apply_polygon_mask(&mut poly_img, &tri);
-        assert_eq!(poly_img.get_pixel(0, 0)[3], 0);
+        assert_eq!(poly_img.get_pixel(0, 0).0, [0; 4]);
         assert_eq!(poly_img.get_pixel(10, 14)[3], 255);
+    }
+
+    #[test]
+    fn freehand_rejects_empty_paths_but_accepts_crossed_loops() {
+        assert!(!polygon_has_pixels(&[(0, 0), (100, 100), (200, 200)], 200));
+        assert!(!polygon_has_pixels(
+            &[(0, 0), (40, 10), (30, 20), (40, 10)],
+            20
+        ));
+        assert!(polygon_has_pixels(
+            &[(0, 0), (20, 20), (20, 0), (0, 20)],
+            20
+        ));
+    }
+
+    #[test]
+    fn freehand_mask_handles_concave_shapes_and_incomplete_drags() {
+        let mut img = RgbaImage::from_pixel(6, 6, image::Rgba([42; 4]));
+        apply_polygon_mask(
+            &mut img,
+            &[
+                (0, 0),
+                (6, 0),
+                (6, 6),
+                (4, 6),
+                (4, 2),
+                (2, 2),
+                (2, 6),
+                (0, 6),
+            ],
+        );
+        for (x, y, pixel) in img.enumerate_pixels() {
+            let excluded = y >= 2 && (2..4).contains(&x);
+            assert_eq!(pixel.0, if excluded { [0; 4] } else { [42; 4] });
+        }
+        apply_polygon_mask(&mut img, &[(0, 0), (6, 6)]);
+        assert!(img.as_raw().iter().all(|&b| b == 0));
     }
 
     #[test]

@@ -1,6 +1,15 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppWindow, Bookmark, Camera, SquareTerminal, Activity, Clock3, Gauge, Wrench } from "lucide-react";
+import {
+  AppWindow,
+  Bookmark,
+  Camera,
+  SquareTerminal,
+  Activity,
+  Clock3,
+  Gauge,
+  Wrench,
+} from "lucide-react";
 
 export const tools = [
   { id: "apps", name: "Applications", icon: AppWindow },
@@ -83,11 +92,7 @@ export type Session = Omit<Profile, "panes"> & {
   startedAt?: number;
   kind?: "shell" | "ai";
 };
-export function blankStep(
-  command = "",
-  action: CommandAction = "run",
-  delaySecs = 0,
-): CommandStep {
+export function blankStep(command = "", action: CommandAction = "run", delaySecs = 0): CommandStep {
   return {
     id: crypto.randomUUID(),
     action,
@@ -622,17 +627,19 @@ export function toTerminalPayload(pane: SessionPane): TerminalPanePayload {
   };
 }
 
+function normalizeStoredRoots(raw: unknown): string[] {
+  return Array.isArray(raw) ? uniquePaths(raw.filter((x) => typeof x === "string")) : [];
+}
+
 function loadInitialRoots(): string[] {
   try {
     const raw = localStorage.getItem("rbox.terminalRoots");
     if (raw !== null) {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? uniquePaths(parsed.filter((x) => typeof x === "string")) : [];
+      return normalizeStoredRoots(JSON.parse(raw));
     }
     const rawProfiles = localStorage.getItem("rbox.profiles");
     if (rawProfiles) {
-      const parsed = JSON.parse(rawProfiles);
-      if (Array.isArray(parsed)) return extractLegacyProfileRoots(parsed as Profile[]);
+      return extractLegacyProfileRoots(normalizeProfiles(JSON.parse(rawProfiles)));
     }
   } catch {
     // ignore invalid localStorage data
@@ -694,10 +701,11 @@ function safeWriteLocal(key: string, value: unknown) {
   }
 }
 
-export function useLocal<T>(key: string, initial: T) {
+export function useLocal<T>(key: string, initial: T, normalize?: (value: unknown) => T) {
   const [value, set] = useState<T>(() => {
     try {
-      return JSON.parse(localStorage.getItem("rbox." + key) ?? "null") ?? initial;
+      const stored = JSON.parse(localStorage.getItem("rbox." + key) ?? "null") ?? initial;
+      return normalize ? normalize(stored) : stored;
     } catch {
       return initial;
     }
@@ -712,7 +720,7 @@ export function useWorkbench(
   notify: (kind: "error" | "info" | "success", text: string) => void,
 ) {
   const [apps, setApps] = useLocal<Shortcut[]>("apps", []);
-  const [profiles, setProfiles] = useLocal<Profile[]>("profiles", []);
+  const [profiles, setProfiles] = useLocal<Profile[]>("profiles", [], normalizeProfiles);
   const orderedProfiles = useMemo(() => sortProfilesPinnedFirst(profiles), [profiles]);
   const togglePinProfile = useCallback(
     (id: string) => {
@@ -732,8 +740,16 @@ export function useWorkbench(
     [setRawJobs],
   );
   const [roots, setRoots] = useState<string[]>(loadInitialRoots);
-  const [pinnedRoots, setPinnedRoots] = useLocal<string[]>("terminalPinnedRoots", []);
-  const [rawSelectedRoot, setRawSelectedRoot] = useLocal<string>("terminalSelectedRoot", "");
+  const [pinnedRoots, setPinnedRoots] = useLocal<string[]>(
+    "terminalPinnedRoots",
+    [],
+    normalizeStoredRoots,
+  );
+  const [rawSelectedRoot, setRawSelectedRoot] = useLocal<string>(
+    "terminalSelectedRoot",
+    "",
+    (value) => (typeof value === "string" ? normalizeRootPath(value) : ""),
+  );
   const rootsRef = useRef(roots);
   const pinnedRootsRef = useRef(pinnedRoots);
   const selectedRootRef = useRef(rawSelectedRoot);
@@ -743,14 +759,18 @@ export function useWorkbench(
   useEffect(() => {
     safeWriteLocal("rbox.terminalRoots", roots);
   }, [roots]);
-  const orderedRoots = useMemo(() => sortRootsPinnedFirst(roots, pinnedRoots), [roots, pinnedRoots]);
+  const orderedRoots = useMemo(
+    () => sortRootsPinnedFirst(roots, pinnedRoots),
+    [roots, pinnedRoots],
+  );
   const selectedRoot =
     (rawSelectedRoot && orderedRoots.find((r) => rootKey(r) === rootKey(rawSelectedRoot))) ||
     orderedRoots[0] ||
     "";
   const setSelectedRoot = useCallback(
     (path: string) => {
-      setRawSelectedRoot(normalizeRootPath(path));
+      selectedRootRef.current = normalizeRootPath(path);
+      setRawSelectedRoot(selectedRootRef.current);
     },
     [setRawSelectedRoot],
   );
@@ -796,7 +816,12 @@ export function useWorkbench(
         const fromPinned = isRootPinned(pinnedRoots, fromPath);
         const toPinned = isRootPinned(pinnedRoots, toPath);
         if (fromPinned !== toPinned) return prev;
-        return reorderProjectRoots(sortRootsPinnedFirst(prev, pinnedRoots), fromPath, toPath, position);
+        return reorderProjectRoots(
+          sortRootsPinnedFirst(prev, pinnedRoots),
+          fromPath,
+          toPath,
+          position,
+        );
       });
     },
     [pinnedRoots],
@@ -809,6 +834,7 @@ export function useWorkbench(
   );
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState("");
+  const activeJobId = sessions.find((s) => s.id === active)?.jobId;
   const showOutput = (id: string) => {
     setActive(id);
     select("terminal");
@@ -838,10 +864,13 @@ export function useWorkbench(
         if (profile.root) setRawSelectedRoot(normalizeRootPath(profile.root));
         setActive(id);
         select("terminal");
+      } else if (jobId === activeJobId) {
+        // Keep following the visible job when the next run replaces its output.
+        setActive(id);
       }
       return id;
     },
-    [select, setRawSelectedRoot],
+    [activeJobId, select, setRawSelectedRoot],
   );
   const startOnRoot = useCallback(
     (profile: Profile, root: string, opts?: StartProfileOptions) => {
@@ -936,7 +965,10 @@ export function useWorkbench(
   useEffect(() => {
     const due = jobs.reduce<Job | undefined>(
       (first, job) =>
-        job.enabled && Number.isFinite(job.next) && job.next > 0 && (!first || job.next < first.next)
+        job.enabled &&
+        Number.isFinite(job.next) &&
+        job.next > 0 &&
+        (!first || job.next < first.next)
           ? job
           : first,
       undefined,
@@ -1012,6 +1044,7 @@ const TERMINAL_URL_RE = /https?:\/\/[^\s<>"'`]+/gi;
 
 function trimTrailingUrlPunctuation(raw: string): string {
   let end = raw.length;
+  const excess: Record<string, number> = {};
   while (end > 0) {
     const ch = raw[end - 1];
     if (".,;:!?'\"".includes(ch)) {
@@ -1019,11 +1052,16 @@ function trimTrailingUrlPunctuation(raw: string): string {
       continue;
     }
     if (ch === ")" || ch === "]" || ch === "}") {
-      const open = ch === ")" ? "(" : ch === "]" ? "[" : "{";
-      const slice = raw.slice(0, end);
-      const opens = slice.split(open).length - 1;
-      const closes = slice.split(ch).length - 1;
-      if (closes > opens) {
+      if (excess[ch] === undefined) {
+        const open = ch === ")" ? "(" : ch === "]" ? "[" : "{";
+        excess[ch] = 0;
+        for (let i = 0; i < end; i++) {
+          if (raw[i] === ch) excess[ch]++;
+          else if (raw[i] === open) excess[ch]--;
+        }
+      }
+      if (excess[ch] > 0) {
+        excess[ch]--;
         end -= 1;
         continue;
       }

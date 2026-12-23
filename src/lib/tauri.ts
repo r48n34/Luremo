@@ -219,8 +219,8 @@ export const api = {
   getScreenshotPreview: (id: string) => invoke<string>("get_screenshot_preview", { id }),
   deleteScreenshotEntry: (id: string, deleteFile = false) =>
     invoke<void>("delete_screenshot_entry", { id, deleteFile }),
-  clearScreenshotHistory: (deleteFiles = false) =>
-    invoke<void>("clear_screenshot_history", { deleteFiles }),
+  clearScreenshotHistory: (deleteFiles = false, ids?: string[]) =>
+    invoke<void>("clear_screenshot_history", { deleteFiles, ids }),
   copyScreenshotImage: (id: string) => invoke<void>("copy_screenshot_image", { id }),
   copyScreenshotPath: (id: string) => invoke<void>("copy_screenshot_path", { id }),
   revealScreenshotInOs: (id: string) => invoke<void>("reveal_screenshot_in_os", { id }),

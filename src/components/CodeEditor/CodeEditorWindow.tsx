@@ -160,7 +160,8 @@ const CodeViewer = memo(function CodeViewer({
     <div className={`pfv-code ce-code ${wrap ? "is-wrap" : ""}`}>
       {isEnvFile && (
         <div className="pfv-truncated-banner">
-          Raw environment file preview — avoid sharing screenshots or copying secrets into web tools. Use Compare .env for masked key diffs.
+          Raw environment file preview — avoid sharing screenshots or copying secrets into web
+          tools. Use Compare .env for masked key diffs.
         </div>
       )}
       {preview.truncated && (
@@ -193,10 +194,7 @@ const CodeViewer = memo(function CodeViewer({
                 : showInlineMatch
                   ? renderTokenLineWithMatch(tokens, lowerQuery)
                   : tokens.map((t, ti) => (
-                      <span
-                        key={ti}
-                        className={t.kind === "plain" ? undefined : `tok-${t.kind}`}
-                      >
+                      <span key={ti} className={t.kind === "plain" ? undefined : `tok-${t.kind}`}>
                         {t.text}
                       </span>
                     ))}
@@ -349,7 +347,8 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
   const [blameCache, setBlameCache] = useState<Record<string, ProjectGitBlameLine | null>>({});
 
   // Bottom integrated terminal drawer
-  const [termOpen, setTermOpen] = useState(true);
+  // A hidden drawer keeps shells alive. Closing the last tab unmounts it.
+  const [termOpen, setTermOpen] = useState<boolean | null>(true);
   const [termHeight, setTermHeight] = useState(() =>
     readStoredNumber("rbox.editor.termHeight", 220),
   );
@@ -422,7 +421,9 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         if (mode === "x") {
           setSidebarWidth(Math.max(190, Math.min(520, clientX)));
         } else {
-          setTermHeight(Math.max(120, Math.min(window.innerHeight - 200, window.innerHeight - clientY)));
+          setTermHeight(
+            Math.max(120, Math.min(window.innerHeight - 200, window.innerHeight - clientY)),
+          );
         }
       });
     };
@@ -503,7 +504,10 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
   const openEnvCompareTab = useCallback(() => {
     const id = "env:compare";
     if (!tabsRef.current.some((t) => t.id === id)) {
-      setTabs((prev) => [...prev, { id, relPath: ".env", name: ".env diff", kind: "env", jumpSeq: 1 }]);
+      setTabs((prev) => [
+        ...prev,
+        { id, relPath: ".env", name: ".env diff", kind: "env", jumpSeq: 1 },
+      ]);
     }
     setActiveTabId(id);
   }, []);
@@ -716,10 +720,11 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     setActiveMatchIdx(0);
   }, [findQuery]);
 
-  const activeLine = activeTab ? activeLineByTab[activeTab.id] ?? activeTab.targetLine ?? 0 : 0;
+  const activeLine = activeTab ? (activeLineByTab[activeTab.id] ?? activeTab.targetLine ?? 0) : 0;
 
   // Fetch inline git blame for active line (debounced + cached)
-  const blameKey = activeTab?.kind === "file" && activeLine > 0 ? `${activeTab.relPath}:${activeLine}` : "";
+  const blameKey =
+    activeTab?.kind === "file" && activeLine > 0 ? `${activeTab.relPath}:${activeLine}` : "";
   useEffect(() => {
     if (!blameKey || !activeTab || activeTab.kind !== "file" || activeLine <= 0) return;
     if (blameKey in blameCache) return;
@@ -740,7 +745,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     };
   }, [activeLine, activeTab, blameCache, blameKey, root]);
 
-  const activeBlame = blameKey ? blameCache[blameKey] ?? null : null;
+  const activeBlame = blameKey ? (blameCache[blameKey] ?? null) : null;
 
   const openGlobalSearch = useCallback(() => {
     setSidebarOpen(true);
@@ -799,7 +804,16 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTab?.kind, activeTabId, applyZoomAction, closeTab, findOpen, openGlobalSearch, quickOpen, tabs]);
+  }, [
+    activeTab?.kind,
+    activeTabId,
+    applyZoomAction,
+    closeTab,
+    findOpen,
+    openGlobalSearch,
+    quickOpen,
+    tabs,
+  ]);
 
   const copyText = (text: string, label: string) => {
     void navigator.clipboard
@@ -836,19 +850,15 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
 
   const isEnvFile = Boolean(
     activeTab?.kind === "file" &&
-      (activeTab.relPath.endsWith(".env") || activeTab.relPath.includes(".env.")),
+    (activeTab.relPath.endsWith(".env") || activeTab.relPath.includes(".env.")),
   );
 
   const highlightLine =
-    findOpen && matchLines.length > 0
-      ? matchLines[activeMatchIdx % matchLines.length]
-      : activeLine;
+    findOpen && matchLines.length > 0 ? matchLines[activeMatchIdx % matchLines.length] : activeLine;
 
   const effectiveHighlightQuery = findOpen ? findQuery : jumpHighlightQuery;
-  const visibleFileMatches =
-    searchScope === "content" ? [] : searchResult?.fileMatches ?? [];
-  const visibleContentGroups =
-    searchScope === "files" ? [] : groupedContentMatches;
+  const visibleFileMatches = searchScope === "content" ? [] : (searchResult?.fileMatches ?? []);
+  const visibleContentGroups = searchScope === "files" ? [] : groupedContentMatches;
 
   return (
     <div className="ce-shell">
@@ -1117,7 +1127,8 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                       <div className="ce-search-summary">
                         <span>
                           {visibleFileMatches.length} files ·{" "}
-                          {visibleContentGroups.reduce((sum, g) => sum + g.matches.length, 0)} matches
+                          {visibleContentGroups.reduce((sum, g) => sum + g.matches.length, 0)}{" "}
+                          matches
                           {searchResult.truncated ? " (capped)" : ""}
                         </span>
                         {visibleContentGroups.length > 0 && (
@@ -1157,7 +1168,9 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                       ) : visibleFileMatches.length === 0 && visibleContentGroups.length === 0 ? (
                         <div className="ce-panel-empty">
                           No matches found
-                          {searchResult ? ` (${searchResult.totalFilesScanned} files scanned).` : "."}
+                          {searchResult
+                            ? ` (${searchResult.totalFilesScanned} files scanned).`
+                            : "."}
                         </div>
                       ) : (
                         <>
@@ -1222,7 +1235,12 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                                           className="ce-search-hit"
                                           title={`${hit.relPath}:${hit.line}`}
                                           onClick={() =>
-                                            openFileTab(hit.relPath, hit.line, hit.col, searchQuery.trim())
+                                            openFileTab(
+                                              hit.relPath,
+                                              hit.line,
+                                              hit.col,
+                                              searchQuery.trim(),
+                                            )
                                           }
                                         >
                                           <span className="ce-search-hit-lineno">{hit.line}</span>
@@ -1310,7 +1328,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         )}
 
         <main className="ce-main">
-          {!termMaximized && (
+          {(!termOpen || !termMaximized) && (
             <section className="ce-editor-area">
               {activeTab && (
                 <div className="ce-breadcrumb">
@@ -1462,7 +1480,11 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                     <h2>{folderName}</h2>
                     <p>Lightweight read-only code reader for this project directory.</p>
                     <div className="ce-shortcuts">
-                      <button type="button" className="aui-btn aui-btn-sm" onClick={() => setQuickOpen(true)}>
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm"
+                        onClick={() => setQuickOpen(true)}
+                      >
                         <Search size={13} /> Quick Open <kbd>Ctrl+P</kbd>
                       </button>
                       <button
@@ -1472,7 +1494,11 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                       >
                         <Search size={13} /> Global Search <kbd>Ctrl+Shift+F</kbd>
                       </button>
-                      <button type="button" className="aui-btn aui-btn-sm" onClick={() => setTermOpen(true)}>
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm"
+                        onClick={() => setTermOpen(true)}
+                      >
                         <SquareTerminal size={13} /> Terminal <kbd>Ctrl+`</kbd>
                       </button>
                     </div>
@@ -1542,13 +1568,17 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                                       <code>{row.key}</code>
                                     </td>
                                     <td>
-                                      <span className={`pfv-env-status ${statusClass}`}>{status}</span>
+                                      <span className={`pfv-env-status ${statusClass}`}>
+                                        {status}
+                                      </span>
                                     </td>
                                     <td>
                                       {row.inEnv ? (
                                         <span className="pfv-env-masked">
                                           <code>
-                                            {row.isEmptyInEnv ? "(empty)" : row.maskedValue || "••••"}
+                                            {row.isEmptyInEnv
+                                              ? "(empty)"
+                                              : row.maskedValue || "••••"}
                                           </code>
                                           {!row.isEmptyInEnv && (
                                             <span
@@ -1602,9 +1632,9 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
             </section>
           )}
 
-          {termOpen && (
+          {termOpen !== null && (
             <>
-              {!termMaximized && (
+              {termOpen && !termMaximized && (
                 <div
                   className="ce-resizer-y"
                   role="separator"
@@ -1620,16 +1650,27 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
               )}
               <div
                 className="ce-term-wrap"
-                style={termMaximized ? { flex: 1, minHeight: 0 } : { height: termHeight }}
+                style={
+                  !termOpen
+                    ? { display: "none" }
+                    : termMaximized
+                      ? { flex: 1, minHeight: 0 }
+                      : { height: termHeight }
+                }
               >
                 <CodeEditorTerminal
                   root={root}
                   theme={theme}
+                  visible={termOpen}
                   maximized={termMaximized}
                   onToggleMaximize={() => setTermMaximized((v) => !v)}
                   onClosePanel={() => {
                     setTermMaximized(false);
                     setTermOpen(false);
+                  }}
+                  onCloseLastTab={() => {
+                    setTermMaximized(false);
+                    setTermOpen(null);
                   }}
                   onOpenFileLink={handleOpenFileLink}
                 />

@@ -5,7 +5,6 @@ import {
   Crop,
   FolderOpen,
   History,
-  Image as ImageIcon,
   Info,
   Keyboard,
   LayoutGrid,
@@ -32,9 +31,15 @@ import {
   formatScreenshotTimestamp,
   getScreenshotModeLabel,
   keyboardEventToAccelerator,
+  mergeScreenshotCapture,
   previewFilenamePattern,
   type ScreenshotHotkeyActionId,
 } from "../../lib/screenshot";
+import {
+  createScreenshotSettings,
+  type EditableScreenshotSettings,
+} from "../../lib/screenshotSettings";
+import { ScreenshotThumbnail } from "./ScreenshotThumbnail";
 import { api } from "../../lib/tauri";
 import type {
   DuplicateAction,
@@ -70,17 +75,23 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   const [config, setConfig] = useState<ScreenshotConfig>(defaultScreenshotConfig);
   const [defaultDir, setDefaultDir] = useState<string>("");
   const [history, setHistory] = useState<ScreenshotHistoryItem[]>([]);
-  const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
+  const [ready, setReady] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [clearing, setClearing] = useState(false);
+  const [bindingBusy, setBindingBusy] = useState(false);
   const [hotkeyStatuses, setHotkeyStatuses] = useState<Record<string, HotkeyStatus>>({});
   const [scratchpadShortcut, setScratchpadShortcut] = useState<string | null>(null);
   const [capturingMode, setCapturingMode] = useState<ScreenshotMode | null>(null);
-  const [quickDelay, setQuickDelay] = useState<number>(0);
+  const [delayOverride, setQuickDelay] = useState<number | null>(null);
+  const quickDelay = delayOverride ?? config.delaySecs;
 
   // History filters & UI
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "missing">("all");
   const [viewMode, setViewMode] = useState<HistoryViewMode>("grid");
-  const [previewItem, setPreviewItem] = useState<ScreenshotHistoryItem | null>(null);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewItem = history.find((item) => item.id === previewId);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearDeleteFiles, setClearDeleteFiles] = useState(false);
 
@@ -88,26 +99,22 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   const [recordingAction, setRecordingAction] = useState<ScreenshotHotkeyActionId | null>(null);
   const [hotkeyDrafts, setHotkeyDrafts] = useState<Record<string, string>>({});
 
-  const configRef = useRef(config);
-  configRef.current = config;
-  const saveSeqRef = useRef(0);
-  const saveTimerRef = useRef<number | null>(null);
-  const thumbsInFlightRef = useRef<Set<string>>(new Set());
-
-  useEffect(() => {
-    return () => {
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-    };
-  }, []);
+  const settings = useRef<ReturnType<typeof createScreenshotSettings> | null>(null);
+  const historySeq = useRef(0);
+  const updateConfig = useCallback(
+    (patch: EditableScreenshotSettings, debounceMs = 0) =>
+      settings.current?.update(patch, debounceMs),
+    [],
+  );
 
   const refreshHistory = useCallback(async () => {
+    const seq = ++historySeq.current;
     try {
       const items = await api.getScreenshotHistory();
-      setHistory(items);
+      if (seq === historySeq.current) setHistory(items);
     } catch (err) {
-      onNotify("error", `Could not load screenshot history: ${String(err)}`);
+      if (seq === historySeq.current)
+        onNotify("error", `Could not load screenshot history: ${String(err)}`);
     }
   }, [onNotify]);
 
@@ -115,7 +122,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     try {
       const [list, scratchpad] = await Promise.all([
         api.getScreenshotHotkeyStatuses(),
-        api.getScratchpadShortcutStatus().catch(() => [null, null] as [string | null, string | null]),
+        api
+          .getScratchpadShortcutStatus()
+          .catch(() => [null, null] as [string | null, string | null]),
       ]);
       const map: Record<string, HotkeyStatus> = {};
       for (const st of list) map[st.actionId] = st;
@@ -128,61 +137,71 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      api.getScreenshotConfig(),
-      api.getDefaultScreenshotDir(),
-      api.getScreenshotHistory(),
-    ])
-      .then(([cfg, defDir, items]) => {
+    setLoadFailed(false);
+    void Promise.all([api.getScreenshotConfig(), api.getDefaultScreenshotDir()])
+      .then(([cfg, defDir]) => {
         if (!active) return;
+        settings.current = createScreenshotSettings(
+          cfg,
+          api.saveScreenshotConfig,
+          setConfig,
+          (err) => onNotify("error", `Could not save screenshot settings: ${String(err)}`),
+        );
         setConfig(cfg);
-        setQuickDelay(cfg.delaySecs);
         setDefaultDir(defDir);
-        setHistory(items);
-        const drafts: Record<string, string> = {};
-        for (const meta of SCREENSHOT_HOTKEY_META) {
-          drafts[meta.actionId] = cfg.hotkeys[meta.key].shortcut;
-        }
-        setHotkeyDrafts(drafts);
+        setReady(true);
       })
       .catch((err) => {
-        if (active) onNotify("error", `Failed loading screenshot settings: ${String(err)}`);
+        if (!active) return;
+        setLoadFailed(true);
+        onNotify("error", `Failed loading screenshot settings: ${String(err)}`);
       });
-
     void refreshHotkeyStatuses();
     return () => {
       active = false;
+      void settings.current?.flush();
     };
-  }, [onNotify, refreshHotkeyStatuses]);
+  }, [onNotify, refreshHotkeyStatuses, reload]);
 
-  // Refresh history & lastRegion immediately when any capture finishes (including global hotkeys)
   useEffect(() => {
     let active = true;
+    let initialLoad = true;
     let unlisten: (() => void) | undefined;
-    void listen<ScreenshotCaptureResult>("screenshot-captured", (event) => {
+    void listen<ScreenshotCaptureResult>("screenshot-captured", ({ payload }) => {
       if (!active) return;
-      const item = event.payload.item;
-      setHistory((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
-      if (item.mode === "region") {
-        void api
-          .getScreenshotConfig()
-          .then((cfg) => {
-            if (active) setConfig(cfg);
-          })
-          .catch(() => undefined);
-      }
-    }).then((fn) => {
-      if (!active) {
-        fn();
-        return;
-      }
-      unlisten = fn;
-    });
+      ++historySeq.current;
+      setHistory((prev) => mergeScreenshotCapture(prev, payload));
+      if (payload.item.mode === "region")
+        settings.current?.syncNative({ lastRegion: payload.lastRegion });
+      if (initialLoad) void refreshHistory();
+    })
+      .then((fn) => {
+        if (!active) return fn();
+        unlisten = fn;
+      })
+      .catch((err) => {
+        if (active) onNotify("error", String(err));
+      })
+      .finally(() => {
+        if (active)
+          void refreshHistory().finally(() => {
+            initialLoad = false;
+          });
+      });
     return () => {
       active = false;
+      ++historySeq.current;
       unlisten?.();
     };
-  }, []);
+  }, [onNotify, refreshHistory]);
+
+  useEffect(() => {
+    if (tab !== "hotkeys") setRecordingAction(null);
+    if (tab !== "history") {
+      setClearConfirmOpen(false);
+      setClearDeleteFiles(false);
+    }
+  }, [tab]);
 
   const effectiveSaveDir = config.saveDir || defaultDir;
   const filenamePreview = useMemo(() => previewFilenamePattern(config), [config]);
@@ -199,78 +218,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     [history],
   );
 
-  // Lazy-load thumbnails only on History tab, prioritizing filtered items with bounded concurrency
   useEffect(() => {
-    if (tab !== "history") return;
-    let cancelled = false;
-    const queue = filteredHistory.filter(
-      (item) =>
-        item.hasThumbnail &&
-        !(item.id in thumbs) &&
-        !thumbsInFlightRef.current.has(item.id),
-    );
-    if (queue.length === 0) return;
-
-    const batch = queue.slice(0, 6);
-    for (const item of batch) {
-      thumbsInFlightRef.current.add(item.id);
-      void api
-        .getScreenshotThumbnail(item.id)
-        .then((url) => {
-          if (!cancelled) {
-            setThumbs((prev) => (item.id in prev ? prev : { ...prev, [item.id]: url }));
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setThumbs((prev) => (item.id in prev ? prev : { ...prev, [item.id]: null }));
-          }
-        })
-        .finally(() => {
-          thumbsInFlightRef.current.delete(item.id);
-        });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [filteredHistory, tab, thumbs]);
-
-  const flushConfigSave = useCallback(
-    async (next: ScreenshotConfig, seq: number) => {
-      try {
-        const saved = await api.saveScreenshotConfig(next);
-        if (seq === saveSeqRef.current) {
-          configRef.current = saved;
-          setConfig(saved);
-        }
-      } catch (err) {
-        onNotify("error", `Could not save screenshot settings: ${String(err)}`);
-      }
-    },
-    [onNotify],
-  );
-
-  const updateConfig = useCallback(
-    (patch: Partial<ScreenshotConfig>, debounceMs = 0) => {
-      const next: ScreenshotConfig = { ...configRef.current, ...patch };
-      configRef.current = next;
-      setConfig(next);
-      const seq = ++saveSeqRef.current;
-      if (saveTimerRef.current !== null) {
-        window.clearTimeout(saveTimerRef.current);
-        saveTimerRef.current = null;
-      }
-      if (debounceMs > 0) {
-        saveTimerRef.current = window.setTimeout(() => {
-          saveTimerRef.current = null;
-          void flushConfigSave(next, seq);
-        }, debounceMs);
-      } else {
-        void flushConfigSave(next, seq);
-      }
-    },
-    [flushConfigSave],
-  );
+    if (!missingCount) setFilter("all");
+  }, [missingCount]);
 
   const applyHotkey = useCallback(
     async (
@@ -279,37 +229,36 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
       shortcut: string,
       silent = false,
     ) => {
+      setBindingBusy(true);
+      setRecordingAction(null);
       try {
         const status = await api.setScreenshotHotkey(actionId, enabled, shortcut);
         setHotkeyStatuses((prev) => ({ ...prev, [actionId]: status }));
-        setConfig((prev) => {
-          const meta = SCREENSHOT_HOTKEY_META.find((m) => m.actionId === actionId);
-          if (!meta) return prev;
-          const next = {
-            ...prev,
-            hotkeys: {
-              ...prev.hotkeys,
-              [meta.key]: { enabled, shortcut: shortcut.trim() },
-            },
-          };
-          configRef.current = next;
-          return next;
+        const meta = SCREENSHOT_HOTKEY_META.find((m) => m.actionId === actionId);
+        const store = settings.current;
+        if (!meta || !store) return false;
+        store.syncNative({
+          hotkeys: { ...store.current.hotkeys, [meta.key]: { enabled, shortcut: shortcut.trim() } },
         });
-        if (status.error) {
-          onNotify("error", status.error);
-        } else if (!silent && enabled && status.shortcut) {
+        setHotkeyDrafts((prev) => ({ ...prev, [actionId]: shortcut.trim() }));
+        if (!silent && enabled && status.shortcut) {
           onNotify("success", `Bound ${formatAcceleratorForDisplay(status.shortcut)}`);
         }
+        return true;
       } catch (err) {
         onNotify("error", String(err));
+        void refreshHotkeyStatuses();
+        return false;
+      } finally {
+        setBindingBusy(false);
       }
     },
-    [onNotify],
+    [onNotify, refreshHotkeyStatuses],
   );
 
   // Global keydown listener for live hotkey recorder
   useEffect(() => {
-    if (!recordingAction) return;
+    if (tab !== "hotkeys" || !recordingAction) return;
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -325,13 +274,14 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [applyHotkey, recordingAction]);
+  }, [applyHotkey, recordingAction, tab]);
 
   const triggerCapture = useCallback(
     async (mode: ScreenshotMode) => {
       if (capturingMode) return;
       setCapturingMode(mode);
       try {
+        if (!(await settings.current?.flush())) return;
         await api.triggerScreenshotCapture(mode, quickDelay, true);
       } catch (err) {
         onNotify("error", String(err));
@@ -345,8 +295,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   const pickSaveDir = useCallback(async () => {
     try {
       const selected = await api.pickFolder("Choose Screenshot Save Folder");
-      if (selected) {
-        await updateConfig({ saveDir: selected });
+      if (selected && (await updateConfig({ saveDir: selected }))) {
         onNotify("success", `Screenshots will save to ${selected}`);
       }
     } catch (err) {
@@ -376,65 +325,79 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
   const handleReveal = useCallback(
     (item: ScreenshotHistoryItem) => {
-      void api
-        .revealScreenshotInOs(item.id)
-        .catch((err) => onNotify("error", String(err)));
+      void api.revealScreenshotInOs(item.id).catch((err) => onNotify("error", String(err)));
     },
     [onNotify],
   );
 
   const handleDelete = useCallback(
-    (item: ScreenshotHistoryItem, deleteFile: boolean) => {
-      void api
-        .deleteScreenshotEntry(item.id, deleteFile)
-        .then(() => {
-          setHistory((prev) => prev.filter((x) => x.id !== item.id));
-          setThumbs((prev) => {
-            if (!(item.id in prev)) return prev;
-            const next = { ...prev };
-            delete next[item.id];
-            return next;
-          });
-          onNotify("info", deleteFile ? "Deleted screenshot and file" : "Removed from history");
-        })
-        .catch((err) => onNotify("error", String(err)));
+    async (item: ScreenshotHistoryItem, deleteFile: boolean) => {
+      try {
+        await api.deleteScreenshotEntry(item.id, deleteFile);
+        ++historySeq.current;
+        setHistory((prev) => prev.filter((x) => x.id !== item.id));
+        setPreviewId((id) => (id === item.id ? null : id));
+        onNotify("info", deleteFile ? "Deleted screenshot and file" : "Removed from history");
+      } catch (err) {
+        onNotify("error", String(err));
+        void refreshHistory();
+      }
     },
-    [onNotify],
+    [onNotify, refreshHistory],
   );
 
-  const handleClearHistory = useCallback(() => {
-    void api
-      .clearScreenshotHistory(clearDeleteFiles)
-      .then(() => {
-        setHistory([]);
-        setThumbs({});
-        setClearConfirmOpen(false);
-        setClearDeleteFiles(false);
-        onNotify(
-          "info",
-          clearDeleteFiles ? "Cleared history and deleted saved files" : "Cleared screenshot history",
-        );
-      })
-      .catch((err) => onNotify("error", String(err)));
-  }, [clearDeleteFiles, onNotify]);
+  const handleClearHistory = useCallback(async () => {
+    const ids = new Set(history.map((item) => item.id));
+    setClearing(true);
+    try {
+      await api.clearScreenshotHistory(clearDeleteFiles, [...ids]);
+      ++historySeq.current;
+      setHistory((prev) => prev.filter((item) => !ids.has(item.id)));
+      onNotify(
+        "info",
+        clearDeleteFiles ? "Cleared history and deleted saved files" : "Cleared screenshot history",
+      );
+    } catch (err) {
+      onNotify("error", String(err));
+      void refreshHistory();
+    } finally {
+      setClearing(false);
+      setClearConfirmOpen(false);
+      setClearDeleteFiles(false);
+    }
+  }, [clearDeleteFiles, history, onNotify, refreshHistory]);
 
   const captureBusy = Boolean(capturingMode);
 
   const resetDefaultHotkeys = async () => {
-    for (const meta of SCREENSHOT_HOTKEY_META) {
-      setHotkeyDrafts((prev) => ({
-        ...prev,
-        [meta.actionId]: meta.defaultBinding.shortcut,
-      }));
-      await applyHotkey(
-        meta.actionId,
-        meta.defaultBinding.enabled,
-        meta.defaultBinding.shortcut,
-        true,
-      );
+    // Free Last Region first in case it currently owns the default region shortcut.
+    for (const meta of [...SCREENSHOT_HOTKEY_META].reverse()) {
+      if (
+        !(await applyHotkey(
+          meta.actionId,
+          meta.defaultBinding.enabled,
+          meta.defaultBinding.shortcut,
+          true,
+        ))
+      )
+        return;
     }
     onNotify("info", "Reset screenshot hotkeys to defaults");
   };
+
+  if (!ready) {
+    return (
+      <div className="tools panel-scroll" role="status">
+        {loadFailed ? (
+          <button type="button" className="aui-btn" onClick={() => setReload((n) => n + 1)}>
+            Retry loading screenshot settings
+          </button>
+        ) : (
+          "Loading screenshot settings…"
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="tools panel-scroll">
@@ -442,7 +405,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
         <header className="ss-header">
           <div>
             <h1>Screenshots</h1>
-            <p>Instant native region capture with custom save folder, hotkeys, and local history.</p>
+            <p>
+              Instant native region capture with custom save folder, hotkeys, and local history.
+            </p>
           </div>
           <div className="ss-save-pill">
             <FolderOpen size={14} className="ss-save-pill-icon" aria-hidden="true" />
@@ -457,7 +422,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
               className="aui-icon-btn"
               title={`Open ${effectiveSaveDir}`}
               aria-label="Open screenshot folder"
-              onClick={() => void api.openScreenshotDir().catch((err) => onNotify("error", String(err)))}
+              onClick={() =>
+                void api.openScreenshotDir().catch((err) => onNotify("error", String(err)))
+              }
             >
               <FolderOpen size={14} />
             </button>
@@ -480,14 +447,16 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
               className="aui-btn ss-cap-btn"
               disabled={captureBusy || !config.lastRegion}
               title={
-                config.lastRegion
-                  ? `Last region: ${config.lastRegion.width}×${config.lastRegion.height} at (${config.lastRegion.x}, ${config.lastRegion.y})`
-                  : "Capture a region first to enable Last Region"
+                isMacOs
+                  ? "macOS requires a new selection for each capture."
+                  : config.lastRegion
+                    ? `Last region: ${config.lastRegion.width}×${config.lastRegion.height} at (${config.lastRegion.x}, ${config.lastRegion.y})`
+                    : "Capture a region first to enable Last Region"
               }
               onClick={() => void triggerCapture("lastRegion")}
             >
               <RotateCcw size={15} />
-              <span>Last Region</span>
+              <span>{isMacOs ? "Reselect Region" : "Last Region"}</span>
             </button>
           </div>
 
@@ -639,6 +608,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <label className="ss-check-inline">
                   <input
                     type="checkbox"
+                    disabled={clearing}
                     checked={clearDeleteFiles}
                     onChange={(e) => setClearDeleteFiles(e.target.checked)}
                   />
@@ -648,6 +618,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   <button
                     type="button"
                     className="aui-btn aui-btn-sm aui-btn-danger"
+                    disabled={clearing}
                     onClick={handleClearHistory}
                   >
                     Clear all
@@ -671,8 +642,15 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <Camera size={32} strokeWidth={1.35} aria-hidden="true" />
                 <strong>No screenshots captured yet</strong>
                 <p>
-                  Click <b>Region</b> above — or press{" "}
-                  <code>{formatAcceleratorForDisplay(config.hotkeys.region.shortcut || "CmdOrCtrl+Alt+S")}</code>.
+                  Click <b>Region</b> above
+                  {hotkeyStatuses["screenshot.region"]?.active && (
+                    <>
+                      {" "}
+                      or press{" "}
+                      <code>{formatAcceleratorForDisplay(config.hotkeys.region.shortcut)}</code>
+                    </>
+                  )}
+                  .
                 </p>
               </div>
             ) : filteredHistory.length === 0 ? (
@@ -692,23 +670,19 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
             ) : viewMode === "grid" ? (
               <div className="ss-grid">
                 {filteredHistory.map((item) => {
-                  const thumb = thumbs[item.id];
                   const isMissing = Boolean(item.filePath && !item.fileExists);
                   return (
-                    <article key={item.id} className={`aui-card ss-card ${isMissing ? "is-missing" : ""}`}>
+                    <article
+                      key={item.id}
+                      className={`aui-card ss-card ${isMissing ? "is-missing" : ""}`}
+                    >
                       <button
                         type="button"
                         className="ss-card-thumb"
-                        onClick={() => setPreviewItem(item)}
+                        onClick={() => setPreviewId(item.id)}
                         aria-label={`Preview ${item.fileName}`}
                       >
-                        {thumb ? (
-                          <img src={thumb} alt={item.fileName} loading="lazy" />
-                        ) : (
-                          <span className="ss-card-placeholder">
-                            <ImageIcon size={24} strokeWidth={1.4} />
-                          </span>
-                        )}
+                        <ScreenshotThumbnail item={item} size={24} />
                         <span className="ss-card-mode">{getScreenshotModeLabel(item.mode)}</span>
                         {isMissing && <span className="ss-card-missing">Missing</span>}
                       </button>
@@ -719,9 +693,15 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                         </strong>
                         <span className="ss-card-meta">
                           {item.width}×{item.height} · {item.format.toUpperCase()}
-                          {item.sizeBytes > 0 ? ` · ${formatBytes(item.sizeBytes)}` : " · Clipboard"}
+                          {!item.filePath
+                            ? item.copiedToClipboard && !item.sizeBytes
+                              ? " · Clipboard"
+                              : " · Thumbnail only"
+                            : ` · ${formatBytes(item.sizeBytes)}`}
                         </span>
-                        <span className="ss-card-time">{formatScreenshotTimestamp(item.createdAt)}</span>
+                        <span className="ss-card-time">
+                          {formatScreenshotTimestamp(item.createdAt)}
+                        </span>
                       </div>
 
                       <div className="ss-card-actions">
@@ -785,7 +765,6 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   </thead>
                   <tbody>
                     {filteredHistory.map((item) => {
-                      const thumb = thumbs[item.id];
                       const isMissing = Boolean(item.filePath && !item.fileExists);
                       return (
                         <tr key={item.id} className={isMissing ? "is-missing" : undefined}>
@@ -793,14 +772,10 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                             <button
                               type="button"
                               className="ss-list-thumb"
-                              onClick={() => setPreviewItem(item)}
+                              onClick={() => setPreviewId(item.id)}
                               aria-label={`Preview ${item.fileName}`}
                             >
-                              {thumb ? (
-                                <img src={thumb} alt="" loading="lazy" />
-                              ) : (
-                                <ImageIcon size={16} />
-                              )}
+                              <ScreenshotThumbnail item={item} size={16} />
                             </button>
                           </td>
                           <td>
@@ -808,7 +783,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                               type="button"
                               className="ss-list-name-btn"
                               title={item.filePath ?? item.fileName}
-                              onClick={() => setPreviewItem(item)}
+                              onClick={() => setPreviewId(item.id)}
                             >
                               {item.fileName}
                             </button>
@@ -878,11 +853,16 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
         {/* ===================== CAPTURE & AFTER CAPTURE TAB ===================== */}
         {tab === "capture" && (
-          <section className="ss-panel ss-settings-grid" role="tabpanel" aria-label="Capture settings">
+          <section
+            className="ss-panel ss-settings-grid"
+            role="tabpanel"
+            aria-label="Capture settings"
+          >
             <div className="aui-card ss-section-card">
               <h2>After capture tasks</h2>
               <p className="ss-section-desc">
-                Choose what Luremo does immediately after taking a screenshot (ShareX-style workflow).
+                Choose what Luremo does immediately after taking a screenshot (ShareX-style
+                workflow).
               </p>
 
               <label className="settings-row ss-toggle-row">
@@ -915,7 +895,8 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
               {!config.saveToFile && !config.copyImageToClipboard && (
                 <p className="ss-inline-warn">
-                  Both <b>Save image to file</b> and <b>Copy image to clipboard</b> are disabled — captures will only record a thumbnail in history.
+                  Both <b>Save image to file</b> and <b>Copy image to clipboard</b> are disabled —
+                  captures will only record a thumbnail in history.
                 </p>
               )}
 
@@ -923,7 +904,8 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <div className="settings-row-info">
                   <div className="settings-row-title">Copy file path to clipboard</div>
                   <div className="settings-row-desc">
-                    Useful for pasting local paths into terminals. If image copy is also enabled, image takes priority.
+                    Useful for pasting local paths into terminals. If image copy is also enabled,
+                    image takes priority.
                   </div>
                 </div>
                 <input
@@ -951,7 +933,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <div className="settings-row-info">
                   <div className="settings-row-title">Hide Luremo while capturing</div>
                   <div className="settings-row-desc">
-                    Temporarily hide the main window before freezing the screen, then restore it when triggered from the UI.
+                    Temporarily hide the main window during capture, then restore it.
                   </div>
                 </div>
                 <input
@@ -994,7 +976,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   value={config.delaySecs}
                   onChange={(e) => {
                     const next = Number(e.target.value);
-                    setQuickDelay(next);
+                    setQuickDelay(null);
                     void updateConfig({ delaySecs: next });
                   }}
                 >
@@ -1052,7 +1034,13 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <div className="settings-row-info">
                   <div className="settings-row-title">Capture toolbar tools (Windows)</div>
                   <div className="settings-row-desc">
-                    Use the draggable toolbar directly on the frozen capture screen: Rect (<code>R</code>), Ellipse (<code>E</code>), Freehand (<code>F</code>), Pen (<code>P</code>), Highlighter (<code>H</code>), Line (<code>L</code>), Arrow (<code>A</code>), Rect/Ellipse Outline (<code>O</code>/<code>C</code>), Step # (<code>N</code>), Pixelate Mask (<code>M</code>), Solid Mask (<code>X</code>), Undo (<code>Ctrl+Z</code>), Clear (<code>Del</code>), Capture Monitor (<code>Enter</code>), Cancel (<code>Esc</code>).
+                    Use the draggable toolbar directly on the frozen capture screen: Rect (
+                    <code>R</code>), Ellipse (<code>E</code>), Freehand (<code>F</code>), Pen (
+                    <code>P</code>), Highlighter (<code>H</code>), Line (<code>L</code>), Arrow (
+                    <code>A</code>), Rect/Ellipse Outline (<code>O</code>/<code>C</code>), Step # (
+                    <code>N</code>), Pixelate Mask (<code>M</code>), Solid Mask (<code>X</code>),
+                    Undo (<code>Ctrl+Z</code>), Clear (<code>Del</code>), Capture Monitor (
+                    <code>Enter</code>), Cancel (<code>Esc</code>).
                   </div>
                 </div>
               </div>
@@ -1062,11 +1050,16 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
         {/* ===================== DESTINATIONS & NAMING TAB ===================== */}
         {tab === "destinations" && (
-          <section className="ss-panel ss-settings-grid" role="tabpanel" aria-label="Destination settings">
+          <section
+            className="ss-panel ss-settings-grid"
+            role="tabpanel"
+            aria-label="Destination settings"
+          >
             <div className="aui-card ss-section-card">
               <h2>Save location</h2>
               <p className="ss-section-desc">
-                Choose where screenshots are stored locally on this machine. Paths are never synced to GitHub.
+                Choose where screenshots are stored locally on this machine. Paths are never synced
+                to GitHub.
               </p>
 
               <div className="ss-dest-row">
@@ -1074,13 +1067,19 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   {effectiveSaveDir || "Loading…"}
                 </code>
                 <div className="ss-dest-btns">
-                  <button type="button" className="aui-btn aui-btn-sm" onClick={() => void pickSaveDir()}>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => void pickSaveDir()}
+                  >
                     Browse…
                   </button>
                   <button
                     type="button"
                     className="aui-btn aui-btn-sm"
-                    onClick={() => void api.openScreenshotDir().catch((err) => onNotify("error", String(err)))}
+                    onClick={() =>
+                      void api.openScreenshotDir().catch((err) => onNotify("error", String(err)))
+                    }
                   >
                     <FolderOpen size={13} /> Open
                   </button>
@@ -1123,7 +1122,8 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <div className="settings-row-info">
                   <div className="settings-row-title">When filename already exists</div>
                   <div className="settings-row-desc">
-                    Prevent accidental overwrites by appending <code>_1</code>, <code>_2</code>, etc.
+                    Prevent accidental overwrites by appending <code>_1</code>, <code>_2</code>,
+                    etc.
                   </div>
                 </div>
                 <select
@@ -1216,7 +1216,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                     step={5}
                     value={config.jpegQuality}
                     aria-label="JPEG quality"
-                    onChange={(e) => void updateConfig({ jpegQuality: Number(e.target.value) })}
+                    onChange={(e) =>
+                      void updateConfig({ jpegQuality: Number(e.target.value) }, 150)
+                    }
                   />
                 </div>
               )}
@@ -1235,7 +1237,8 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   <p>
                     On macOS, grant Screen Recording permission in{" "}
                     <b>System Settings → Privacy &amp; Security → Screen Recording</b> for Luremo.
-                    Region capture uses Apple&apos;s native instant <code>screencapture -i</code> selector.
+                    Region capture uses Apple&apos;s native instant <code>screencapture -i</code>{" "}
+                    selector.
                   </p>
                 </div>
               </div>
@@ -1246,13 +1249,18 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <div>
                   <h2>Global hotkeys</h2>
                   <p className="ss-section-desc">
-                    Trigger screenshots system-wide even when Luremo is hidden. Shared safely with Global Scratchpad (
-                    <code>{formatAcceleratorForDisplay(scratchpadShortcut || "CmdOrCtrl+Shift+Space")}</code>).
+                    Trigger screenshots system-wide even when Luremo is hidden. Shared safely with
+                    Global Scratchpad (
+                    <code>
+                      {formatAcceleratorForDisplay(scratchpadShortcut || "CmdOrCtrl+Shift+Space")}
+                    </code>
+                    ).
                   </p>
                 </div>
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
+                  disabled={bindingBusy}
                   onClick={() => void resetDefaultHotkeys()}
                 >
                   <RotateCcw size={13} /> Reset defaults
@@ -1273,14 +1281,21 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                         <label className="ss-hotkey-title">
                           <input
                             type="checkbox"
+                            disabled={bindingBusy}
                             checked={binding.enabled}
                             onChange={(e) =>
                               void applyHotkey(meta.actionId, e.target.checked, draft)
                             }
                           />
-                          <span>{meta.label}</span>
+                          <span>
+                            {isMacOs && meta.mode === "lastRegion" ? "Reselect Region" : meta.label}
+                          </span>
                         </label>
-                        <div className="ss-hotkey-desc">{meta.description}</div>
+                        <div className="ss-hotkey-desc">
+                          {isMacOs && meta.mode === "lastRegion"
+                            ? "macOS requires a new selection for each capture."
+                            : meta.description}
+                        </div>
                         {(conflict || status?.error) && (
                           <div className="ss-hotkey-err">{conflict ?? status?.error}</div>
                         )}
@@ -1295,6 +1310,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                         <button
                           type="button"
                           className={`aui-btn aui-btn-sm ss-record-btn ${isRecording ? "is-recording" : ""}`}
+                          disabled={bindingBusy}
                           onClick={() => setRecordingAction(isRecording ? null : meta.actionId)}
                         >
                           {isRecording ? "Press keys… (Esc cancel)" : "Record"}
@@ -1314,6 +1330,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                         <button
                           type="button"
                           className="aui-btn aui-btn-sm"
+                          disabled={bindingBusy}
                           onClick={() => void applyHotkey(meta.actionId, binding.enabled, draft)}
                         >
                           Apply
@@ -1321,9 +1338,8 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                         <button
                           type="button"
                           className="aui-btn aui-btn-sm"
-                          disabled={!draft && !binding.enabled}
+                          disabled={bindingBusy || (!draft && !binding.enabled)}
                           onClick={() => {
-                            setHotkeyDrafts((prev) => ({ ...prev, [meta.actionId]: "" }));
                             void applyHotkey(meta.actionId, false, "");
                           }}
                         >
@@ -1341,7 +1357,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
         {previewItem && (
           <ScreenshotLightbox
             item={previewItem}
-            onClose={() => setPreviewItem(null)}
+            onClose={() => setPreviewId(null)}
             onCopyImage={handleCopyImage}
             onCopyPath={handleCopyPath}
             onReveal={handleReveal}

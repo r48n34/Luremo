@@ -1,9 +1,8 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Terminal, type IBufferLine, type ILink } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { Terminal, type ILink } from "@xterm/xterm";
+import { connectTerminal } from "../../lib/terminalSession";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
-import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   ChevronDown,
   ChevronUp,
@@ -18,17 +17,13 @@ import {
   X,
 } from "lucide-react";
 import type { Look } from "../../lib/appearance";
-import { api } from "../../lib/tauri";
-import { findTerminalFileLinks, normalizeRelativeLinkPath } from "../../lib/terminalLinks";
+import { openTerminalUrl, registerTerminalLinks } from "../../lib/terminalLinkProvider";
 import { getXtermTheme, resolveTerminalFontFamily } from "../../lib/terminalTheme";
-import { useTerminalSnippets } from "../../lib/terminalSnippets";
+import { snippetInput, useTerminalSnippets } from "../../lib/terminalSnippets";
 import {
   blankPane,
-  findTerminalUrls,
   isTerminalCopyShortcut,
-  isTerminalLinkClick,
   pathBaseName,
-  toTerminalPayload,
   type Session,
   type SessionPane,
   type Workbench,
@@ -53,37 +48,6 @@ function copyTextFallback(text: string): boolean {
   }
 }
 
-interface WrappedRowSlice {
-  y: number;
-  charStart: number;
-  charEnd: number;
-  line: IBufferLine;
-}
-
-function offsetToBufferPos(
-  rows: WrappedRowSlice[],
-  charOffset: number,
-  isEnd: boolean,
-): { x: number; y: number } {
-  const target = isEnd ? Math.max(0, charOffset - 1) : charOffset;
-  const entry =
-    rows.find((r) => target >= r.charStart && target < r.charEnd) ?? rows[rows.length - 1];
-  const localIndex = Math.max(0, target - entry.charStart);
-  let consumed = 0;
-  for (let col = 0; col < entry.line.length; col += 1) {
-    const cell = entry.line.getCell(col);
-    const width = cell?.getWidth() ?? 1;
-    if (width === 0) continue;
-    const chars = cell?.getChars() || " ";
-    const nextConsumed = consumed + chars.length;
-    if (localIndex < nextConsumed) {
-      return { x: col + (isEnd ? width : 1), y: entry.y };
-    }
-    consumed = nextConsumed;
-  }
-  return { x: localIndex + 1, y: entry.y };
-}
-
 const LINK_HINT =
   typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent)
     ? "Cmd+click to follow link"
@@ -94,27 +58,31 @@ const FILE_LINK_HINT =
     ? "Cmd+click to preview file"
     : "Ctrl+click to preview file";
 
+type OpenFileLink = (root: string, relPath: string, line: number, col?: number) => void;
+
 interface ScreenProps {
   pane: SessionPane;
   job: boolean;
   theme: ThemeMode;
-  look?: Look;
+  fontFamily: string;
   onEnd: (code: number) => void;
-  onFocusSend?: (send: (data: string) => void) => void;
-  onOpenFileLink?: (root: string, relPath: string, line: number, col?: number) => void;
+  selected: boolean;
+  onTarget: (term: Terminal | null) => void;
+  openFileLinkRef: RefObject<OpenFileLink | undefined>;
 }
 
 const Screen = memo(function Screen({
   pane,
   job,
   theme,
-  look,
+  fontFamily,
   onEnd,
-  onFocusSend,
-  onOpenFileLink,
+  selected,
+  onTarget,
+  openFileLinkRef,
 }: ScreenProps) {
   const host = useRef<HTMLDivElement>(null);
-  const id = useRef("");
+  const sessionRef = useRef<ReturnType<typeof connectTerminal> | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const searchAddonRef = useRef<SearchAddon | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -126,18 +94,10 @@ const Screen = memo(function Screen({
   const [searchMissed, setSearchMissed] = useState(false);
   const end = useRef(onEnd);
   end.current = onEnd;
-  const openFileLinkRef = useRef(onOpenFileLink);
-  openFileLinkRef.current = onOpenFileLink;
-  const focusSendRef = useRef(onFocusSend);
-  focusSendRef.current = onFocusSend;
   const themeRef = useRef(theme);
   themeRef.current = theme;
-  const lookRef = useRef(look);
-  lookRef.current = look;
-
-  const send = useCallback((data: string) => {
-    if (id.current) void invoke("terminal_input", { id: id.current, data }).catch(() => {});
-  }, []);
+  const fontRef = useRef(fontFamily);
+  fontRef.current = fontFamily;
 
   useEffect(() => {
     if (termRef.current) {
@@ -147,9 +107,10 @@ const Screen = memo(function Screen({
 
   useEffect(() => {
     if (termRef.current) {
-      termRef.current.options.fontFamily = resolveTerminalFontFamily(look);
+      termRef.current.options.fontFamily = fontFamily;
+      sessionRef.current?.resize();
     }
-  }, [look]);
+  }, [fontFamily]);
 
   const runFind = useCallback(
     (direction: "next" | "prev", queryOverride?: string) => {
@@ -159,7 +120,11 @@ const Screen = memo(function Screen({
         setSearchMissed(false);
         return;
       }
-      const opts = { caseSensitive: matchCase, regex: useRegex, incremental: false };
+      const opts = {
+        caseSensitive: matchCase,
+        regex: useRegex,
+        incremental: queryOverride !== undefined,
+      };
       try {
         const found = direction === "next" ? addon.findNext(q, opts) : addon.findPrevious(q, opts);
         setSearchMissed(!found);
@@ -171,31 +136,16 @@ const Screen = memo(function Screen({
   );
 
   useEffect(() => {
-    if (searchOpen && searchQuery) {
-      runFind("next", searchQuery);
-    }
-  }, [matchCase, runFind, searchOpen, searchQuery, useRegex]);
+    if (!searchOpen) return;
+    if (searchQuery) runFind("next", searchQuery);
+    else termRef.current?.clearSelection();
+  }, [runFind, searchOpen, searchQuery]);
 
-  useEffect(() => {
-    if (searchOpen) {
-      requestAnimationFrame(() => searchInputRef.current?.select());
-    } else {
-      searchAddonRef.current?.clearDecorations();
-      termRef.current?.focus();
-    }
-  }, [searchOpen]);
   useEffect(() => {
     const el = host.current!;
     let disposed = false;
-    let ended = false;
     let hoveredLink: ILink | null = null;
     let tooltip: HTMLDivElement | null = null;
-    const openLink = (event: MouseEvent, url: string) => {
-      if (!isTerminalLinkClick(event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      void api.openExternalUrl(url).catch(() => undefined);
-    };
     const showTooltip = (event: MouseEvent, text = LINK_HINT) => {
       const root = term.element;
       if (!root) return;
@@ -209,15 +159,24 @@ const Screen = memo(function Screen({
       const rect = root.getBoundingClientRect();
       const tipW = tooltip.offsetWidth || 160;
       const tipH = tooltip.offsetHeight || 24;
-      const left = Math.min(Math.max(4, event.clientX - rect.left + 8), Math.max(4, rect.width - tipW - 4));
+      const left = Math.min(
+        Math.max(4, event.clientX - rect.left + 8),
+        Math.max(4, rect.width - tipW - 4),
+      );
       const aboveTop = event.clientY - rect.top - tipH - 8;
-      const top = aboveTop >= 4 ? aboveTop : Math.min(event.clientY - rect.top + 16, Math.max(4, rect.height - tipH - 4));
+      const top =
+        aboveTop >= 4
+          ? aboveTop
+          : Math.min(event.clientY - rect.top + 16, Math.max(4, rect.height - tipH - 4));
       tooltip.style.left = `${left}px`;
       tooltip.style.top = `${top}px`;
     };
     const hideTooltip = () => {
       if (tooltip) tooltip.hidden = true;
       hoveredLink = null;
+      window.removeEventListener("keydown", onModifierChange);
+      window.removeEventListener("keyup", onModifierChange);
+      window.removeEventListener("blur", onWindowBlur);
     };
     const syncModifierCursor = (ctrlOrMeta: boolean) => {
       if (hoveredLink?.decorations) {
@@ -228,17 +187,14 @@ const Screen = memo(function Screen({
       if (hoveredLink) syncModifierCursor(e.ctrlKey || e.metaKey);
     };
     const onWindowBlur = () => syncModifierCursor(false);
-    window.addEventListener("keydown", onModifierChange);
-    window.addEventListener("keyup", onModifierChange);
-    window.addEventListener("blur", onWindowBlur);
     const term = new Terminal({
       cursorBlink: true,
       scrollback: 5000,
       fontSize: 14,
-      fontFamily: resolveTerminalFontFamily(lookRef.current),
+      fontFamily: fontRef.current,
       theme: getXtermTheme(themeRef.current),
       linkHandler: {
-        activate: (event, text) => openLink(event, text),
+        activate: openTerminalUrl,
         hover: (event) => showTooltip(event, LINK_HINT),
         leave: () => hideTooltip(),
       },
@@ -247,103 +203,24 @@ const Screen = memo(function Screen({
     const searchAddon = new SearchAddon();
     term.loadAddon(searchAddon);
     searchAddonRef.current = searchAddon;
-    const readWrappedLine = (bufferLineNumber: number) => {
-      const buffer = term.buffer.active;
-      const lineIndex = bufferLineNumber - 1;
-      if (!buffer.getLine(lineIndex)) return null;
-      let startLine = lineIndex;
-      while (startLine > 0 && buffer.getLine(startLine)?.isWrapped) startLine -= 1;
-      let endLine = lineIndex;
-      while (endLine + 1 < buffer.length && buffer.getLine(endLine + 1)?.isWrapped) endLine += 1;
-      const parts: string[] = [];
-      const rows: WrappedRowSlice[] = [];
-      let offset = 0;
-      for (let i = startLine; i <= endLine; i += 1) {
-        const row = buffer.getLine(i);
-        if (!row) continue;
-        const text = row.translateToString(i === endLine);
-        parts.push(text);
-        rows.push({ y: i + 1, charStart: offset, charEnd: offset + text.length, line: row });
-        offset += text.length;
-      }
-      return { text: parts.join(""), rows };
-    };
-    const linkProvider = term.registerLinkProvider({
-      provideLinks(bufferLineNumber, callback) {
-        const wrapped = readWrappedLine(bufferLineNumber);
-        if (!wrapped) {
-          callback(undefined);
-          return;
-        }
-        const matches = findTerminalUrls(wrapped.text);
-        if (matches.length === 0) {
-          callback(undefined);
-          return;
-        }
-        callback(
-          matches.map(({ url, start, end }) => {
-            const link: ILink = {
-              range: {
-                start: offsetToBufferPos(wrapped.rows, start, false),
-                end: offsetToBufferPos(wrapped.rows, end, true),
-              },
-              text: url,
-              decorations: { pointerCursor: false, underline: true },
-              activate: (event, text) => openLink(event, text),
-              hover: (event) => {
-                hoveredLink = link;
-                syncModifierCursor(event.ctrlKey || event.metaKey);
-                showTooltip(event, LINK_HINT);
-              },
-              leave: () => hideTooltip(),
-            };
-            return link;
-          }),
-        );
+    const root = pane.root || pane.cwd;
+    const linkProvider = registerTerminalLinks(
+      term,
+      root,
+      pane.cwd,
+      (path, line, col) => openFileLinkRef.current?.(root, path, line, col),
+      {
+        hover(event, link, location) {
+          hoveredLink = link;
+          window.addEventListener("keydown", onModifierChange);
+          window.addEventListener("keyup", onModifierChange);
+          window.addEventListener("blur", onWindowBlur);
+          syncModifierCursor(event.ctrlKey || event.metaKey);
+          showTooltip(event, location ? `${FILE_LINK_HINT} (${location})` : LINK_HINT);
+        },
+        leave: hideTooltip,
       },
-    });
-    const fileLinkProvider = term.registerLinkProvider({
-      provideLinks(bufferLineNumber, callback) {
-        const wrapped = readWrappedLine(bufferLineNumber);
-        if (!wrapped) {
-          callback(undefined);
-          return;
-        }
-        const targetRoot = pane.root || pane.cwd;
-        const matches = findTerminalFileLinks(wrapped.text);
-        if (!targetRoot || matches.length === 0) {
-          callback(undefined);
-          return;
-        }
-        const links: ILink[] = [];
-        for (const match of matches) {
-          const relPath = normalizeRelativeLinkPath(targetRoot, match.path);
-          if (!relPath) continue;
-          const link: ILink = {
-            range: {
-              start: offsetToBufferPos(wrapped.rows, match.start, false),
-              end: offsetToBufferPos(wrapped.rows, match.end, true),
-            },
-            text: match.raw,
-            decorations: { pointerCursor: false, underline: true },
-            activate: (event) => {
-              if (!isTerminalLinkClick(event)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              openFileLinkRef.current?.(targetRoot, relPath, match.line, match.col);
-            },
-            hover: (event) => {
-              hoveredLink = link;
-              syncModifierCursor(event.ctrlKey || event.metaKey);
-              showTooltip(event, `${FILE_LINK_HINT} (${relPath}:${match.line})`);
-            },
-            leave: () => hideTooltip(),
-          };
-          links.push(link);
-        }
-        callback(links.length > 0 ? links : undefined);
-      },
-    });
+    );
     const copySelection = () => {
       if (!term.hasSelection()) return;
       const text = term.getSelection();
@@ -364,6 +241,7 @@ const Screen = memo(function Screen({
         if (e.type === "keydown") {
           e.preventDefault();
           setSearchOpen(true);
+          searchInputRef.current?.select();
         }
         return false;
       }
@@ -376,93 +254,43 @@ const Screen = memo(function Screen({
       }
       return true;
     });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(el);
-    const resize = () => {
-      if (el.clientWidth > 40 && el.clientHeight > 40) fit.fit();
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(el);
-    let pending = "";
-    term.onData((data) => {
-      if (id.current) send(data);
-      else if (!disposed && !ended) pending += data;
-    });
-    term.onResize(({ cols, rows }) => {
-      if (id.current) {
-        void invoke("resize_terminal", { id: id.current, cols, rows }).catch(() => undefined);
-      }
-    });
-    const output = new Channel<ArrayBuffer>();
-    output.onmessage = (data) => {
-      if (!disposed) term.write(new Uint8Array(data));
-    };
-    const exit = new Channel<number>();
-    const done = (status: number) => {
-      if (disposed) return;
-      id.current = "";
-      ended = true;
-      term.options.disableStdin = true;
+    const session = connectTerminal(term, el, pane, job, (status) => {
       setCode(status);
       end.current(status);
-    };
-    exit.onmessage = done;
-    // Defer process creation until React has committed the pane.
-    const timer = window.setTimeout(async () => {
-      resize();
-      try {
-        const key = await invoke<string>("start_terminal", {
-          pane: toTerminalPayload(pane),
-          job,
-          cols: term.cols,
-          rows: term.rows,
-          output,
-          exit,
-        });
-        if (disposed) {
-          void invoke("close_terminal", { id: key }).catch(() => undefined);
-          return;
-        }
-        if (ended) return;
-        id.current = key;
-        focusSendRef.current?.(send);
-        if (pending) {
-          send(pending);
-          pending = "";
-        }
-        if (el.clientWidth) term.focus();
-      } catch (e) {
-        if (disposed) return;
-        term.writeln(String(e));
-        done(1);
-      }
-    }, 0);
+    });
+    sessionRef.current = session;
     return () => {
       disposed = true;
-      clearTimeout(timer);
-      window.removeEventListener("keydown", onModifierChange);
-      window.removeEventListener("keyup", onModifierChange);
-      window.removeEventListener("blur", onWindowBlur);
+      hideTooltip();
       tooltip?.remove();
       tooltip = null;
       linkProvider.dispose();
-      fileLinkProvider.dispose();
       searchAddonRef.current = null;
       termRef.current = null;
-      observer.disconnect();
-      term.dispose();
-      if (id.current) void invoke("close_terminal", { id: id.current }).catch(() => undefined);
-      id.current = "";
+      sessionRef.current = null;
+      session.dispose();
     };
   }, [pane, job]);
+
+  useEffect(() => {
+    if (!selected) return;
+    onTarget(code === null ? termRef.current : null);
+    return () => onTarget(null);
+  }, [selected, code, onTarget]);
+
+  useEffect(() => {
+    if (!selected) return;
+    if (searchOpen) {
+      searchInputRef.current?.select();
+    } else {
+      searchAddonRef.current?.clearDecorations();
+      termRef.current?.focus();
+    }
+  }, [selected, searchOpen]);
+
   const accentHex = termColorHex(pane.color);
   return (
-    <div
-      className="screen"
-      onMouseDown={() => focusSendRef.current?.(send)}
-      onFocusCapture={() => focusSendRef.current?.(send)}
-    >
+    <div className="screen">
       <header style={accentHex ? { borderTop: `2px solid ${accentHex}` } : undefined}>
         <TermIcon name={pane.icon} size={13} color={pane.color} />
         <strong>{pane.name}</strong>
@@ -477,7 +305,14 @@ const Screen = memo(function Screen({
           <Search size={12} />
         </button>
         {code === null ? (
-          <button className="aui-btn aui-btn-sm" onClick={() => send("\x03")} title="Send Ctrl+C">
+          <button
+            className="aui-btn aui-btn-sm"
+            onClick={() => {
+              termRef.current?.input("\x03");
+              termRef.current?.focus();
+            }}
+            title="Send Ctrl+C"
+          >
             <Square size={11} /> Interrupt
           </button>
         ) : (
@@ -570,24 +405,39 @@ const Screen = memo(function Screen({
 const Group = memo(function Group({
   session,
   theme,
-  look,
+  fontFamily,
   finish,
-  onFocusSend,
-  onOpenFileLink,
+  active,
+  target,
+  onTarget,
+  openFileLinkRef,
   onSessionComplete,
 }: {
   session: Session;
   theme: ThemeMode;
-  look?: Look;
+  fontFamily: string;
   finish: Workbench["finish"];
-  onFocusSend?: (send: (data: string) => void) => void;
-  onOpenFileLink?: (root: string, relPath: string, line: number, col?: number) => void;
+  active: boolean;
+  target: Terminal | null;
+  onTarget: (term: Terminal | null) => void;
+  openFileLinkRef: RefObject<OpenFileLink | undefined>;
   onSessionComplete?: (session: Session, code: number, durationMs: number) => void;
 }) {
   const [tab, setTab] = useState(0);
   const [split, setSplit] = useState(session.split);
   const completed = useRef(0);
+  const firstFailure = useRef(0);
   const startedAtRef = useRef(session.startedAt ?? Date.now());
+  const handleEnd = useCallback(
+    (status: number) => {
+      firstFailure.current ||= status;
+      if (++completed.current !== session.panes.length) return;
+      const code = firstFailure.current;
+      finish(session.id, session.jobId, code);
+      onSessionComplete?.(session, code, Math.max(0, Date.now() - startedAtRef.current));
+    },
+    [finish, onSessionComplete, session],
+  );
   return (
     <>
       {session.panes.length > 1 && (
@@ -597,6 +447,7 @@ const Group = memo(function Group({
               className={"aui-btn aui-btn-sm " + (!split && i === tab ? "aui-btn-primary" : "")}
               key={i}
               onClick={() => {
+                if (i === tab) target?.focus();
                 setTab(i);
                 setSplit(false);
               }}
@@ -604,7 +455,13 @@ const Group = memo(function Group({
               {p.name}
             </button>
           ))}
-          <button className="aui-btn aui-btn-sm" onClick={() => setSplit(true)}>
+          <button
+            className="aui-btn aui-btn-sm"
+            onClick={() => {
+              setSplit(true);
+              target?.focus();
+            }}
+          >
             <Columns2 size={14} /> Split
           </button>
         </div>
@@ -614,20 +471,21 @@ const Group = memo(function Group({
         style={{ gridTemplateColumns: split && session.panes.length > 1 ? "1fr 1fr" : "1fr" }}
       >
         {session.panes.map((p, i) => (
-          <div key={i} hidden={!split && i !== tab}>
+          <div
+            key={i}
+            hidden={!split && i !== tab}
+            onMouseDown={() => setTab(i)}
+            onFocusCapture={() => setTab(i)}
+          >
             <Screen
               pane={p}
               job={!!session.jobId}
               theme={theme}
-              look={look}
-              onFocusSend={onFocusSend}
-              onOpenFileLink={onOpenFileLink}
-              onEnd={(code) => {
-                if (++completed.current === session.panes.length) {
-                  finish(session.id, session.jobId, code);
-                  onSessionComplete?.(session, code, Math.max(0, Date.now() - startedAtRef.current));
-                }
-              }}
+              fontFamily={fontFamily}
+              selected={active && i === tab}
+              onTarget={onTarget}
+              openFileLinkRef={openFileLinkRef}
+              onEnd={handleEnd}
             />
           </div>
         ))}
@@ -650,23 +508,35 @@ export default function Console({
   theme?: ThemeMode;
   look?: Look;
   onCloseSession?: (session: Session) => void;
-  onOpenFileLink?: (root: string, relPath: string, line: number, col?: number) => void;
+  onOpenFileLink?: OpenFileLink;
   onSessionComplete?: (session: Session, code: number, durationMs: number) => void;
 }) {
-  const { active, setActive, sessions, setSessions, finish, profiles, selectedRoot, startOnRoot, start } =
-    work;
+  const {
+    active,
+    setActive,
+    sessions,
+    setSessions,
+    finish,
+    profiles,
+    selectedRoot,
+    startOnRoot,
+    start,
+  } = work;
+  const openFileLinkRef = useRef(onOpenFileLink);
+  openFileLinkRef.current = onOpenFileLink;
   const { snippets, setSnippets } = useTerminalSnippets();
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [snippetsPos, setSnippetsPos] = useState<{ top: number; left: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const snippetsWrapRef = useRef<HTMLDivElement | null>(null);
-  const focusedSendRef = useRef<((data: string) => void) | null>(null);
+  const [target, setTarget] = useState<Terminal | null>(null);
   const activeSession = sessions.find((s) => s.id === active);
-  const targetRoot = (!activeSession?.jobId && activeSession?.root) || selectedRoot || "";
+  const targetRoot = activeSession?.root || selectedRoot || "";
 
-  const handleFocusSend = useCallback((sendFn: (data: string) => void) => {
-    focusedSendRef.current = sendFn;
-  }, []);
+  useEffect(() => {
+    setMenuPos(null);
+    setSnippetsPos(null);
+  }, [active, visible]);
 
   useEffect(() => {
     if (!snippetsPos) return;
@@ -681,6 +551,7 @@ export default function Console({
       if (e.key === "Escape") {
         e.preventDefault();
         setSnippetsPos(null);
+        target?.focus();
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -689,7 +560,7 @@ export default function Console({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [snippetsPos]);
+  }, [snippetsPos, target]);
 
   useEffect(() => {
     if (!menuPos) return;
@@ -702,6 +573,7 @@ export default function Console({
       if (e.key === "Escape") {
         e.preventDefault();
         setMenuPos(null);
+        target?.focus();
       }
     };
     document.addEventListener("mousedown", onPointerDown);
@@ -710,7 +582,7 @@ export default function Console({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [menuPos]);
+  }, [menuPos, target]);
 
   function close(s: Session) {
     if (onCloseSession) {
@@ -735,7 +607,10 @@ export default function Console({
   const toggleSnippetsMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const popoverWidth = 330;
-    const left = Math.min(Math.max(8, rect.right - popoverWidth), window.innerWidth - popoverWidth - 8);
+    const left = Math.min(
+      Math.max(8, rect.right - popoverWidth),
+      window.innerWidth - popoverWidth - 8,
+    );
     const maxTop = Math.max(8, window.innerHeight - 160);
     const top = Math.min(rect.bottom + 6, maxTop);
     setMenuPos(null);
@@ -757,7 +632,13 @@ export default function Console({
         <div className="session-tabs-scroll">
           {sessions.map((s) => (
             <div key={s.id} className={"session-tab " + (s.id === active ? "selected" : "")}>
-              <button onClick={() => setActive(s.id)} title={s.root || undefined}>
+              <button
+                onClick={() => {
+                  if (s.id === active) target?.focus();
+                  else setActive(s.id);
+                }}
+                title={s.root || undefined}
+              >
                 <span className={`term-status-dot ${s.ended ? "is-ended" : "is-running"}`} />
                 {s.name}
               </button>
@@ -799,12 +680,14 @@ export default function Console({
             root={targetRoot}
             snippets={snippets}
             onChangeSnippets={setSnippets}
+            canExecute={Boolean(target)}
             onExecute={(command, autoRun) => {
-              const fn = focusedSendRef.current;
-              if (!fn) return;
-              fn(autoRun ? `${command}\r` : command);
+              target?.input(snippetInput(command, autoRun));
             }}
-            onClose={() => setSnippetsPos(null)}
+            onClose={() => {
+              setSnippetsPos(null);
+              target?.focus();
+            }}
           />
         </div>
       )}
@@ -869,10 +752,12 @@ export default function Console({
           <Group
             session={s}
             theme={theme}
-            look={look}
+            fontFamily={resolveTerminalFontFamily(look)}
             finish={finish}
-            onFocusSend={handleFocusSend}
-            onOpenFileLink={onOpenFileLink}
+            active={visible && active === s.id}
+            target={active === s.id ? target : null}
+            onTarget={setTarget}
+            openFileLinkRef={openFileLinkRef}
             onSessionComplete={onSessionComplete}
           />
         </div>

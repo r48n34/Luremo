@@ -9,6 +9,7 @@ interface TerminalSnippetsBarProps {
   onChangeSnippets: (
     updater: TerminalSnippet[] | ((prev: TerminalSnippet[]) => TerminalSnippet[]),
   ) => void;
+  canExecute: boolean;
   onExecute: (command: string, autoRun: boolean) => void;
   onClose: () => void;
 }
@@ -17,6 +18,7 @@ export function TerminalSnippetsBar({
   root,
   snippets,
   onChangeSnippets,
+  canExecute,
   onExecute,
   onClose,
 }: TerminalSnippetsBarProps) {
@@ -120,6 +122,9 @@ export function TerminalSnippetsBar({
         </form>
       )}
 
+      {!canExecute && (
+        <div className="term-snippets-empty">Select a running pane to use snippets.</div>
+      )}
       <div className="term-snippets-list">
         {visible.length === 0 ? (
           <div className="term-snippets-empty">No snippets yet. Add one above.</div>
@@ -128,6 +133,7 @@ export function TerminalSnippetsBar({
             <div className="term-snippet-row" key={s.id}>
               <button
                 type="button"
+                disabled={!canExecute}
                 className="term-snippet-main"
                 title={s.autoRun ? `Run: ${s.command}` : `Paste: ${s.command}`}
                 onClick={() => {
@@ -137,15 +143,14 @@ export function TerminalSnippetsBar({
               >
                 <span className="term-snippet-label">
                   {s.label}
-                  {s.scopeRootKey && (
-                    <span className="term-badge term-snippet-scope">project</span>
-                  )}
+                  {s.scopeRootKey && <span className="term-badge term-snippet-scope">project</span>}
                 </span>
                 <code className="term-snippet-cmd">{s.command}</code>
               </button>
               <button
                 type="button"
                 className="aui-icon-btn"
+                disabled={!canExecute}
                 title="Paste without running"
                 aria-label={`Paste ${s.label}`}
                 onClick={() => {
@@ -158,6 +163,7 @@ export function TerminalSnippetsBar({
               <button
                 type="button"
                 className="aui-icon-btn"
+                disabled={!canExecute}
                 title="Run now"
                 aria-label={`Run ${s.label}`}
                 onClick={() => {

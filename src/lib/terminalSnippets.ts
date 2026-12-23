@@ -1,4 +1,9 @@
-import { rootKey, useLocal } from "./workbench";
+import { useMemo } from "react";
+import { rootKey, sanitizeTypeCommand, useLocal } from "./workbench";
+
+export function snippetInput(command: string, autoRun: boolean): string {
+  return autoRun ? command + "\r" : sanitizeTypeCommand(command);
+}
 
 export interface TerminalSnippet {
   id: string;
@@ -49,7 +54,7 @@ export function normalizeSnippets(raw: unknown): TerminalSnippet[] {
       label: s.label.trim(),
       command: s.command.replace(/\r\n/g, "\n").trim(),
       scopeRootKey: typeof s.scopeRootKey === "string" ? s.scopeRootKey : "",
-      autoRun: Boolean(s.autoRun),
+      autoRun: s.autoRun === true,
     });
   }
   return out;
@@ -65,7 +70,7 @@ export function snippetsForRoot(
 
 export function useTerminalSnippets() {
   const [raw, setRaw] = useLocal<TerminalSnippet[]>("terminalSnippets", DEFAULT_SNIPPETS);
-  const snippets = normalizeSnippets(raw);
+  const snippets = useMemo(() => normalizeSnippets(raw), [raw]);
   const setSnippets = (
     updater: TerminalSnippet[] | ((prev: TerminalSnippet[]) => TerminalSnippet[]),
   ) => {
