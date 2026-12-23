@@ -1,5 +1,17 @@
 export type OsKind = "windows" | "macos" | "linux";
-export type ThemeMode = "dark" | "light" | "ocean" | "forest" | "paper";
+export type ThemeMode =
+  | "dark"
+  | "light"
+  | "ocean"
+  | "forest"
+  | "paper"
+  | "midnight"
+  | "nord"
+  | "dracula"
+  | "sunset"
+  | "rose"
+  | "sakura"
+  | "sage";
 export type EditorMode = "edit" | "split" | "preview";
 export type CloseBehavior = "tray" | "saveAndClose" | "closeWithoutSaving";
 export type SyncConflictStrategy = "ask" | "preferLocal" | "preferRemote";
@@ -205,7 +217,56 @@ export type PillStyle =
   | "ocean"
   | "sunset"
   | "forest"
+  | "aurora"
+  | "cyberpunk"
+  | "sakura"
+  | "glass"
+  | "terminal"
+  | "ember"
+  | "lavender"
+  | "minimal"
   | "theme";
+export type PillShape =
+  | "capsule"
+  | "rounded"
+  | "squircle"
+  | "sharp"
+  | "chamfer"
+  | "split";
+export type PillOrientation = "horizontal" | "vertical";
+export type PillDockPreset =
+  | "taskbar"
+  | "top-left"
+  | "top-center"
+  | "top-right"
+  | "middle-left"
+  | "middle-right"
+  | "bottom-left"
+  | "bottom-center"
+  | "bottom-right";
+export type PillSize = "compact" | "comfortable" | "large";
+export type PillAnimation =
+  | "none"
+  | "aurora"
+  | "shimmer"
+  | "breathe"
+  | "border-beam"
+  | "starlight"
+  | "pulse-sync";
+export type PillAnimationSpeed = "slow" | "normal" | "fast";
+export type PillBorderStyle = "subtle" | "glow" | "accent" | "none";
+export type PillFontStyle = "sans" | "mono" | "display";
+export type PillPanelPlacement = "above" | "below" | "left" | "right";
+export type PillPanelSectionId =
+  | "monitor"
+  | "usage"
+  | "notes"
+  | "bookmarks"
+  | "terminal"
+  | "apps"
+  | "jobs"
+  | "tools"
+  | "sync";
 export type TempUnit = "C" | "F";
 
 export type PillItemId =
@@ -231,8 +292,48 @@ export interface PillConfig {
   tempUnit: TempUnit;
   visualizerSource: PillVisualizerSource;
   style: PillStyle;
+  shape: PillShape;
+  orientation: PillOrientation;
+  dock: PillDockPreset;
+  size: PillSize;
+  animation: PillAnimation;
+  animationSpeed: PillAnimationSpeed;
+  borderStyle: PillBorderStyle;
+  fontStyle: PillFontStyle;
+  opacity: number;
+  showDividers: boolean;
+  showMiniBars: boolean;
+  panelSections: PillPanelSectionId[];
+  locked: boolean;
   x: number | null;
   y: number | null;
+}
+
+export interface PillPanelNoteSummary {
+  path: string;
+  title: string;
+  modifiedAt: string;
+}
+
+export interface PillPanelBookmarkSummary {
+  id: string;
+  title: string;
+  host: string;
+  url: string;
+  pinned: boolean;
+}
+
+export interface PillPanelSnapshot {
+  noteCount: number;
+  recentNotes: PillPanelNoteSummary[];
+  bookmarkCount: number;
+  bookmarks: PillPanelBookmarkSummary[];
+  terminalProfileCount: number;
+  terminalProfiles: string[];
+  syncConnected: boolean;
+  syncRepo: string | null;
+  syncBranch: string | null;
+  lastSyncedAt: string | null;
 }
 
 export interface PillWeatherSnapshot {
@@ -302,6 +403,40 @@ export interface EnvComparison {
   envExists: boolean;
   exampleExists: boolean;
   keys: EnvKeyDiff[];
+}
+
+export interface ProjectTextMatch {
+  relPath: string;
+  line: number;
+  col?: number;
+  matchLen?: number;
+  text: string;
+}
+
+export interface ProjectGlobalSearchRequest {
+  root: string;
+  query: string;
+  matchCase?: boolean;
+  wholeWord?: boolean;
+  includeIgnored?: boolean;
+  includePattern?: string;
+  excludePattern?: string;
+  maxResults?: number;
+  maxFileResults?: number;
+}
+
+export interface ProjectGlobalSearchResult {
+  fileMatches: string[];
+  contentMatches: ProjectTextMatch[];
+  totalFilesScanned: number;
+  truncated: boolean;
+}
+
+export interface ProjectGitBlameLine {
+  author: string;
+  date: string;
+  summary: string;
+  commitSha: string;
 }
 
 export interface ClipboardEntry {
@@ -383,4 +518,102 @@ export interface MediaBatchResult {
   failed: number;
   cancelled: boolean;
   items: MediaItemResult[];
+}
+
+export type RecordingFormat = "wav" | "webm" | "ogg" | "m4a";
+export type RecordingSampleRate = 16000 | 44100 | 48000;
+export type RecordingChannels = 1 | 2;
+
+export interface RecordingStartRequest {
+  id: string;
+  fileName: string;
+  ext: RecordingFormat;
+  outputDir: string | null;
+}
+
+export interface RecordingStartResponse {
+  id: string;
+  path: string;
+}
+
+export interface RecordingFileResult {
+  path: string;
+  sizeBytes: number;
+}
+
+export type ScreenshotMode = "region" | "lastRegion";
+
+export type ScreenshotFormat = "png" | "jpeg" | "webp";
+
+export type SubfolderPattern =
+  | "none"
+  | "yearMonth"
+  | "yearSlashMonth"
+  | "yearMonthDay";
+
+export type DuplicateAction = "appendNumber" | "overwrite";
+
+export interface SavedRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface HotkeyBinding {
+  enabled: boolean;
+  shortcut: string;
+}
+
+export interface ScreenshotHotkeys {
+  region: HotkeyBinding;
+  lastRegion: HotkeyBinding;
+}
+
+export interface ScreenshotConfig {
+  copyImageToClipboard: boolean;
+  saveToFile: boolean;
+  copyFilePathToClipboard: boolean;
+  showNotification: boolean;
+  hideMainWindow: boolean;
+  includeCursor: boolean;
+  delaySecs: number;
+  regionShowCrosshair: boolean;
+  regionShowMagnifier: boolean;
+  regionDimBackground: boolean;
+  saveDir: string | null;
+  subfolderPattern: SubfolderPattern;
+  filenamePattern: string;
+  format: ScreenshotFormat;
+  jpegQuality: number;
+  duplicateAction: DuplicateAction;
+  lastRegion: SavedRegion | null;
+  hotkeys: ScreenshotHotkeys;
+}
+
+export interface ScreenshotHistoryItem {
+  id: string;
+  filePath: string | null;
+  fileName: string;
+  mode: ScreenshotMode;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  format: ScreenshotFormat;
+  createdAt: string;
+  copiedToClipboard: boolean;
+  hasThumbnail: boolean;
+  fileExists: boolean;
+}
+
+export interface ScreenshotCaptureResult {
+  item: ScreenshotHistoryItem;
+  warning: string | null;
+}
+
+export interface HotkeyStatus {
+  actionId: string;
+  shortcut: string | null;
+  active: boolean;
+  error: string | null;
 }

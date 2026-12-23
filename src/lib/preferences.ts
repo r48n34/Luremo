@@ -1,16 +1,17 @@
-import { Activity, AppWindow, Clock3, FileText, Gauge, RefreshCw, SquareTerminal, Wrench } from "lucide-react";
+import { Activity, AppWindow, Bookmark, Camera, Clock3, FileText, Gauge, SquareTerminal, Wrench } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLocal } from "./workbench";
 
 export type RibbonItemId =
   | "notes"
   | "apps"
+  | "bookmarks"
   | "terminal"
   | "jobs"
   | "usage"
   | "monitor"
-  | "tools"
-  | "sync";
+  | "screenshot"
+  | "tools";
 
 export interface RibbonItemMeta {
   id: RibbonItemId;
@@ -27,12 +28,13 @@ export interface RibbonMenuItem {
 export const RIBBON_ITEMS: readonly RibbonItemMeta[] = [
   { id: "notes", label: "Notes Vault", description: "Browse and edit Markdown notes", icon: FileText },
   { id: "apps", label: "Applications", description: "Pin and launch desktop shortcuts", icon: AppWindow },
+  { id: "bookmarks", label: "Bookmarks", description: "Save and pin frequently accessed websites", icon: Bookmark },
   { id: "terminal", label: "Terminals", description: "Multi-pane terminal sessions", icon: SquareTerminal },
   { id: "jobs", label: "Scheduled jobs", description: "Run scripts on a schedule", icon: Clock3 },
   { id: "usage", label: "AI usage", description: "Check CLI and API provider usage", icon: Gauge },
   { id: "monitor", label: "System monitor", description: "CPU, GPU, memory, network, and storage", icon: Activity },
+  { id: "screenshot", label: "Screenshots", description: "Capture screen, configure hotkeys, and browse history", icon: Camera },
   { id: "tools", label: "Tools", description: "Media converters, audio extractor, and dev utilities", icon: Wrench },
-  { id: "sync", label: "GitHub Sync", description: "Sync notes and settings with GitHub", icon: RefreshCw },
 ] as const;
 
 const RIBBON_IDS = new Set<string>(RIBBON_ITEMS.map((item) => item.id));
@@ -123,7 +125,7 @@ export function useRibbonMenu() {
   return { menu, setMenu };
 }
 
-export type ActiveRibbonItem = RibbonItemId | "settings";
+export type ActiveRibbonItem = RibbonItemId | "sync" | "settings";
 
 export function shouldShowSidebar(
   mainView: ActiveRibbonItem,
@@ -132,11 +134,12 @@ export function shouldShowSidebar(
   return sidebarOpen && (mainView === "notes" || mainView === "terminal");
 }
 
-export type HomeTarget = RibbonItemId | "settings";
+export type HomeTarget = RibbonItemId | "sync" | "settings";
 
 export const HOME_TARGETS: readonly { id: HomeTarget; label: string }[] = [
   ...RIBBON_ITEMS.map(({ id, label }) => ({ id: id as HomeTarget, label })),
   { id: "settings", label: "Settings" },
+  { id: "sync", label: "GitHub Sync" },
 ] as const;
 
 const HOME_TARGET_IDS = new Set<string>(HOME_TARGETS.map((t) => t.id));

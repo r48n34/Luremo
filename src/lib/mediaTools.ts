@@ -1,7 +1,7 @@
 import { fuzzyFilter } from "./fuzzy";
 import type { AudioOutputFormat, ImageOutputFormat } from "../types";
 
-export type MediaToolId = "image-converter" | "audio-extractor" | "dev-utilities";
+export type MediaToolId = "image-converter" | "audio-extractor" | "sound-recorder" | "dev-utilities";
 export type MediaCategory = "all" | "image" | "audio" | "dev";
 
 export interface MediaToolMeta {
@@ -42,34 +42,101 @@ export const AUDIO_VIDEO_ACCEPTED_EXTS = [
 export const IMAGE_FORMAT_OPTIONS: readonly {
   id: ImageOutputFormat;
   label: string;
+  shortLabel: string;
+  hint: string;
   ext: string;
   lossless: boolean;
 }[] = [
-  { id: "jpeg", label: "JPEG — photos, small files", ext: "jpg", lossless: false },
-  { id: "webp", label: "WebP — lossless (pure Rust)", ext: "webp", lossless: true },
-  { id: "png", label: "PNG — lossless, transparency", ext: "png", lossless: true },
-  { id: "bmp", label: "BMP — uncompressed", ext: "bmp", lossless: true },
+  {
+    id: "jpeg",
+    label: "JPEG — photos, small files",
+    shortLabel: "JPEG",
+    hint: "Best for photos and smaller files.",
+    ext: "jpg",
+    lossless: false,
+  },
+  {
+    id: "webp",
+    label: "WebP — lossless (pure Rust)",
+    shortLabel: "WebP",
+    hint: "Lossless compression with transparency.",
+    ext: "webp",
+    lossless: true,
+  },
+  {
+    id: "png",
+    label: "PNG — lossless, transparency",
+    shortLabel: "PNG",
+    hint: "Lossless quality with full alpha support.",
+    ext: "png",
+    lossless: true,
+  },
+  {
+    id: "bmp",
+    label: "BMP — uncompressed",
+    shortLabel: "BMP",
+    hint: "Uncompressed bitmap on a white background.",
+    ext: "bmp",
+    lossless: true,
+  },
 ];
 
 export const AUDIO_FORMAT_OPTIONS: readonly {
   id: AudioOutputFormat;
   label: string;
+  shortLabel: string;
+  hint: string;
   ext: string;
   lossless: boolean;
 }[] = [
-  { id: "mp3", label: "MP3 — best compatibility", ext: "mp3", lossless: false },
-  { id: "m4a", label: "M4A — AAC audio", ext: "m4a", lossless: false },
-  { id: "wav", label: "WAV — uncompressed PCM", ext: "wav", lossless: true },
-  { id: "ogg", label: "OGG — Vorbis audio", ext: "ogg", lossless: false },
-  { id: "flac", label: "FLAC — lossless", ext: "flac", lossless: true },
+  {
+    id: "mp3",
+    label: "MP3 — best compatibility",
+    shortLabel: "MP3",
+    hint: "Widely supported lossy audio.",
+    ext: "mp3",
+    lossless: false,
+  },
+  {
+    id: "m4a",
+    label: "M4A — AAC audio",
+    shortLabel: "M4A",
+    hint: "Efficient AAC audio with fast start.",
+    ext: "m4a",
+    lossless: false,
+  },
+  {
+    id: "wav",
+    label: "WAV — uncompressed PCM",
+    shortLabel: "WAV",
+    hint: "Uncompressed stereo PCM audio.",
+    ext: "wav",
+    lossless: true,
+  },
+  {
+    id: "ogg",
+    label: "OGG — Vorbis audio",
+    shortLabel: "OGG",
+    hint: "Open Vorbis lossy compression.",
+    ext: "ogg",
+    lossless: false,
+  },
+  {
+    id: "flac",
+    label: "FLAC — lossless",
+    shortLabel: "FLAC",
+    hint: "Bit-exact lossless compression.",
+    ext: "flac",
+    lossless: true,
+  },
 ];
 
-export const AUDIO_BITRATE_OPTIONS: readonly { value: number; label: string }[] = [
-  { value: 96, label: "96 kbps (compact)" },
-  { value: 128, label: "128 kbps (standard)" },
-  { value: 192, label: "192 kbps (recommended)" },
-  { value: 256, label: "256 kbps (high)" },
-  { value: 320, label: "320 kbps (maximum)" },
+export const AUDIO_BITRATE_OPTIONS: readonly { value: number; shortLabel: string; label: string }[] = [
+  { value: 96, shortLabel: "96", label: "96 kbps (compact)" },
+  { value: 128, shortLabel: "128", label: "128 kbps (standard)" },
+  { value: 192, shortLabel: "192", label: "192 kbps (recommended)" },
+  { value: 256, shortLabel: "256", label: "256 kbps (high)" },
+  { value: 320, shortLabel: "320", label: "320 kbps (maximum)" },
 ];
 
 export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
@@ -77,41 +144,55 @@ export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
     id: "image-converter",
     name: "Transfer file local",
     shortName: "Image converter",
-    subtitle: "Convert image in local Rust runtime, no server upload required",
+    subtitle: "Convert images locally with no file size limit.",
     description:
-      "Batch-convert images between PNG, JPEG, WebP, BMP, TIFF, and GIF with quality and scale controls.",
+      "Batch-convert and resize PNG, JPEG, WebP, BMP, TIFF, and GIF files directly on your PC.",
     category: "image",
     acceptedExtensions: ["png", "jpeg", "bmp", "tiff", "gif", "webp"],
     outputFormats: ["JPEG", "WebP", "PNG", "BMP"],
-    maxSizeLabel: "Up to 500 MB each",
+    maxSizeLabel: "No file size limit",
     keywords:
       "transfer file local image convert resize scale quality png jpg jpeg bmp tiff gif webp photo picture transparent",
   },
   {
     id: "audio-extractor",
-    name: "Audio Extractor",
+    name: "Audio extractor",
     shortName: "Audio extractor",
-    subtitle: "Extract audio in local Rust runtime, no server upload required",
+    subtitle: "Extract stereo 48 kHz audio locally with no file size limit.",
     description:
-      "Extract stereo 48 kHz audio tracks from videos or re-encode audio files to MP3, M4A, WAV, OGG, or FLAC.",
+      "Pull audio tracks from videos or re-encode audio to MP3, M4A, WAV, OGG, or FLAC using local FFmpeg.",
     category: "audio",
     acceptedExtensions: ["mp4", "mov", "webm", "mkv", "mp3", "wav", "ogg", "flac"],
     outputFormats: ["MP3", "M4A", "WAV", "OGG", "FLAC"],
-    maxSizeLabel: "Up to 2 GB each",
+    maxSizeLabel: "No file size limit",
     keywords:
       "audio extractor video sound track mp4 mov webm mkv mp3 m4a aac wav ogg vorbis flac lossless bitrate stereo",
+  },
+  {
+    id: "sound-recorder",
+    name: "Sound recorder",
+    shortName: "Sound recorder",
+    subtitle: "Record from your microphone directly to your PC.",
+    description:
+      "Capture microphone audio locally in WAV, WebM, OGG, or M4A and save directly to your Downloads or preset folder.",
+    category: "audio",
+    acceptedExtensions: [],
+    outputFormats: ["WAV", "WebM", "OGG", "M4A"],
+    maxSizeLabel: "No file size limit",
+    keywords:
+      "sound recorder microphone mic voice memo record audio wav webm ogg m4a opus aac pcm capture",
   },
   {
     id: "dev-utilities",
     name: "Dev utilities",
     shortName: "Dev utilities",
-    subtitle: "Fast local transforms and ephemeral clipboard history",
+    subtitle: "Local text transforms and in-memory clipboard history.",
     description:
-      "Format JSON, decode JWT, encode Base64/URL, convert timestamps, test regex, generate UUID/SHA-256, and search local clipboard history.",
+      "Format JSON, decode JWT, encode Base64 or URL, convert timestamps, test regex, hash text, and search clipboard history.",
     category: "dev",
     acceptedExtensions: [],
     outputFormats: ["JSON", "JWT", "Base64", "URL", "Time", "Regex", "SHA-256"],
-    maxSizeLabel: "Local only · never syncs",
+    maxSizeLabel: "In memory only",
     keywords:
       "dev utilities json format minify jwt decode base64 url encode timestamp unix iso regex uuid sha256 hash clipboard history",
   },
@@ -173,7 +254,7 @@ export function filterSupportedPaths(
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let idx = 0;
   while (value >= 1024 && idx < units.length - 1) {

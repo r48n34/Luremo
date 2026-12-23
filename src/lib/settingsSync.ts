@@ -1,3 +1,4 @@
+import { isThemeMode } from "./appearance";
 import type {
   AppSettings,
   CloseBehavior,
@@ -175,17 +176,13 @@ export function mergeSelectedSettings(
   return next;
 }
 
-const VALID_THEMES = new Set<string>(["dark", "light", "ocean", "forest", "paper"]);
 const VALID_MODES = new Set<string>(["edit", "split", "preview"]);
 
 export function parseImportedSettings(raw: string): AppSettings | null {
   try {
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const theme: ThemeMode =
-      typeof parsed.theme === "string" && VALID_THEMES.has(parsed.theme)
-        ? (parsed.theme as ThemeMode)
-        : "dark";
+    const theme: ThemeMode = isThemeMode(parsed.theme) ? parsed.theme : "dark";
     const editorMode: EditorMode =
       typeof parsed.editorMode === "string" && VALID_MODES.has(parsed.editorMode)
         ? (parsed.editorMode as EditorMode)

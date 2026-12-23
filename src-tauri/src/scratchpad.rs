@@ -2,35 +2,15 @@ use crate::models::NoteDocument;
 use crate::AppState;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const SCRATCHPAD_LABEL: &str = "scratchpad";
+pub const SCRATCHPAD_HOTKEY_ID: &str = "scratchpad";
 pub const DEFAULT_SCRATCHPAD_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 const MAX_SCRATCHPAD_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Default)]
-pub struct ScratchpadRuntime {
-    current_shortcut: Mutex<Option<String>>,
-    shortcut_error: Mutex<Option<String>>,
-}
-
-impl ScratchpadRuntime {
-    pub fn shortcut_status(&self) -> (Option<String>, Option<String>) {
-        let current = self.current_shortcut.lock().ok().and_then(|g| g.clone());
-        let err = self.shortcut_error.lock().ok().and_then(|g| g.clone());
-        (current, err)
-    }
-
-    pub fn set_status(&self, current: Option<String>, err: Option<String>) {
-        if let Ok(mut g) = self.current_shortcut.lock() {
-            *g = current;
-        }
-        if let Ok(mut g) = self.shortcut_error.lock() {
-            *g = err;
-        }
-    }
-}
+pub struct ScratchpadRuntime;
 
 fn scratchpad_file_path(app_data_dir: &std::path::Path) -> PathBuf {
     app_data_dir.join("scratchpad.md")
@@ -111,38 +91,9 @@ pub fn toggle_window_inner(app: &AppHandle) -> Result<bool, String> {
 
 #[cfg(desktop)]
 pub fn register_shortcut(app: &AppHandle, shortcut_str: &str) -> Result<String, String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
-
-    let runtime = app.state::<ScratchpadRuntime>();
-    let manager = app.global_shortcut();
-    let _ = manager.unregister_all();
-
-    let trimmed = shortcut_str.trim();
-    if trimmed.is_empty() {
-        runtime.set_status(None, None);
-        return Ok(String::new());
-    }
-
-    let parsed: Shortcut = trimmed
-        .parse()
-        .map_err(|e| format!("Invalid shortcut '{}': {}", trimmed, e))?;
-
-    let app_handle = app.clone();
-    match manager.on_shortcut(parsed, move |_app, _shortcut, event| {
-        if event.state == ShortcutState::Pressed {
-            let _ = toggle_window_inner(&app_handle);
-        }
-    }) {
-        Ok(()) => {
-            runtime.set_status(Some(trimmed.to_string()), None);
-            Ok(trimmed.to_string())
-        }
-        Err(err) => {
-            let msg = format!("Could not register global hotkey '{}': {}", trimmed, err);
-            runtime.set_status(None, Some(msg.clone()));
-            Err(msg)
-        }
-    }
+    crate::hotkeys::register_action(app, SCRATCHPAD_HOTKEY_ID, shortcut_str, |app_handle| {
+        let _ = toggle_window_inner(app_handle);
+    })
 }
 
 #[tauri::command]
@@ -208,10 +159,10 @@ pub fn send_scratchpad_to_vault(
 #[tauri::command]
 pub fn get_scratchpad_shortcut_status(
     window: WebviewWindow,
-    runtime: State<'_, ScratchpadRuntime>,
+    registry: State<'_, crate::hotkeys::HotkeyRegistry>,
 ) -> Result<(Option<String>, Option<String>), String> {
     crate::require_main_window(&window)?;
-    Ok(runtime.shortcut_status())
+    Ok(registry.active_shortcut_and_error(SCRATCHPAD_HOTKEY_ID))
 }
 
 #[tauri::command]

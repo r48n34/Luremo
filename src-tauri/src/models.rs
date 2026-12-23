@@ -363,7 +363,106 @@ pub enum PillStyle {
     Ocean,
     Sunset,
     Forest,
+    Aurora,
+    Cyberpunk,
+    Sakura,
+    Glass,
+    Terminal,
+    Ember,
+    Lavender,
+    Minimal,
     Theme,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillShape {
+    Capsule,
+    Rounded,
+    Squircle,
+    Sharp,
+    Chamfer,
+    Split,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillOrientation {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PillDockPreset {
+    Taskbar,
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillSize {
+    Compact,
+    Comfortable,
+    Large,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PillAnimation {
+    None,
+    Aurora,
+    Shimmer,
+    Breathe,
+    BorderBeam,
+    Starlight,
+    PulseSync,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillAnimationSpeed {
+    Slow,
+    Normal,
+    Fast,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillBorderStyle {
+    Subtle,
+    Glow,
+    Accent,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillFontStyle {
+    Sans,
+    Mono,
+    Display,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillPanelSectionId {
+    Monitor,
+    Usage,
+    Notes,
+    Bookmarks,
+    Terminal,
+    Apps,
+    Jobs,
+    Tools,
+    Sync,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -389,6 +488,50 @@ fn default_visualizer_source() -> PillVisualizerSource {
 
 fn default_pill_style() -> PillStyle {
     PillStyle::Cosmic
+}
+
+fn default_pill_shape() -> PillShape {
+    PillShape::Capsule
+}
+
+fn default_pill_orientation() -> PillOrientation {
+    PillOrientation::Horizontal
+}
+
+fn default_pill_dock() -> PillDockPreset {
+    PillDockPreset::Taskbar
+}
+
+fn default_pill_size() -> PillSize {
+    PillSize::Comfortable
+}
+
+fn default_pill_animation() -> PillAnimation {
+    PillAnimation::None
+}
+
+fn default_pill_animation_speed() -> PillAnimationSpeed {
+    PillAnimationSpeed::Normal
+}
+
+fn default_pill_border_style() -> PillBorderStyle {
+    PillBorderStyle::Subtle
+}
+
+fn default_pill_font_style() -> PillFontStyle {
+    PillFontStyle::Sans
+}
+
+fn default_pill_opacity() -> u8 {
+    100
+}
+
+fn default_pill_panel_sections() -> Vec<PillPanelSectionId> {
+    vec![
+        PillPanelSectionId::Monitor,
+        PillPanelSectionId::Usage,
+        PillPanelSectionId::Notes,
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -453,6 +596,32 @@ pub struct PillConfig {
     pub visualizer_source: PillVisualizerSource,
     #[serde(default = "default_pill_style")]
     pub style: PillStyle,
+    #[serde(default = "default_pill_shape")]
+    pub shape: PillShape,
+    #[serde(default = "default_pill_orientation")]
+    pub orientation: PillOrientation,
+    #[serde(default = "default_pill_dock")]
+    pub dock: PillDockPreset,
+    #[serde(default = "default_pill_size")]
+    pub size: PillSize,
+    #[serde(default = "default_pill_animation")]
+    pub animation: PillAnimation,
+    #[serde(default = "default_pill_animation_speed")]
+    pub animation_speed: PillAnimationSpeed,
+    #[serde(default = "default_pill_border_style")]
+    pub border_style: PillBorderStyle,
+    #[serde(default = "default_pill_font_style")]
+    pub font_style: PillFontStyle,
+    #[serde(default = "default_pill_opacity")]
+    pub opacity: u8,
+    #[serde(default)]
+    pub show_dividers: bool,
+    #[serde(default)]
+    pub show_mini_bars: bool,
+    #[serde(default = "default_pill_panel_sections")]
+    pub panel_sections: Vec<PillPanelSectionId>,
+    #[serde(default)]
+    pub locked: bool,
     #[serde(default)]
     pub x: Option<i32>,
     #[serde(default)]
@@ -469,10 +638,56 @@ impl Default for PillConfig {
             temp_unit: default_temp_unit(),
             visualizer_source: default_visualizer_source(),
             style: default_pill_style(),
+            shape: default_pill_shape(),
+            orientation: default_pill_orientation(),
+            dock: default_pill_dock(),
+            size: default_pill_size(),
+            animation: default_pill_animation(),
+            animation_speed: default_pill_animation_speed(),
+            border_style: default_pill_border_style(),
+            font_style: default_pill_font_style(),
+            opacity: default_pill_opacity(),
+            show_dividers: false,
+            show_mini_bars: false,
+            panel_sections: default_pill_panel_sections(),
+            locked: false,
             x: None,
             y: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillPanelNoteSummary {
+    pub path: String,
+    pub title: String,
+    pub modified_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillPanelBookmarkSummary {
+    pub id: String,
+    pub title: String,
+    pub host: String,
+    pub url: String,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillPanelSnapshot {
+    pub note_count: usize,
+    pub recent_notes: Vec<PillPanelNoteSummary>,
+    pub bookmark_count: usize,
+    pub bookmarks: Vec<PillPanelBookmarkSummary>,
+    pub terminal_profile_count: usize,
+    pub terminal_profiles: Vec<String>,
+    pub sync_connected: bool,
+    pub sync_repo: Option<String>,
+    pub sync_branch: Option<String>,
+    pub last_synced_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -551,6 +766,57 @@ pub struct EnvComparison {
     pub env_exists: bool,
     pub example_exists: bool,
     pub keys: Vec<EnvKeyDiff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectTextMatch {
+    pub rel_path: String,
+    pub line: usize,
+    #[serde(default)]
+    pub col: usize,
+    #[serde(default)]
+    pub match_len: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGlobalSearchRequest {
+    pub root: String,
+    pub query: String,
+    #[serde(default)]
+    pub match_case: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default)]
+    pub include_ignored: bool,
+    #[serde(default)]
+    pub include_pattern: String,
+    #[serde(default)]
+    pub exclude_pattern: String,
+    #[serde(default)]
+    pub max_results: Option<usize>,
+    #[serde(default)]
+    pub max_file_results: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGlobalSearchResult {
+    pub file_matches: Vec<String>,
+    pub content_matches: Vec<ProjectTextMatch>,
+    pub total_files_scanned: usize,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectGitBlameLine {
+    pub author: String,
+    pub date: String,
+    pub summary: String,
+    pub commit_sha: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

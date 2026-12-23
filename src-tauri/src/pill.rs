@@ -1,7 +1,8 @@
 use crate::audio::AudioMeterHandle;
 use crate::desktop::Monitor;
 use crate::models::{
-    PillAiUsageSummary, PillConfig, PillNoticeEvent, PillVisualizerSource, PillWeatherSnapshot,
+    PillAiUsageSummary, PillConfig, PillDockPreset, PillNoticeEvent, PillPanelBookmarkSummary,
+    PillPanelNoteSummary, PillPanelSnapshot, PillVisualizerSource, PillWeatherSnapshot, VaultEntry,
 };
 use crate::weather::WeatherState;
 use crate::AppState;
@@ -18,10 +19,10 @@ use tokio::sync::Notify;
 pub const PILL_LABEL: &str = "pill";
 const DEFAULT_PILL_WIDTH: f64 = 380.0;
 const DEFAULT_PILL_HEIGHT: f64 = 44.0;
-const MIN_PILL_WIDTH: f64 = 88.0;
-const MAX_PILL_WIDTH: f64 = 960.0;
-const MIN_PILL_HEIGHT: f64 = 32.0;
-const MAX_PILL_HEIGHT: f64 = 520.0;
+const MIN_PILL_WIDTH: f64 = 72.0;
+const MAX_PILL_WIDTH: f64 = 1080.0;
+const MIN_PILL_HEIGHT: f64 = 30.0;
+const MAX_PILL_HEIGHT: f64 = 760.0;
 
 #[derive(Default)]
 pub struct PillRuntime {
@@ -32,9 +33,10 @@ pub struct PillRuntime {
     audio: AudioMeterHandle,
     usage_summary: Mutex<Option<PillAiUsageSummary>>,
     tray_toggle_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
-    anchored_right: Mutex<Option<i32>>,
+    anchored_dock: Mutex<Option<PillDockPreset>>,
     suppress_move_until: Mutex<Option<Instant>>,
     is_dragging: AtomicBool,
+    is_locked: AtomicBool,
 }
 
 impl PillRuntime {
@@ -67,14 +69,22 @@ impl PillRuntime {
         false
     }
 
-    fn set_anchored_right(&self, right_edge: Option<i32>) {
-        if let Ok(mut guard) = self.anchored_right.lock() {
-            *guard = right_edge;
+    fn set_anchored_dock(&self, dock: Option<PillDockPreset>) {
+        if let Ok(mut guard) = self.anchored_dock.lock() {
+            *guard = dock;
         }
     }
 
-    fn anchored_right(&self) -> Option<i32> {
-        self.anchored_right.lock().ok().and_then(|g| *g)
+    fn anchored_dock(&self) -> Option<PillDockPreset> {
+        self.anchored_dock.lock().ok().and_then(|g| *g)
+    }
+
+    fn set_locked(&self, locked: bool) {
+        self.is_locked.store(locked, Ordering::SeqCst);
+    }
+
+    fn is_locked(&self) -> bool {
+        self.is_locked.load(Ordering::SeqCst)
     }
 
     pub fn stop_all(&self) {
@@ -93,6 +103,7 @@ fn should_run_audio(config: &PillConfig) -> bool {
 pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
     let runtime = app.state::<PillRuntime>();
     runtime.sync_tray_checkbox(config.enabled);
+    runtime.set_locked(config.locked);
 
     if config.enabled {
         let existed = app.get_webview_window(PILL_LABEL).is_some();
@@ -180,6 +191,7 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
     #[cfg(windows)]
     apply_tool_window_styles(app, &win);
 
+    runtime.set_locked(config.locked);
     runtime.suppress_move_events(Duration::from_millis(600));
     position_pill_window(app, &win, config);
 
@@ -309,7 +321,7 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
 pub fn close_pill_window(app: &AppHandle) {
     let runtime = app.state::<PillRuntime>();
     runtime.stop_all();
-    runtime.set_anchored_right(None);
+    runtime.set_anchored_dock(None);
     if let Some(win) = app.get_webview_window(PILL_LABEL) {
         let _ = win.destroy();
     }
@@ -327,14 +339,14 @@ pub fn position_pill_window(app: &AppHandle, win: &WebviewWindow, config: &PillC
 
     if let (Some(x), Some(y)) = (config.x, config.y) {
         if is_position_on_any_monitor(app, x, y, w, h) {
-            runtime.set_anchored_right(None);
+            runtime.set_anchored_dock(None);
             let _ = win.set_position(PhysicalPosition::new(x, y));
             return;
         }
     }
 
-    if let Some((x, y)) = default_pill_position(app, w, h) {
-        runtime.set_anchored_right(Some(x + w));
+    if let Some((x, y)) = dock_pill_position(app, config.dock, w, h) {
+        runtime.set_anchored_dock(Some(config.dock));
         let _ = win.set_position(PhysicalPosition::new(x, y));
     }
 }
@@ -357,6 +369,65 @@ fn is_position_on_any_monitor(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -
             && y + h >= mp.y + min_visible
             && y <= m_bottom - min_visible
     })
+}
+
+fn primary_work_area(app: &AppHandle) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+
+        let mut wa = RECT::default();
+        if unsafe {
+            SystemParametersInfoW(
+                SPI_GETWORKAREA,
+                0,
+                &mut wa as *mut RECT as *mut c_void,
+                0,
+            )
+        } != 0
+        {
+            return Some((wa.left, wa.top, wa.right, wa.bottom));
+        }
+    }
+
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let mp = monitor.position();
+    let ms = monitor.size();
+    Some((mp.x, mp.y, mp.x + ms.width as i32, mp.y + ms.height as i32))
+}
+
+fn dock_pill_position(
+    app: &AppHandle,
+    dock: PillDockPreset,
+    width_px: i32,
+    height_px: i32,
+) -> Option<(i32, i32)> {
+    if dock == PillDockPreset::Taskbar {
+        return default_pill_position(app, width_px, height_px);
+    }
+
+    let (left, top, right, bottom) = primary_work_area(app)?;
+    let margin = 12;
+    let center_x = left + ((right - left) - width_px) / 2;
+    let center_y = top + ((bottom - top) - height_px) / 2;
+
+    let (x, y) = match dock {
+        PillDockPreset::Taskbar => unreachable!(),
+        PillDockPreset::TopLeft => (left + margin, top + margin),
+        PillDockPreset::TopCenter => (center_x, top + margin),
+        PillDockPreset::TopRight => (right - width_px - margin, top + margin),
+        PillDockPreset::MiddleLeft => (left + margin, center_y),
+        PillDockPreset::MiddleRight => (right - width_px - margin, center_y),
+        PillDockPreset::BottomLeft => (left + margin, bottom - height_px - margin),
+        PillDockPreset::BottomCenter => (center_x, bottom - height_px - margin),
+        PillDockPreset::BottomRight => (right - width_px - margin, bottom - height_px - margin),
+    };
+
+    let clamped_x = x.max(left + 4).min((right - width_px - 4).max(left + 4));
+    let clamped_y = y.max(top + 4).min((bottom - height_px - 4).max(top + 4));
+    Some((clamped_x, clamped_y))
 }
 
 fn default_pill_position(app: &AppHandle, width_px: i32, height_px: i32) -> Option<(i32, i32)> {
@@ -495,7 +566,7 @@ fn windows_tray_adjacent_position(width_px: i32, height_px: i32) -> Option<(i32,
 
 pub fn handle_pill_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
     let runtime = app.state::<PillRuntime>();
-    if runtime.is_dragging.load(Ordering::SeqCst) || runtime.is_move_suppressed() {
+    if runtime.is_locked() || runtime.is_dragging.load(Ordering::SeqCst) || runtime.is_move_suppressed() {
         return;
     }
     let seq = runtime.move_seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -528,7 +599,7 @@ pub fn handle_pill_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
         .ok()
         .flatten();
         if let Some(cfg) = updated {
-            app_clone.state::<PillRuntime>().set_anchored_right(None);
+            app_clone.state::<PillRuntime>().set_anchored_dock(None);
             let _ = app_clone.emit("pill-config-updated", &cfg);
         }
     });
@@ -584,18 +655,33 @@ pub fn focus_main_window(app: &AppHandle, view: Option<String>) -> Result<(), St
 }
 
 fn do_reset_pill_position(app: &AppHandle) -> Result<PillConfig, String> {
+    do_snap_pill_position(app, PillDockPreset::Taskbar)
+}
+
+fn do_snap_pill_position(app: &AppHandle, dock: PillDockPreset) -> Result<PillConfig, String> {
     let state = app.state::<AppState>();
+    let runtime = app.state::<PillRuntime>();
+    if runtime.is_locked() {
+        return Err("Pill position is locked. Unlock it in Settings first.".to_string());
+    }
     let saved = state
         .storage
         .update_pill_config(|cfg| {
+            if cfg.locked {
+                return false;
+            }
+            cfg.dock = dock;
             cfg.x = None;
             cfg.y = None;
             true
         })
         .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+        .unwrap_or_else(|| state.storage.get_pill_config().unwrap_or_default());
+    if saved.locked {
+        runtime.set_locked(true);
+        return Err("Pill position is locked. Unlock it in Settings first.".to_string());
+    }
     if let Some(win) = app.get_webview_window(PILL_LABEL) {
-        let runtime = app.state::<PillRuntime>();
         runtime.suppress_move_events(Duration::from_millis(600));
         position_pill_window(app, &win, &saved);
         #[cfg(windows)]
@@ -622,6 +708,8 @@ pub async fn save_pill_config(
     config: PillConfig,
 ) -> Result<PillConfig, String> {
     crate::require_main_window(&window)?;
+    let mut config = config;
+    config.opacity = config.opacity.clamp(55, 100);
     let storage = state.storage.clone();
     let (prev, saved) = tauri::async_runtime::spawn_blocking(move || {
         let prev = storage.get_pill_config().unwrap_or_default();
@@ -632,6 +720,14 @@ pub async fn save_pill_config(
     })
     .await
     .map_err(|_| "Failed saving pill config".to_string())??;
+
+    if prev.dock != saved.dock && saved.x.is_none() && saved.y.is_none() {
+        if let Some(win) = app.get_webview_window(PILL_LABEL) {
+            app.state::<PillRuntime>()
+                .suppress_move_events(Duration::from_millis(600));
+            position_pill_window(&app, &win, &saved);
+        }
+    }
 
     apply_pill_config(&app, &saved)?;
     let _ = app.emit("pill-config-updated", &saved);
@@ -658,39 +754,74 @@ pub fn reset_pill_position(
 }
 
 #[tauri::command]
+pub fn snap_pill_position(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    dock: PillDockPreset,
+) -> Result<PillConfig, String> {
+    crate::require_main_window(&window)?;
+    do_snap_pill_position(&app, dock)
+}
+
+#[tauri::command]
 pub fn get_pill_panel_placement(
     window: tauri::WebviewWindow,
     app: AppHandle,
     panel_height: f64,
+    panel_width: Option<f64>,
+    orientation: Option<String>,
 ) -> Result<String, String> {
     crate::require_pill_window(&window)?;
+    let is_vertical = orientation.as_deref() == Some("vertical");
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
-        return Ok("above".to_string());
+        return Ok(if is_vertical { "left" } else { "above" }.to_string());
     };
     let scale = win.scale_factor().unwrap_or(1.0);
-    let needed_px = (panel_height.max(180.0) * scale).round() as i32;
+    let needed_h_px = (panel_height.max(180.0) * scale).round() as i32;
+    let needed_w_px = (panel_width.unwrap_or(340.0).max(240.0) * scale).round() as i32;
     let Ok(pos) = win.outer_position() else {
-        return Ok("above".to_string());
+        return Ok(if is_vertical { "left" } else { "above" }.to_string());
     };
     let size = win.outer_size().unwrap_or(PhysicalSize::new(0, 0));
     let center_x = pos.x + size.width as i32 / 2;
     let center_y = pos.y + size.height as i32 / 2;
 
-    if let Ok(monitors) = app.available_monitors() {
-        if let Some(mon) = monitors.iter().find(|m| {
+    let active_mon = app.available_monitors().ok().and_then(|monitors| {
+        monitors.into_iter().find(|m| {
             let mp = m.position();
             let ms = m.size();
             center_x >= mp.x
                 && center_x <= mp.x + ms.width as i32
                 && center_y >= mp.y
                 && center_y <= mp.y + ms.height as i32
-        }) {
-            let space_above = pos.y - mon.position().y;
-            if space_above < needed_px {
-                return Ok("below".to_string());
+        })
+    });
+
+    if is_vertical {
+        if let Some(mon) = active_mon {
+            let mp = mon.position();
+            let ms = mon.size();
+            let space_left = pos.x - mp.x;
+            let space_right = (mp.x + ms.width as i32) - (pos.x + size.width as i32);
+            if space_left >= needed_w_px || space_left >= space_right {
+                return Ok("left".to_string());
             }
+            return Ok("right".to_string());
         }
-    } else if pos.y < needed_px {
+        return Ok(if pos.x >= needed_w_px {
+            "left"
+        } else {
+            "right"
+        }
+        .to_string());
+    }
+
+    if let Some(mon) = active_mon {
+        let space_above = pos.y - mon.position().y;
+        if space_above < needed_h_px {
+            return Ok("below".to_string());
+        }
+    } else if pos.y < needed_h_px {
         return Ok("below".to_string());
     }
     Ok("above".to_string())
@@ -728,20 +859,49 @@ pub fn resize_pill_window(
     }
     runtime.suppress_move_events(Duration::from_millis(500));
 
-    let anchor_right = runtime.anchored_right();
+    let anchored_dock = runtime.anchored_dock();
     let current_pos = win.outer_position().ok();
-    let vertical_anchor = anchor.as_deref().unwrap_or("center");
+    let anchor_mode = anchor.as_deref().unwrap_or("center");
 
     if let Some(pos) = current_pos {
-        let mut next_x = if let Some(right_edge) = anchor_right {
-            right_edge - target_w as i32
+        let (mut next_x, mut next_y) = if anchor_mode == "center" {
+            if let Some(dock) = anchored_dock {
+                if let Some((dx, dy)) =
+                    dock_pill_position(&app, dock, target_w as i32, target_h as i32)
+                {
+                    (dx, dy)
+                } else {
+                    (pos.x, pos.y)
+                }
+            } else {
+                (pos.x, pos.y + (current.height as i32 - target_h as i32) / 2)
+            }
         } else {
-            pos.x
-        };
-        let mut next_y = match vertical_anchor {
-            "bottom" => pos.y + (current.height as i32 - target_h as i32),
-            "top" => pos.y,
-            _ => pos.y + (current.height as i32 - target_h as i32) / 2,
+            // When expanding or collapsing the hover panel, keep the pill's own edge anchored
+            // so the panel opens cleanly away from the pill rather than shifting over the taskbar.
+            let nx = match (anchor_mode, anchored_dock) {
+                ("right", _) => pos.x + (current.width as i32 - target_w as i32),
+                ("left", _) => pos.x,
+                (
+                    _,
+                    Some(
+                        PillDockPreset::Taskbar
+                        | PillDockPreset::TopRight
+                        | PillDockPreset::MiddleRight
+                        | PillDockPreset::BottomRight,
+                    ),
+                ) => pos.x + (current.width as i32 - target_w as i32),
+                (_, Some(PillDockPreset::TopCenter | PillDockPreset::BottomCenter)) => {
+                    pos.x + (current.width as i32 - target_w as i32) / 2
+                }
+                _ => pos.x,
+            };
+            let ny = match anchor_mode {
+                "bottom" => pos.y + (current.height as i32 - target_h as i32),
+                "top" => pos.y,
+                _ => pos.y + (current.height as i32 - target_h as i32) / 2,
+            };
+            (nx, ny)
         };
 
         // Keep expanded hover panels inside the active monitor horizontally/vertically
@@ -907,6 +1067,105 @@ pub fn send_os_notification(
     Ok(())
 }
 
+fn collect_note_entries<'a>(entries: &'a [VaultEntry], out: &mut Vec<&'a VaultEntry>) {
+    for entry in entries {
+        if entry.is_dir {
+            collect_note_entries(&entry.children, out);
+        } else {
+            out.push(entry);
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_pill_panel_snapshot(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<PillPanelSnapshot, String> {
+    crate::require_main_or_pill_window(&window)?;
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut snap = PillPanelSnapshot::default();
+
+        if let Ok(tree) = storage.list_vault_tree() {
+            let mut notes = Vec::new();
+            collect_note_entries(&tree, &mut notes);
+            snap.note_count = notes.len();
+            notes.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+            snap.recent_notes = notes
+                .into_iter()
+                .take(5)
+                .map(|n| PillPanelNoteSummary {
+                    path: n.path.clone(),
+                    title: n.name.clone(),
+                    modified_at: n.modified_at.clone(),
+                })
+                .collect();
+        }
+
+        if let Ok(Some(serde_json::Value::Array(items))) = storage.get_bookmarks() {
+            snap.bookmark_count = items.len();
+            let mut parsed: Vec<PillPanelBookmarkSummary> = items
+                .into_iter()
+                .filter_map(|v| {
+                    let obj = v.as_object()?;
+                    let id = obj.get("id")?.as_str()?.to_string();
+                    let url = obj.get("url")?.as_str()?.to_string();
+                    let host = reqwest::Url::parse(&url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(|h| h.to_string()))
+                        .unwrap_or_default();
+                    let title = obj
+                        .get("title")
+                        .and_then(|t| t.as_str())
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| host.clone());
+                    let pinned = obj.get("pinned").and_then(|p| p.as_bool()).unwrap_or(false);
+                    Some(PillPanelBookmarkSummary {
+                        id,
+                        title,
+                        host,
+                        url,
+                        pinned,
+                    })
+                })
+                .collect();
+            parsed.sort_by(|a, b| b.pinned.cmp(&a.pinned));
+            snap.bookmarks = parsed.into_iter().take(5).collect();
+        }
+
+        if let Ok(Some(serde_json::Value::Array(profiles))) = storage.get_terminal_profiles() {
+            snap.terminal_profile_count = profiles.len();
+            snap.terminal_profiles = profiles
+                .into_iter()
+                .filter_map(|p| {
+                    let name = p.get("name")?.as_str()?.trim();
+                    if name.is_empty() {
+                        None
+                    } else {
+                        Some(name.to_string())
+                    }
+                })
+                .take(4)
+                .collect();
+        }
+
+        if let Ok(sync) = storage.load_sync_state() {
+            if let Some(repo) = sync.repo {
+                snap.sync_connected = true;
+                snap.sync_repo = Some(format!("{}/{}", repo.owner, repo.repo));
+                snap.sync_branch = Some(repo.branch);
+            }
+            snap.last_synced_at = sync.last_synced_at;
+        }
+
+        snap
+    })
+    .await
+    .map_err(|_| "Failed building pill panel snapshot".to_string())
+}
+
 #[tauri::command]
 pub fn open_main_window(
     window: tauri::WebviewWindow,
@@ -1029,8 +1288,11 @@ pub fn drag_pill_window(
         return Ok(());
     };
     let runtime = app.state::<PillRuntime>();
+    if runtime.is_locked() {
+        return Ok(());
+    }
     runtime.is_dragging.store(true, Ordering::SeqCst);
-    runtime.set_anchored_right(None);
+    runtime.set_anchored_dock(None);
     runtime.suppress_move_events(Duration::from_millis(500));
 
     #[cfg(windows)]
@@ -1053,7 +1315,11 @@ pub fn end_pill_drag(
 ) -> Result<(), String> {
     crate::require_pill_window(&window)?;
     let runtime = app.state::<PillRuntime>();
-    runtime.set_anchored_right(None);
+    if runtime.is_locked() {
+        runtime.is_dragging.store(false, Ordering::SeqCst);
+        return Ok(());
+    }
+    runtime.set_anchored_dock(None);
     runtime.suppress_move_events(Duration::from_millis(250));
 
     let final_pos = if let Some(win) = app.get_webview_window(PILL_LABEL) {
@@ -1111,8 +1377,14 @@ pub fn show_pill_context_menu(window: tauri::WebviewWindow, app: AppHandle) -> R
         None::<&str>,
     )
     .map_err(|e| e.to_string())?;
+    let is_locked = app.state::<PillRuntime>().is_locked();
+    let reset_label = if is_locked {
+        "Reset Position (Locked in Settings)"
+    } else {
+        "Reset Position"
+    };
     let reset_item =
-        MenuItem::with_id(&app, "pill_reset_pos", "Reset Position", true, None::<&str>)
+        MenuItem::with_id(&app, "pill_reset_pos", reset_label, !is_locked, None::<&str>)
             .map_err(|e| e.to_string())?;
     let sep = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
     let hide_item = MenuItem::with_id(&app, "pill_hide", "Hide Pill", true, None::<&str>)

@@ -28,6 +28,18 @@ import type {
   PillWeatherSnapshot,
   ProjectFileEntry,
   ProjectFilePreview,
+  ProjectGitBlameLine,
+  ProjectGlobalSearchRequest,
+  ProjectGlobalSearchResult,
+  ProjectTextMatch,
+  RecordingFileResult,
+  RecordingStartRequest,
+  RecordingStartResponse,
+  HotkeyStatus,
+  ScreenshotCaptureResult,
+  ScreenshotConfig,
+  ScreenshotHistoryItem,
+  ScreenshotMode,
   SyncRepoTarget,
   SyncReport,
   SyncStatusSummary,
@@ -60,6 +72,8 @@ export const api = {
   revealNoteInOs: (path: string) => invoke<void>("reveal_note_in_os", { path }),
   openNoteWindow: (path: string, x?: number, y?: number) =>
     invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),
+  openCodeEditorWindow: (root: string) =>
+    invoke<void>("open_code_editor_window", { root }),
   confirmExitApp: () => invoke<void>("confirm_exit_app"),
 
   // Settings & Synced Terminal Profiles (local directories stay excluded)
@@ -69,6 +83,10 @@ export const api = {
   getTerminalProfiles: () => invoke<unknown[] | null>("get_terminal_profiles"),
   saveTerminalProfiles: (profiles: unknown[]) =>
     invoke<unknown[]>("save_terminal_profiles", { profiles }),
+  getBookmarks: () => invoke<unknown[] | null>("get_bookmarks"),
+  saveBookmarks: (bookmarks: unknown[]) =>
+    invoke<unknown[]>("save_bookmarks", { bookmarks }),
+  fetchBookmarkTitle: (url: string) => invoke<string>("fetch_bookmark_title", { url }),
 
   // Startup & Desktop Pill
   getAutostart: () => invoke<boolean>("get_autostart"),
@@ -76,10 +94,23 @@ export const api = {
   getPillConfig: () => invoke<PillConfig>("get_pill_config"),
   savePillConfig: (config: PillConfig) => invoke<PillConfig>("save_pill_config", { config }),
   resetPillPosition: () => invoke<PillConfig>("reset_pill_position"),
-  getPillPanelPlacement: (panelHeight: number) =>
-    invoke<"above" | "below">("get_pill_panel_placement", { panelHeight }),
-  resizePillWindow: (width: number, height: number, anchor: "top" | "bottom" | "center" = "center") =>
-    invoke<void>("resize_pill_window", { width, height, anchor }),
+  snapPillPosition: (dock: import("../types").PillDockPreset) =>
+    invoke<PillConfig>("snap_pill_position", { dock }),
+  getPillPanelPlacement: (
+    panelHeight: number,
+    panelWidth?: number,
+    orientation?: import("../types").PillOrientation,
+  ) =>
+    invoke<import("../types").PillPanelPlacement>("get_pill_panel_placement", {
+      panelHeight,
+      panelWidth: panelWidth ?? null,
+      orientation: orientation ?? null,
+    }),
+  resizePillWindow: (
+    width: number,
+    height: number,
+    anchor: "top" | "bottom" | "left" | "right" | "center" = "center",
+  ) => invoke<void>("resize_pill_window", { width, height, anchor }),
   dragPillWindow: (offsetX: number, offsetY: number, width?: number, height?: number) =>
     invoke<void>("drag_pill_window", {
       offsetX,
@@ -97,6 +128,8 @@ export const api = {
   publishAiUsageSummary: (summary: PillAiUsageSummary | null) =>
     invoke<void>("publish_ai_usage_summary", { summary }),
   getAiUsageSummary: () => invoke<PillAiUsageSummary | null>("get_ai_usage_summary"),
+  getPillPanelSnapshot: () =>
+    invoke<import("../types").PillPanelSnapshot>("get_pill_panel_snapshot"),
   emitPillNotice: (notice: PillNoticeEvent) => invoke<void>("emit_pill_notice", { notice }),
   sendOsNotification: (title: string, body: string) =>
     invoke<void>("send_os_notification", { title, body }),
@@ -113,6 +146,12 @@ export const api = {
     invoke<ProjectFilePreview>("read_project_file_preview", { root, relPath }),
   compareEnvFiles: (root: string, envRel: string, exampleRel: string) =>
     invoke<EnvComparison>("compare_env_files", { root, envRel, exampleRel }),
+  searchProjectText: (root: string, query: string, matchCase = false, maxResults = 200) =>
+    invoke<ProjectTextMatch[]>("search_project_text", { root, query, matchCase, maxResults }),
+  searchProjectGlobal: (request: ProjectGlobalSearchRequest) =>
+    invoke<ProjectGlobalSearchResult>("search_project_global", { request }),
+  getProjectGitBlameLine: (root: string, relPath: string, line: number) =>
+    invoke<ProjectGitBlameLine | null>("get_project_git_blame_line", { root, relPath, line }),
 
   // Local-only Clipboard History
   getClipboardHistory: () => invoke<ClipboardEntry[]>("get_clipboard_history"),
@@ -156,7 +195,50 @@ export const api = {
   extractAudio: (request: AudioExtractRequest) =>
     invoke<MediaBatchResult>("extract_audio", { request }),
   cancelMediaJob: (jobId: string) => invoke<boolean>("cancel_media_job", { jobId }),
+  startRecordingFile: (request: RecordingStartRequest) =>
+    invoke<RecordingStartResponse>("start_recording_file", { request }),
+  appendRecordingChunk: (id: string, dataBase64: string) =>
+    invoke<number>("append_recording_chunk", { id, dataBase64 }),
+  finishRecordingFile: (id: string, headerBase64?: string | null) =>
+    invoke<RecordingFileResult>("finish_recording_file", {
+      id,
+      headerBase64: headerBase64 ?? null,
+    }),
+  discardRecordingFile: (id: string) =>
+    invoke<void>("discard_recording_file", { id }),
   revealMediaInOs: (path: string) => invoke<void>("reveal_media_in_os", { path }),
+
+  // Screenshots (ShareX-style local capture)
+  getScreenshotConfig: () => invoke<ScreenshotConfig>("get_screenshot_config"),
+  saveScreenshotConfig: (config: ScreenshotConfig) =>
+    invoke<ScreenshotConfig>("save_screenshot_config", { config }),
+  getDefaultScreenshotDir: () => invoke<string>("get_default_screenshot_dir"),
+  getScreenshotHistory: () => invoke<ScreenshotHistoryItem[]>("get_screenshot_history"),
+  getScreenshotThumbnail: (id: string) =>
+    invoke<string | null>("get_screenshot_thumbnail", { id }),
+  getScreenshotPreview: (id: string) => invoke<string>("get_screenshot_preview", { id }),
+  deleteScreenshotEntry: (id: string, deleteFile = false) =>
+    invoke<void>("delete_screenshot_entry", { id, deleteFile }),
+  clearScreenshotHistory: (deleteFiles = false) =>
+    invoke<void>("clear_screenshot_history", { deleteFiles }),
+  copyScreenshotImage: (id: string) => invoke<void>("copy_screenshot_image", { id }),
+  copyScreenshotPath: (id: string) => invoke<void>("copy_screenshot_path", { id }),
+  revealScreenshotInOs: (id: string) => invoke<void>("reveal_screenshot_in_os", { id }),
+  openScreenshotDir: () => invoke<void>("open_screenshot_dir"),
+  triggerScreenshotCapture: (
+    mode: ScreenshotMode,
+    delayOverrideSecs?: number | null,
+    fromMainUi = true,
+  ) =>
+    invoke<ScreenshotCaptureResult | null>("trigger_screenshot_capture", {
+      mode,
+      delayOverrideSecs: delayOverrideSecs ?? null,
+      fromMainUi,
+    }),
+  getScreenshotHotkeyStatuses: () =>
+    invoke<HotkeyStatus[]>("get_screenshot_hotkey_statuses"),
+  setScreenshotHotkey: (actionId: string, enabled: boolean, shortcut: string) =>
+    invoke<HotkeyStatus>("set_screenshot_hotkey", { actionId, enabled, shortcut }),
 
   // File Manager & Code IDEs
   openFolderInExplorer: (path: string) =>

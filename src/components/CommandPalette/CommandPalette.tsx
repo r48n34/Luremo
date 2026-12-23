@@ -1,4 +1,4 @@
-import { nextTheme } from "../../lib/appearance";
+import { getThemeMeta, nextTheme, THEME_CATALOG } from "../../lib/appearance";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Command,
@@ -274,10 +274,14 @@ export function CommandPalette({
         {
           id: "cmd:toggle-theme",
           section: "Sync & App",
-          title: "Switch theme to " + nextTheme(theme),
-          subtitle: "Toggle Affect UI appearance",
-          icon: theme === "dark" ? <Sun size={15} /> : <Moon size={15} />,
-          searchText: "theme dark light ocean forest paper mode appearance",
+          title: "Switch theme to " + getThemeMeta(nextTheme(theme)).label,
+          subtitle: "Cycle workspace appearance theme",
+          icon: getThemeMeta(theme).mode === "dark" ? <Sun size={15} /> : <Moon size={15} />,
+          searchText:
+            "theme mode appearance " +
+            THEME_CATALOG.map((t) => `${t.id} ${t.label} ${t.mode} ${t.keywords.join(" ")}`).join(
+              " ",
+            ),
           run: () => {
             onToggleTheme();
             onClose();

@@ -14,6 +14,8 @@ describe("codeHighlight", () => {
       ["diff", "-removed line"],
       ["env", "PORT=5173"],
       ["sql", "SELECT id FROM users WHERE active = true; -- active"],
+      ["css", "  color: #38bdf8; /* accent */ font-size: 14px;"],
+      ["html", '<div class="app" id="root"><!-- mount --></div>'],
     ];
 
     for (const [lang, line] of samples) {
@@ -34,5 +36,15 @@ describe("codeHighlight", () => {
     const env = tokenizeCodeLine("API_URL=https://example.com", "env");
     expect(env[0]?.kind).toBe("key");
     expect(env[2]?.kind).toBe("string");
+
+    const css = tokenizeCodeLine("  color: #38bdf8; /* note */", "css");
+    expect(css.some((t) => t.kind === "key" && t.text === "color")).toBe(true);
+    expect(css.some((t) => t.kind === "number" && t.text === "#38bdf8")).toBe(true);
+    expect(css.some((t) => t.kind === "comment")).toBe(true);
+
+    const html = tokenizeCodeLine('<div class="main"></div>', "html");
+    expect(html.some((t) => t.kind === "type" && t.text === "div")).toBe(true);
+    expect(html.some((t) => t.kind === "key" && t.text === "class")).toBe(true);
+    expect(html.some((t) => t.kind === "string" && t.text === '"main"')).toBe(true);
   });
 });

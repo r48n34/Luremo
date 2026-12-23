@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";
 import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
+import { applyThemeToRoot } from "../../lib/appearance";
 import { api } from "../../lib/tauri";
 
 export function ScratchpadWindow() {
@@ -27,9 +28,7 @@ export function ScratchpadWindow() {
     void api
       .getSettings()
       .then((s) => {
-        const root = document.documentElement;
-        root.dataset.theme = s.theme === "paper" ? "light" : s.theme;
-        root.dataset.palette = s.theme;
+        applyThemeToRoot(document.documentElement, s.theme);
       })
       .catch(() => undefined);
 

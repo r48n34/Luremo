@@ -2,33 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
-  Activity,
-  Cloud,
-  CloudFog,
-  CloudLightning,
-  CloudMoon,
-  CloudRain,
-  CloudSnow,
-  CloudSun,
-  Moon,
-  Settings,
-  Sun,
-} from "lucide-react";
-import {
-  buildPillLayout,
-  busiestDiskPercent,
   computeActivityBars,
   computeAudioBars,
   defaultPillConfig,
-  formatPillDate,
-  formatPillGiB,
-  formatPillSpeed,
-  formatPillTemp,
-  formatPillTime,
-  formatPillUptime,
   normalizePillConfig,
-  weatherKindFromWmo,
-  type WeatherIconKind,
 } from "../../lib/pill";
 import type { MachineStats } from "../../lib/preferences";
 import { api } from "../../lib/tauri";
@@ -37,36 +14,19 @@ import type {
   PillAudioSample,
   PillConfig,
   PillNoticeEvent,
+  PillPanelPlacement,
+  PillPanelSnapshot,
   PillWeatherSnapshot,
   ThemeMode,
 } from "../../types";
+import { PillHoverCarousel } from "./PillHoverCarousel";
+import { PillSurface, pillStageStyleVars } from "./PillSurface";
 
 const IDLE_BARS = [0.18, 0.18, 0.18, 0.18, 0.18, 0.18];
 const PANEL_ESTIMATED_HEIGHT = 330;
+const PANEL_ESTIMATED_WIDTH = 340;
 
-function WeatherGlyph({ kind, size = 16 }: { kind: WeatherIconKind; size?: number }) {
-  const props = { size, strokeWidth: 2, "aria-hidden": true as const };
-  switch (kind) {
-    case "clear-day":
-      return <Sun {...props} />;
-    case "clear-night":
-      return <Moon {...props} />;
-    case "partly-cloudy-day":
-      return <CloudSun {...props} />;
-    case "partly-cloudy-night":
-      return <CloudMoon {...props} />;
-    case "fog":
-      return <CloudFog {...props} />;
-    case "rain":
-      return <CloudRain {...props} />;
-    case "snow":
-      return <CloudSnow {...props} />;
-    case "storm":
-      return <CloudLightning {...props} />;
-    default:
-      return <Cloud {...props} />;
-  }
-}
+type ResizeAnchor = "top" | "bottom" | "left" | "right" | "center";
 
 export function DesktopPill() {
   const [config, setConfig] = useState<PillConfig>(defaultPillConfig);
@@ -74,12 +34,13 @@ export function DesktopPill() {
   const [stats, setStats] = useState<MachineStats | null>(null);
   const [weather, setWeather] = useState<PillWeatherSnapshot | null>(null);
   const [usage, setUsage] = useState<PillAiUsageSummary | null>(null);
+  const [snapshot, setSnapshot] = useState<PillPanelSnapshot | null>(null);
   const [notice, setNotice] = useState<PillNoticeEvent | null>(null);
   const noticeTimerRef = useRef<number | undefined>(undefined);
   const [now, setNow] = useState(() => new Date());
   const [bars, setBars] = useState<number[]>(IDLE_BARS);
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelPlacement, setPanelPlacement] = useState<"above" | "below">("above");
+  const [panelPlacement, setPanelPlacement] = useState<PillPanelPlacement>("above");
 
   const stageRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
@@ -87,6 +48,8 @@ export function DesktopPill() {
   const statsRef = useRef<MachineStats | null>(null);
   const barsRef = useRef<number[]>(IDLE_BARS);
   const phaseRef = useRef(0);
+  const orientationRef = useRef(config.orientation);
+  const lockedRef = useRef(config.locked);
   const dragStateRef = useRef<{
     pointerId: number;
     startScreenX: number;
@@ -103,15 +66,35 @@ export function DesktopPill() {
   const closeTimerRef = useRef<number | undefined>(undefined);
   const hasExpandedRef = useRef(false);
   const panelOpenRef = useRef(false);
-  const placementRef = useRef<"above" | "below">("above");
+  const placementRef = useRef<PillPanelPlacement>("above");
 
   useEffect(() => {
     statsRef.current = stats;
   }, [stats]);
 
   useEffect(() => {
+    orientationRef.current = config.orientation;
+  }, [config.orientation]);
+
+  useEffect(() => {
+    lockedRef.current = config.locked;
+  }, [config.locked]);
+
+  useEffect(() => {
+    if (!panelOpenRef.current) {
+      hasExpandedRef.current = false;
+    }
+  }, [config.orientation, config.shape, config.size, config.dock]);
+
+  useEffect(() => {
     panelOpenRef.current = panelOpen;
-    if (panelOpen) hasExpandedRef.current = true;
+    if (panelOpen) {
+      hasExpandedRef.current = true;
+      api
+        .getPillPanelSnapshot()
+        .then((snap) => setSnapshot(snap))
+        .catch(() => undefined);
+    }
   }, [panelOpen]);
 
   useEffect(() => {
@@ -251,7 +234,7 @@ export function DesktopPill() {
     return () => window.clearInterval(id);
   }, [config.items.visualizer, config.visualizerSource]);
 
-  const lastSentSizeRef = useRef<{ w: number; h: number; anchor: "top" | "bottom" | "center" } | null>(null);
+  const lastSentSizeRef = useRef<{ w: number; h: number; anchor: ResizeAnchor } | null>(null);
 
   // Measure layout box (offsetWidth/offsetHeight ignores CSS transform animations)
   // and only resize the native window when layout structure actually changes
@@ -266,10 +249,14 @@ export function DesktopPill() {
         const w = Math.ceil(el.offsetWidth);
         const h = Math.ceil(el.offsetHeight);
         if (w <= 0 || h <= 0) return;
-        const anchor: "top" | "bottom" | "center" = hasExpandedRef.current
+        const anchor: ResizeAnchor = hasExpandedRef.current
           ? placementRef.current === "below"
             ? "top"
-            : "bottom"
+            : placementRef.current === "above"
+              ? "bottom"
+              : placementRef.current === "right"
+                ? "left"
+                : "right"
           : "center";
         const prev = lastSentSizeRef.current;
         if (
@@ -291,7 +278,21 @@ export function DesktopPill() {
       cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [config.items, config.style, config.use24Hour, panelOpen, panelPlacement]);
+  }, [
+    config.items,
+    config.style,
+    config.shape,
+    config.orientation,
+    config.dock,
+    config.size,
+    config.fontStyle,
+    config.borderStyle,
+    config.showDividers,
+    config.showMiniBars,
+    config.use24Hour,
+    panelOpen,
+    panelPlacement,
+  ]);
 
   const openSeqRef = useRef(0);
 
@@ -301,8 +302,9 @@ export function DesktopPill() {
     window.clearTimeout(openTimerRef.current);
     const seq = ++openSeqRef.current;
     openTimerRef.current = window.setTimeout(() => {
+      const orientation = orientationRef.current;
       void api
-        .getPillPanelPlacement(PANEL_ESTIMATED_HEIGHT)
+        .getPillPanelPlacement(PANEL_ESTIMATED_HEIGHT, PANEL_ESTIMATED_WIDTH, orientation)
         .then((placement) => {
           if (openSeqRef.current !== seq || dragStateRef.current?.dragging) return;
           setPanelPlacement(placement);
@@ -310,7 +312,7 @@ export function DesktopPill() {
         })
         .catch(() => {
           if (openSeqRef.current !== seq || dragStateRef.current?.dragging) return;
-          setPanelPlacement("above");
+          setPanelPlacement(orientation === "vertical" ? "left" : "above");
           setPanelOpen(true);
         });
     }, 120);
@@ -326,7 +328,7 @@ export function DesktopPill() {
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || lockedRef.current) return;
     justDraggedRef.current = false;
     const pillEl = pillRef.current;
     const stageEl = stageRef.current;
@@ -341,7 +343,6 @@ export function DesktopPill() {
       pointerId: e.pointerId,
       startScreenX: e.screenX,
       startScreenY: e.screenY,
-      // Grab offset inside the collapsed .pill-stage (pill rect + stage padding)
       offsetX: e.clientX - pillRect.left + padLeft,
       offsetY: e.clientY - pillRect.top + padTop,
       compactW: Math.ceil(pillEl.offsetWidth + padLeft + padRight),
@@ -356,6 +357,7 @@ export function DesktopPill() {
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (lockedRef.current) return;
     const state = dragStateRef.current;
     if (!state || state.pointerId !== e.pointerId) return;
     const isWindows = navigator.userAgent.includes("Windows");
@@ -371,7 +373,6 @@ export function DesktopPill() {
       setPanelOpen(false);
 
       if (isWindows) {
-        // Atomically collapse the window and lock the grab point under the Win32 cursor
         void api.dragPillWindow(state.offsetX, state.offsetY, state.compactW, state.compactH);
       } else {
         dragStateRef.current = null;
@@ -422,209 +423,46 @@ export function DesktopPill() {
     void api.showPillContextMenu();
   };
 
-  const handleOpenView = (view: string) => (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const openMainTarget = (view: string) => {
     setPanelOpen(false);
     void api.openMainWindow(view);
   };
 
-  const { items } = config;
-  const layout = buildPillLayout(items);
-  const ramPct = stats && stats.total > 0 ? Math.round((stats.used / stats.total) * 100) : null;
-  const diskPct = busiestDiskPercent(stats);
-  const fixedDisks = stats ? stats.disks.filter((d) => d.total > 0).slice(0, 3) : [];
-  const weatherMeta = weather
-    ? weatherKindFromWmo(weather.weatherCode, weather.isDay)
-    : { kind: "unknown" as WeatherIconKind, label: "Loading weather" };
-
-  const weatherTooltip = weather
-    ? weather.error
-      ? `${weather.location}: ${weather.error}`
-      : `${weather.location} · ${weatherMeta.label} (${formatPillTemp(weather.tempC, config.tempUnit)})`
-    : "Loading weather…";
-
   return (
     <div
       ref={stageRef}
-      className={`pill-stage ${panelPlacement === "below" ? "is-below" : ""}`}
+      className={`pill-stage is-${panelPlacement}`}
       data-pill-style={config.style}
+      data-pill-orientation={config.orientation}
+      data-pill-size={config.size}
+      data-pill-font={config.fontStyle}
+      data-pill-anim-speed={config.animationSpeed}
+      style={pillStageStyleVars(config, stats)}
       onMouseEnter={scheduleOpenPanel}
       onMouseLeave={scheduleClosePanel}
     >
       {panelOpen && (
-        <aside className="pill-hover-panel" aria-label="Quick PC info">
-          <div className="pill-panel-head">
-            <div className="pill-panel-title-wrap">
-              <span className="pill-panel-title">
-                {formatPillTime(now, config.use24Hour)} · {formatPillDate(now)}
-              </span>
-              <span className="pill-panel-sub">
-                {stats ? `${stats.cores} threads · Up ${formatPillUptime(stats.uptime)}` : "Reading system counters…"}
-              </span>
-            </div>
-            <div className="pill-panel-head-actions">
-              <button
-                type="button"
-                className="pill-panel-icon-btn"
-                title="Open System monitor"
-                aria-label="Open System monitor"
-                onClick={handleOpenView("monitor")}
-              >
-                <Activity size={13} />
-              </button>
-              <button
-                type="button"
-                className="pill-panel-icon-btn"
-                title="Pill settings"
-                aria-label="Open Pill settings"
-                onClick={handleOpenView("settings")}
-              >
-                <Settings size={13} />
-              </button>
-            </div>
-          </div>
-
-          <div className="pill-panel-meters">
-            <div className="pill-panel-meter-row">
-              <div className="pill-panel-meter-head">
-                <span className="pill-panel-meter-label" style={{ color: "var(--pill-cpu)" }}>
-                  CPU
-                </span>
-                <span className="pill-panel-meter-val">
-                  {stats ? `${stats.cpu.toFixed(1)}%` : "—"}
-                </span>
-              </div>
-              <div className="pill-panel-track">
-                <div
-                  className="pill-panel-fill"
-                  style={{
-                    width: `${stats ? Math.min(100, Math.max(0, stats.cpu)) : 0}%`,
-                    background: "var(--pill-cpu)",
-                  }}
-                />
-              </div>
-            </div>
-
-            {stats && stats.gpu !== null && (
-              <div className="pill-panel-meter-row">
-                <div className="pill-panel-meter-head">
-                  <span className="pill-panel-meter-label" style={{ color: "var(--pill-gpu)" }}>
-                    GPU
-                  </span>
-                  <span className="pill-panel-meter-val">{stats.gpu.toFixed(1)}%</span>
-                </div>
-                <div className="pill-panel-track">
-                  <div
-                    className="pill-panel-fill"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, stats.gpu))}%`,
-                      background: "var(--pill-gpu)",
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="pill-panel-meter-row">
-              <div className="pill-panel-meter-head">
-                <span className="pill-panel-meter-label" style={{ color: "var(--pill-ram)" }}>
-                  RAM
-                </span>
-                <span className="pill-panel-meter-val">
-                  {ramPct !== null ? `${ramPct}%` : "—"}
-                  {stats && stats.total > 0 && (
-                    <small>
-                      {formatPillGiB(stats.used)} / {formatPillGiB(stats.total)}
-                    </small>
-                  )}
-                </span>
-              </div>
-              <div className="pill-panel-track">
-                <div
-                  className="pill-panel-fill"
-                  style={{
-                    width: `${ramPct ?? 0}%`,
-                    background: "var(--pill-ram)",
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="pill-panel-net-grid">
-            <div className="pill-panel-stat-box">
-              <small style={{ color: "var(--pill-down)" }}>Download ↓</small>
-              <strong>{stats ? formatPillSpeed(stats.down) : "—"}</strong>
-            </div>
-            <div className="pill-panel-stat-box">
-              <small style={{ color: "var(--pill-up)" }}>Upload ↑</small>
-              <strong>{stats ? formatPillSpeed(stats.up) : "—"}</strong>
-            </div>
-          </div>
-
-          {fixedDisks.length > 0 && (
-            <div className="pill-panel-disks">
-              {fixedDisks.map((d) => {
-                const usedPct = Math.round((1 - d.free / d.total) * 100);
-                return (
-                  <div key={d.name} className="pill-panel-disk-row">
-                    <div className="pill-panel-disk-head">
-                      <strong>{d.name}</strong>
-                      <span>
-                        {formatPillGiB(d.free)} free · {usedPct}%
-                      </span>
-                    </div>
-                    <div className="pill-panel-track">
-                      <div
-                        className="pill-panel-fill"
-                        style={{
-                          width: `${Math.min(100, Math.max(0, usedPct))}%`,
-                          background: "var(--pill-disk)",
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          {weather && (
-            <div className="pill-panel-weather-row">
-              <div className="pill-panel-weather-left">
-                <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
-                  <WeatherGlyph kind={weatherMeta.kind} size={18} />
-                </span>
-                <div className="pill-panel-weather-meta">
-                  <strong>{weather.location}</strong>
-                  <small>{weather.error ?? weatherMeta.label}</small>
-                </div>
-              </div>
-              <strong>
-                {weather.weatherCode >= 0
-                  ? `${formatPillTemp(weather.tempC, config.tempUnit)}${config.tempUnit}`
-                  : "—"}
-              </strong>
-            </div>
-          )}
-
-          <div className="pill-panel-footer">
-            <span>
-              {usage ? `AI · ${usage.providerLabel}: ${usage.text}` : "Drag pill to reposition"}
-            </span>
-            <button type="button" className="pill-panel-link" onClick={handleOpenView("monitor")}>
-              Open app →
-            </button>
-          </div>
-        </aside>
+        <PillHoverCarousel
+          config={config}
+          stats={stats}
+          weather={weather}
+          usage={usage}
+          snapshot={snapshot}
+          now={now}
+          onOpenView={openMainTarget}
+        />
       )}
 
-      <div
-        ref={pillRef}
-        className="desktop-pill"
-        role="region"
-        aria-label="Luremo PC info pill"
-        title="Hover for details · Drag to move · Double-click to open Luremo · Right-click for menu"
+      <PillSurface
+        config={config}
+        stats={stats}
+        weather={weather}
+        usage={usage}
+        notice={notice}
+        now={now}
+        bars={bars}
+        audioActive={audioRef.current.active}
+        pillRef={pillRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishPointerDrag}
@@ -635,131 +473,16 @@ export function DesktopPill() {
           if (justDraggedRef.current) return;
           void api.openMainWindow("monitor");
         }}
-      >
-        {!layout.hasAnyVisible && <span className="pill-empty-dot">Luremo</span>}
-
-        {items.clock && <span className="pill-clock">{formatPillTime(now, config.use24Hour)}</span>}
-
-        {items.weather && (
-          <span className="pill-weather" title={weatherTooltip}>
-            <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
-              <WeatherGlyph kind={weatherMeta.kind} />
-            </span>
-            <span className="pill-weather-temp">
-              {weather && weather.weatherCode >= 0
-                ? formatPillTemp(weather.tempC, config.tempUnit)
-                : "—°"}
-            </span>
-          </span>
-        )}
-
-        {items.visualizer && (
-          <span
-            className="pill-visualizer"
-            aria-hidden="true"
-            title={
-              config.visualizerSource === "audio" && audioRef.current.active
-                ? "System audio meter"
-                : "CPU & network activity"
-            }
-          >
-            {bars.map((val, idx) => (
-              <span
-                key={idx}
-                className="pill-bar"
-                style={{ transform: `scaleY(${val.toFixed(3)})` }}
-              />
-            ))}
-          </span>
-        )}
-
-        {layout.showLeftStack && (
-          <span className="pill-stack">
-            {items.cpu && (
-              <span className="pill-metric-line">
-                <span className="pill-label is-cpu">CPU</span>
-                <span className="pill-value is-pct">{stats ? `${Math.round(stats.cpu)}%` : "—"}</span>
-              </span>
-            )}
-            {items.gpu && (
-              <span className="pill-metric-line">
-                <span className="pill-label is-gpu">GPU</span>
-                <span className="pill-value is-pct">
-                  {stats && stats.gpu !== null ? `${Math.round(stats.gpu)}%` : "—"}
-                </span>
-              </span>
-            )}
-          </span>
-        )}
-
-        {layout.showRightStack && (
-          <span className="pill-stack">
-            {items.memory && (
-              <span className="pill-metric-line">
-                <span className="pill-label is-ram">RAM</span>
-                <span className="pill-value is-pct">{ramPct !== null ? `${ramPct}%` : "—"}</span>
-              </span>
-            )}
-            {items.networkUp && (
-              <span className="pill-metric-line">
-                <span className="pill-label is-up" aria-label="Upload">
-                  ↑
-                </span>
-                <span className="pill-value is-speed">{stats ? formatPillSpeed(stats.up) : "—"}</span>
-              </span>
-            )}
-          </span>
-        )}
-
-        {items.networkDown && (
-          <span className="pill-download-block">
-            <span className="pill-label is-down">Download</span>
-            <span className="pill-value is-speed-lg">{stats ? formatPillSpeed(stats.down) : "—"}</span>
-          </span>
-        )}
-
-        {items.storage && (
-          <span className="pill-single-metric">
-            <span className="pill-label is-disk">Disk</span>
-            <span className="pill-value is-pct">{diskPct !== null ? `${Math.round(diskPct)}%` : "—"}</span>
-          </span>
-        )}
-
-        {items.uptime && (
-          <span className="pill-single-metric">
-            <span className="pill-label is-uptime">Up</span>
-            <span className="pill-value is-uptime">{stats ? formatPillUptime(stats.uptime) : "—"}</span>
-          </span>
-        )}
-
-        {notice && (
-          <span
-            className={`pill-notice-chip is-${notice.kind}`}
-            title={notice.detail ? `${notice.title} — ${notice.detail}` : notice.title}
-            onClick={(e) => {
-              e.stopPropagation();
-              const view = notice.kind.startsWith("quota-") ? "usage" : "terminal";
-              setNotice(null);
-              void api.openMainWindow(view);
-            }}
-          >
-            {notice.title}
-          </span>
-        )}
-
-        {items.aiUsage && (
-          <span
-            className={`pill-ai-chip ${usage?.alertLevel === "critical" ? "is-critical" : usage?.alertLevel === "warning" ? "is-warning" : ""}`}
-            title={usage?.title ?? "Double-click to open AI usage"}
-            onDoubleClick={handleOpenView("usage")}
-          >
-            <span className="pill-label is-ai">{usage?.providerLabel ?? "AI"}</span>
-            <span className={`pill-value is-ai ${usage?.hasError ? "is-error" : ""}`}>
-              {usage?.text ?? "—"}
-            </span>
-          </span>
-        )}
-      </div>
+        onNoticeClick={(n) => {
+          const view = n.kind.startsWith("quota-") ? "usage" : "terminal";
+          setNotice(null);
+          void api.openMainWindow(view);
+        }}
+        onAiDoubleClick={(e) => {
+          e.stopPropagation();
+          openMainTarget("usage");
+        }}
+      />
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   buildPillLayout,
   busiestDiskPercent,
+  clampPillOpacity,
   computeActivityBars,
   computeAudioBars,
   defaultPillConfig,
@@ -11,10 +12,31 @@ import {
   formatPillTemp,
   formatPillTime,
   formatPillUptime,
+  loadPulseLevel,
+  movePillPanelSection,
+  normalizePillAnimation,
+  normalizePillAnimationSpeed,
+  normalizePillBorderStyle,
   normalizePillConfig,
+  normalizePillDock,
+  normalizePillFontStyle,
+  normalizePillOrientation,
+  normalizePillPanelSections,
+  normalizePillShape,
+  normalizePillSize,
   normalizePillStyle,
+  PILL_ANIMATION_SPEEDS,
+  PILL_ANIMATIONS,
+  PILL_BORDER_STYLES,
+  PILL_DOCK_PRESETS,
+  PILL_FONT_STYLES,
   PILL_ITEMS,
+  PILL_ORIENTATIONS,
+  PILL_PANEL_SECTIONS,
+  PILL_SHAPES,
+  PILL_SIZES,
   PILL_STYLE_PRESETS,
+  togglePillPanelSection,
   weatherKindFromWmo,
 } from "../src/lib/pill";
 
@@ -58,12 +80,123 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
   expect(partial.items.cpu).toBe(false);
   expect(partial.items.gpu).toBe(true);
 
-  expect(PILL_STYLE_PRESETS.length).toBe(8);
+  expect(PILL_STYLE_PRESETS.length).toBe(16);
   for (const preset of PILL_STYLE_PRESETS) {
     expect(normalizePillStyle(preset.id)).toBe(preset.id);
     expect(normalizePillConfig({ style: preset.id }).style).toBe(preset.id);
   }
   expect(normalizePillStyle("nonexistent")).toBe("cosmic");
+
+  for (const shape of PILL_SHAPES) {
+    expect(normalizePillShape(shape.id)).toBe(shape.id);
+  }
+  expect(normalizePillShape("triangle")).toBe("capsule");
+
+  for (const orient of PILL_ORIENTATIONS) {
+    expect(normalizePillOrientation(orient.id)).toBe(orient.id);
+  }
+  expect(normalizePillOrientation("diagonal")).toBe("horizontal");
+
+  for (const dock of PILL_DOCK_PRESETS) {
+    expect(normalizePillDock(dock.id)).toBe(dock.id);
+  }
+  expect(normalizePillDock("nowhere")).toBe("taskbar");
+
+  for (const size of PILL_SIZES) {
+    expect(normalizePillSize(size.id)).toBe(size.id);
+  }
+  expect(normalizePillSize("huge")).toBe("comfortable");
+
+  for (const anim of PILL_ANIMATIONS) {
+    expect(normalizePillAnimation(anim.id)).toBe(anim.id);
+  }
+  expect(normalizePillAnimation("disco")).toBe("none");
+
+  for (const speed of PILL_ANIMATION_SPEEDS) {
+    expect(normalizePillAnimationSpeed(speed.id)).toBe(speed.id);
+  }
+  expect(normalizePillAnimationSpeed("warp")).toBe("normal");
+
+  for (const border of PILL_BORDER_STYLES) {
+    expect(normalizePillBorderStyle(border.id)).toBe(border.id);
+  }
+  expect(normalizePillBorderStyle("dashed")).toBe("subtle");
+
+  for (const font of PILL_FONT_STYLES) {
+    expect(normalizePillFontStyle(font.id)).toBe(font.id);
+  }
+  expect(normalizePillFontStyle("comic")).toBe("sans");
+
+  expect(clampPillOpacity(20)).toBe(55);
+  expect(clampPillOpacity(140)).toBe(100);
+  expect(clampPillOpacity(82.6)).toBe(83);
+  expect(clampPillOpacity(Number.NaN)).toBe(100);
+
+  const enhanced = normalizePillConfig({
+    shape: "chamfer",
+    orientation: "vertical",
+    dock: "middle-left",
+    size: "large",
+    animation: "border-beam",
+    animationSpeed: "fast",
+    borderStyle: "glow",
+    fontStyle: "mono",
+    opacity: 72,
+    showDividers: true,
+    showMiniBars: true,
+  });
+  expect(enhanced.shape).toBe("chamfer");
+  expect(enhanced.orientation).toBe("vertical");
+  expect(enhanced.dock).toBe("middle-left");
+  expect(enhanced.size).toBe("large");
+  expect(enhanced.animation).toBe("border-beam");
+  expect(enhanced.animationSpeed).toBe("fast");
+  expect(enhanced.borderStyle).toBe("glow");
+  expect(enhanced.fontStyle).toBe("mono");
+  expect(enhanced.opacity).toBe(72);
+  expect(enhanced.showDividers).toBe(true);
+  expect(enhanced.showMiniBars).toBe(true);
+
+  expect(loadPulseLevel(null)).toBe(0.12);
+  expect(
+    loadPulseLevel({
+      cpu: 75,
+      gpu: 20,
+      used: 1,
+      total: 2,
+      cores: 4,
+      up: 0,
+      down: 0,
+      uptime: 60,
+      disks: [],
+    }),
+  ).toBe(0.75);
+
+  expect(PILL_PANEL_SECTIONS.length).toBe(9);
+  expect(normalizePillPanelSections(undefined)).toEqual(["monitor", "usage", "notes"]);
+  expect(normalizePillPanelSections([])).toEqual(["monitor"]);
+  expect(normalizePillPanelSections(["notes", "bogus", "notes", "sync"])).toEqual(["notes", "sync"]);
+  expect(togglePillPanelSection(["monitor"], "monitor")).toEqual(["monitor"]);
+  expect(togglePillPanelSection(["monitor", "usage"], "bookmarks")).toEqual([
+    "monitor",
+    "usage",
+    "bookmarks",
+  ]);
+  expect(togglePillPanelSection(["monitor", "usage"], "usage")).toEqual(["monitor"]);
+  expect(movePillPanelSection(["monitor", "usage", "notes"], "notes", -1)).toEqual([
+    "monitor",
+    "notes",
+    "usage",
+  ]);
+  expect(movePillPanelSection(["monitor", "usage", "notes"], "monitor", -1)).toEqual([
+    "monitor",
+    "usage",
+    "notes",
+  ]);
+
+  expect(defaultPillConfig().locked).toBe(false);
+  expect(normalizePillConfig({ locked: true }).locked).toBe(true);
+  expect(normalizePillConfig({ locked: "yes" }).locked).toBe(false);
 });
 
 test("time, speed, temperature, uptime, and disk formatters produce crisp readouts", () => {

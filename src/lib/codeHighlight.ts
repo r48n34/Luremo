@@ -121,6 +121,155 @@ function tokenizeKvLine(line: string, lang: string): CodeToken[] {
   return tokenizeGenericLine(line, null, false);
 }
 
+function tokenizeCssLine(line: string): CodeToken[] {
+  const out: CodeToken[] = [];
+  let i = 0;
+  let plainStart = 0;
+  const flush = (end: number) => {
+    if (end > plainStart) out.push({ kind: "plain", text: line.slice(plainStart, end) });
+  };
+  while (i < line.length) {
+    const ch = line[i];
+    const next = line[i + 1];
+    if (ch === "/" && next === "*") {
+      flush(i);
+      const end = line.indexOf("*/", i + 2);
+      const stop = end === -1 ? line.length : end + 2;
+      out.push({ kind: "comment", text: line.slice(i, stop) });
+      i = stop;
+      plainStart = i;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      flush(i);
+      let j = i + 1;
+      while (j < line.length) {
+        if (line[j] === "\\" && j + 1 < line.length) {
+          j += 2;
+          continue;
+        }
+        if (line[j] === ch) {
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      out.push({ kind: "string", text: line.slice(i, j) });
+      i = j;
+      plainStart = i;
+      continue;
+    }
+    if (ch === "@") {
+      flush(i);
+      let j = i + 1;
+      while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) j += 1;
+      out.push({ kind: "keyword", text: line.slice(i, j) });
+      i = j;
+      plainStart = i;
+      continue;
+    }
+    if (/[a-zA-Z-]/.test(ch)) {
+      let j = i + 1;
+      while (j < line.length && /[A-Za-z0-9_-]/.test(line[j])) j += 1;
+      if (line[j] === ":" && (i === 0 || /^\s+$/.test(line.slice(0, i)) || /[;{\s]/.test(line[i - 1]))) {
+        flush(i);
+        out.push({ kind: "key", text: line.slice(i, j) });
+        i = j;
+        plainStart = i;
+        continue;
+      }
+      i = j;
+      continue;
+    }
+    if (ch === "#") {
+      const m = line.slice(i + 1).match(/^[0-9A-Fa-f]{3,8}/);
+      if (m) {
+        flush(i);
+        out.push({ kind: "number", text: `#${m[0]}` });
+        i += 1 + m[0].length;
+        plainStart = i;
+        continue;
+      }
+    }
+    if (/[0-9]/.test(ch) && (i === 0 || !/[A-Za-z0-9_-]/.test(line[i - 1]))) {
+      flush(i);
+      let j = i + 1;
+      while (j < line.length && /[0-9.%a-zA-Z]/.test(line[j])) j += 1;
+      out.push({ kind: "number", text: line.slice(i, j) });
+      i = j;
+      plainStart = i;
+      continue;
+    }
+    i += 1;
+  }
+  flush(line.length);
+  return out;
+}
+
+function tokenizeHtmlLine(line: string): CodeToken[] {
+  const out: CodeToken[] = [];
+  let i = 0;
+  let plainStart = 0;
+  const flush = (end: number) => {
+    if (end > plainStart) out.push({ kind: "plain", text: line.slice(plainStart, end) });
+  };
+  while (i < line.length) {
+    if (line.startsWith("<!--", i)) {
+      flush(i);
+      const end = line.indexOf("-->", i + 4);
+      const stop = end === -1 ? line.length : end + 3;
+      out.push({ kind: "comment", text: line.slice(i, stop) });
+      i = stop;
+      plainStart = i;
+      continue;
+    }
+    if (line[i] === "<") {
+      flush(i);
+      let j = i + 1;
+      if (line[j] === "/" || line[j] === "!") j += 1;
+      const nameStart = j;
+      while (j < line.length && /[A-Za-z0-9_.:-]/.test(line[j])) j += 1;
+      if (j > nameStart) {
+        out.push({ kind: "plain", text: line.slice(i, nameStart) });
+        out.push({ kind: "type", text: line.slice(nameStart, j) });
+        i = j;
+        plainStart = i;
+        while (i < line.length && line[i] !== ">") {
+          const ch = line[i];
+          if (ch === '"' || ch === "'") {
+            flush(i);
+            let k = i + 1;
+            while (k < line.length && line[k] !== ch) k += 1;
+            if (k < line.length) k += 1;
+            out.push({ kind: "string", text: line.slice(i, k) });
+            i = k;
+            plainStart = i;
+            continue;
+          }
+          if (/[A-Za-z_:]/.test(ch)) {
+            let k = i + 1;
+            while (k < line.length && /[A-Za-z0-9_.:-]/.test(line[k])) k += 1;
+            if (line[k] === "=") {
+              flush(i);
+              out.push({ kind: "key", text: line.slice(i, k) });
+              i = k;
+              plainStart = i;
+              continue;
+            }
+            i = k;
+            continue;
+          }
+          i += 1;
+        }
+        continue;
+      }
+    }
+    i += 1;
+  }
+  flush(line.length);
+  return out;
+}
+
 function tokenizeGenericLine(
   line: string,
   keywords: Set<string> | null,
@@ -244,6 +393,8 @@ export function tokenizeCodeLine(line: string, language: string): CodeToken[] {
   if (lang === "diff") return tokenizeDiffLine(line);
   if (lang === "env") return tokenizeEnvLine(line);
   if (lang === "yaml" || lang === "toml") return tokenizeKvLine(line, lang);
+  if (lang === "css") return tokenizeCssLine(line);
+  if (lang === "html") return tokenizeHtmlLine(line);
 
   const keywords = keywordSetFor(lang);
   const isSql = lang === "sql";

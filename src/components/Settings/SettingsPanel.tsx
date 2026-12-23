@@ -1,6 +1,28 @@
 import { useEffect, useRef, useState } from "react";
-import { presets, themes, type Look } from "../../lib/appearance";
-import { PILL_ITEMS, PILL_STYLE_PRESETS } from "../../lib/pill";
+import { type Look } from "../../lib/appearance";
+import { ThemeSelect } from "./ThemeSelect";
+import {
+  computeActivityBars,
+  DEFAULT_PILL_PANEL_SECTIONS,
+  movePillPanelSection,
+  normalizePillPanelSections,
+  PILL_ANIMATION_SPEEDS,
+  PILL_ANIMATIONS,
+  PILL_BORDER_STYLES,
+  PILL_DOCK_PRESETS,
+  PILL_FONT_STYLES,
+  PILL_ITEMS,
+  PILL_MAX_OPACITY,
+  PILL_MIN_OPACITY,
+  PILL_ORIENTATIONS,
+  PILL_PANEL_SECTIONS,
+  PILL_SHAPES,
+  PILL_SIZES,
+  PILL_STYLE_PRESETS,
+  togglePillPanelSection,
+} from "../../lib/pill";
+import { PillHoverCarousel } from "../Pill/PillHoverCarousel";
+import { PillSurface, pillStageStyleVars } from "../Pill/PillSurface";
 import {
   AI_PROVIDERS,
   defaultRibbonMenu,
@@ -26,6 +48,9 @@ import {
   FolderSearch,
   GripVertical,
   Laptop,
+  Lock,
+  MoveHorizontal,
+  MoveVertical,
   Palette,
   PanelLeft,
   PanelTop,
@@ -34,6 +59,7 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Unlock,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { AiCliLauncher } from "../../lib/aiLaunchers";
@@ -51,9 +77,68 @@ import {
   SYNC_STRATEGY_OPTIONS,
   type SyncIntervalUnit,
 } from "../../lib/settingsSync";
-import type { AppSettings, EditorMode, PillConfig, PillItemId } from "../../types";
+import type {
+  AppSettings,
+  EditorMode,
+  PillConfig,
+  PillDockPreset,
+  PillItemId,
+} from "../../types";
 
 const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
+
+const PILL_PREVIEW_STATS = {
+  cpu: 38,
+  gpu: 24,
+  used: 12 * 1073741824,
+  total: 32 * 1073741824,
+  cores: 16,
+  up: 142 * 1024,
+  down: 2.6 * 1024 * 1024,
+  uptime: 12720,
+  disks: [{ name: "C:\\", total: 512, free: 180 }],
+};
+
+const PILL_PREVIEW_DATE = new Date(2026, 11, 23, 20, 3);
+
+const PILL_PREVIEW_SNAPSHOT = {
+  noteCount: 14,
+  recentNotes: [
+    { path: "work/sprint-notes.md", title: "Sprint Notes", modifiedAt: "2026-12-23T06:00:00Z" },
+    { path: "ideas/pill-carousel.md", title: "Pill Carousel POC", modifiedAt: "2026-12-22T15:00:00Z" },
+    { path: "daily/standup.md", title: "Daily Standup", modifiedAt: "2026-12-21T09:00:00Z" },
+  ],
+  bookmarkCount: 6,
+  bookmarks: [
+    { id: "1", title: "GitHub", host: "github.com", url: "https://github.com", pinned: true },
+    { id: "2", title: "Tauri Docs", host: "v2.tauri.app", url: "https://v2.tauri.app", pinned: false },
+  ],
+  terminalProfileCount: 3,
+  terminalProfiles: ["PowerShell", "Claude Code", "Dev Server"],
+  syncConnected: true,
+  syncRepo: "user/luremo-vault",
+  syncBranch: "main",
+  lastSyncedAt: "2026-12-23T05:30:00Z",
+};
+
+const PILL_PREVIEW_USAGE = {
+  providerId: "claude",
+  providerLabel: "Claude",
+  text: "74% left",
+  title: "Sample quota preview (resets in 2h 15m)",
+  hasError: false,
+  alertLevel: "none" as const,
+  peakPercent: 26,
+};
+
+const PILL_PREVIEW_WEATHER = {
+  tempC: 22,
+  weatherCode: 2,
+  isDay: true,
+  location: "Taipei",
+  fetchedAt: "",
+  error: null,
+};
 
 type SettingsSectionId = "appearance" | "toolbar" | "menu" | "pill" | "workspace" | "sync";
 
@@ -71,7 +156,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: "appearance",
     label: "Appearance & Editor",
     title: "Appearance & Editor",
-    description: "Theme, presets, editor layout, font size, and VS Code-style interface zoom.",
+    description: "Theme, editor layout, typography, font size, and VS Code-style interface zoom.",
     icon: Palette,
     scope: "Theme, view & font size sync with GitHub; typography & zoom stay local.",
   },
@@ -89,7 +174,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: "Left Menu",
     title: "Left Menu",
     description:
-      "Drag items to reorder them or toggle visibility. Hidden items stay reachable from Ctrl+K. Theme and Settings remain pinned at the bottom.",
+      "Drag items to reorder them or toggle visibility. Hidden items stay reachable from Ctrl+K. Settings and GitHub Sync remain pinned at the bottom.",
     icon: PanelLeft,
     scope: "Saved on this device.",
   },
@@ -141,6 +226,7 @@ interface SettingsPanelProps {
   pillConfig: PillConfig;
   onUpdatePillConfig: (patch: Partial<PillConfig>) => Promise<void>;
   onResetPillPosition: () => Promise<void>;
+  onSnapPillPosition: (dock: PillDockPreset) => Promise<void>;
   onRefreshPillWeather: () => Promise<void>;
   autostartEnabled: boolean;
   autostartBusy: boolean;
@@ -180,6 +266,7 @@ export function SettingsPanel({
   pillConfig,
   onUpdatePillConfig,
   onResetPillPosition,
+  onSnapPillPosition,
   onRefreshPillWeather,
   autostartEnabled,
   autostartBusy,
@@ -216,6 +303,17 @@ export function SettingsPanel({
   } | null>(null);
   const [cityDraft, setCityDraft] = useState(pillConfig.weatherCity);
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
+  const [previewBars, setPreviewBars] = useState(() => [0.35, 0.72, 0.92, 0.64, 0.48, 0.3]);
+  const previewPhaseRef = useRef(0);
+  useEffect(() => {
+    if (activeSection !== "pill") return;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      previewPhaseRef.current += 0.22;
+      setPreviewBars(computeActivityBars(PILL_PREVIEW_STATS, previewPhaseRef.current));
+    }, 110);
+    return () => window.clearInterval(id);
+  }, [activeSection]);
   const [ideDetecting, setIdeDetecting] = useState(false);
   const [ideNotice, setIdeNotice] = useState<string | null>(null);
   const [shortcutDraft, setShortcutDraft] = useState(scratchpadShortcut);
@@ -385,20 +483,19 @@ export function SettingsPanel({
 
           {activeSection === "appearance" && (
             <div className="aui-card">
-              <div className="preset">
-                {presets.map(({ name, look: style, ...patch }) => (
-                  <button
-                    className="aui-btn"
-                    key={name}
-                    onClick={() => {
-                      setLook(style);
-                      void onUpdateSettings(patch);
-                    }}
-                  >
-                    {name}
-                  </button>
-                ))}
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Theme</div>
+                  <div className="settings-row-desc">
+                    Search and choose a workspace theme, or switch themes from Ctrl+K.
+                  </div>
+                </div>
+                <ThemeSelect
+                  value={settings.theme}
+                  onChange={(t) => void onUpdateSettings({ theme: t })}
+                />
               </div>
+
               <div className="preset">
                 <label>
                   Editor font
@@ -447,26 +544,6 @@ export function SettingsPanel({
                     <option value="compact">Compact</option>
                   </select>
                 </label>
-              </div>
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Theme</div>
-                  <div className="settings-row-desc">
-                    Choose a palette or cycle themes from the sidebar.
-                  </div>
-                </div>
-                <div className="segmented">
-                  {themes.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      className={`segmented-btn ${settings.theme === t ? "is-active" : ""}`}
-                      onClick={() => void onUpdateSettings({ theme: t })}
-                    >
-                      {t[0].toUpperCase() + t.slice(1)}
-                    </button>
-                  ))}
-                </div>
               </div>
 
               <div className="settings-row">
@@ -793,235 +870,835 @@ export function SettingsPanel({
           )}
 
           {activeSection === "pill" && (
-            <div className="aui-card">
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Show Desktop Pill</div>
-                  <div className="settings-row-desc">
-                    Turn the floating desktop PC info pill on or off. Stays visible even when
-                    Luremo is closed to the system tray.
+            <>
+              <div className="aui-card">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Show Desktop Pill</div>
+                    <div className="settings-row-desc">
+                      Turn the floating desktop PC info pill on or off. Stays visible even when
+                      Luremo is closed to the system tray.
+                    </div>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={pillConfig.enabled}
-                  aria-label="Show desktop PC info pill"
-                  className={`aui-switch ${pillConfig.enabled ? "is-on" : ""}`}
-                  onClick={() => void onUpdatePillConfig({ enabled: !pillConfig.enabled })}
-                />
-              </div>
-
-              <div className="settings-row settings-row-stacked">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Pill Display Items</div>
-                  <div className="settings-row-desc">
-                    Choose which PC metrics and readouts appear inside the pill.
-                  </div>
-                </div>
-                <div
-                  className="pill-settings-chips"
-                  role="group"
-                  aria-label="Desktop pill display items"
-                >
-                  {PILL_ITEMS.map((item) => {
-                    const on = pillConfig.items[item.id];
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="switch"
-                        aria-checked={on}
-                        disabled={!pillConfig.enabled}
-                        title={item.description}
-                        className={`monitor-toggle-chip ${on ? "is-on" : ""}`}
-                        onClick={() => togglePillItem(item.id)}
-                      >
-                        {on ? <Eye size={12} /> : <EyeOff size={12} />}
-                        <span>{item.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Visualizer Source</div>
-                  <div className="settings-row-desc">
-                    Drive the equalizer bars from live Windows system audio peaks (auto-falls back
-                    to activity pulse when unavailable) or CPU/network activity.
-                  </div>
-                </div>
-                <div className="segmented" role="group" aria-label="Pill visualizer source">
-                  {(
-                    [
-                      { id: "audio", label: "System audio" },
-                      { id: "activity", label: "Activity pulse" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      disabled={!pillConfig.enabled || !pillConfig.items.visualizer}
-                      className={`segmented-btn ${pillConfig.visualizerSource === opt.id ? "is-active" : ""}`}
-                      aria-pressed={pillConfig.visualizerSource === opt.id}
-                      onClick={() => void onUpdatePillConfig({ visualizerSource: opt.id })}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Weather Location & Unit</div>
-                  <div className="settings-row-desc">
-                    Leave blank to detect your city automatically via IP lookup, or enter a city
-                    name (e.g. <code>Taipei</code>).
-                  </div>
-                </div>
-                <div className="pill-weather-controls">
-                  <input
-                    className="aui-input"
-                    aria-label="Weather city"
-                    placeholder="Auto (IP location)"
-                    style={{ width: 155 }}
-                    disabled={!pillConfig.enabled || !pillConfig.items.weather}
-                    value={cityDraft}
-                    onChange={(e) => setCityDraft(e.target.value)}
-                    onBlur={() => void commitWeatherCity()}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.currentTarget.blur();
-                      }
-                    }}
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pillConfig.enabled}
+                    aria-label="Show desktop PC info pill"
+                    className={`aui-switch ${pillConfig.enabled ? "is-on" : ""}`}
+                    onClick={() => void onUpdatePillConfig({ enabled: !pillConfig.enabled })}
                   />
-                  <div className="segmented" role="group" aria-label="Temperature unit">
-                    {(["C", "F"] as const).map((unit) => (
+                </div>
+
+                <div className="pill-preview-panel">
+                  <div className="pill-preview-backdrop">
+                    <div
+                      className="pill-stage is-preview"
+                      data-pill-style={pillConfig.style}
+                      data-pill-orientation={pillConfig.orientation}
+                      data-pill-size={pillConfig.size}
+                      data-pill-font={pillConfig.fontStyle}
+                      data-pill-anim-speed={pillConfig.animationSpeed}
+                      style={pillStageStyleVars(pillConfig, PILL_PREVIEW_STATS)}
+                    >
+                      <PillSurface
+                        config={pillConfig}
+                        interactive={false}
+                        stats={PILL_PREVIEW_STATS}
+                        weather={{
+                          tempC: 22,
+                          weatherCode: 2,
+                          isDay: true,
+                          location: pillConfig.weatherCity || "Taipei",
+                          fetchedAt: "",
+                          error: null,
+                        }}
+                        usage={{
+                          providerId: "claude",
+                          providerLabel: "AI",
+                          text: "74%",
+                          title: "Preview quota",
+                          hasError: false,
+                        }}
+                        now={PILL_PREVIEW_DATE}
+                        bars={previewBars}
+                      />
+                    </div>
+                  </div>
+                  <div className="pill-preview-caption">
+                    <span>
+                      Live Preview (sample metrics)
+                      {pillConfig.locked && (
+                        <span className="pill-locked-badge">
+                          <Lock size={10} /> Position locked
+                        </span>
+                      )}
+                    </span>
+                    <span>
+                      {PILL_ORIENTATIONS.find((o) => o.id === pillConfig.orientation)?.label} ·{" "}
+                      {PILL_SHAPES.find((s) => s.id === pillConfig.shape)?.label} ·{" "}
+                      {PILL_STYLE_PRESETS.find((p) => p.id === pillConfig.style)?.label} ·{" "}
+                      {PILL_ANIMATIONS.find((a) => a.id === pillConfig.animation)?.label}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="aui-card">
+                <div className="aui-card-header">
+                  <div>
+                    <h3 className="aui-card-title">Layout & Position</h3>
+                    <p className="aui-card-desc">
+                      Switch between horizontal bar and vertical edge sidebar, or snap directly to
+                      any monitor corner or edge.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Orientation</div>
+                    <div className="settings-row-desc">
+                      Use a horizontal taskbar strip or a compact vertical edge sidebar.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill orientation">
+                    {PILL_ORIENTATIONS.map((opt) => (
                       <button
-                        key={unit}
+                        key={opt.id}
                         type="button"
-                        disabled={!pillConfig.enabled || !pillConfig.items.weather}
-                        className={`segmented-btn ${pillConfig.tempUnit === unit ? "is-active" : ""}`}
-                        aria-pressed={pillConfig.tempUnit === unit}
-                        onClick={() => void onUpdatePillConfig({ tempUnit: unit })}
+                        className={`segmented-btn ${pillConfig.orientation === opt.id ? "is-active" : ""}`}
+                        aria-pressed={pillConfig.orientation === opt.id}
+                        title={opt.description}
+                        onClick={() => void onUpdatePillConfig({ orientation: opt.id })}
                       >
-                        °{unit}
+                        {opt.id === "horizontal" ? (
+                          <MoveHorizontal size={13} style={{ marginRight: 5 }} />
+                        ) : (
+                          <MoveVertical size={13} style={{ marginRight: 5 }} />
+                        )}
+                        {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Size & Density</div>
+                    <div className="settings-row-desc">
+                      Scale padding, icons, and typography across both orientations.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill size">
+                    {PILL_SIZES.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`segmented-btn ${pillConfig.size === opt.id ? "is-active" : ""}`}
+                        aria-pressed={pillConfig.size === opt.id}
+                        title={opt.description}
+                        onClick={() => void onUpdatePillConfig({ size: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      {pillConfig.locked ? <Lock size={13} /> : <Unlock size={13} />}
+                      Lock Pill Position
+                    </div>
+                    <div className="settings-row-desc">
+                      Prevent dragging, docking, or resetting the desktop pill until you unlock it
+                      here in Settings.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pillConfig.locked}
+                    aria-label="Lock desktop pill position"
+                    className={`aui-switch ${pillConfig.locked ? "is-on" : ""}`}
+                    onClick={() => void onUpdatePillConfig({ locked: !pillConfig.locked })}
+                  />
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="pill-dock-header">
+                    <div className="settings-row-info">
+                      <div className="settings-row-title">Screen Dock Position</div>
+                      <div className="settings-row-desc">
+                        {pillConfig.locked
+                          ? "Position is locked. Unlock above to drag or snap to another edge."
+                          : pillConfig.x !== null && pillConfig.y !== null
+                            ? `Custom dragged position (${pillConfig.x}, ${pillConfig.y} px). Click a tile to snap back to an edge.`
+                            : `Snapped to ${PILL_DOCK_PRESETS.find((d) => d.id === pillConfig.dock)?.label ?? "Taskbar"}. Drag the pill anytime for free placement.`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      disabled={
+                        pillConfig.locked ||
+                        (pillConfig.x === null &&
+                          pillConfig.y === null &&
+                          pillConfig.dock === "taskbar")
+                      }
+                      onClick={() => void onResetPillPosition()}
+                    >
+                      <RotateCcw size={13} />
+                      Reset to Taskbar
+                    </button>
+                  </div>
+                  <div
+                    className="pill-dock-map"
+                    role="radiogroup"
+                    aria-label="Desktop pill dock position"
+                  >
+                    {PILL_DOCK_PRESETS.map((dock) => {
+                      const isCustom = pillConfig.x !== null || pillConfig.y !== null;
+                      const active = !isCustom && pillConfig.dock === dock.id;
+                      return (
+                        <button
+                          key={dock.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={pillConfig.locked}
+                          title={
+                            pillConfig.locked
+                              ? "Unlock pill position above to move"
+                              : dock.description
+                          }
+                          className={`pill-dock-cell ${active ? "is-active" : ""} ${dock.id === "taskbar" ? "is-taskbar" : ""}`}
+                          onClick={() => void onSnapPillPosition(dock.id)}
+                        >
+                          <span className="pill-dock-dot" aria-hidden="true" />
+                          <span>{dock.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <div className="aui-card">
+                <div className="aui-card-header">
+                  <div>
+                    <h3 className="aui-card-title">Shape, Style & Visuals</h3>
+                    <p className="aui-card-desc">
+                      Combine silhouettes, color palettes, borders, opacity, and micro-indicators.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Pill Shape</div>
+                    <div className="settings-row-desc">
+                      Choose the capsule silhouette, bevelled HUD corners, or detached split chips.
+                    </div>
+                  </div>
+                  <div
+                    className="pill-shape-grid"
+                    role="radiogroup"
+                    aria-label="Desktop pill shape"
+                  >
+                    {PILL_SHAPES.map((shape) => {
+                      const active = pillConfig.shape === shape.id;
+                      return (
+                        <button
+                          key={shape.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          title={shape.description}
+                          className={`pill-shape-card ${active ? "is-active" : ""}`}
+                          onClick={() => void onUpdatePillConfig({ shape: shape.id })}
+                        >
+                          <span className={`pill-shape-glyph is-${shape.id}`} aria-hidden="true">
+                            {shape.id === "split" ? (
+                              <>
+                                <span />
+                                <span />
+                                <span />
+                              </>
+                            ) : null}
+                          </span>
+                          <span className="pill-preset-label">{shape.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Pill Style Preset</div>
+                    <div className="settings-row-desc">
+                      Pick from 16 presets for the pill and its hover quick-info panel. Styles with
+                      a sparkle icon pair beautifully with animations.
+                    </div>
+                  </div>
+                  <div
+                    className="pill-preset-grid"
+                    role="radiogroup"
+                    aria-label="Desktop pill style preset"
+                  >
+                    {PILL_STYLE_PRESETS.map((preset) => {
+                      const active = pillConfig.style === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          title={preset.description}
+                          className={`pill-preset-card ${active ? "is-active" : ""}`}
+                          onClick={() => void onUpdatePillConfig({ style: preset.id })}
+                        >
+                          <span
+                            className={`pill-preset-swatch ${preset.recommendedAnimation ? "is-animated" : ""}`}
+                            style={{
+                              background: preset.swatchBg,
+                              borderColor: preset.swatchBorder,
+                              color: preset.swatchInk,
+                            }}
+                            aria-hidden="true"
+                          >
+                            <span className="pill-preset-time">20:03</span>
+                            <span
+                              className="pill-preset-dot"
+                              style={{ background: preset.swatchAccent }}
+                            />
+                            <span className="pill-preset-stat">25%</span>
+                          </span>
+                          <span className="pill-preset-label">
+                            {preset.label}
+                            {preset.recommendedAnimation && (
+                              <Sparkles
+                                size={10}
+                                aria-label="Pairs with animation"
+                                style={{ marginLeft: 4, opacity: 0.75 }}
+                              />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">
+                      Surface Opacity ({pillConfig.opacity}%)
+                    </div>
+                    <div className="settings-row-desc">
+                      Dial backdrop translucency while keeping numbers and icons razor sharp.
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Pill surface opacity"
+                    min={PILL_MIN_OPACITY}
+                    max={PILL_MAX_OPACITY}
+                    step={5}
+                    value={pillConfig.opacity}
+                    onChange={(e) =>
+                      void onUpdatePillConfig({ opacity: Number(e.target.value) })
+                    }
+                  />
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Border Treatment</div>
+                    <div className="settings-row-desc">
+                      Switch between crisp hairline, glowing halo, accent outline, or frameless.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill border style">
+                    {PILL_BORDER_STYLES.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`segmented-btn ${pillConfig.borderStyle === opt.id ? "is-active" : ""}`}
+                        aria-pressed={pillConfig.borderStyle === opt.id}
+                        title={opt.description}
+                        onClick={() => void onUpdatePillConfig({ borderStyle: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Typography</div>
+                    <div className="settings-row-desc">
+                      Choose geometric Sans, technical HUD Mono, or bold Display numerals.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill font style">
+                    {PILL_FONT_STYLES.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`segmented-btn ${pillConfig.fontStyle === opt.id ? "is-active" : ""}`}
+                        aria-pressed={pillConfig.fontStyle === opt.id}
+                        title={opt.description}
+                        onClick={() => void onUpdatePillConfig({ fontStyle: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Visual Accents</div>
+                    <div className="settings-row-desc">
+                      Add subtle section dividers and live micro progress bars beneath CPU, GPU,
+                      RAM, and Disk metrics.
+                    </div>
+                  </div>
+                  <div className="pill-settings-chips" role="group" aria-label="Pill visual accents">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pillConfig.showDividers}
+                      className={`monitor-toggle-chip ${pillConfig.showDividers ? "is-on" : ""}`}
+                      onClick={() =>
+                        void onUpdatePillConfig({ showDividers: !pillConfig.showDividers })
+                      }
+                    >
+                      <span>Dividers</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pillConfig.showMiniBars}
+                      className={`monitor-toggle-chip ${pillConfig.showMiniBars ? "is-on" : ""}`}
+                      onClick={() =>
+                        void onUpdatePillConfig({ showMiniBars: !pillConfig.showMiniBars })
+                      }
+                    >
+                      <span>Mini bars</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="aui-card">
+                <div className="aui-card-header">
+                  <div>
+                    <h3 className="aui-card-title">Animations & Motion</h3>
+                    <p className="aui-card-desc">
+                      Bring your pill to life with GPU-composited gradients, shimmer sweeps, rim
+                      beams, starlight, or load-reactive pulses. Automatically respects OS reduced
+                      motion.
+                    </p>
+                  </div>
+                  {(() => {
+                    const rec = PILL_STYLE_PRESETS.find((p) => p.id === pillConfig.style)
+                      ?.recommendedAnimation;
+                    if (!rec || pillConfig.animation === rec) return null;
+                    const recLabel = PILL_ANIMATIONS.find((a) => a.id === rec)?.label;
+                    return (
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm"
+                        onClick={() => void onUpdatePillConfig({ animation: rec })}
+                      >
+                        <Sparkles size={13} />
+                        Try {recLabel}
+                      </button>
+                    );
+                  })()}
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div
+                    className="pill-anim-grid"
+                    role="radiogroup"
+                    aria-label="Desktop pill animation"
+                  >
+                    {PILL_ANIMATIONS.map((anim) => {
+                      const active = pillConfig.animation === anim.id;
+                      return (
+                        <button
+                          key={anim.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          title={anim.description}
+                          className={`pill-anim-card ${active ? "is-active" : ""}`}
+                          onClick={() => void onUpdatePillConfig({ animation: anim.id })}
+                        >
+                          <span className="pill-anim-title">{anim.label}</span>
+                          <span className="pill-anim-desc">{anim.description}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Animation Speed</div>
+                    <div className="settings-row-desc">
+                      Adjust motion tempo from ambient and calm to lively.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill animation speed">
+                    {PILL_ANIMATION_SPEEDS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={pillConfig.animation === "none"}
+                        className={`segmented-btn ${pillConfig.animationSpeed === opt.id ? "is-active" : ""}`}
+                        aria-pressed={pillConfig.animationSpeed === opt.id}
+                        title={opt.description}
+                        onClick={() => void onUpdatePillConfig({ animationSpeed: opt.id })}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="aui-card">
+                <div className="aui-card-header">
+                  <div>
+                    <h3 className="aui-card-title">Hover Panel Carousel (POC)</h3>
+                    <p className="aui-card-desc">
+                      Choose which left-panel features appear when you hover the desktop pill.
+                      Scroll your mouse wheel, click arrows, or tap dots to switch pages.
+                    </p>
                   </div>
                   <button
                     type="button"
                     className="aui-btn aui-btn-sm"
-                    disabled={!pillConfig.enabled || !pillConfig.items.weather || weatherRefreshing}
-                    onClick={() => void handleRefreshWeather()}
-                    title="Refresh weather now"
+                    onClick={() =>
+                      void onUpdatePillConfig({
+                        panelSections: [...DEFAULT_PILL_PANEL_SECTIONS],
+                      })
+                    }
                   >
-                    <RefreshCw size={13} className={weatherRefreshing ? "spin" : undefined} />
-                    Refresh
+                    <RotateCcw size={13} />
+                    Reset
                   </button>
                 </div>
-              </div>
 
-              <div className="settings-row settings-row-stacked">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Pill Style Preset</div>
-                  <div className="settings-row-desc">
-                    Pick a visual preset for both the pill capsule and its hover quick-info panel.
-                  </div>
-                </div>
-                <div
-                  className="pill-preset-grid"
-                  role="radiogroup"
-                  aria-label="Desktop pill style preset"
-                >
-                  {PILL_STYLE_PRESETS.map((preset) => {
-                    const active = pillConfig.style === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        disabled={!pillConfig.enabled}
-                        title={preset.description}
-                        className={`pill-preset-card ${active ? "is-active" : ""}`}
-                        onClick={() => void onUpdatePillConfig({ style: preset.id })}
-                      >
-                        <span
-                          className="pill-preset-swatch"
-                          style={{
-                            background: preset.swatchBg,
-                            borderColor: preset.swatchBorder,
-                            color: preset.swatchInk,
-                          }}
-                          aria-hidden="true"
+                {(() => {
+                  const enabledSections = normalizePillPanelSections(pillConfig.panelSections);
+                  const disabledSections = PILL_PANEL_SECTIONS.filter(
+                    (s) => !enabledSections.includes(s.id),
+                  );
+                  const sectionMetaMap = new Map(PILL_PANEL_SECTIONS.map((s) => [s.id, s]));
+                  return (
+                    <div className="pill-carousel-settings-grid">
+                      <div className="pill-carousel-settings-col">
+                        <div className="pill-carousel-settings-label">
+                          Enabled pages ({enabledSections.length}) — order of carousel
+                        </div>
+                        <div className="pill-carousel-order-list" role="list">
+                          {enabledSections.map((id, idx) => {
+                            const meta = sectionMetaMap.get(id);
+                            if (!meta) return null;
+                            return (
+                              <div key={id} role="listitem" className="pill-carousel-order-row">
+                                <div className="pill-carousel-order-info">
+                                  <span className="pill-carousel-order-num">{idx + 1}</span>
+                                  <div>
+                                    <div className="pill-carousel-order-title">{meta.label}</div>
+                                    <div className="pill-carousel-order-desc">
+                                      {meta.description}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="ribbon-config-actions">
+                                  <button
+                                    type="button"
+                                    className="aui-icon-btn"
+                                    title={`Move ${meta.label} earlier`}
+                                    aria-label={`Move ${meta.label} earlier`}
+                                    disabled={idx === 0}
+                                    onClick={() =>
+                                      void onUpdatePillConfig({
+                                        panelSections: movePillPanelSection(
+                                          enabledSections,
+                                          id,
+                                          -1,
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    <ArrowUp size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aui-icon-btn"
+                                    title={`Move ${meta.label} later`}
+                                    aria-label={`Move ${meta.label} later`}
+                                    disabled={idx === enabledSections.length - 1}
+                                    onClick={() =>
+                                      void onUpdatePillConfig({
+                                        panelSections: movePillPanelSection(
+                                          enabledSections,
+                                          id,
+                                          1,
+                                        ),
+                                      })
+                                    }
+                                  >
+                                    <ArrowDown size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={true}
+                                    disabled={enabledSections.length <= 1}
+                                    aria-label={`Show ${meta.label} in hover carousel`}
+                                    className="aui-switch is-on"
+                                    onClick={() =>
+                                      void onUpdatePillConfig({
+                                        panelSections: togglePillPanelSection(enabledSections, id),
+                                      })
+                                    }
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {disabledSections.length > 0 && (
+                          <>
+                            <div
+                              className="pill-carousel-settings-label"
+                              style={{ marginTop: 10 }}
+                            >
+                              Add more left-panel features
+                            </div>
+                            <div className="pill-settings-chips">
+                              {disabledSections.map((meta) => (
+                                <button
+                                  key={meta.id}
+                                  type="button"
+                                  className="monitor-toggle-chip"
+                                  title={meta.description}
+                                  onClick={() =>
+                                    void onUpdatePillConfig({
+                                      panelSections: togglePillPanelSection(
+                                        enabledSections,
+                                        meta.id,
+                                      ),
+                                    })
+                                  }
+                                >
+                                  <Plus size={12} />
+                                  <span>{meta.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="pill-carousel-preview-col">
+                        <div className="pill-carousel-settings-label">
+                          Interactive preview (try scrolling or clicking arrows)
+                        </div>
+                        <div
+                          className="pill-stage is-preview"
+                          data-pill-style={pillConfig.style}
+                          data-pill-orientation={pillConfig.orientation}
+                          data-pill-size={pillConfig.size}
+                          data-pill-font={pillConfig.fontStyle}
+                          data-pill-anim-speed={pillConfig.animationSpeed}
+                          style={pillStageStyleVars(pillConfig, PILL_PREVIEW_STATS)}
                         >
-                          <span className="pill-preset-time">20:03</span>
-                          <span
-                            className="pill-preset-dot"
-                            style={{ background: preset.swatchAccent }}
+                          <PillHoverCarousel
+                            isPreview
+                            config={pillConfig}
+                            stats={PILL_PREVIEW_STATS}
+                            weather={{
+                              ...PILL_PREVIEW_WEATHER,
+                              location: pillConfig.weatherCity || PILL_PREVIEW_WEATHER.location,
+                            }}
+                            usage={PILL_PREVIEW_USAGE}
+                            snapshot={PILL_PREVIEW_SNAPSHOT}
+                            now={PILL_PREVIEW_DATE}
                           />
-                          <span className="pill-preset-stat">25%</span>
-                        </span>
-                        <span className="pill-preset-label">{preset.label}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="aui-card">
+                <div className="aui-card-header">
+                  <div>
+                    <h3 className="aui-card-title">Display Items & Data</h3>
+                    <p className="aui-card-desc">
+                      Choose which PC metrics, visualizer source, weather details, and clock format
+                      appear inside the pill.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Pill Display Items</div>
+                    <div className="settings-row-desc">
+                      Toggle individual metrics on or off.
+                    </div>
+                  </div>
+                  <div
+                    className="pill-settings-chips"
+                    role="group"
+                    aria-label="Desktop pill display items"
+                  >
+                    {PILL_ITEMS.map((item) => {
+                      const on = pillConfig.items[item.id];
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="switch"
+                          aria-checked={on}
+                          title={item.description}
+                          className={`monitor-toggle-chip ${on ? "is-on" : ""}`}
+                          onClick={() => togglePillItem(item.id)}
+                        >
+                          {on ? <Eye size={12} /> : <EyeOff size={12} />}
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Visualizer Source</div>
+                    <div className="settings-row-desc">
+                      Drive the equalizer bars from live Windows system audio peaks (auto-falls
+                      back to activity pulse when unavailable) or CPU/network activity.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill visualizer source">
+                    {(
+                      [
+                        { id: "audio", label: "System audio" },
+                        { id: "activity", label: "Activity pulse" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={!pillConfig.items.visualizer}
+                        className={`segmented-btn ${pillConfig.visualizerSource === opt.id ? "is-active" : ""}`}
+                        aria-pressed={pillConfig.visualizerSource === opt.id}
+                        onClick={() => void onUpdatePillConfig({ visualizerSource: opt.id })}
+                      >
+                        {opt.label}
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Clock Format</div>
-                  <div className="settings-row-desc">
-                    Display 24-hour or 12-hour time inside the pill and hover panel.
+                    ))}
                   </div>
                 </div>
-                <div className="segmented" role="group" aria-label="Clock format">
-                  <button
-                    type="button"
-                    disabled={!pillConfig.enabled || !pillConfig.items.clock}
-                    className={`segmented-btn ${pillConfig.use24Hour ? "is-active" : ""}`}
-                    aria-pressed={pillConfig.use24Hour}
-                    onClick={() => void onUpdatePillConfig({ use24Hour: true })}
-                  >
-                    24h
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!pillConfig.enabled || !pillConfig.items.clock}
-                    className={`segmented-btn ${!pillConfig.use24Hour ? "is-active" : ""}`}
-                    aria-pressed={!pillConfig.use24Hour}
-                    onClick={() => void onUpdatePillConfig({ use24Hour: false })}
-                  >
-                    12h
-                  </button>
-                </div>
-              </div>
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Pill Position</div>
-                  <div className="settings-row-desc">
-                    {pillConfig.x !== null && pillConfig.y !== null
-                      ? `Custom position saved (${pillConfig.x}, ${pillConfig.y} px).`
-                      : "Docked next to the Windows system tray."}
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Weather Location & Unit</div>
+                    <div className="settings-row-desc">
+                      Leave blank to detect your city automatically via IP lookup, or enter a city
+                      name (e.g. <code>Taipei</code>).
+                    </div>
+                  </div>
+                  <div className="pill-weather-controls">
+                    <input
+                      className="aui-input"
+                      aria-label="Weather city"
+                      placeholder="Auto (IP location)"
+                      style={{ width: 155 }}
+                      disabled={!pillConfig.items.weather}
+                      value={cityDraft}
+                      onChange={(e) => setCityDraft(e.target.value)}
+                      onBlur={() => void commitWeatherCity()}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                    />
+                    <div className="segmented" role="group" aria-label="Temperature unit">
+                      {(["C", "F"] as const).map((unit) => (
+                        <button
+                          key={unit}
+                          type="button"
+                          disabled={!pillConfig.items.weather}
+                          className={`segmented-btn ${pillConfig.tempUnit === unit ? "is-active" : ""}`}
+                          aria-pressed={pillConfig.tempUnit === unit}
+                          onClick={() => void onUpdatePillConfig({ tempUnit: unit })}
+                        >
+                          °{unit}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      disabled={!pillConfig.items.weather || weatherRefreshing}
+                      onClick={() => void handleRefreshWeather()}
+                      title="Refresh weather now"
+                    >
+                      <RefreshCw size={13} className={weatherRefreshing ? "spin" : undefined} />
+                      Refresh
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="aui-btn aui-btn-sm"
-                  disabled={!pillConfig.enabled || (pillConfig.x === null && pillConfig.y === null)}
-                  onClick={() => void onResetPillPosition()}
-                >
-                  <RotateCcw size={13} />
-                  Reset Position
-                </button>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Clock Format</div>
+                    <div className="settings-row-desc">
+                      Display 24-hour or 12-hour time inside the pill and hover panel.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Clock format">
+                    <button
+                      type="button"
+                      disabled={!pillConfig.items.clock}
+                      className={`segmented-btn ${pillConfig.use24Hour ? "is-active" : ""}`}
+                      aria-pressed={pillConfig.use24Hour}
+                      onClick={() => void onUpdatePillConfig({ use24Hour: true })}
+                    >
+                      24h
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!pillConfig.items.clock}
+                      className={`segmented-btn ${!pillConfig.use24Hour ? "is-active" : ""}`}
+                      aria-pressed={!pillConfig.use24Hour}
+                      onClick={() => void onUpdatePillConfig({ use24Hour: false })}
+                    >
+                      12h
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            </>
           )}
 
           {activeSection === "workspace" && (

@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ArrowLeft, ArrowRight, Image as ImageIcon, Music, Search, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowRight, Image as ImageIcon, Mic, Music, Search, Wrench } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MEDIA_TOOLS,
@@ -10,6 +10,7 @@ import {
 } from "../../lib/mediaTools";
 import { AudioExtractorTool } from "./AudioExtractorTool";
 import { ImageConverterTool } from "./ImageConverterTool";
+import { SoundRecorderTool } from "./SoundRecorderTool";
 import { UtilitiesPage, type UtilitiesTab, type UtilityToolId } from "./UtilitiesPage";
 
 interface MediaPageProps {
@@ -21,9 +22,9 @@ interface MediaPageProps {
 }
 
 const CATEGORIES: { id: MediaCategory; label: string }[] = [
-  { id: "all", label: "All tools" },
+  { id: "all", label: "All" },
   { id: "image", label: "Images" },
-  { id: "audio", label: "Audio & Video" },
+  { id: "audio", label: "Audio & video" },
   { id: "dev", label: "Developer" },
 ];
 
@@ -96,6 +97,10 @@ export function MediaPage({
     setBusyTools((prev) => (prev["audio-extractor"] === busy ? prev : { ...prev, "audio-extractor": busy }));
   }, []);
 
+  const handleRecorderBusy = useCallback((busy: boolean) => {
+    setBusyTools((prev) => (prev["sound-recorder"] === busy ? prev : { ...prev, "sound-recorder": busy }));
+  }, []);
+
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
@@ -111,11 +116,11 @@ export function MediaPage({
             setIsDragOver(false);
             if (payload.paths.length === 0) return;
             const current = activeToolRef.current;
-            if (current && current !== "dev-utilities") {
+            if (current && current !== "dev-utilities" && current !== "sound-recorder") {
               dropHandlersRef.current[current]?.(payload.paths);
               return;
             }
-            if (current === "dev-utilities") {
+            if (current === "dev-utilities" || current === "sound-recorder") {
               return;
             }
             const inferred = detectDroppedTool(payload.paths);
@@ -157,119 +162,62 @@ export function MediaPage({
     [query, category],
   );
 
-  const renderToolIcon = (id: MediaToolId, size = 20) => {
-    if (id === "image-converter") return <ImageIcon size={size} strokeWidth={1.75} />;
-    if (id === "audio-extractor") return <Music size={size} strokeWidth={1.75} />;
-    return <Wrench size={size} strokeWidth={1.75} />;
+  const renderToolIcon = (id: MediaToolId) => {
+    if (id === "image-converter") return <ImageIcon size={40} strokeWidth={1.35} />;
+    if (id === "audio-extractor") return <Music size={40} strokeWidth={1.35} />;
+    if (id === "sound-recorder") return <Mic size={40} strokeWidth={1.35} />;
+    return <Wrench size={40} strokeWidth={1.35} />;
   };
 
   return (
     <div className="tools panel-scroll">
-      <div className="tool-page media-page">
-        <header className="media-page-header">
-          <div>
-            <h1>Tools</h1>
-            <p>
-              Local tools for images, audio, video, transforms, and clipboard history — no uploads required.
-            </p>
-          </div>
-          {activeTool && (
-            <button
-              type="button"
-              className="aui-btn aui-btn-sm"
-              onClick={() => selectTool(null)}
-            >
-              <ArrowLeft size={13} /> All tools
-            </button>
-          )}
-        </header>
-
-        <div className="media-search-row">
-          <div className="aui-input-wrap grow">
-            <span className="aui-input-icon">
-              <Search size={14} />
-            </span>
-            <input
-              className="aui-input has-icon"
-              placeholder="Search tools or formats (e.g. png, webp, mp3, json, jwt, clipboard)…"
-              aria-label="Search tools"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  setQuery("");
-                } else if (e.key === "Enter" && filteredTools.length === 1) {
-                  selectTool(filteredTools[0].id);
-                  setQuery("");
-                }
-              }}
-            />
-          </div>
-          {activeTool && (
-            <div className="media-quick-switcher" role="tablist" aria-label="Switch tool">
-              {MEDIA_TOOLS.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTool === tool.id}
-                  className={`monitor-toggle-chip ${activeTool === tool.id ? "is-on" : ""}`}
-                  onClick={() => selectTool(tool.id)}
-                >
-                  {busyTools[tool.id] && <span className="media-tab-dot" aria-label="Running" />}
-                  {tool.shortName}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {activeTool && query.trim().length > 0 && (
-          <div className="media-search-dropdown" role="listbox" aria-label="Matching tools">
-            {filteredTools.length === 0 ? (
-              <div className="media-search-empty">No matching tools for &ldquo;{query.trim()}&rdquo;.</div>
-            ) : (
-              filteredTools.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  role="option"
-                  aria-selected={activeTool === tool.id}
-                  className="media-search-option"
-                  onClick={() => {
-                    selectTool(tool.id);
-                    setQuery("");
-                  }}
-                >
-                  <span className="media-tool-icon-sm">{renderToolIcon(tool.id, 16)}</span>
-                  <span className="grow">
-                    <strong>{tool.name}</strong>
-                    <small>{tool.outputFormats.join(", ")}</small>
-                  </span>
-                  <ArrowRight size={14} />
-                </button>
-              ))
-            )}
-          </div>
-        )}
-
-        {!activeTool && (
+      <div className={`tool-page media-page ${activeTool ? "is-tool-open" : ""}`}>
+        {!activeTool ? (
           <>
-            <div className="media-category-strip" role="group" aria-label="Filter by tool category">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  className={`monitor-toggle-chip ${category === cat.id ? "is-on" : ""}`}
-                  onClick={() => setCategory(cat.id)}
-                >
-                  {cat.label}
-                </button>
-              ))}
+            <header className="media-hub-header">
+              <h1>Tools</h1>
+              <p>Local utilities that run directly on your device with no uploads.</p>
+            </header>
+
+            <div className="media-hub-toolbar">
+              <div className="aui-input-wrap grow">
+                <span className="aui-input-icon">
+                  <Search size={14} />
+                </span>
+                <input
+                  className="aui-input has-icon"
+                  placeholder="Search tools or formats (png, mp3, json, clipboard)..."
+                  aria-label="Search tools"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setQuery("");
+                    } else if (e.key === "Enter" && filteredTools.length === 1) {
+                      selectTool(filteredTools[0].id);
+                      setQuery("");
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="segmented media-cat-segmented" role="group" aria-label="Filter by tool category">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    aria-pressed={category === cat.id}
+                    className={`segmented-btn ${category === cat.id ? "is-active" : ""}`}
+                    onClick={() => setCategory(cat.id)}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {filteredTools.length === 0 ? (
-              <div className="tool-card media-empty-state">
+              <div className="media-empty-state">
                 <p>No tools match &ldquo;{query.trim()}&rdquo;.</p>
                 <button
                   type="button"
@@ -279,48 +227,71 @@ export function MediaPage({
                     setCategory("all");
                   }}
                 >
-                  Reset search
+                  Reset filters
                 </button>
               </div>
             ) : (
-              <div className={`media-hub-grid ${isDragOver ? "is-drag-over" : ""}`}>
-                {filteredTools.map((tool) => (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    className="tool-card media-tool-card"
-                    onClick={() => selectTool(tool.id)}
-                  >
-                    <div className="media-tool-card-head">
-                      <span className="media-tool-icon">{renderToolIcon(tool.id)}</span>
-                      <span className="media-runtime-tag">
-                        {busyTools[tool.id]
-                          ? "Running…"
-                          : tool.category === "dev"
-                            ? "Local"
-                            : "Rust runtime"}
-                      </span>
-                    </div>
-                    <h2>{tool.name}</h2>
-                    <p>{tool.description}</p>
-                    <div className="media-format-chips">
-                      {tool.outputFormats.map((fmt) => (
-                        <span className="media-format-chip" key={fmt}>
-                          {fmt}
+              <div className={`media-gallery-grid ${isDragOver ? "is-drag-over" : ""}`}>
+                {filteredTools.map((tool) => {
+                  const isRunning = Boolean(busyTools[tool.id]);
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      className="media-gallery-card"
+                      onClick={() => selectTool(tool.id)}
+                    >
+                      <span className="media-gallery-media" aria-hidden="true">
+                        <span className="media-gallery-icon">
+                          {renderToolIcon(tool.id)}
                         </span>
-                      ))}
-                    </div>
-                    <div className="media-tool-card-foot">
-                      <small>{tool.maxSizeLabel}</small>
-                      <span className="media-open-cta">
-                        Open tool <ArrowRight size={13} />
                       </span>
-                    </div>
-                  </button>
-                ))}
+                      <span className="media-gallery-meta">
+                        <span className="media-gallery-title-row">
+                          <strong>{tool.name}</strong>
+                          <ArrowRight
+                            className="media-gallery-arrow"
+                            size={16}
+                            strokeWidth={1.6}
+                            aria-hidden="true"
+                          />
+                        </span>
+                        {isRunning && (
+                          <span className="media-gallery-count">Running</span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </>
+        ) : (
+          <nav className="media-subnav" aria-label="Tools navigation">
+            <button
+              type="button"
+              className="media-back-btn"
+              onClick={() => selectTool(null)}
+            >
+              <ArrowLeft size={14} />
+              All tools
+            </button>
+            <div className="segmented media-switcher" role="tablist" aria-label="Switch tool">
+              {MEDIA_TOOLS.map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTool === tool.id}
+                  className={`segmented-btn ${activeTool === tool.id ? "is-active" : ""}`}
+                  onClick={() => selectTool(tool.id)}
+                >
+                  {busyTools[tool.id] && <span className="media-tab-dot" aria-label="Running" />}
+                  {tool.shortName}
+                </button>
+              ))}
+            </div>
+          </nav>
         )}
 
         {visited["image-converter"] && (
@@ -340,6 +311,15 @@ export function MediaPage({
               isDragOver={isDragOver && activeTool === "audio-extractor"}
               registerDropHandler={registerAudioDrop}
               onBusyChange={handleAudioBusy}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
+        {visited["sound-recorder"] && (
+          <div hidden={activeTool !== "sound-recorder"}>
+            <SoundRecorderTool
+              onBusyChange={handleRecorderBusy}
               onNotify={onNotify}
             />
           </div>

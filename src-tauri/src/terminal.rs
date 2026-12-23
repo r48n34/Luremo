@@ -89,6 +89,7 @@ fn sanitize_type_step(input: &str) -> String {
 }
 
 struct Session {
+    owner_window: String,
     writer: mpsc::SyncSender<String>,
     master: Box<dyn MasterPty + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
@@ -114,6 +115,21 @@ impl Sessions {
             guard.drain().map(|(_, s)| s).collect()
         };
         drop(sessions);
+    }
+
+    pub fn close_for_window(&self, owner: &str) {
+        let sessions: Vec<Session> = {
+            let mut guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let keys: Vec<String> = guard
+                .iter()
+                .filter(|(_, s)| s.owner_window == owner)
+                .map(|(k, _)| k.clone())
+                .collect();
+            keys.into_iter().filter_map(|k| guard.remove(&k)).collect()
+        };
+        if !sessions.is_empty() {
+            std::thread::spawn(move || drop(sessions));
+        }
     }
 }
 
@@ -308,13 +324,16 @@ pub async fn start_terminal(
     output: Channel<Response>,
     exit: Channel<u32>,
 ) -> Result<String, String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     let sessions = state.inner().clone();
-    spawn(sessions, pane, job, cols, rows, output, exit).await
+    let owner_window = window.label().to_string();
+    spawn(sessions, owner_window, pane, job, cols, rows, output, exit).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn spawn(
     sessions: Sessions,
+    owner_window: String,
     pane: Pane,
     job: bool,
     cols: u16,
@@ -367,6 +386,7 @@ async fn spawn(
             guard.insert(
                 id.clone(),
                 Session {
+                    owner_window,
                     writer,
                     master: pair.master,
                     killer: child.clone_killer(),
@@ -396,7 +416,10 @@ async fn spawn(
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .remove(&stream_key);
-                    drop(session);
+                    if let Some(session) = session {
+                        // Drop outside the reader thread to avoid Windows ConPTY deadlocks.
+                        std::thread::spawn(move || drop(session));
+                    }
                     break;
                 }
             }
@@ -462,7 +485,7 @@ pub fn terminal_input(
     id: String,
     data: String,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     let mut sessions = state
         .0
         .lock()
@@ -479,7 +502,7 @@ pub fn resize_terminal(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     let mut sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(session) = sessions.get_mut(&id) {
         let _ = session.master.resize(size(cols, rows));
@@ -493,14 +516,15 @@ pub async fn close_terminal(
     state: State<'_, Sessions>,
     id: String,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     let session = state
         .0
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .remove(&id);
     if let Some(session) = session {
-        let _ = tauri::async_runtime::spawn_blocking(move || drop(session)).await;
+        // Detach drop so Windows ConPTY teardown never blocks IPC or window close.
+        std::thread::spawn(move || drop(session));
     }
     Ok(())
 }
@@ -541,6 +565,7 @@ mod tests {
             let responder = state.clone();
             let key = spawn(
                 state.clone(),
+                "test".into(),
                 pane,
                 job,
                 100,

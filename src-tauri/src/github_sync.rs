@@ -85,7 +85,9 @@ fn compute_written_hash(storage: &StorageManager, repo_path: &str, bytes: &[u8])
             .synced_settings_bytes()
             .map(|b| sha256_hex(&b))
             .unwrap_or_else(|_| sha256_hex(bytes))
-    } else if repo_path == "settings/terminal-profiles.json" {
+    } else if repo_path == "settings/terminal-profiles.json"
+        || repo_path == "settings/bookmarks.json"
+    {
         storage
             .read_synced_file_bytes(repo_path)
             .map(|b| sha256_hex(&b))
@@ -193,7 +195,10 @@ pub fn compute_sync_plan(
 
 pub fn is_managed_repo_path(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    if path == "settings/app-settings.json" || path == "settings/terminal-profiles.json" {
+    if path == "settings/app-settings.json"
+        || path == "settings/terminal-profiles.json"
+        || path == "settings/bookmarks.json"
+    {
         return true;
     }
     if let Some(rel) = path.strip_prefix("notes/") {
@@ -221,7 +226,9 @@ pub fn resolve_initial_sync_action(
         return SyncAction::PullRemote;
     }
 
-    if path == "settings/terminal-profiles.json" && action == SyncAction::CheckContentConflict {
+    if (path == "settings/terminal-profiles.json" || path == "settings/bookmarks.json")
+        && action == SyncAction::CheckContentConflict
+    {
         let local_empty = local_bytes
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
             .and_then(|v| v.as_array().map(|arr| arr.is_empty()))
@@ -1581,6 +1588,8 @@ fn display_name_for_repo_path(repo_path: &str) -> String {
         "App Settings".to_string()
     } else if repo_path == "settings/terminal-profiles.json" {
         "Terminal Profiles".to_string()
+    } else if repo_path == "settings/bookmarks.json" {
+        "Bookmarks".to_string()
     } else if let Some(rel) = repo_path.strip_prefix("notes/") {
         rel.to_string()
     } else {
@@ -1801,6 +1810,31 @@ mod tests {
                 "settings/terminal-profiles.json",
                 SyncAction::CheckContentConflict,
                 Some(br#"[{"id":"p1","name":"Dev","split":true,"panes":[]}]"#),
+                true,
+                false,
+            ),
+            SyncAction::CheckContentConflict
+        );
+        assert!(is_managed_repo_path("settings/bookmarks.json"));
+        assert_eq!(
+            display_name_for_repo_path("settings/bookmarks.json"),
+            "Bookmarks"
+        );
+        assert_eq!(
+            resolve_initial_sync_action(
+                "settings/bookmarks.json",
+                SyncAction::CheckContentConflict,
+                Some(b"[]"),
+                true,
+                false,
+            ),
+            SyncAction::PullRemote
+        );
+        assert_eq!(
+            resolve_initial_sync_action(
+                "settings/bookmarks.json",
+                SyncAction::CheckContentConflict,
+                Some(br#"[{"id":"b1","url":"https://example.com"}]"#),
                 true,
                 false,
             ),

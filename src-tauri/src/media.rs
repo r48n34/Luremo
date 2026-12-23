@@ -1,6 +1,8 @@
 use crate::app_icons::is_unc_or_device_path;
 use crate::os_nav::resolve_command_path;
 use crate::require_main_window;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine;
 use image::codecs::bmp::BmpEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
@@ -10,7 +12,7 @@ use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -20,8 +22,6 @@ use tauri::{Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-pub const MAX_IMAGE_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
-pub const MAX_AUDIO_VIDEO_BYTES: u64 = 2 * 1024 * 1024 * 1024; // 2 GB
 const MAX_IMAGE_OUTPUT_EDGE: u32 = 16_384;
 const MAX_IMAGE_WORKERS: usize = 4;
 const PROGRESS_EVENT: &str = "media-job-progress";
@@ -37,9 +37,16 @@ const FFPROBE_ARGS: &[&str] = &[
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+struct ActiveRecording {
+    path: PathBuf,
+    file: BufWriter<File>,
+    bytes_written: u64,
+}
+
 #[derive(Default)]
 pub struct MediaState {
     active_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_recordings: Mutex<HashMap<String, ActiveRecording>>,
 }
 
 impl MediaState {
@@ -76,6 +83,11 @@ impl MediaState {
         if let Ok(map) = self.active_jobs.lock() {
             for flag in map.values() {
                 flag.store(true, Ordering::SeqCst);
+            }
+        }
+        if let Ok(mut recs) = self.active_recordings.lock() {
+            for (_, mut rec) in recs.drain() {
+                let _ = rec.file.flush();
             }
         }
     }
@@ -212,6 +224,29 @@ pub struct MediaItemResult {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingStartRequest {
+    pub id: String,
+    pub file_name: String,
+    pub ext: String,
+    pub output_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingStartResponse {
+    pub id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingFileResult {
+    pub path: String,
+    pub size_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaBatchResult {
@@ -282,16 +317,10 @@ pub(crate) fn validate_input_file(raw: &str, kind: MediaKind) -> Result<(PathBuf
             if !is_supported_image_ext(&ext) {
                 return Err(format!("Unsupported image format: .{ext}"));
             }
-            if meta.len() > MAX_IMAGE_BYTES {
-                return Err("File exceeds the 500 MB image limit.".to_string());
-            }
         }
         MediaKind::AudioVideo => {
             if !is_supported_audio_video_ext(&ext) {
                 return Err(format!("Unsupported media format: .{ext}"));
-            }
-            if meta.len() > MAX_AUDIO_VIDEO_BYTES {
-                return Err("File exceeds the 2 GB media limit.".to_string());
             }
         }
     }
@@ -1306,6 +1335,186 @@ pub fn cancel_media_job(
     Ok(state.cancel(&job_id))
 }
 
+fn is_supported_recording_ext(ext: &str) -> bool {
+    matches!(ext, "wav" | "webm" | "ogg" | "m4a")
+}
+
+pub(crate) fn sanitize_recording_stem(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_control()
+                || matches!(
+                    c,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+            {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "Recording".to_string()
+    } else {
+        trimmed.chars().take(120).collect()
+    }
+}
+
+fn allocate_unique_file_path(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf, String> {
+    let candidate = dir.join(format!("{stem}.{ext}"));
+    if !candidate.exists() {
+        return Ok(candidate);
+    }
+    for idx in 1..=9999 {
+        let next = dir.join(format!("{stem} ({idx}).{ext}"));
+        if !next.exists() {
+            return Ok(next);
+        }
+    }
+    Err("Could not allocate a unique recording file name.".to_string())
+}
+
+#[tauri::command]
+pub fn start_recording_file(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, MediaState>,
+    request: RecordingStartRequest,
+) -> Result<RecordingStartResponse, String> {
+    require_main_window(&window)?;
+    let id = request.id.trim().to_string();
+    if id.is_empty() {
+        return Err("Missing recording session ID.".to_string());
+    }
+    let ext = request.ext.trim().to_ascii_lowercase();
+    if !is_supported_recording_ext(&ext) {
+        return Err(format!("Unsupported recording format: .{ext}"));
+    }
+    let output_dir = resolve_effective_output_dir(&app, request.output_dir.as_deref())?
+        .ok_or_else(|| "Could not determine Downloads folder. Please choose a folder first.".to_string())?;
+    let stem = sanitize_recording_stem(&request.file_name);
+    let path = allocate_unique_file_path(&output_dir, &stem, &ext)?;
+
+    let mut recs = state
+        .active_recordings
+        .lock()
+        .map_err(|_| "Recording registry lock failed.".to_string())?;
+    if recs.contains_key(&id) {
+        return Err("A recording with this ID is already active.".to_string());
+    }
+    let file = File::create(&path).map_err(|e| format!("Could not create recording file: {e}"))?;
+    let path_str = path.to_string_lossy().to_string();
+    recs.insert(
+        id.clone(),
+        ActiveRecording {
+            path,
+            file: BufWriter::new(file),
+            bytes_written: 0,
+        },
+    );
+    Ok(RecordingStartResponse { id, path: path_str })
+}
+
+#[tauri::command]
+pub fn append_recording_chunk(
+    window: tauri::WebviewWindow,
+    state: State<'_, MediaState>,
+    id: String,
+    data_base64: String,
+) -> Result<u64, String> {
+    require_main_window(&window)?;
+    let bytes = BASE64
+        .decode(data_base64.as_bytes())
+        .map_err(|e| format!("Invalid audio chunk encoding: {e}"))?;
+    let mut recs = state
+        .active_recordings
+        .lock()
+        .map_err(|_| "Recording registry lock failed.".to_string())?;
+    let rec = recs
+        .get_mut(id.trim())
+        .ok_or_else(|| "Recording session is not active.".to_string())?;
+    rec.file
+        .write_all(&bytes)
+        .map_err(|e| format!("Failed writing audio data: {e}"))?;
+    rec.bytes_written = rec.bytes_written.saturating_add(bytes.len() as u64);
+    Ok(rec.bytes_written)
+}
+
+#[tauri::command]
+pub fn finish_recording_file(
+    window: tauri::WebviewWindow,
+    state: State<'_, MediaState>,
+    id: String,
+    header_base64: Option<String>,
+) -> Result<RecordingFileResult, String> {
+    require_main_window(&window)?;
+    let mut rec = {
+        let mut recs = state
+            .active_recordings
+            .lock()
+            .map_err(|_| "Recording registry lock failed.".to_string())?;
+        recs.remove(id.trim())
+            .ok_or_else(|| "Recording session is not active.".to_string())?
+    };
+
+    if let Some(encoded) = header_base64 {
+        let header = BASE64
+            .decode(encoded.as_bytes())
+            .map_err(|e| format!("Invalid audio header encoding: {e}"))?;
+        if (header.len() as u64) > rec.bytes_written {
+            let path = rec.path.clone();
+            drop(rec);
+            let _ = fs::remove_file(&path);
+            return Err("Recorded file is shorter than its header.".to_string());
+        }
+        rec.file
+            .flush()
+            .map_err(|e| format!("Failed flushing audio data: {e}"))?;
+        rec.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| format!("Failed seeking to audio header: {e}"))?;
+        rec.file
+            .write_all(&header)
+            .map_err(|e| format!("Failed writing audio header: {e}"))?;
+    }
+
+    rec.file
+        .flush()
+        .map_err(|e| format!("Failed flushing recording file: {e}"))?;
+    let path = rec.path.clone();
+    let fallback_size = rec.bytes_written;
+    drop(rec);
+
+    let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(fallback_size);
+    Ok(RecordingFileResult {
+        path: path.to_string_lossy().to_string(),
+        size_bytes,
+    })
+}
+
+#[tauri::command]
+pub fn discard_recording_file(
+    window: tauri::WebviewWindow,
+    state: State<'_, MediaState>,
+    id: String,
+) -> Result<(), String> {
+    require_main_window(&window)?;
+    let rec = state
+        .active_recordings
+        .lock()
+        .ok()
+        .and_then(|mut recs| recs.remove(id.trim()));
+    if let Some(rec) = rec {
+        let path = rec.path.clone();
+        drop(rec);
+        let _ = fs::remove_file(&path);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn reveal_media_in_os(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
     require_main_window(&window)?;
@@ -1493,5 +1702,19 @@ mod tests {
         assert!(compute_scaled_dimensions(100, 100, f32::NAN).is_err());
         assert!(compute_scaled_dimensions(100, 100, 0.0).is_err());
         assert!(compute_scaled_dimensions(4000, 4000, 8.0).is_err());
+    }
+
+    #[test]
+    fn sanitizes_recording_names_and_allocates_unique_paths() {
+        assert_eq!(sanitize_recording_stem("My/Take:1*?"), "My-Take-1--");
+        assert_eq!(sanitize_recording_stem("   ...   "), "Recording");
+        assert_eq!(sanitize_recording_stem("Voice note"), "Voice note");
+
+        let dir = tempdir().unwrap();
+        let first = allocate_unique_file_path(dir.path(), "note", "wav").unwrap();
+        assert_eq!(first.file_name().unwrap(), "note.wav");
+        fs::write(&first, b"wav").unwrap();
+        let second = allocate_unique_file_path(dir.path(), "note", "wav").unwrap();
+        assert_eq!(second.file_name().unwrap(), "note (1).wav");
     }
 }

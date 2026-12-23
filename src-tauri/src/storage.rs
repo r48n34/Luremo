@@ -17,6 +17,8 @@ const MAX_TREE_DEPTH: usize = 32;
 const MAX_TERMINAL_PROFILES: usize = 200;
 const MAX_PANES_PER_PROFILE: usize = 16;
 const MAX_STEPS_PER_PANE: usize = 100;
+const MAX_BOOKMARKS: usize = 500;
+const MAX_BOOKMARK_URL_LEN: usize = 2048;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -197,6 +199,10 @@ impl StorageManager {
         self.meta_dir().join("terminal-profiles.json")
     }
 
+    pub fn bookmarks_file(&self) -> PathBuf {
+        self.meta_dir().join("bookmarks.json")
+    }
+
     pub fn sync_state_file(&self) -> PathBuf {
         self.meta_dir().join("sync-state.json")
     }
@@ -333,6 +339,24 @@ impl StorageManager {
         let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.terminal_profiles_file(), profiles)?;
         Ok(profiles.clone())
+    }
+
+    pub fn get_bookmarks(&self) -> StorageResult<Option<serde_json::Value>> {
+        let path = self.bookmarks_file();
+        if !path.exists() {
+            return Ok(None);
+        }
+        let raw = fs::read_to_string(path)?;
+        let value: serde_json::Value = serde_json::from_str(&raw)?;
+        validate_bookmarks_value(&value)?;
+        Ok(Some(value))
+    }
+
+    pub fn save_bookmarks(&self, bookmarks: &serde_json::Value) -> StorageResult<serde_json::Value> {
+        validate_bookmarks_value(bookmarks)?;
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.write_json_atomic(&self.bookmarks_file(), bookmarks)?;
+        Ok(bookmarks.clone())
     }
 
     pub fn load_sync_state(&self) -> StorageResult<SyncState> {
@@ -614,6 +638,7 @@ impl StorageManager {
     /// - `notes/<rel_path>` for every `.md` / `.mdx` file in the vault
     /// - `settings/app-settings.json` for synced application settings (excluding machine-local vault_path)
     /// - `settings/terminal-profiles.json` for reusable terminal profiles (excluding local directory roots)
+    /// - `settings/bookmarks.json` for saved website bookmarks
     pub fn collect_syncable_files(&self) -> StorageResult<BTreeMap<String, Vec<u8>>> {
         let mut files = BTreeMap::new();
         let vault = self.active_vault_dir();
@@ -643,6 +668,11 @@ impl StorageManager {
             files.insert("settings/terminal-profiles.json".to_string(), profile_bytes);
         }
 
+        if let Some(bookmarks) = self.get_bookmarks()? {
+            let bookmark_bytes = serde_json::to_string_pretty(&bookmarks)?.into_bytes();
+            files.insert("settings/bookmarks.json".to_string(), bookmark_bytes);
+        }
+
         Ok(files)
     }
 
@@ -662,6 +692,12 @@ impl StorageManager {
                 .get_terminal_profiles()?
                 .ok_or_else(|| StorageError::NotFound(repo_path.to_string()))?;
             return Ok(serde_json::to_string_pretty(&profiles)?.into_bytes());
+        }
+        if repo_path == "settings/bookmarks.json" {
+            let bookmarks = self
+                .get_bookmarks()?
+                .ok_or_else(|| StorageError::NotFound(repo_path.to_string()))?;
+            return Ok(serde_json::to_string_pretty(&bookmarks)?.into_bytes());
         }
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
@@ -694,6 +730,13 @@ impl StorageManager {
             return Ok(());
         }
 
+        if repo_path == "settings/bookmarks.json" {
+            let incoming: serde_json::Value = serde_json::from_slice(bytes)?;
+            validate_bookmarks_value(&incoming)?;
+            self.save_bookmarks(&incoming)?;
+            return Ok(());
+        }
+
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
             write_atomic(&full, bytes, false, false)?;
@@ -704,6 +747,13 @@ impl StorageManager {
     pub fn delete_synced_file(&self, repo_path: &str) -> StorageResult<()> {
         if repo_path == "settings/terminal-profiles.json" {
             let path = self.terminal_profiles_file();
+            if path.is_file() {
+                fs::remove_file(&path)?;
+            }
+            return Ok(());
+        }
+        if repo_path == "settings/bookmarks.json" {
+            let path = self.bookmarks_file();
             if path.is_file() {
                 fs::remove_file(&path)?;
             }
@@ -792,6 +842,82 @@ pub fn validate_terminal_profiles_value(value: &serde_json::Value) -> StorageRes
                         name, MAX_STEPS_PER_PANE
                     )));
                 }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_bookmarks_value(value: &serde_json::Value) -> StorageResult<()> {
+    let arr = value.as_array().ok_or_else(|| {
+        StorageError::InvalidPath("Bookmarks must be a JSON array.".to_string())
+    })?;
+    if arr.len() > MAX_BOOKMARKS {
+        return Err(StorageError::InvalidPath(format!(
+            "Too many bookmarks (max {}).",
+            MAX_BOOKMARKS
+        )));
+    }
+    for (idx, item) in arr.iter().enumerate() {
+        let obj = item.as_object().ok_or_else(|| {
+            StorageError::InvalidPath(format!("Bookmark at index {} must be an object.", idx))
+        })?;
+        let id = obj.get("id").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if id.is_empty() || id.len() > 128 {
+            return Err(StorageError::InvalidPath(format!(
+                "Bookmark at index {} requires a valid string 'id'.",
+                idx
+            )));
+        }
+        let url = obj.get("url").and_then(|v| v.as_str()).unwrap_or("").trim();
+        if url.is_empty() || url.len() > MAX_BOOKMARK_URL_LEN {
+            return Err(StorageError::InvalidPath(format!(
+                "Bookmark at index {} requires a valid HTTP(S) 'url'.",
+                idx
+            )));
+        }
+        let parsed = reqwest::Url::parse(url).map_err(|_| {
+            StorageError::InvalidPath(format!(
+                "Bookmark at index {} has an invalid URL: '{}'.",
+                idx, url
+            ))
+        })?;
+        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+            return Err(StorageError::InvalidPath(format!(
+                "Bookmark at index {} must use http:// or https://.",
+                idx
+            )));
+        }
+        if let Some(title) = obj.get("title") {
+            if !title.is_string() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Bookmark '{}' field 'title' must be a string.",
+                    id
+                )));
+            }
+        }
+        if let Some(group) = obj.get("group") {
+            if !group.is_string() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Bookmark '{}' field 'group' must be a string.",
+                    id
+                )));
+            }
+        }
+        if let Some(note) = obj.get("note") {
+            if !note.is_string() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Bookmark '{}' field 'note' must be a string.",
+                    id
+                )));
+            }
+        }
+        if let Some(pinned) = obj.get("pinned") {
+            if !pinned.is_boolean() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Bookmark '{}' field 'pinned' must be a boolean.",
+                    id
+                )));
             }
         }
     }
@@ -1308,6 +1434,64 @@ mod tests {
         mgr.delete_synced_file("settings/terminal-profiles.json")
             .unwrap();
         assert!(mgr.get_terminal_profiles().unwrap().is_none());
+    }
+
+    #[test]
+    fn bookmarks_sync_round_trip_and_validate_urls() {
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+
+        assert!(mgr.get_bookmarks().unwrap().is_none());
+        let initial_files = mgr.collect_syncable_files().unwrap();
+        assert!(!initial_files.contains_key("settings/bookmarks.json"));
+
+        let bookmarks = serde_json::json!([
+            {
+                "id": "b1",
+                "title": "GitHub",
+                "url": "https://github.com",
+                "group": "Dev",
+                "pinned": true
+            }
+        ]);
+        mgr.save_bookmarks(&bookmarks).unwrap();
+        assert_eq!(mgr.get_bookmarks().unwrap(), Some(bookmarks.clone()));
+
+        let syncable = mgr.collect_syncable_files().unwrap();
+        assert!(syncable.contains_key("settings/bookmarks.json"));
+
+        let remote_bookmarks = serde_json::json!([
+            {
+                "id": "b2",
+                "title": "Docs",
+                "url": "http://localhost:3000/docs",
+                "pinned": false
+            }
+        ]);
+        mgr.write_synced_file(
+            "settings/bookmarks.json",
+            serde_json::to_string(&remote_bookmarks).unwrap().as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(mgr.get_bookmarks().unwrap(), Some(remote_bookmarks));
+
+        // Reject non-array and non-HTTP(S) URLs
+        assert!(mgr
+            .save_bookmarks(&serde_json::json!({ "not": "array" }))
+            .is_err());
+        assert!(mgr
+            .save_bookmarks(&serde_json::json!([
+                { "id": "bad", "url": "javascript:alert(1)" }
+            ]))
+            .is_err());
+        assert!(mgr
+            .save_bookmarks(&serde_json::json!([
+                { "id": "bad2", "url": "file:///etc/passwd" }
+            ]))
+            .is_err());
+
+        mgr.delete_synced_file("settings/bookmarks.json").unwrap();
+        assert!(mgr.get_bookmarks().unwrap().is_none());
     }
 
     #[test]

@@ -4,6 +4,8 @@ import "./styles/affect-tokens.css";
 import "./styles/app.css";
 import "./styles/tools.css";
 import "./styles/pill.css";
+import "./styles/code-editor.css";
+import "./styles/screenshot.css";
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
@@ -50,11 +52,20 @@ const ScratchpadWindow = lazy(() =>
     default: m.ScratchpadWindow,
   })),
 );
+const CodeEditorWindow = lazy(() =>
+  import("./components/CodeEditor/CodeEditorWindow").then((m) => ({
+    default: m.CodeEditorWindow,
+  })),
+);
 
 const injectedWindow = (window as { __RBOX_WINDOW__?: string }).__RBOX_WINDOW__;
 const queryWindow = new URLSearchParams(window.location.search).get("window");
 const isPillWindow = injectedWindow === "pill" || queryWindow === "pill";
 const isScratchpadWindow = injectedWindow === "scratchpad" || queryWindow === "scratchpad";
+const isEditorWindow = injectedWindow === "editor" || queryWindow === "editor";
+const injectedEditorRoot = (window as { __RBOX_EDITOR_ROOT__?: string }).__RBOX_EDITOR_ROOT__;
+const queryEditorRoot = new URLSearchParams(window.location.search).get("root");
+const editorRoot = injectedEditorRoot || queryEditorRoot || "";
 
 if (isPillWindow) {
   document.documentElement.classList.add("is-pill-window");
@@ -72,6 +83,8 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <DesktopPill />
         ) : isScratchpadWindow ? (
           <ScratchpadWindow />
+        ) : isEditorWindow && editorRoot ? (
+          <CodeEditorWindow root={editorRoot} />
         ) : detachedNotePath ? (
           <DetachedNoteWindow notePath={detachedNotePath} />
         ) : (

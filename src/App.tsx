@@ -11,8 +11,25 @@ import {
   uniquePaths,
   type Session,
 } from "./lib/workbench";
+import {
+  getBookmarkHost,
+  normalizeBookmarks,
+  sortBookmarksPinnedFirst,
+  type Bookmark,
+} from "./lib/bookmarks";
 import { useIdeEntries } from "./lib/ides";
-import { AppWindow, SquareTerminal, Clock3, Sparkles, Image as ImageIcon, Music, Wrench } from "lucide-react";
+import {
+  AppWindow,
+  Bookmark as BookmarkIcon,
+  Camera,
+  SquareTerminal,
+  Clock3,
+  Sparkles,
+  Image as ImageIcon,
+  Mic,
+  Music,
+  Wrench,
+} from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -66,6 +83,7 @@ import type {
   NoteJumpRequest,
   OpenTab,
   PillConfig,
+  ScreenshotCaptureResult,
   SyncReport,
   SyncStatusSummary,
   ToastMessage,
@@ -80,6 +98,9 @@ const TerminalSidebar = lazy(() =>
 );
 const Apps = lazy(() =>
   import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })),
+);
+const BookmarksPage = lazy(() =>
+  import("./components/Tools/BookmarksPage").then((m) => ({ default: m.BookmarksPage })),
 );
 const Usage = lazy(() =>
   import("./components/Tools/UsagePage").then((m) => ({ default: m.Usage })),
@@ -122,6 +143,11 @@ const ProjectFileViewer = lazy(() =>
 const MediaPage = lazy(() =>
   import("./components/Tools/MediaPage").then((m) => ({
     default: m.MediaPage,
+  })),
+);
+const ScreenshotPage = lazy(() =>
+  import("./components/Screenshot/ScreenshotPage").then((m) => ({
+    default: m.ScreenshotPage,
   })),
 );
 const DEFAULT_SETTINGS: AppSettings = {
@@ -420,6 +446,17 @@ export function App() {
   }, [homeTarget]);
 
   const work = useWorkbench(setMainView, notify);
+  const [rawBookmarks, setRawBookmarks] = useLocal<Bookmark[]>("bookmarks", []);
+  const bookmarks = useMemo(() => normalizeBookmarks(rawBookmarks), [rawBookmarks]);
+  const setBookmarks = useCallback(
+    (updater: Bookmark[] | ((prev: Bookmark[]) => Bookmark[])) => {
+      setRawBookmarks((prev) => {
+        const clean = normalizeBookmarks(prev);
+        return typeof updater === "function" ? updater(clean) : normalizeBookmarks(updater);
+      });
+    },
+    [setRawBookmarks],
+  );
   const vault = syncStatus?.vaultDir ?? "";
   const profilesHydratedRef = useRef(false);
   const skipNextProfileSaveRef = useRef(false);
@@ -427,6 +464,12 @@ export function App() {
   useEffect(() => {
     profilesRef.current = work.profiles;
   }, [work.profiles]);
+  const bookmarksHydratedRef = useRef(false);
+  const skipNextBookmarkSaveRef = useRef(false);
+  const bookmarksRef = useRef(bookmarks);
+  useEffect(() => {
+    bookmarksRef.current = bookmarks;
+  }, [bookmarks]);
   const commandProjects = useMemo(() => uniquePaths([...work.roots, vault]), [work.roots, vault]);
   const closeTerminalSession = useCallback(
     (s: Session) => {
@@ -489,6 +532,18 @@ export function App() {
           run: () => setMainView(id),
         })),
         {
+          id: "screenshot:region",
+          section: "Sync & App" as const,
+          title: "Screenshot: Capture Region",
+          subtitle: "Freeze screen and drag-select an area",
+          icon: <Camera size={15} />,
+          searchText: "screenshot capture region crop snip sharex",
+          run: () =>
+            void api
+              .triggerScreenshotCapture("region", null, true)
+              .catch((err) => notify("error", String(err))),
+        },
+        {
           id: "media:image-converter",
           section: "Sync & App" as const,
           title: "Transfer file local (Image Converter)",
@@ -509,6 +564,18 @@ export function App() {
           searchText: "tools multimedia audio extractor video mp4 mov webm mkv mp3 m4a aac wav ogg flac",
           run: () => {
             setMediaTool("audio-extractor");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "media:sound-recorder",
+          section: "Sync & App" as const,
+          title: "Sound Recorder",
+          subtitle: "Tools · Record microphone to WAV, WebM, OGG, or M4A",
+          icon: <Mic size={15} />,
+          searchText: "tools multimedia sound recorder microphone mic voice record audio wav webm ogg m4a",
+          run: () => {
+            setMediaTool("sound-recorder");
             setMainView("tools");
           },
         },
@@ -556,6 +623,17 @@ export function App() {
           icon: <AppWindow size={15} />,
           searchText: "launch app " + a.name,
           run: () => work.launch(a),
+        })),
+        ...sortBookmarksPinnedFirst(bookmarks).map((b) => ({
+          id: `bookmark:${b.id}`,
+          section: "Sync & App" as const,
+          title: "Open " + b.title,
+          subtitle: b.pinned ? `Pinned · ${getBookmarkHost(b.url)}` : getBookmarkHost(b.url),
+          icon: <BookmarkIcon size={15} />,
+          searchText: `bookmark url open ${b.title} ${b.url} ${b.group} ${b.note ?? ""}`,
+          run: () => {
+            void api.openExternalUrl(b.url).catch((err) => notify("error", String(err)));
+          },
         })),
         ...work.profiles.map((p) => {
           const targetRoot = work.selectedRoot || work.roots[0] || "";
@@ -680,6 +758,35 @@ export function App() {
       unlisten?.();
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<ScreenshotCaptureResult>("screenshot-captured", (event) => {
+      if (!active) return;
+      const { item, warning } = event.payload;
+      if (warning) {
+        notify("info", warning);
+      } else {
+        notify(
+          "success",
+          item.filePath
+            ? `Screenshot saved: ${item.fileName}`
+            : `Screenshot copied (${item.width}×${item.height})`,
+        );
+      }
+    }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [notify]);
 
   const handleSaveAndExit = useCallback(
     async (alsoSync: boolean) => {
@@ -835,9 +942,10 @@ export function App() {
   const reloadVault = useCallback(async () => {
     await reloadOpenTabsFromDisk();
     await refreshVault();
-    const [freshSettings, freshProfiles] = await Promise.all([
+    const [freshSettings, freshProfiles, freshBookmarks] = await Promise.all([
       api.getSettings(),
       api.getTerminalProfiles().catch(() => null),
+      api.getBookmarks().catch(() => null),
     ]);
     settingsRef.current = freshSettings;
     setSettings(freshSettings);
@@ -848,7 +956,14 @@ export function App() {
         work.setProfiles(normalized);
       }
     }
-  }, [refreshVault, reloadOpenTabsFromDisk, work.setProfiles]);
+    if (Array.isArray(freshBookmarks)) {
+      const normalized = normalizeBookmarks(freshBookmarks);
+      if (JSON.stringify(normalized) !== JSON.stringify(bookmarksRef.current)) {
+        skipNextBookmarkSaveRef.current = true;
+        setBookmarks(normalized);
+      }
+    }
+  }, [refreshVault, reloadOpenTabsFromDisk, setBookmarks, work.setProfiles]);
 
   const syncVault = useCallback(async () => {
     if (isSyncing) return;
@@ -919,10 +1034,12 @@ export function App() {
         const valid: readonly MainView[] = [
           "notes",
           "apps",
+          "bookmarks",
           "terminal",
           "jobs",
           "usage",
           "monitor",
+          "tools",
           "sync",
           "settings",
         ];
@@ -969,12 +1086,28 @@ export function App() {
   const handleResetPillPosition = useCallback(async () => {
     try {
       const saved = await api.resetPillPosition();
-      setPillConfig(normalizePillConfig(saved));
+      const normalized = normalizePillConfig(saved);
+      pillConfigRef.current = normalized;
+      setPillConfig(normalized);
       notify("info", "Desktop pill position reset next to the system tray");
     } catch (err) {
       notify("error", `Could not reset pill position: ${String(err)}`);
     }
   }, [notify]);
+
+  const handleSnapPillPosition = useCallback(
+    async (dock: PillConfig["dock"]) => {
+      try {
+        const saved = await api.snapPillPosition(dock);
+        const normalized = normalizePillConfig(saved);
+        pillConfigRef.current = normalized;
+        setPillConfig(normalized);
+      } catch (err) {
+        notify("error", `Could not move desktop pill: ${String(err)}`);
+      }
+    },
+    [notify],
+  );
 
   const handleRefreshPillWeather = useCallback(async () => {
     try {
@@ -1015,15 +1148,23 @@ export function App() {
     let active = true;
     (async () => {
       try {
-        const [loadedSettings, tree, status, loadedPill, loadedAutostart, loadedProfiles] =
-          await Promise.all([
-            api.getSettings(),
-            api.getVaultTree(),
-            api.getSyncStatus(),
-            api.getPillConfig().catch(() => defaultPillConfig()),
-            api.getAutostart().catch(() => false),
-            api.getTerminalProfiles().catch(() => null),
-          ]);
+        const [
+          loadedSettings,
+          tree,
+          status,
+          loadedPill,
+          loadedAutostart,
+          loadedProfiles,
+          loadedBookmarks,
+        ] = await Promise.all([
+          api.getSettings(),
+          api.getVaultTree(),
+          api.getSyncStatus(),
+          api.getPillConfig().catch(() => defaultPillConfig()),
+          api.getAutostart().catch(() => false),
+          api.getTerminalProfiles().catch(() => null),
+          api.getBookmarks().catch(() => null),
+        ]);
         if (!active) return;
         settingsRef.current = loadedSettings;
         setSettings(loadedSettings);
@@ -1041,6 +1182,16 @@ export function App() {
           void api.saveTerminalProfiles(profilesRef.current).catch(() => undefined);
         }
         profilesHydratedRef.current = true;
+        if (Array.isArray(loadedBookmarks)) {
+          const normalized = normalizeBookmarks(loadedBookmarks);
+          if (JSON.stringify(normalized) !== JSON.stringify(bookmarksRef.current)) {
+            skipNextBookmarkSaveRef.current = true;
+            setBookmarks(normalized);
+          }
+        } else if (bookmarksRef.current.length > 0) {
+          void api.saveBookmarks(bookmarksRef.current).catch(() => undefined);
+        }
+        bookmarksHydratedRef.current = true;
 
         const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
         if (initial) {
@@ -1068,7 +1219,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [notify, work.setProfiles]);
+  }, [notify, setBookmarks, work.setProfiles]);
 
   useEffect(() => {
     if (!profilesHydratedRef.current) return;
@@ -1086,6 +1237,23 @@ export function App() {
         notify("error", `Failed saving terminal profiles: ${String(err)}`);
       });
   }, [notify, refreshSyncStatus, work.profiles]);
+
+  useEffect(() => {
+    if (!bookmarksHydratedRef.current) return;
+    if (skipNextBookmarkSaveRef.current) {
+      skipNextBookmarkSaveRef.current = false;
+      return;
+    }
+    void api
+      .saveBookmarks(bookmarks)
+      .then(() => {
+        window.clearTimeout(statusTimer.current);
+        statusTimer.current = window.setTimeout(() => void refreshSyncStatus(), 250);
+      })
+      .catch((err) => {
+        notify("error", `Failed saving bookmarks: ${String(err)}`);
+      });
+  }, [bookmarks, notify, refreshSyncStatus]);
 
   useEffect(() => {
     if (!syncOnBoot) return;
@@ -1498,7 +1666,6 @@ export function App() {
         <ActivityRibbon
           menuItems={ribbonMenu}
           mainView={mainView}
-          theme={settings.theme}
           syncIndicator={syncIndicator}
           onSelectNotes={() => {
             if (mainView !== "notes") {
@@ -1516,11 +1683,6 @@ export function App() {
               if (view === "terminal") setTerminalSidebarOpen(true);
             }
           }}
-          onToggleTheme={() =>
-            void updateSettings({
-              theme: nextTheme(settings.theme),
-            })
-          }
         />
 
         {showSidebar && (
@@ -1560,6 +1722,11 @@ export function App() {
                   onOpenExternalTerminal={(path) => {
                     void api
                       .openExternalTerminal(path)
+                      .catch((err) => notify("error", String(err)));
+                  }}
+                  onOpenCodeEditor={(path) => {
+                    void api
+                      .openCodeEditorWindow(path)
                       .catch((err) => notify("error", String(err)));
                   }}
                   onOpenIde={(path, ide) => {
@@ -1632,6 +1799,19 @@ export function App() {
 
           <Suspense fallback={null}>
             {mainView === "apps" && <Apps work={work} />}
+            {mainView === "bookmarks" && (
+              <BookmarksPage
+                bookmarks={bookmarks}
+                syncConnected={Boolean(syncStatus?.connected)}
+                hasSyncRepo={Boolean(syncStatus?.repo)}
+                onChangeBookmarks={setBookmarks}
+                onOpenUrl={(url) => {
+                  void api.openExternalUrl(url).catch((err) => notify("error", String(err)));
+                }}
+                onOpenSync={() => setMainView("sync")}
+                onNotify={notify}
+              />
+            )}
             {mainView === "monitor" && (
               <Monitor
                 visibility={monitorVisibility}
@@ -1641,6 +1821,7 @@ export function App() {
                 onShowAll={showAllMonitorItems}
               />
             )}
+            {mainView === "screenshot" && <ScreenshotPage onNotify={notify} />}
             {mainView === "tools" && (
               <MediaPage
                 initialTool={mediaTool}
@@ -1735,6 +1916,7 @@ export function App() {
                 pillConfig={pillConfig}
                 onUpdatePillConfig={handleUpdatePillConfig}
                 onResetPillPosition={handleResetPillPosition}
+                onSnapPillPosition={handleSnapPillPosition}
                 onRefreshPillWeather={handleRefreshPillWeather}
                 autostartEnabled={autostartEnabled}
                 autostartBusy={autostartBusy}

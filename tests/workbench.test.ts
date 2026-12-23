@@ -40,7 +40,16 @@ import {
 import { mergeDetectedIdes, normalizeIdeEntries, splitIdeArgs } from "../src/lib/ides";
 import { findMatches, findRanges, replaceMatches, replaceRanges } from "../src/lib/search";
 import { fuzzyScore } from "../src/lib/fuzzy";
-import { themes, nextTheme, normalizeLook, presets } from "../src/lib/appearance";
+import {
+  applyThemeToRoot,
+  filterThemes,
+  getThemeMeta,
+  isThemeMode,
+  nextTheme,
+  normalizeLook,
+  THEME_CATALOG,
+  themes,
+} from "../src/lib/appearance";
 import {
   defaultAiUsagePrefs,
   defaultMonitorVisibility,
@@ -123,28 +132,57 @@ test("find and replace preserves literal special characters and UTF-16 offsets",
   expect(replaceRanges(text, hits, 4, "$&")).toBe("✨🚀 $& / $&");
   expect(findRanges("x", "", false)).toEqual([]);
 });
-test("theme cycling covers all palettes and each preset has a matching theme", () => {
+test("theme cycling covers all catalog themes and keyword search filters accurately", () => {
+  expect(themes.length).toBe(THEME_CATALOG.length);
+  expect(themes.length).toBeGreaterThanOrEqual(12);
   let current = themes[0];
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const _theme of themes) {
     seen.add(current);
     current = nextTheme(current);
   }
   expect(seen.size).toBe(themes.length);
   expect(current).toBe(themes[0]);
-  for (const preset of presets) expect(themes).toContain(preset.theme);
+
+  // Every theme validates, has 3 swatches, and has non-empty metadata
+  for (const meta of THEME_CATALOG) {
+    expect(isThemeMode(meta.id)).toBe(true);
+    expect(getThemeMeta(meta.id).label).toBe(meta.label);
+    expect(meta.swatches.length).toBe(3);
+    expect(meta.keywords.length).toBeGreaterThan(0);
+  }
+  expect(isThemeMode("nonexistent")).toBe(false);
+
+  // Keyword search matches labels, polarity, and multi-token queries
+  expect(filterThemes("").length).toBe(THEME_CATALOG.length);
+  expect(filterThemes("dracula").map((t) => t.id)).toContain("dracula");
+  expect(filterThemes("light green").map((t) => t.id)).toContain("sage");
+  expect(filterThemes("dark warm").map((t) => t.id)).toContain("sunset");
+  expect(filterThemes("sakura blossom").map((t) => t.id)).toEqual(["sakura"]);
+  expect(filterThemes("zzzz-no-match")).toEqual([]);
+
+  // applyThemeToRoot sets polarity on data-theme and exact id on data-palette
+  const mockRoot = { dataset: {} as DOMStringMap } as HTMLElement;
+  applyThemeToRoot(mockRoot, "paper");
+  expect(mockRoot.dataset.theme).toBe("light");
+  expect(mockRoot.dataset.palette).toBe("paper");
+  applyThemeToRoot(mockRoot, "nord");
+  expect(mockRoot.dataset.theme).toBe("dark");
+  expect(mockRoot.dataset.palette).toBe("nord");
 });
 
-test("normalizeRibbonMenu preserves valid order, deduplicates, and appends missing items", () => {
+test("normalizeRibbonMenu preserves valid order, deduplicates, drops pinned sync, and appends missing items", () => {
   const defaults = defaultRibbonMenu();
   const normalized = normalizeRibbonMenu([
     { id: "sync", visible: false },
+    { id: "tools", visible: false },
     { id: "unknown", visible: true },
-    { id: "sync", visible: true },
+    { id: "tools", visible: true },
     { id: "monitor" },
   ]);
   expect(normalized.length).toBe(defaults.length);
-  expect(normalized[0]).toEqual({ id: "sync", visible: false });
+  expect(normalized.some((i) => (i.id as string) === "sync")).toBe(false);
+  expect(normalized[0]).toEqual({ id: "tools", visible: false });
   expect(normalized[1]).toEqual({ id: "monitor", visible: true });
   expect(new Set(normalized.map((i) => i.id)).size).toBe(defaults.length);
   expect(normalizeRibbonMenu(null)).toEqual(defaults);
@@ -152,8 +190,8 @@ test("normalizeRibbonMenu preserves valid order, deduplicates, and appends missi
 
 test("reorder, move, and toggle ribbon menu items immutably", () => {
   const initial = defaultRibbonMenu();
-  const afterDropBefore = reorderRibbonMenu(initial, "sync", "notes", "before");
-  expect(afterDropBefore[0].id).toBe("sync");
+  const afterDropBefore = reorderRibbonMenu(initial, "tools", "notes", "before");
+  expect(afterDropBefore[0].id).toBe("tools");
   expect(afterDropBefore[1].id).toBe("notes");
   expect(initial[0].id).toBe("notes");
 
@@ -362,6 +400,9 @@ test("settings sync helpers merge selectively, preserve vaultPath, and validate 
   const exported = serializeExportableSettings(current);
   expect(JSON.parse(exported).vaultPath).toBeNull();
   expect(parseImportedSettings(exported)?.theme).toBe("dark");
+  expect(parseImportedSettings(JSON.stringify({ theme: "dracula" }))?.theme).toBe("dracula");
+  expect(parseImportedSettings(JSON.stringify({ theme: "sakura" }))?.theme).toBe("sakura");
+  expect(parseImportedSettings(JSON.stringify({ theme: "unknown" }))?.theme).toBe("dark");
   expect(parseImportedSettings("not json")).toBeNull();
   expect(parseImportedSettings("[]")).toBeNull();
 

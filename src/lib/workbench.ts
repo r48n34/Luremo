@@ -1,13 +1,15 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppWindow, SquareTerminal, Activity, Clock3, Gauge, Wrench } from "lucide-react";
+import { AppWindow, Bookmark, Camera, SquareTerminal, Activity, Clock3, Gauge, Wrench } from "lucide-react";
 
 export const tools = [
   { id: "apps", name: "Applications", icon: AppWindow },
+  { id: "bookmarks", name: "Bookmarks", icon: Bookmark },
   { id: "terminal", name: "Terminals", icon: SquareTerminal },
   { id: "jobs", name: "Scheduled jobs", icon: Clock3 },
   { id: "usage", name: "AI usage", icon: Gauge },
   { id: "monitor", name: "System monitor", icon: Activity },
+  { id: "screenshot", name: "Screenshots", icon: Camera },
   { id: "tools", name: "Tools", icon: Wrench },
 ] as const;
 export type Tool = (typeof tools)[number]["id"];

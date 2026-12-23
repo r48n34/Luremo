@@ -1,0 +1,364 @@
+import type {
+  HotkeyBinding,
+  ScreenshotConfig,
+  ScreenshotFormat,
+  ScreenshotHistoryItem,
+  ScreenshotHotkeys,
+  ScreenshotMode,
+  SubfolderPattern,
+} from "../types";
+
+export type ScreenshotHotkeyActionId =
+  | "screenshot.region"
+  | "screenshot.lastRegion";
+
+export interface ScreenshotHotkeyMeta {
+  actionId: ScreenshotHotkeyActionId;
+  key: keyof ScreenshotHotkeys;
+  mode: ScreenshotMode;
+  label: string;
+  description: string;
+  defaultBinding: HotkeyBinding;
+}
+
+export const SCREENSHOT_HOTKEY_META: readonly ScreenshotHotkeyMeta[] = [
+  {
+    actionId: "screenshot.region",
+    key: "region",
+    mode: "region",
+    label: "Capture Region",
+    description: "Instantly freeze screen and drag-select an area",
+    defaultBinding: { enabled: true, shortcut: "CmdOrCtrl+Alt+S" },
+  },
+  {
+    actionId: "screenshot.lastRegion",
+    key: "lastRegion",
+    mode: "lastRegion",
+    label: "Capture Last Region",
+    description: "Re-capture the exact bounds of the last region shot",
+    defaultBinding: { enabled: false, shortcut: "" },
+  },
+] as const;
+
+export const SCREENSHOT_DELAY_OPTIONS = [0, 1, 2, 3, 5, 10] as const;
+
+export const SCREENSHOT_FORMAT_OPTIONS: readonly {
+  id: ScreenshotFormat;
+  label: string;
+  ext: string;
+  hint: string;
+}[] = [
+  { id: "png", label: "PNG", ext: "png", hint: "Lossless, crisp text & UI" },
+  { id: "jpeg", label: "JPEG", ext: "jpg", hint: "Smaller files with quality slider" },
+  { id: "webp", label: "WebP", ext: "webp", hint: "Lossless WebP (pure Rust)" },
+] as const;
+
+export const SUBFOLDER_OPTIONS: readonly {
+  id: SubfolderPattern;
+  label: string;
+  example: string;
+}[] = [
+  { id: "none", label: "None (flat folder)", example: "" },
+  { id: "yearMonth", label: "YYYY-MM", example: "2026-12" },
+  { id: "yearSlashMonth", label: "YYYY/MM", example: "2026/12" },
+  { id: "yearMonthDay", label: "YYYY-MM-DD", example: "2026-12-23" },
+] as const;
+
+export const FILENAME_TOKENS: readonly {
+  token: string;
+  label: string;
+  example: string;
+}[] = [
+  { token: "%y", label: "Year", example: "2026" },
+  { token: "%mo", label: "Month", example: "12" },
+  { token: "%d", label: "Day", example: "23" },
+  { token: "%h", label: "Hour", example: "15" },
+  { token: "%mi", label: "Minute", example: "04" },
+  { token: "%s", label: "Second", example: "09" },
+  { token: "%mode", label: "Mode", example: "region" },
+  { token: "%w", label: "Width", example: "1920" },
+  { token: "%hpx", label: "Height", example: "1080" },
+  { token: "%rand", label: "Random Hex", example: "ab12" },
+] as const;
+
+export function defaultScreenshotConfig(): ScreenshotConfig {
+  return {
+    copyImageToClipboard: true,
+    saveToFile: true,
+    copyFilePathToClipboard: false,
+    showNotification: true,
+    hideMainWindow: true,
+    includeCursor: false,
+    delaySecs: 0,
+    regionShowCrosshair: true,
+    regionShowMagnifier: true,
+    regionDimBackground: true,
+    saveDir: null,
+    subfolderPattern: "yearMonth",
+    filenamePattern: "screenshot_%y-%mo-%d_%h-%mi-%s",
+    format: "png",
+    jpegQuality: 90,
+    duplicateAction: "appendNumber",
+    lastRegion: null,
+    hotkeys: {
+      region: { enabled: true, shortcut: "CmdOrCtrl+Alt+S" },
+      lastRegion: { enabled: false, shortcut: "" },
+    },
+  };
+}
+
+export function getScreenshotModeLabel(mode: ScreenshotMode): string {
+  switch (mode) {
+    case "region":
+      return "Region";
+    case "lastRegion":
+      return "Last region";
+  }
+}
+
+export function formatExt(format: ScreenshotFormat): string {
+  return format === "jpeg" ? "jpg" : format;
+}
+
+export function sanitizePreviewSegment(raw: string, maxChars = 120): string {
+  const replaced = raw.replace(/[\x00-\x1f<>:"/\\|?*]/g, "_");
+  const collapsed = replaced.trim().split(/\s+/).join("_");
+  const trimmed = collapsed.replace(/^[. _]+|[. _]+$/g, "");
+  const shortened = trimmed.slice(0, maxChars).replace(/^[. _]+|[. _]+$/g, "");
+  if (!shortened) return "screenshot";
+  const stem = shortened.toUpperCase().split(".")[0];
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem)) {
+    return `_${shortened}`;
+  }
+  return shortened;
+}
+
+export function formatSubfolderPreview(pattern: SubfolderPattern, now = new Date()): string {
+  const y = String(now.getFullYear());
+  const mo = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  switch (pattern) {
+    case "none":
+      return "";
+    case "yearMonth":
+      return `${y}-${mo}`;
+    case "yearSlashMonth":
+      return `${y}/${mo}`;
+    case "yearMonthDay":
+      return `${y}-${mo}-${d}`;
+  }
+}
+
+export function previewFilenamePattern(
+  config: Pick<ScreenshotConfig, "filenamePattern" | "subfolderPattern" | "format">,
+  options?: {
+    now?: Date;
+    mode?: ScreenshotMode;
+    width?: number;
+    height?: number;
+    randHex?: string;
+  },
+): string {
+  const now = options?.now ?? new Date();
+  const modeToken = "region";
+  const width = options?.width ?? 1920;
+  const height = options?.height ?? 1080;
+  const rand = options?.randHex ?? "ab12";
+
+  const y = String(now.getFullYear());
+  const mo = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  const h = String(now.getHours()).padStart(2, "0");
+  const mi = String(now.getMinutes()).padStart(2, "0");
+  const s = String(now.getSeconds()).padStart(2, "0");
+
+  const rawPattern = config.filenamePattern.trim() || "screenshot_%y-%mo-%d_%h-%mi-%s";
+  const tokenMap: Record<string, string> = {
+    "%mode": modeToken,
+    "%rand": rand,
+    "%hpx": String(height),
+    "%mo": mo,
+    "%mi": mi,
+    "%y": y,
+    "%d": d,
+    "%h": h,
+    "%s": s,
+    "%w": String(width),
+  };
+  const expanded = rawPattern.replace(
+    /%mode|%rand|%hpx|%mo|%mi|%y|%d|%h|%s|%w/g,
+    (match) => tokenMap[match] ?? match,
+  );
+
+  const file = `${sanitizePreviewSegment(expanded, 120)}.${formatExt(config.format)}`;
+  const sub = formatSubfolderPreview(config.subfolderPattern, now);
+  return sub ? `${sub}/${file}` : file;
+}
+
+export function normalizeShortcutKey(raw: string): string {
+  return raw
+    .split("+")
+    .map((part) => {
+      const t = part.trim().toLowerCase();
+      if (
+        t === "ctrl" ||
+        t === "control" ||
+        t === "cmd" ||
+        t === "command" ||
+        t === "super" ||
+        t === "cmdorctrl" ||
+        t === "commandorcontrol"
+      ) {
+        return "cmdorctrl";
+      }
+      if (t === "option" || t === "alt") return "alt";
+      if (t === "shift") return "shift";
+      return t;
+    })
+    .filter(Boolean)
+    .join("+");
+}
+
+export function findHotkeyConflicts(
+  hotkeys: ScreenshotHotkeys,
+  scratchpadShortcut?: string | null,
+): Record<string, string> {
+  const conflicts: Record<string, string> = {};
+  const entries: { id: string; label: string; norm: string }[] = [];
+
+  for (const meta of SCREENSHOT_HOTKEY_META) {
+    const binding = hotkeys[meta.key];
+    if (!binding.enabled || !binding.shortcut.trim()) continue;
+    const norm = normalizeShortcutKey(binding.shortcut);
+    if (!norm) continue;
+    entries.push({ id: meta.actionId, label: meta.label, norm });
+  }
+
+  if (scratchpadShortcut && scratchpadShortcut.trim()) {
+    entries.push({
+      id: "scratchpad",
+      label: "Global Scratchpad",
+      norm: normalizeShortcutKey(scratchpadShortcut),
+    });
+  }
+
+  for (const entry of entries) {
+    if (entry.id === "scratchpad") continue;
+    const dup = entries.find((other) => other.id !== entry.id && other.norm === entry.norm);
+    if (dup) {
+      conflicts[entry.id] = `Conflicts with ${dup.label}`;
+    }
+  }
+  return conflicts;
+}
+
+export function formatAcceleratorForDisplay(raw: string): string {
+  if (!raw.trim()) return "Unbound";
+  const isMac =
+    typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
+  return raw
+    .split("+")
+    .map((p) => {
+      const t = p.trim();
+      const low = t.toLowerCase();
+      if (low === "cmdorctrl" || low === "commandorcontrol") return isMac ? "Cmd" : "Ctrl";
+      if (low === "alt" || low === "option") return isMac ? "Option" : "Alt";
+      if (low === "shift") return "Shift";
+      if (low === "space") return "Space";
+      return t.length === 1 ? t.toUpperCase() : t;
+    })
+    .join(" + ");
+}
+
+const SPECIAL_KEY_MAP: Record<string, string> = {
+  " ": "Space",
+  PrintScreen: "PrintScreen",
+  Escape: "Escape",
+  Enter: "Enter",
+  Tab: "Tab",
+  Backspace: "Backspace",
+  Delete: "Delete",
+  Insert: "Insert",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+};
+
+export function keyboardEventToAccelerator(e: {
+  key: string;
+  code?: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): string | null {
+  const key = e.key;
+  if (key === "Control" || key === "Shift" || key === "Alt" || key === "Meta") {
+    return null;
+  }
+
+  let mainKey: string | null = null;
+  if (key in SPECIAL_KEY_MAP) {
+    mainKey = SPECIAL_KEY_MAP[key];
+  } else if (/^F([1-9]|1[0-9]|2[0-4])$/i.test(key)) {
+    mainKey = key.toUpperCase();
+  } else if (e.code && /^Key[A-Z]$/.test(e.code)) {
+    mainKey = e.code.slice(3).toUpperCase();
+  } else if (e.code && /^Digit[0-9]$/.test(e.code)) {
+    mainKey = e.code.slice(5);
+  } else if (key.length === 1 && /^[a-z0-9]$/i.test(key)) {
+    mainKey = key.toUpperCase();
+  } else {
+    return null;
+  }
+
+  const mods: string[] = [];
+  if (e.ctrlKey || e.metaKey) mods.push("CmdOrCtrl");
+  if (e.altKey) mods.push("Alt");
+  if (e.shiftKey) mods.push("Shift");
+
+  const isStandaloneAllowed =
+    /^F([1-9]|1[0-9]|2[0-4])$/.test(mainKey) || mainKey === "PrintScreen";
+  if (mods.length === 0 && !isStandaloneAllowed) {
+    return null;
+  }
+
+  return [...mods, mainKey].join("+");
+}
+
+export function filterScreenshotHistory(
+  items: readonly ScreenshotHistoryItem[],
+  query: string,
+  filter: "all" | "missing",
+): ScreenshotHistoryItem[] {
+  const q = query.trim().toLowerCase();
+  return items.filter((item) => {
+    if (filter === "missing" && (item.fileExists || !item.filePath)) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      item.fileName.toLowerCase().includes(q) ||
+      (item.filePath?.toLowerCase().includes(q) ?? false) ||
+      item.format.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function formatScreenshotTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}

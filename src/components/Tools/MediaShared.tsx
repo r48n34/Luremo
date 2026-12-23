@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
-import { FolderOpen, Trash2, Upload, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { filterSupportedPaths } from "../../lib/mediaTools";
+import { FolderOpen, Plus, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { filterSupportedPaths, formatBytes } from "../../lib/mediaTools";
 import { api } from "../../lib/tauri";
 import { useLocal } from "../../lib/workbench";
 import type { MediaFileInfo, MediaJobProgressEvent, MediaKind } from "../../types";
@@ -174,43 +174,124 @@ export function useMediaQueue({
   };
 }
 
-interface MediaQueueCardProps {
+export function getFolderDisplayName(path: string | null, isCustom: boolean): string {
+  if (!path) return "Downloads";
+  const normalized = path.replace(/[\\/]+$/, "");
+  const parts = normalized.split(/[\\/]/).filter(Boolean);
+  const tail = parts[parts.length - 1] ?? path;
+  if (!isCustom) return `${tail} (default)`;
+  return tail;
+}
+
+export function summarizeQueue(items: QueuedMediaItem[]): string {
+  if (items.length === 0) return "No files added yet";
+  const done = items.filter((item) => item.status === "done").length;
+  const failed = items.filter((item) => item.status === "error").length;
+  const cancelled = items.filter((item) => item.status === "cancelled").length;
+  const running = items.filter((item) => item.status === "running").length;
+  const ready = items.filter((item) => item.status === "ready").length;
+
+  const parts: string[] = [];
+  if (running > 0) parts.push(`${running} processing`);
+  if (done > 0) parts.push(`${done} done`);
+  if (failed > 0) parts.push(`${failed} failed`);
+  if (cancelled > 0) parts.push(`${cancelled} cancelled`);
+  if (ready > 0) parts.push(`${ready} ready`);
+  return parts.join(" · ");
+}
+
+interface MediaFilesStageProps {
   ariaLabel: string;
+  emptyIcon: ReactNode;
+  emptyTitle: string;
+  emptyFormats: string;
+  isDragOver: boolean;
   items: QueuedMediaItem[];
-  readyCount: number;
   isBusy: boolean;
   revealTitle: string;
+  minProgressBarWidth: number;
   renderDetail: (item: QueuedMediaItem) => string;
   renderRunningLabel: (item: QueuedMediaItem) => string;
-  minProgressBarWidth: number;
+  onBrowse: () => void;
+  onClear: () => void;
   onRemove: (path: string) => void;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
 }
 
-export function MediaQueueCard({
+export function MediaFilesStage({
   ariaLabel,
+  emptyIcon,
+  emptyTitle,
+  emptyFormats,
+  isDragOver,
   items,
-  readyCount,
   isBusy,
   revealTitle,
+  minProgressBarWidth,
   renderDetail,
   renderRunningLabel,
-  minProgressBarWidth,
+  onBrowse,
+  onClear,
   onRemove,
   onNotify,
-}: MediaQueueCardProps) {
-  if (items.length === 0) return null;
-  const doneCount = items.filter((item) => item.status === "done").length;
+}: MediaFilesStageProps) {
+  if (items.length === 0) {
+    return (
+      <button
+        type="button"
+        className={`media-dropzone ${isDragOver ? "is-drag-over" : ""}`}
+        onClick={onBrowse}
+        disabled={isBusy}
+      >
+        <span className="media-dropzone-icon" aria-hidden="true">
+          {emptyIcon}
+        </span>
+        <span className="media-dropzone-copy">
+          <strong>{emptyTitle}</strong>
+          <small>{emptyFormats}</small>
+          <small className="media-dropzone-sub">Local processing with no file size limit</small>
+        </span>
+        <span className="media-dropzone-btn" aria-hidden="true">
+          <Upload size={13} /> Browse files
+        </span>
+      </button>
+    );
+  }
+
+  const totalBytes = items.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
 
   return (
-    <div className="media-queue-card" aria-label={ariaLabel}>
+    <section
+      className={`media-queue-panel ${isDragOver ? "is-drag-over" : ""}`}
+      aria-label={ariaLabel}
+    >
       <div className="media-queue-head">
-        <span>{items.length} file(s) attached</span>
-        <small>
-          {doneCount > 0 ? `${doneCount} done · ` : ""}
-          {readyCount} ready
-        </small>
+        <div className="media-queue-summary">
+          <strong>
+            {items.length} {items.length === 1 ? "file" : "files"}
+          </strong>
+          {totalBytes > 0 && <span>{formatBytes(totalBytes)}</span>}
+        </div>
+        <div className="media-queue-head-actions">
+          <button
+            type="button"
+            className="aui-btn aui-btn-sm"
+            disabled={isBusy}
+            onClick={onBrowse}
+          >
+            <Plus size={13} /> Add files
+          </button>
+          <button
+            type="button"
+            className="media-text-btn"
+            disabled={isBusy}
+            onClick={onClear}
+          >
+            Clear
+          </button>
+        </div>
       </div>
+
       <div className="media-queue-list">
         {items.map((item) => (
           <div className={`media-queue-row is-${item.status}`} key={item.path}>
@@ -220,52 +301,60 @@ export function MediaQueueCard({
               {item.jobError && item.status !== "cancelled" && (
                 <span className="media-queue-error">{item.jobError}</span>
               )}
-              {item.status === "running" && (
-                <div className="media-progress-bar" aria-hidden="true">
-                  <div style={{ width: `${Math.max(minProgressBarWidth, item.progress)}%` }} />
-                </div>
-              )}
             </div>
-            <span className={`media-status-badge is-${item.status}`}>
-              {item.status === "ready"
-                ? "Ready"
-                : item.status === "running"
-                  ? renderRunningLabel(item)
-                  : item.status === "done"
-                    ? "Done"
-                    : item.status === "cancelled"
-                      ? "Cancelled"
-                      : "Error"}
-            </span>
-            {item.outputPath && (
+
+            <div className="media-queue-right">
+              <span className={`media-status-text is-${item.status}`}>
+                {item.status === "ready"
+                  ? "Ready"
+                  : item.status === "running"
+                    ? renderRunningLabel(item)
+                    : item.status === "done"
+                      ? "Done"
+                      : item.status === "cancelled"
+                        ? "Cancelled"
+                        : "Error"}
+              </span>
+              {item.outputPath && (
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  title={revealTitle}
+                  aria-label={revealTitle}
+                  onClick={() =>
+                    void api
+                      .revealMediaInOs(item.outputPath!)
+                      .catch((err) => onNotify("error", String(err)))
+                  }
+                >
+                  <FolderOpen size={14} />
+                </button>
+              )}
               <button
                 type="button"
                 className="aui-icon-btn"
-                title={revealTitle}
-                aria-label={revealTitle}
-                onClick={() =>
-                  void api
-                    .revealMediaInOs(item.outputPath!)
-                    .catch((err) => onNotify("error", String(err)))
-                }
+                title="Remove from queue"
+                aria-label={`Remove ${item.name}`}
+                disabled={isBusy}
+                onClick={() => onRemove(item.path)}
               >
-                <FolderOpen size={14} />
+                <X size={14} />
               </button>
+            </div>
+
+            {item.status === "running" && (
+              <div className="media-row-progress" aria-hidden="true">
+                <div style={{ width: `${Math.max(minProgressBarWidth, item.progress)}%` }} />
+              </div>
             )}
-            <button
-              type="button"
-              className="aui-icon-btn"
-              title="Remove from queue"
-              aria-label={`Remove ${item.name}`}
-              disabled={isBusy}
-              onClick={() => onRemove(item.path)}
-            >
-              <X size={14} />
-            </button>
           </div>
         ))}
       </div>
-    </div>
+
+      {isDragOver && (
+        <div className="media-drop-hint-bar">Release to add files to queue</div>
+      )}
+    </section>
   );
 }
 
@@ -324,7 +413,7 @@ export function useMediaOutputDir(
   };
 }
 
-interface MediaOutputRowProps {
+interface MediaOutputControlProps {
   outputDir: string | null;
   isCustom: boolean;
   overwrite: boolean;
@@ -335,7 +424,7 @@ interface MediaOutputRowProps {
   onChangeOverwrite: (next: boolean) => void;
 }
 
-export function MediaOutputRow({
+export function MediaOutputControl({
   outputDir,
   isCustom,
   overwrite,
@@ -344,46 +433,48 @@ export function MediaOutputRow({
   onResetOutputDir,
   onOpenOutputDir,
   onChangeOverwrite,
-}: MediaOutputRowProps) {
-  const displayLabel = outputDir ?? "Downloads folder";
+}: MediaOutputControlProps) {
+  const folderName = getFolderDisplayName(outputDir, isCustom);
+
   return (
-    <div className="media-output-row">
-      <div className="media-output-dest">
-        <small>
-          Export folder:{" "}
-          <strong title={displayLabel}>
-            {displayLabel}
-            {!isCustom && outputDir ? " (Downloads)" : ""}
-          </strong>
-        </small>
-        <button
-          type="button"
-          className="aui-btn aui-btn-sm"
-          disabled={disabled}
-          onClick={onPickOutputDir}
-        >
-          <FolderOpen size={13} /> Choose folder…
-        </button>
-        {outputDir && (
-          <button
-            type="button"
-            className="aui-btn aui-btn-sm"
-            onClick={onOpenOutputDir}
-          >
-            Open
-          </button>
-        )}
-        {isCustom && (
+    <div className="media-inspector-group">
+      <span className="media-inspector-label">Save to</span>
+      <div className="media-dest-line">
+        <span className="media-dest-path" title={outputDir ?? "Downloads folder"}>
+          {folderName}
+        </span>
+        <div className="media-dest-actions">
           <button
             type="button"
             className="aui-btn aui-btn-sm"
             disabled={disabled}
-            onClick={onResetOutputDir}
+            onClick={onPickOutputDir}
           >
-            Reset to Downloads
+            Choose…
           </button>
-        )}
+          {outputDir && (
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title="Open export folder"
+              aria-label="Open export folder"
+              onClick={onOpenOutputDir}
+            >
+              <FolderOpen size={14} />
+            </button>
+          )}
+        </div>
       </div>
+      {isCustom && (
+        <button
+          type="button"
+          className="media-text-btn media-reset-dest"
+          disabled={disabled}
+          onClick={onResetOutputDir}
+        >
+          Reset to Downloads
+        </button>
+      )}
       <label className="media-check">
         <input
           type="checkbox"
@@ -391,64 +482,50 @@ export function MediaOutputRow({
           disabled={disabled}
           onChange={(e) => onChangeOverwrite(e.target.checked)}
         />
-        <span>Overwrite existing</span>
+        <span>Overwrite existing files</span>
       </label>
     </div>
   );
 }
 
-interface MediaActionFooterProps {
-  hasItems: boolean;
+interface MediaSubmitBarProps {
+  summary: string;
   isBusy: boolean;
   submitDisabled: boolean;
   submitLabel: string;
-  onClear: () => void;
   onCancel: () => void;
   onSubmit: () => void;
 }
 
-export function MediaActionFooter({
-  hasItems,
+export function MediaSubmitBar({
+  summary,
   isBusy,
   submitDisabled,
   submitLabel,
-  onClear,
   onCancel,
   onSubmit,
-}: MediaActionFooterProps) {
+}: MediaSubmitBarProps) {
   return (
-    <>
-      <div className="media-action-note">
-        Everything runs locally in Rust runtime, files never leave this device.
-      </div>
-      <footer className="media-action-footer">
+    <div className="media-inspector-footer">
+      <span className="media-inspector-summary">{summary}</span>
+      {isBusy ? (
         <button
           type="button"
-          className="aui-btn"
-          disabled={!hasItems || isBusy}
-          onClick={onClear}
+          className="aui-btn aui-btn-danger media-submit-btn"
+          onClick={onCancel}
         >
-          <Trash2 size={14} /> Clear queue
+          <X size={14} /> Cancel
         </button>
-        {isBusy ? (
-          <button
-            type="button"
-            className="aui-btn aui-btn-danger"
-            onClick={onCancel}
-          >
-            <X size={14} /> Cancel
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="aui-btn aui-btn-primary"
-            disabled={submitDisabled}
-            onClick={onSubmit}
-          >
-            <Upload size={14} /> {submitLabel}
-          </button>
-        )}
-      </footer>
-    </>
+      ) : (
+        <button
+          type="button"
+          className="aui-btn aui-btn-primary media-submit-btn"
+          disabled={submitDisabled}
+          onClick={onSubmit}
+        >
+          {submitLabel}
+        </button>
+      )}
+    </div>
   );
 }

@@ -1,9 +1,18 @@
 import type { MachineStats } from "./preferences";
 import type {
+  PillAnimation,
+  PillAnimationSpeed,
   PillAudioSample,
+  PillBorderStyle,
   PillConfig,
+  PillDockPreset,
+  PillFontStyle,
   PillItemId,
   PillItems,
+  PillOrientation,
+  PillPanelSectionId,
+  PillShape,
+  PillSize,
   PillStyle,
   TempUnit,
 } from "../types";
@@ -16,6 +25,7 @@ export interface PillStylePresetMeta {
   swatchBorder: string;
   swatchInk: string;
   swatchAccent: string;
+  recommendedAnimation?: PillAnimation;
 }
 
 export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
@@ -27,6 +37,77 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
     swatchBorder: "rgba(165, 180, 252, 0.35)",
     swatchInk: "#f8fafc",
     swatchAccent: "#5eead4",
+    recommendedAnimation: "starlight",
+  },
+  {
+    id: "aurora",
+    label: "Aurora",
+    description: "Northern-lights emerald, teal & violet",
+    swatchBg: "linear-gradient(120deg, #061821 0%, #0d4b4a 38%, #1e3a8a 72%, #4c1d95 100%)",
+    swatchBorder: "rgba(94, 234, 212, 0.44)",
+    swatchInk: "#ecfeff",
+    swatchAccent: "#5eead4",
+    recommendedAnimation: "aurora",
+  },
+  {
+    id: "cyberpunk",
+    label: "Cyberpunk",
+    description: "Obsidian neon magenta & electric cyan",
+    swatchBg: "linear-gradient(125deg, #0c0618 0%, #2b0b38 52%, #0e2444 100%)",
+    swatchBorder: "rgba(244, 114, 182, 0.55)",
+    swatchInk: "#fdf4ff",
+    swatchAccent: "#22d3ee",
+    recommendedAnimation: "border-beam",
+  },
+  {
+    id: "sakura",
+    label: "Sakura",
+    description: "Twilight plum & cherry blossom rose",
+    swatchBg: "linear-gradient(120deg, #271224 0%, #59203f 54%, #9d3b66 100%)",
+    swatchBorder: "rgba(251, 207, 232, 0.45)",
+    swatchInk: "#fff1f2",
+    swatchAccent: "#fbcfe8",
+    recommendedAnimation: "starlight",
+  },
+  {
+    id: "glass",
+    label: "Frosted Glass",
+    description: "Translucent crystal with specular edge",
+    swatchBg: "linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.16) 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.42)",
+    swatchInk: "#f8fafc",
+    swatchAccent: "#e0f2fe",
+    recommendedAnimation: "shimmer",
+  },
+  {
+    id: "terminal",
+    label: "Terminal",
+    description: "Retro phosphor-green CRT console",
+    swatchBg: "linear-gradient(180deg, #071109 0%, #030804 100%)",
+    swatchBorder: "rgba(74, 222, 128, 0.45)",
+    swatchInk: "#bbf7d0",
+    swatchAccent: "#4ade80",
+    recommendedAnimation: "breathe",
+  },
+  {
+    id: "ember",
+    label: "Ember",
+    description: "Charcoal slate with molten amber glow",
+    swatchBg: "linear-gradient(120deg, #160c0a 0%, #431407 52%, #9a3412 100%)",
+    swatchBorder: "rgba(251, 146, 60, 0.45)",
+    swatchInk: "#fff7ed",
+    swatchAccent: "#fb923c",
+    recommendedAnimation: "aurora",
+  },
+  {
+    id: "lavender",
+    label: "Lavender",
+    description: "Dreamy dusty iris & lilac twilight",
+    swatchBg: "linear-gradient(125deg, #1c1733 0%, #3730a3 55%, #6d28d9 100%)",
+    swatchBorder: "rgba(216, 180, 254, 0.45)",
+    swatchInk: "#f5f3ff",
+    swatchAccent: "#d8b4fe",
+    recommendedAnimation: "shimmer",
   },
   {
     id: "dark",
@@ -72,6 +153,7 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
     swatchBorder: "rgba(253, 186, 116, 0.42)",
     swatchInk: "#fff7ed",
     swatchAccent: "#fde047",
+    recommendedAnimation: "aurora",
   },
   {
     id: "forest",
@@ -81,6 +163,15 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
     swatchBorder: "rgba(99, 198, 155, 0.4)",
     swatchInk: "#ecfdf5",
     swatchAccent: "#6ee7b7",
+  },
+  {
+    id: "minimal",
+    label: "Minimal Slate",
+    description: "Ultra-clean monochrome hairline",
+    swatchBg: "linear-gradient(180deg, #20232a 0%, #181b20 100%)",
+    swatchBorder: "rgba(226, 232, 240, 0.24)",
+    swatchInk: "#e2e8f0",
+    swatchAccent: "#94a3b8",
   },
   {
     id: "theme",
@@ -93,10 +184,196 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
   },
 ] as const;
 
+export interface PillOptionMeta<T extends string> {
+  id: T;
+  label: string;
+  description: string;
+}
+
+export const PILL_SHAPES: readonly PillOptionMeta<PillShape>[] = [
+  { id: "capsule", label: "Capsule", description: "Classic full-rounded pill" },
+  { id: "rounded", label: "Rounded", description: "Smooth rectangular bar" },
+  { id: "squircle", label: "Squircle", description: "Soft sculpted modern corners" },
+  { id: "sharp", label: "Sharp", description: "Crisp architectural bar" },
+  { id: "chamfer", label: "Chamfer", description: "Bevelled HUD / sci-fi corners" },
+  { id: "split", label: "Split Chips", description: "Detached floating island pods" },
+] as const;
+
+export const PILL_ORIENTATIONS: readonly PillOptionMeta<PillOrientation>[] = [
+  { id: "horizontal", label: "Horizontal", description: "Single-row bar" },
+  { id: "vertical", label: "Vertical", description: "Stacked edge sidebar" },
+] as const;
+
+export const PILL_SIZES: readonly PillOptionMeta<PillSize>[] = [
+  { id: "compact", label: "Compact", description: "Slim low-profile readout" },
+  { id: "comfortable", label: "Standard", description: "Balanced default scale" },
+  { id: "large", label: "Large", description: "Bold easy-to-glance display" },
+] as const;
+
+export const PILL_ANIMATIONS: readonly PillOptionMeta<PillAnimation>[] = [
+  { id: "none", label: "Static", description: "No idle motion" },
+  { id: "aurora", label: "Aurora Flow", description: "Slowly drifting color gradient" },
+  { id: "shimmer", label: "Shimmer", description: "Periodic diagonal light sheen" },
+  { id: "breathe", label: "Breathe", description: "Calm pulsing border & glow" },
+  { id: "border-beam", label: "Border Beam", description: "Traveling rim highlight" },
+  { id: "starlight", label: "Starlight", description: "Twinkling ambient sparkles" },
+  { id: "pulse-sync", label: "Load Pulse", description: "Glow responds to CPU load" },
+] as const;
+
+export const PILL_ANIMATION_SPEEDS: readonly PillOptionMeta<PillAnimationSpeed>[] = [
+  { id: "slow", label: "Calm", description: "Relaxed slow cadence" },
+  { id: "normal", label: "Normal", description: "Balanced smooth motion" },
+  { id: "fast", label: "Lively", description: "Energetic faster cycle" },
+] as const;
+
+export const PILL_BORDER_STYLES: readonly PillOptionMeta<PillBorderStyle>[] = [
+  { id: "subtle", label: "Subtle", description: "Crisp hairline border" },
+  { id: "glow", label: "Glow", description: "Soft luminous outer halo" },
+  { id: "accent", label: "Accent", description: "Vibrant themed outline" },
+  { id: "none", label: "None", description: "Frameless edge-less look" },
+] as const;
+
+export const PILL_FONT_STYLES: readonly PillOptionMeta<PillFontStyle>[] = [
+  { id: "sans", label: "Sans", description: "Clean geometric UI font" },
+  { id: "mono", label: "Mono", description: "Technical HUD monospace" },
+  { id: "display", label: "Display", description: "Wide bold numerals" },
+] as const;
+
+export const PILL_DOCK_PRESETS: readonly PillOptionMeta<PillDockPreset>[] = [
+  { id: "top-left", label: "Top Left", description: "Upper-left corner" },
+  { id: "top-center", label: "Top Center", description: "Top edge centered" },
+  { id: "top-right", label: "Top Right", description: "Upper-right corner" },
+  { id: "middle-left", label: "Left Edge", description: "Centered on left edge" },
+  { id: "taskbar", label: "Taskbar", description: "Docked next to Windows tray" },
+  { id: "middle-right", label: "Right Edge", description: "Centered on right edge" },
+  { id: "bottom-left", label: "Bottom Left", description: "Lower-left corner" },
+  { id: "bottom-center", label: "Bottom Center", description: "Bottom edge centered" },
+  { id: "bottom-right", label: "Bottom Right", description: "Lower-right corner" },
+] as const;
+
+export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] = [
+  { id: "monitor", label: "System monitor", description: "CPU, GPU, RAM, network, disks & weather" },
+  { id: "usage", label: "AI usage", description: "Active provider quota & alert status" },
+  { id: "notes", label: "Notes Vault", description: "Recent notes & vault count" },
+  { id: "bookmarks", label: "Bookmarks", description: "Pinned & saved websites" },
+  { id: "terminal", label: "Terminals", description: "Saved profiles & quick jump" },
+  { id: "apps", label: "Applications", description: "Quick launch to app shortcuts" },
+  { id: "jobs", label: "Scheduled jobs", description: "Quick access to automation jobs" },
+  { id: "tools", label: "Tools", description: "Media converters, audio & dev utilities" },
+  { id: "sync", label: "GitHub Sync", description: "Repo status & last backup time" },
+] as const;
+
+export const DEFAULT_PILL_PANEL_SECTIONS: readonly PillPanelSectionId[] = [
+  "monitor",
+  "usage",
+  "notes",
+] as const;
+
+const PILL_PANEL_SECTION_IDS = new Set<string>(PILL_PANEL_SECTIONS.map((s) => s.id));
+
+export function normalizePillPanelSections(raw: unknown): PillPanelSectionId[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_PILL_PANEL_SECTIONS];
+  const seen = new Set<PillPanelSectionId>();
+  const out: PillPanelSectionId[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !PILL_PANEL_SECTION_IDS.has(item)) continue;
+    const id = item as PillPanelSectionId;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.length > 0 ? out : ["monitor"];
+}
+
+export function togglePillPanelSection(
+  current: readonly PillPanelSectionId[],
+  id: PillPanelSectionId,
+): PillPanelSectionId[] {
+  if (current.includes(id)) {
+    if (current.length <= 1) return [...current];
+    return current.filter((item) => item !== id);
+  }
+  return [...current, id];
+}
+
+export function movePillPanelSection(
+  current: readonly PillPanelSectionId[],
+  id: PillPanelSectionId,
+  delta: -1 | 1,
+): PillPanelSectionId[] {
+  const idx = current.indexOf(id);
+  if (idx === -1) return [...current];
+  const target = idx + delta;
+  if (target < 0 || target >= current.length) return [...current];
+  const next = [...current];
+  const [moved] = next.splice(idx, 1);
+  next.splice(target, 0, moved);
+  return next;
+}
+
 const PILL_STYLE_IDS = new Set<string>(PILL_STYLE_PRESETS.map((p) => p.id));
+const PILL_SHAPE_IDS = new Set<string>(PILL_SHAPES.map((p) => p.id));
+const PILL_ORIENTATION_IDS = new Set<string>(PILL_ORIENTATIONS.map((p) => p.id));
+const PILL_SIZE_IDS = new Set<string>(PILL_SIZES.map((p) => p.id));
+const PILL_ANIMATION_IDS = new Set<string>(PILL_ANIMATIONS.map((p) => p.id));
+const PILL_ANIMATION_SPEED_IDS = new Set<string>(PILL_ANIMATION_SPEEDS.map((p) => p.id));
+const PILL_BORDER_STYLE_IDS = new Set<string>(PILL_BORDER_STYLES.map((p) => p.id));
+const PILL_FONT_STYLE_IDS = new Set<string>(PILL_FONT_STYLES.map((p) => p.id));
+const PILL_DOCK_IDS = new Set<string>(PILL_DOCK_PRESETS.map((p) => p.id));
+
+export const PILL_MIN_OPACITY = 55;
+export const PILL_MAX_OPACITY = 100;
 
 export function normalizePillStyle(raw: unknown): PillStyle {
   return typeof raw === "string" && PILL_STYLE_IDS.has(raw) ? (raw as PillStyle) : "cosmic";
+}
+
+export function normalizePillShape(raw: unknown): PillShape {
+  return typeof raw === "string" && PILL_SHAPE_IDS.has(raw) ? (raw as PillShape) : "capsule";
+}
+
+export function normalizePillOrientation(raw: unknown): PillOrientation {
+  return typeof raw === "string" && PILL_ORIENTATION_IDS.has(raw)
+    ? (raw as PillOrientation)
+    : "horizontal";
+}
+
+export function normalizePillDock(raw: unknown): PillDockPreset {
+  return typeof raw === "string" && PILL_DOCK_IDS.has(raw) ? (raw as PillDockPreset) : "taskbar";
+}
+
+export function normalizePillSize(raw: unknown): PillSize {
+  return typeof raw === "string" && PILL_SIZE_IDS.has(raw) ? (raw as PillSize) : "comfortable";
+}
+
+export function normalizePillAnimation(raw: unknown): PillAnimation {
+  return typeof raw === "string" && PILL_ANIMATION_IDS.has(raw) ? (raw as PillAnimation) : "none";
+}
+
+export function normalizePillAnimationSpeed(raw: unknown): PillAnimationSpeed {
+  return typeof raw === "string" && PILL_ANIMATION_SPEED_IDS.has(raw)
+    ? (raw as PillAnimationSpeed)
+    : "normal";
+}
+
+export function normalizePillBorderStyle(raw: unknown): PillBorderStyle {
+  return typeof raw === "string" && PILL_BORDER_STYLE_IDS.has(raw)
+    ? (raw as PillBorderStyle)
+    : "subtle";
+}
+
+export function normalizePillFontStyle(raw: unknown): PillFontStyle {
+  return typeof raw === "string" && PILL_FONT_STYLE_IDS.has(raw) ? (raw as PillFontStyle) : "sans";
+}
+
+export function clampPillOpacity(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return PILL_MAX_OPACITY;
+  return Math.max(PILL_MIN_OPACITY, Math.min(PILL_MAX_OPACITY, Math.round(raw)));
+}
+
+export function loadPulseLevel(stats: MachineStats | null): number {
+  const cpu = stats && Number.isFinite(stats.cpu) ? Math.max(0, Math.min(100, stats.cpu)) : 12;
+  return Number((cpu / 100).toFixed(3));
 }
 
 export interface PillItemMeta {
@@ -144,6 +421,19 @@ export function defaultPillConfig(): PillConfig {
     tempUnit: "C",
     visualizerSource: "audio",
     style: "cosmic",
+    shape: "capsule",
+    orientation: "horizontal",
+    dock: "taskbar",
+    size: "comfortable",
+    animation: "none",
+    animationSpeed: "normal",
+    borderStyle: "subtle",
+    fontStyle: "sans",
+    opacity: 100,
+    showDividers: false,
+    showMiniBars: false,
+    panelSections: [...DEFAULT_PILL_PANEL_SECTIONS],
+    locked: false,
     x: null,
     y: null,
   };
@@ -161,6 +451,19 @@ export function normalizePillConfig(raw: unknown): PillConfig {
     base.visualizerSource = r.visualizerSource;
   }
   base.style = normalizePillStyle(r.style);
+  base.shape = normalizePillShape(r.shape);
+  base.orientation = normalizePillOrientation(r.orientation);
+  base.dock = normalizePillDock(r.dock);
+  base.size = normalizePillSize(r.size);
+  base.animation = normalizePillAnimation(r.animation);
+  base.animationSpeed = normalizePillAnimationSpeed(r.animationSpeed);
+  base.borderStyle = normalizePillBorderStyle(r.borderStyle);
+  base.fontStyle = normalizePillFontStyle(r.fontStyle);
+  base.opacity = clampPillOpacity(r.opacity);
+  if (typeof r.showDividers === "boolean") base.showDividers = r.showDividers;
+  if (typeof r.showMiniBars === "boolean") base.showMiniBars = r.showMiniBars;
+  base.panelSections = normalizePillPanelSections(r.panelSections);
+  if (typeof r.locked === "boolean") base.locked = r.locked;
   if (typeof r.x === "number" && Number.isFinite(r.x)) base.x = Math.round(r.x);
   if (typeof r.y === "number" && Number.isFinite(r.y)) base.y = Math.round(r.y);
 

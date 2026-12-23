@@ -1,15 +1,18 @@
 mod app_icons;
 mod audio;
 mod auth;
+mod bookmarks;
 mod clipboard;
 mod desktop;
 mod github_sync;
+mod hotkeys;
 mod media;
 mod models;
 mod os_nav;
 mod pill;
 mod project_fs;
 mod scratchpad;
+mod screenshot;
 mod storage;
 mod terminal;
 mod usage;
@@ -82,12 +85,22 @@ pub(crate) fn require_main_or_scratchpad_window(
     }
 }
 
+pub(crate) fn require_main_or_editor_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if label == "main" || label.starts_with("editor-") {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
 fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
     if label == "main"
         || label == pill::PILL_LABEL
         || label == scratchpad::SCRATCHPAD_LABEL
         || label.starts_with("note-")
+        || label.starts_with("editor-")
     {
         Ok(())
     } else {
@@ -233,7 +246,10 @@ fn confirm_exit_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Resu
 
 #[tauri::command]
 fn set_window_zoom(window: tauri::WebviewWindow, scale_factor: f64) -> Result<(), String> {
-    require_main_or_note_window(&window)?;
+    let label = window.label();
+    if label != "main" && !label.starts_with("note-") && !label.starts_with("editor-") {
+        return Err("Command is not permitted from this window.".to_string());
+    }
     if !scale_factor.is_finite() {
         return Err("Invalid zoom factor.".to_string());
     }
@@ -304,6 +320,91 @@ async fn open_note_window(
     Ok(())
 }
 
+fn editor_window_label(root: &str) -> String {
+    let normalized = root.trim().replace('\\', "/").trim_end_matches('/').to_lowercase();
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("editor-{}", &digest[..12])
+}
+
+#[tauri::command]
+async fn open_code_editor_window(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<(), String> {
+    require_main_or_editor_window(&window)?;
+    let trimmed = root.trim();
+    if trimmed.is_empty() {
+        return Err("Project root is empty.".to_string());
+    }
+    if app_icons::is_unc_or_device_path(trimmed) {
+        return Err("Network/UNC project roots are not allowed.".to_string());
+    }
+    let root_path = std::path::Path::new(trimmed);
+    if !root_path.is_absolute() || !root_path.is_dir() {
+        return Err("Selected project root folder does not exist.".to_string());
+    }
+    let root_canon = std::fs::canonicalize(root_path)
+        .map_err(|_| "Selected project root folder could not be resolved.".to_string())?;
+    let display_root = {
+        let s = root_canon.to_string_lossy().into_owned();
+        #[cfg(windows)]
+        {
+            s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+        }
+        #[cfg(not(windows))]
+        {
+            s
+        }
+    };
+    let folder_name = root_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| display_root.clone());
+
+    let label = editor_window_label(&display_root);
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let init_script = format!(
+        "window.__RBOX_WINDOW__ = 'editor'; window.__RBOX_EDITOR_ROOT__ = {};",
+        serde_json::to_string(&display_root).map_err(|e| e.to_string())?
+    );
+
+    let mut builder = WebviewWindowBuilder::new(
+        &app,
+        label,
+        WebviewUrl::App("index.html?window=editor".into()),
+    )
+    .title(format!("{} — Luremo Editor", folder_name))
+    .inner_size(1280.0, 800.0)
+    .min_inner_size(720.0, 480.0)
+    .resizable(true)
+    .decorations(false)
+    .center()
+    .initialization_script(&init_script);
+
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+
+    builder.build().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn get_settings(
     window: tauri::WebviewWindow,
@@ -355,6 +456,28 @@ fn save_terminal_profiles(
 }
 
 #[tauri::command]
+fn get_bookmarks(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    require_main_window(&window)?;
+    state.storage.get_bookmarks().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_bookmarks(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    bookmarks: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    require_main_window(&window)?;
+    state
+        .storage
+        .save_bookmarks(&bookmarks)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn get_autostart(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<bool, String> {
     require_main_window(&window)?;
     #[cfg(desktop)]
@@ -396,7 +519,7 @@ fn set_autostart(
 
 #[tauri::command]
 fn open_folder_in_explorer(window: tauri::WebviewWindow, path: String) -> Result<(), String> {
-    require_main_window(&window)?;
+    require_main_or_editor_window(&window)?;
     os_nav::open_folder_in_explorer(&path)
 }
 
@@ -419,7 +542,7 @@ async fn open_folder_in_ide(
     command: String,
     args: Option<String>,
 ) -> Result<(), String> {
-    require_main_window(&window)?;
+    require_main_or_editor_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         os_nav::open_folder_in_ide(&folder, &command, args.as_deref())
     })
@@ -433,7 +556,7 @@ async fn open_external_terminal(
     path: String,
     shell: Option<String>,
 ) -> Result<(), String> {
-    require_main_window(&window)?;
+    require_main_or_editor_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         os_nav::open_external_terminal(&path, shell.as_deref())
     })
@@ -735,7 +858,9 @@ pub fn run() {
         .manage(desktop::Monitor::default())
         .manage(pill::PillRuntime::default())
         .manage(clipboard::ClipboardState::default())
+        .manage(hotkeys::HotkeyRegistry::default())
         .manage(scratchpad::ScratchpadRuntime::default())
+        .manage(screenshot::ScreenshotRuntime::default())
         .manage(weather::WeatherState::default())
         .manage(media::MediaState::default())
         .plugin(tauri_plugin_opener::init())
@@ -787,6 +912,7 @@ pub fn run() {
                 ) {
                     eprintln!("{err}");
                 }
+                screenshot::register_configured_hotkeys(app.handle());
             }
 
             let launched_at_login = std::env::args().any(|a| a == "--autostart");
@@ -831,6 +957,15 @@ pub fn run() {
                         api.prevent_close();
                     }
                     _ => {}
+                }
+                return;
+            }
+
+            if label.starts_with("editor-") {
+                if let WindowEvent::Destroyed = event {
+                    let sessions = window.state::<terminal::Sessions>().inner().clone();
+                    let owner = label.to_string();
+                    std::thread::spawn(move || sessions.close_for_window(&owner));
                 }
                 return;
             }
@@ -880,6 +1015,7 @@ pub fn run() {
             pill::get_pill_config,
             pill::save_pill_config,
             pill::reset_pill_position,
+            pill::snap_pill_position,
             pill::get_pill_panel_placement,
             pill::resize_pill_window,
             pill::drag_pill_window,
@@ -888,6 +1024,7 @@ pub fn run() {
             pill::refresh_pill_weather,
             pill::publish_ai_usage_summary,
             pill::get_ai_usage_summary,
+            pill::get_pill_panel_snapshot,
             pill::emit_pill_notice,
             pill::send_os_notification,
             pill::open_main_window,
@@ -896,6 +1033,9 @@ pub fn run() {
             project_fs::list_project_files_index,
             project_fs::read_project_file_preview,
             project_fs::compare_env_files,
+            project_fs::search_project_text,
+            project_fs::search_project_global,
+            project_fs::get_project_git_blame_line,
             clipboard::get_clipboard_history,
             clipboard::get_clipboard_paused,
             clipboard::set_clipboard_paused,
@@ -911,12 +1051,31 @@ pub fn run() {
             scratchpad::send_scratchpad_to_vault,
             scratchpad::get_scratchpad_shortcut_status,
             scratchpad::set_scratchpad_shortcut,
+            screenshot::get_screenshot_config,
+            screenshot::save_screenshot_config,
+            screenshot::get_default_screenshot_dir,
+            screenshot::get_screenshot_history,
+            screenshot::get_screenshot_thumbnail,
+            screenshot::get_screenshot_preview,
+            screenshot::delete_screenshot_entry,
+            screenshot::clear_screenshot_history,
+            screenshot::copy_screenshot_image,
+            screenshot::copy_screenshot_path,
+            screenshot::reveal_screenshot_in_os,
+            screenshot::open_screenshot_dir,
+            screenshot::trigger_screenshot_capture,
+            screenshot::get_screenshot_hotkey_statuses,
+            screenshot::set_screenshot_hotkey,
             media::probe_media_files,
             media::get_default_media_output_dir,
             media::check_audio_runtime,
             media::convert_images,
             media::extract_audio,
             media::cancel_media_job,
+            media::start_recording_file,
+            media::append_recording_chunk,
+            media::finish_recording_file,
+            media::discard_recording_file,
             media::reveal_media_in_os,
             get_autostart,
             set_autostart,
@@ -931,11 +1090,15 @@ pub fn run() {
             search_notes,
             reveal_note_in_os,
             open_note_window,
+            open_code_editor_window,
             confirm_exit_app,
             get_settings,
             save_settings,
             get_terminal_profiles,
             save_terminal_profiles,
+            get_bookmarks,
+            save_bookmarks,
+            bookmarks::fetch_bookmark_title,
             open_folder_in_explorer,
             detect_installed_ides,
             open_folder_in_ide,

@@ -1,0 +1,1288 @@
+import { listen } from "@tauri-apps/api/event";
+import {
+  Camera,
+  Copy,
+  Crop,
+  FolderOpen,
+  History,
+  Image as ImageIcon,
+  Info,
+  Keyboard,
+  LayoutGrid,
+  Link,
+  List,
+  RotateCcw,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatBytes } from "../../lib/mediaTools";
+import {
+  FILENAME_TOKENS,
+  SCREENSHOT_DELAY_OPTIONS,
+  SCREENSHOT_FORMAT_OPTIONS,
+  SCREENSHOT_HOTKEY_META,
+  SUBFOLDER_OPTIONS,
+  defaultScreenshotConfig,
+  filterScreenshotHistory,
+  findHotkeyConflicts,
+  formatAcceleratorForDisplay,
+  formatScreenshotTimestamp,
+  getScreenshotModeLabel,
+  keyboardEventToAccelerator,
+  previewFilenamePattern,
+  type ScreenshotHotkeyActionId,
+} from "../../lib/screenshot";
+import { api } from "../../lib/tauri";
+import type {
+  DuplicateAction,
+  HotkeyStatus,
+  ScreenshotCaptureResult,
+  ScreenshotConfig,
+  ScreenshotFormat,
+  ScreenshotHistoryItem,
+  ScreenshotMode,
+  SubfolderPattern,
+} from "../../types";
+import { ScreenshotLightbox } from "./ScreenshotLightbox";
+
+type ScreenshotTab = "history" | "capture" | "destinations" | "hotkeys";
+type HistoryViewMode = "grid" | "list";
+
+interface ScreenshotPageProps {
+  onNotify: (kind: "info" | "success" | "error", text: string) => void;
+}
+
+const isMacOs =
+  typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
+
+function folderTail(path: string | null): string {
+  if (!path) return "Screenshots";
+  const cleaned = path.replace(/[\\/]+$/, "");
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) || path;
+}
+
+export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
+  const [tab, setTab] = useState<ScreenshotTab>("history");
+  const [config, setConfig] = useState<ScreenshotConfig>(defaultScreenshotConfig);
+  const [defaultDir, setDefaultDir] = useState<string>("");
+  const [history, setHistory] = useState<ScreenshotHistoryItem[]>([]);
+  const [thumbs, setThumbs] = useState<Record<string, string | null>>({});
+  const [hotkeyStatuses, setHotkeyStatuses] = useState<Record<string, HotkeyStatus>>({});
+  const [scratchpadShortcut, setScratchpadShortcut] = useState<string | null>(null);
+  const [capturingMode, setCapturingMode] = useState<ScreenshotMode | null>(null);
+  const [quickDelay, setQuickDelay] = useState<number>(0);
+
+  // History filters & UI
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "missing">("all");
+  const [viewMode, setViewMode] = useState<HistoryViewMode>("grid");
+  const [previewItem, setPreviewItem] = useState<ScreenshotHistoryItem | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [clearDeleteFiles, setClearDeleteFiles] = useState(false);
+
+  // Hotkey editor drafts & live recorder
+  const [recordingAction, setRecordingAction] = useState<ScreenshotHotkeyActionId | null>(null);
+  const [hotkeyDrafts, setHotkeyDrafts] = useState<Record<string, string>>({});
+
+  const configRef = useRef(config);
+  configRef.current = config;
+
+  const refreshHistory = useCallback(async () => {
+    try {
+      const items = await api.getScreenshotHistory();
+      setHistory(items);
+    } catch (err) {
+      onNotify("error", `Could not load screenshot history: ${String(err)}`);
+    }
+  }, [onNotify]);
+
+  const refreshHotkeyStatuses = useCallback(async () => {
+    try {
+      const [list, scratchpad] = await Promise.all([
+        api.getScreenshotHotkeyStatuses(),
+        api.getScratchpadShortcutStatus().catch(() => [null, null] as [string | null, string | null]),
+      ]);
+      const map: Record<string, HotkeyStatus> = {};
+      for (const st of list) map[st.actionId] = st;
+      setHotkeyStatuses(map);
+      setScratchpadShortcut(scratchpad[0]);
+    } catch {
+      // ignore outside desktop
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([
+      api.getScreenshotConfig(),
+      api.getDefaultScreenshotDir(),
+      api.getScreenshotHistory(),
+    ])
+      .then(([cfg, defDir, items]) => {
+        if (!active) return;
+        setConfig(cfg);
+        setQuickDelay(cfg.delaySecs);
+        setDefaultDir(defDir);
+        setHistory(items);
+        const drafts: Record<string, string> = {};
+        for (const meta of SCREENSHOT_HOTKEY_META) {
+          drafts[meta.actionId] = cfg.hotkeys[meta.key].shortcut;
+        }
+        setHotkeyDrafts(drafts);
+      })
+      .catch((err) => {
+        if (active) onNotify("error", `Failed loading screenshot settings: ${String(err)}`);
+      });
+
+    void refreshHotkeyStatuses();
+    return () => {
+      active = false;
+    };
+  }, [onNotify, refreshHotkeyStatuses]);
+
+  // Refresh history & lastRegion immediately when any capture finishes (including global hotkeys)
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<ScreenshotCaptureResult>("screenshot-captured", (event) => {
+      if (!active) return;
+      const item = event.payload.item;
+      setHistory((prev) => [item, ...prev.filter((x) => x.id !== item.id)]);
+      if (item.mode === "region") {
+        void api
+          .getScreenshotConfig()
+          .then((cfg) => {
+            if (active) setConfig(cfg);
+          })
+          .catch(() => undefined);
+      }
+    }).then((fn) => {
+      if (!active) {
+        fn();
+        return;
+      }
+      unlisten = fn;
+    });
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  // Lazy-load thumbnails for visible history items
+  useEffect(() => {
+    let cancelled = false;
+    const missing = history.filter((item) => item.hasThumbnail && !(item.id in thumbs));
+    if (missing.length === 0) return;
+
+    const batch = missing.slice(0, 24);
+    for (const item of batch) {
+      void api
+        .getScreenshotThumbnail(item.id)
+        .then((url) => {
+          if (!cancelled) {
+            setThumbs((prev) => (item.id in prev ? prev : { ...prev, [item.id]: url }));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setThumbs((prev) => (item.id in prev ? prev : { ...prev, [item.id]: null }));
+          }
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [history, thumbs]);
+
+  // Global keydown listener for live hotkey recorder
+  useEffect(() => {
+    if (!recordingAction) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecordingAction(null);
+        return;
+      }
+      const acc = keyboardEventToAccelerator(e);
+      if (!acc) return;
+      setRecordingAction(null);
+      setHotkeyDrafts((prev) => ({ ...prev, [recordingAction]: acc }));
+      void applyHotkey(recordingAction, true, acc);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  });
+
+  const updateConfig = useCallback(
+    async (patch: Partial<ScreenshotConfig>) => {
+      const next: ScreenshotConfig = { ...configRef.current, ...patch };
+      setConfig(next);
+      try {
+        const saved = await api.saveScreenshotConfig(next);
+        setConfig(saved);
+      } catch (err) {
+        onNotify("error", `Could not save screenshot settings: ${String(err)}`);
+      }
+    },
+    [onNotify],
+  );
+
+  const applyHotkey = useCallback(
+    async (actionId: ScreenshotHotkeyActionId, enabled: boolean, shortcut: string) => {
+      try {
+        const status = await api.setScreenshotHotkey(actionId, enabled, shortcut);
+        setHotkeyStatuses((prev) => ({ ...prev, [actionId]: status }));
+        setConfig((prev) => {
+          const meta = SCREENSHOT_HOTKEY_META.find((m) => m.actionId === actionId);
+          if (!meta) return prev;
+          return {
+            ...prev,
+            hotkeys: {
+              ...prev.hotkeys,
+              [meta.key]: { enabled, shortcut: shortcut.trim() },
+            },
+          };
+        });
+        if (status.error) {
+          onNotify("error", status.error);
+        } else if (enabled && status.shortcut) {
+          onNotify("success", `Bound ${formatAcceleratorForDisplay(status.shortcut)}`);
+        }
+      } catch (err) {
+        onNotify("error", String(err));
+      }
+    },
+    [onNotify],
+  );
+
+  const triggerCapture = useCallback(
+    async (mode: ScreenshotMode) => {
+      if (capturingMode) return;
+      setCapturingMode(mode);
+      try {
+        await api.triggerScreenshotCapture(mode, quickDelay, true);
+      } catch (err) {
+        onNotify("error", String(err));
+      } finally {
+        setCapturingMode(null);
+      }
+    },
+    [capturingMode, onNotify, quickDelay],
+  );
+
+  const pickSaveDir = useCallback(async () => {
+    try {
+      const selected = await api.pickFolder("Choose Screenshot Save Folder");
+      if (selected) {
+        await updateConfig({ saveDir: selected });
+        onNotify("success", `Screenshots will save to ${selected}`);
+      }
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  }, [onNotify, updateConfig]);
+
+  const handleCopyImage = useCallback(
+    (item: ScreenshotHistoryItem) => {
+      void api
+        .copyScreenshotImage(item.id)
+        .then(() => onNotify("success", "Image copied to clipboard"))
+        .catch((err) => onNotify("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleCopyPath = useCallback(
+    (item: ScreenshotHistoryItem) => {
+      void api
+        .copyScreenshotPath(item.id)
+        .then(() => onNotify("success", "File path copied to clipboard"))
+        .catch((err) => onNotify("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleReveal = useCallback(
+    (item: ScreenshotHistoryItem) => {
+      void api
+        .revealScreenshotInOs(item.id)
+        .catch((err) => onNotify("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleDelete = useCallback(
+    (item: ScreenshotHistoryItem, deleteFile: boolean) => {
+      void api
+        .deleteScreenshotEntry(item.id, deleteFile)
+        .then(() => {
+          setHistory((prev) => prev.filter((x) => x.id !== item.id));
+          setThumbs((prev) => {
+            if (!(item.id in prev)) return prev;
+            const next = { ...prev };
+            delete next[item.id];
+            return next;
+          });
+          onNotify("info", deleteFile ? "Deleted screenshot and file" : "Removed from history");
+        })
+        .catch((err) => onNotify("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleClearHistory = useCallback(() => {
+    void api
+      .clearScreenshotHistory(clearDeleteFiles)
+      .then(() => {
+        setHistory([]);
+        setThumbs({});
+        setClearConfirmOpen(false);
+        setClearDeleteFiles(false);
+        onNotify(
+          "info",
+          clearDeleteFiles ? "Cleared history and deleted saved files" : "Cleared screenshot history",
+        );
+      })
+      .catch((err) => onNotify("error", String(err)));
+  }, [clearDeleteFiles, onNotify]);
+
+  const effectiveSaveDir = config.saveDir || defaultDir;
+  const filenamePreview = useMemo(() => previewFilenamePattern(config), [config]);
+  const hotkeyConflicts = useMemo(
+    () => findHotkeyConflicts(config.hotkeys, scratchpadShortcut),
+    [config.hotkeys, scratchpadShortcut],
+  );
+  const filteredHistory = useMemo(
+    () => filterScreenshotHistory(history, query, filter),
+    [history, query, filter],
+  );
+  const missingCount = useMemo(
+    () => history.filter((item) => item.filePath && !item.fileExists).length,
+    [history],
+  );
+
+  const captureBusy = Boolean(capturingMode);
+
+  const resetDefaultHotkeys = async () => {
+    for (const meta of SCREENSHOT_HOTKEY_META) {
+      setHotkeyDrafts((prev) => ({
+        ...prev,
+        [meta.actionId]: meta.defaultBinding.shortcut,
+      }));
+      await applyHotkey(meta.actionId, meta.defaultBinding.enabled, meta.defaultBinding.shortcut);
+    }
+    onNotify("info", "Reset screenshot hotkeys to defaults");
+  };
+
+  return (
+    <div className="tools panel-scroll">
+      <div className="tool-page ss-page">
+        <header className="ss-header">
+          <div>
+            <h1>Screenshots</h1>
+            <p>Instant native region capture with custom save folder, hotkeys, and local history.</p>
+          </div>
+          <div className="ss-save-pill">
+            <FolderOpen size={14} className="ss-save-pill-icon" aria-hidden="true" />
+            <span className="ss-save-pill-label" title={effectiveSaveDir}>
+              {config.saveDir ? folderTail(config.saveDir) : `${folderTail(defaultDir)} (default)`}
+            </span>
+            <button type="button" className="aui-btn aui-btn-sm" onClick={() => void pickSaveDir()}>
+              Change…
+            </button>
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title={`Open ${effectiveSaveDir}`}
+              aria-label="Open screenshot folder"
+              onClick={() => void api.openScreenshotDir().catch((err) => onNotify("error", String(err)))}
+            >
+              <FolderOpen size={14} />
+            </button>
+          </div>
+        </header>
+
+        <section className="aui-card ss-capture-bar" aria-label="Quick capture actions">
+          <div className="ss-capture-buttons">
+            <button
+              type="button"
+              className="aui-btn aui-btn-primary ss-cap-btn"
+              disabled={captureBusy}
+              onClick={() => void triggerCapture("region")}
+            >
+              <Crop size={15} />
+              <span>Region</span>
+            </button>
+            <button
+              type="button"
+              className="aui-btn ss-cap-btn"
+              disabled={captureBusy || !config.lastRegion}
+              title={
+                config.lastRegion
+                  ? `Last region: ${config.lastRegion.width}×${config.lastRegion.height} at (${config.lastRegion.x}, ${config.lastRegion.y})`
+                  : "Capture a region first to enable Last Region"
+              }
+              onClick={() => void triggerCapture("lastRegion")}
+            >
+              <RotateCcw size={15} />
+              <span>Last Region</span>
+            </button>
+          </div>
+
+          <label className="ss-delay-select">
+            <span>Delay</span>
+            <select
+              className="aui-select"
+              value={quickDelay}
+              disabled={captureBusy}
+              aria-label="Capture delay in seconds"
+              onChange={(e) => setQuickDelay(Number(e.target.value))}
+            >
+              {SCREENSHOT_DELAY_OPTIONS.map((sec) => (
+                <option key={sec} value={sec}>
+                  {sec === 0 ? "Instant" : `${sec}s`}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+
+        <nav className="ss-tabs" role="tablist" aria-label="Screenshot sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "history"}
+            className={`ss-tab ${tab === "history" ? "is-active" : ""}`}
+            onClick={() => setTab("history")}
+          >
+            <History size={14} /> History
+            {history.length > 0 && <span className="ss-tab-count">{history.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "capture"}
+            className={`ss-tab ${tab === "capture" ? "is-active" : ""}`}
+            onClick={() => setTab("capture")}
+          >
+            <SlidersHorizontal size={14} /> Capture &amp; After Capture
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "destinations"}
+            className={`ss-tab ${tab === "destinations" ? "is-active" : ""}`}
+            onClick={() => setTab("destinations")}
+          >
+            <Settings2 size={14} /> Destinations &amp; Naming
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "hotkeys"}
+            className={`ss-tab ${tab === "hotkeys" ? "is-active" : ""}`}
+            onClick={() => {
+              setTab("hotkeys");
+              void refreshHotkeyStatuses();
+            }}
+          >
+            <Keyboard size={14} /> Hotkeys
+          </button>
+        </nav>
+
+        {/* ===================== HISTORY TAB ===================== */}
+        {tab === "history" && (
+          <section className="ss-panel" role="tabpanel" aria-label="Screenshot history">
+            <div className="ss-history-toolbar">
+              <div className="aui-input-wrap grow">
+                <span className="aui-input-icon">
+                  <Search size={14} />
+                </span>
+                <input
+                  className="aui-input has-icon"
+                  placeholder="Search by filename, format, or path…"
+                  aria-label="Search screenshot history"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+
+              {missingCount > 0 && (
+                <div className="segmented" role="group" aria-label="Filter screenshot history">
+                  <button
+                    type="button"
+                    aria-pressed={filter === "all"}
+                    className={`segmented-btn ${filter === "all" ? "is-active" : ""}`}
+                    onClick={() => setFilter("all")}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={filter === "missing"}
+                    className={`segmented-btn ${filter === "missing" ? "is-active" : ""}`}
+                    onClick={() => setFilter("missing")}
+                  >
+                    Missing ({missingCount})
+                  </button>
+                </div>
+              )}
+
+              <div className="segmented" role="group" aria-label="History view mode">
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "grid"}
+                  className={`segmented-btn ${viewMode === "grid" ? "is-active" : ""}`}
+                  title="Grid view"
+                  aria-label="Grid view"
+                  onClick={() => setViewMode("grid")}
+                >
+                  <LayoutGrid size={14} />
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "list"}
+                  className={`segmented-btn ${viewMode === "list" ? "is-active" : ""}`}
+                  title="List view"
+                  aria-label="List view"
+                  onClick={() => setViewMode("list")}
+                >
+                  <List size={14} />
+                </button>
+              </div>
+
+              {history.length > 0 && !clearConfirmOpen && (
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => setClearConfirmOpen(true)}
+                >
+                  <Trash2 size={13} /> Clear
+                </button>
+              )}
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="Refresh history"
+                aria-label="Refresh history"
+                onClick={() => void refreshHistory()}
+              >
+                <RotateCcw size={14} />
+              </button>
+            </div>
+
+            {clearConfirmOpen && (
+              <div className="aui-card ss-clear-banner">
+                <span>Clear all {history.length} screenshot history entries?</span>
+                <label className="ss-check-inline">
+                  <input
+                    type="checkbox"
+                    checked={clearDeleteFiles}
+                    onChange={(e) => setClearDeleteFiles(e.target.checked)}
+                  />
+                  <span>Also delete saved image files from disk</span>
+                </label>
+                <div className="ss-clear-actions">
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm aui-btn-danger"
+                    onClick={handleClearHistory}
+                  >
+                    Clear all
+                  </button>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => {
+                      setClearConfirmOpen(false);
+                      setClearDeleteFiles(false);
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {history.length === 0 ? (
+              <div className="aui-card ss-empty">
+                <Camera size={32} strokeWidth={1.35} aria-hidden="true" />
+                <strong>No screenshots captured yet</strong>
+                <p>
+                  Click <b>Region</b> above — or press{" "}
+                  <code>{formatAcceleratorForDisplay(config.hotkeys.region.shortcut || "CmdOrCtrl+Alt+S")}</code>.
+                </p>
+              </div>
+            ) : filteredHistory.length === 0 ? (
+              <div className="aui-card ss-empty">
+                <p>No screenshots match the current filter.</p>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => {
+                    setQuery("");
+                    setFilter("all");
+                  }}
+                >
+                  Reset filters
+                </button>
+              </div>
+            ) : viewMode === "grid" ? (
+              <div className="ss-grid">
+                {filteredHistory.map((item) => {
+                  const thumb = thumbs[item.id];
+                  const isMissing = Boolean(item.filePath && !item.fileExists);
+                  return (
+                    <article key={item.id} className={`aui-card ss-card ${isMissing ? "is-missing" : ""}`}>
+                      <button
+                        type="button"
+                        className="ss-card-thumb"
+                        onClick={() => setPreviewItem(item)}
+                        aria-label={`Preview ${item.fileName}`}
+                      >
+                        {thumb ? (
+                          <img src={thumb} alt={item.fileName} loading="lazy" />
+                        ) : (
+                          <span className="ss-card-placeholder">
+                            <ImageIcon size={24} strokeWidth={1.4} />
+                          </span>
+                        )}
+                        <span className="ss-card-mode">{getScreenshotModeLabel(item.mode)}</span>
+                        {isMissing && <span className="ss-card-missing">Missing</span>}
+                      </button>
+
+                      <div className="ss-card-body">
+                        <strong className="ss-card-name" title={item.filePath ?? item.fileName}>
+                          {item.fileName}
+                        </strong>
+                        <span className="ss-card-meta">
+                          {item.width}×{item.height} · {item.format.toUpperCase()}
+                          {item.sizeBytes > 0 ? ` · ${formatBytes(item.sizeBytes)}` : " · Clipboard"}
+                        </span>
+                        <span className="ss-card-time">{formatScreenshotTimestamp(item.createdAt)}</span>
+                      </div>
+
+                      <div className="ss-card-actions">
+                        {item.filePath && item.fileExists && (
+                          <>
+                            <button
+                              type="button"
+                              className="aui-icon-btn"
+                              title="Copy image to clipboard"
+                              aria-label="Copy image"
+                              onClick={() => handleCopyImage(item)}
+                            >
+                              <Copy size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="aui-icon-btn"
+                              title="Copy file path"
+                              aria-label="Copy file path"
+                              onClick={() => handleCopyPath(item)}
+                            >
+                              <Link size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="aui-icon-btn"
+                              title="Reveal in folder"
+                              aria-label="Reveal in folder"
+                              onClick={() => handleReveal(item)}
+                            >
+                              <FolderOpen size={13} />
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className="aui-icon-btn ss-del-btn"
+                          title="Remove from history"
+                          aria-label="Remove from history"
+                          onClick={() => handleDelete(item, false)}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="aui-card ss-list-wrap">
+                <table className="ss-list-table">
+                  <thead>
+                    <tr>
+                      <th>Preview</th>
+                      <th>File</th>
+                      <th>Mode</th>
+                      <th>Size</th>
+                      <th>Captured</th>
+                      <th aria-label="Actions" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredHistory.map((item) => {
+                      const thumb = thumbs[item.id];
+                      const isMissing = Boolean(item.filePath && !item.fileExists);
+                      return (
+                        <tr key={item.id} className={isMissing ? "is-missing" : undefined}>
+                          <td>
+                            <button
+                              type="button"
+                              className="ss-list-thumb"
+                              onClick={() => setPreviewItem(item)}
+                              aria-label={`Preview ${item.fileName}`}
+                            >
+                              {thumb ? (
+                                <img src={thumb} alt="" loading="lazy" />
+                              ) : (
+                                <ImageIcon size={16} />
+                              )}
+                            </button>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="ss-list-name-btn"
+                              title={item.filePath ?? item.fileName}
+                              onClick={() => setPreviewItem(item)}
+                            >
+                              {item.fileName}
+                            </button>
+                            {isMissing && <span className="ss-missing-badge">Missing on disk</span>}
+                          </td>
+                          <td>{getScreenshotModeLabel(item.mode)}</td>
+                          <td className="ss-nowrap">
+                            {item.width}×{item.height}
+                            {item.sizeBytes > 0 && (
+                              <div className="ss-list-sub">{formatBytes(item.sizeBytes)}</div>
+                            )}
+                          </td>
+                          <td className="ss-nowrap">{formatScreenshotTimestamp(item.createdAt)}</td>
+                          <td>
+                            <div className="ss-list-actions">
+                              {item.filePath && item.fileExists && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="aui-icon-btn"
+                                    title="Copy image"
+                                    onClick={() => handleCopyImage(item)}
+                                  >
+                                    <Copy size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aui-icon-btn"
+                                    title="Copy path"
+                                    onClick={() => handleCopyPath(item)}
+                                  >
+                                    <Link size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aui-icon-btn"
+                                    title="Reveal in folder"
+                                    onClick={() => handleReveal(item)}
+                                  >
+                                    <FolderOpen size={13} />
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                className="aui-icon-btn ss-del-btn"
+                                title="Remove from history"
+                                onClick={() => handleDelete(item, false)}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ===================== CAPTURE & AFTER CAPTURE TAB ===================== */}
+        {tab === "capture" && (
+          <section className="ss-panel ss-settings-grid" role="tabpanel" aria-label="Capture settings">
+            <div className="aui-card ss-section-card">
+              <h2>After capture tasks</h2>
+              <p className="ss-section-desc">
+                Choose what Luremo does immediately after taking a screenshot (ShareX-style workflow).
+              </p>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Copy image to clipboard</div>
+                  <div className="settings-row-desc">
+                    Paste captured screenshots straight into chats, docs, or editors.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.copyImageToClipboard}
+                  onChange={(e) => void updateConfig({ copyImageToClipboard: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Save image to file</div>
+                  <div className="settings-row-desc">
+                    Write the screenshot to your configured folder and format.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.saveToFile}
+                  onChange={(e) => void updateConfig({ saveToFile: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Copy file path to clipboard</div>
+                  <div className="settings-row-desc">
+                    Useful for pasting local paths into terminals. If image copy is also enabled, image takes priority.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.copyFilePathToClipboard}
+                  onChange={(e) => void updateConfig({ copyFilePathToClipboard: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Show OS notification</div>
+                  <div className="settings-row-desc">
+                    Display a native notification with resolution and saved filename.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.showNotification}
+                  onChange={(e) => void updateConfig({ showNotification: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Hide Luremo while capturing</div>
+                  <div className="settings-row-desc">
+                    Temporarily hide the main window before freezing the screen, then restore it when triggered from the UI.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.hideMainWindow}
+                  onChange={(e) => void updateConfig({ hideMainWindow: e.target.checked })}
+                />
+              </label>
+            </div>
+
+            <div className="aui-card ss-section-card">
+              <h2>Capture options</h2>
+              <p className="ss-section-desc">
+                Fine-tune cursor visibility, default timer delay, and the region selector overlay.
+              </p>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Include mouse cursor</div>
+                  <div className="settings-row-desc">
+                    Render the system pointer onto captured screenshots.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.includeCursor}
+                  onChange={(e) => void updateConfig({ includeCursor: e.target.checked })}
+                />
+              </label>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Default capture delay</div>
+                  <div className="settings-row-desc">
+                    Seconds to wait before capturing (also used when triggered by global hotkeys).
+                  </div>
+                </div>
+                <select
+                  className="aui-select"
+                  value={config.delaySecs}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setQuickDelay(next);
+                    void updateConfig({ delaySecs: next });
+                  }}
+                >
+                  {SCREENSHOT_DELAY_OPTIONS.map((sec) => (
+                    <option key={sec} value={sec}>
+                      {sec === 0 ? "Instant (0s)" : `${sec} seconds`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Region crosshair guides</div>
+                  <div className="settings-row-desc">
+                    Show horizontal and vertical alignment lines across the screen while selecting.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.regionShowCrosshair}
+                  onChange={(e) => void updateConfig({ regionShowCrosshair: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Region pixel magnifier</div>
+                  <div className="settings-row-desc">
+                    Show a 4× zoom loupe with pixel coordinates next to the cursor.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.regionShowMagnifier}
+                  onChange={(e) => void updateConfig({ regionShowMagnifier: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Dim unselected screen area</div>
+                  <div className="settings-row-desc">
+                    Shade the area outside your drag selection for sharper contrast.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.regionDimBackground}
+                  onChange={(e) => void updateConfig({ regionDimBackground: e.target.checked })}
+                />
+              </label>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Capture toolbar tools (Windows)</div>
+                  <div className="settings-row-desc">
+                    Use the draggable toolbar directly on the frozen capture screen: Rect (<code>R</code>), Ellipse (<code>E</code>), Freehand (<code>F</code>), Pen (<code>P</code>), Highlighter (<code>H</code>), Line (<code>L</code>), Arrow (<code>A</code>), Rect/Ellipse Outline (<code>O</code>/<code>C</code>), Step # (<code>N</code>), Pixelate Mask (<code>M</code>), Solid Mask (<code>X</code>), Undo (<code>Ctrl+Z</code>), Clear (<code>Del</code>), Capture Monitor (<code>Enter</code>), Cancel (<code>Esc</code>).
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ===================== DESTINATIONS & NAMING TAB ===================== */}
+        {tab === "destinations" && (
+          <section className="ss-panel ss-settings-grid" role="tabpanel" aria-label="Destination settings">
+            <div className="aui-card ss-section-card">
+              <h2>Save location</h2>
+              <p className="ss-section-desc">
+                Choose where screenshots are stored locally on this machine. Paths are never synced to GitHub.
+              </p>
+
+              <div className="ss-dest-row">
+                <code className="ss-dest-code" title={effectiveSaveDir}>
+                  {effectiveSaveDir || "Loading…"}
+                </code>
+                <div className="ss-dest-btns">
+                  <button type="button" className="aui-btn aui-btn-sm" onClick={() => void pickSaveDir()}>
+                    Browse…
+                  </button>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => void api.openScreenshotDir().catch((err) => onNotify("error", String(err)))}
+                  >
+                    <FolderOpen size={13} /> Open
+                  </button>
+                  {config.saveDir && (
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => void updateConfig({ saveDir: null })}
+                    >
+                      Reset default
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Date subfolder pattern</div>
+                  <div className="settings-row-desc">
+                    Automatically organize captures into subfolders by date.
+                  </div>
+                </div>
+                <select
+                  className="aui-select"
+                  value={config.subfolderPattern}
+                  onChange={(e) =>
+                    void updateConfig({ subfolderPattern: e.target.value as SubfolderPattern })
+                  }
+                >
+                  {SUBFOLDER_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                      {opt.example ? ` (${opt.example})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">When filename already exists</div>
+                  <div className="settings-row-desc">
+                    Prevent accidental overwrites by appending <code>_1</code>, <code>_2</code>, etc.
+                  </div>
+                </div>
+                <select
+                  className="aui-select"
+                  value={config.duplicateAction}
+                  onChange={(e) =>
+                    void updateConfig({ duplicateAction: e.target.value as DuplicateAction })
+                  }
+                >
+                  <option value="appendNumber">Append number</option>
+                  <option value="overwrite">Overwrite existing</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="aui-card ss-section-card">
+              <h2>File naming &amp; format</h2>
+              <p className="ss-section-desc">
+                Click any ShareX-style token to insert it into your filename template.
+              </p>
+
+              <div className="ss-field">
+                <label htmlFor="ss-filename-pattern">Filename pattern</label>
+                <input
+                  id="ss-filename-pattern"
+                  className="aui-input term-mono-input"
+                  value={config.filenamePattern}
+                  onChange={(e) => void updateConfig({ filenamePattern: e.target.value })}
+                  placeholder="screenshot_%y-%mo-%d_%h-%mi-%s"
+                />
+                <div className="ss-tokens">
+                  {FILENAME_TOKENS.map((t) => (
+                    <button
+                      key={t.token}
+                      type="button"
+                      className="ss-token-chip"
+                      title={`${t.label} (e.g. ${t.example})`}
+                      onClick={() =>
+                        void updateConfig({
+                          filenamePattern: `${config.filenamePattern}${t.token}`,
+                        })
+                      }
+                    >
+                      <code>{t.token}</code>
+                      <span>{t.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="ss-preview-path">
+                <span>Preview</span>
+                <code>{filenamePreview}</code>
+              </div>
+
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Image format</div>
+                  <div className="settings-row-desc">
+                    {SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.hint}
+                  </div>
+                </div>
+                <div className="segmented" role="group" aria-label="Screenshot image format">
+                  {SCREENSHOT_FORMAT_OPTIONS.map((fmt) => (
+                    <button
+                      key={fmt.id}
+                      type="button"
+                      aria-pressed={config.format === fmt.id}
+                      className={`segmented-btn ${config.format === fmt.id ? "is-active" : ""}`}
+                      onClick={() => void updateConfig({ format: fmt.id as ScreenshotFormat })}
+                    >
+                      {fmt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {config.format === "jpeg" && (
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">JPEG quality ({config.jpegQuality}%)</div>
+                    <div className="settings-row-desc">
+                      Higher quality produces sharper UI text and larger files.
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={100}
+                    step={5}
+                    value={config.jpegQuality}
+                    aria-label="JPEG quality"
+                    onChange={(e) => void updateConfig({ jpegQuality: Number(e.target.value) })}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ===================== HOTKEYS TAB ===================== */}
+        {tab === "hotkeys" && (
+          <section className="ss-panel" role="tabpanel" aria-label="Screenshot hotkeys">
+            {isMacOs && (
+              <div className="aui-card ss-info-banner">
+                <Info size={16} />
+                <div>
+                  <strong>macOS Screen Recording Permission</strong>
+                  <p>
+                    On macOS, grant Screen Recording permission in{" "}
+                    <b>System Settings → Privacy &amp; Security → Screen Recording</b> for Luremo.
+                    Region capture uses Apple&apos;s native instant <code>screencapture -i</code> selector.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="aui-card ss-section-card">
+              <div className="ss-hotkeys-head">
+                <div>
+                  <h2>Global hotkeys</h2>
+                  <p className="ss-section-desc">
+                    Trigger screenshots system-wide even when Luremo is hidden. Shared safely with Global Scratchpad (
+                    <code>{formatAcceleratorForDisplay(scratchpadShortcut || "CmdOrCtrl+Shift+Space")}</code>).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => void resetDefaultHotkeys()}
+                >
+                  <RotateCcw size={13} /> Reset defaults
+                </button>
+              </div>
+
+              <div className="ss-hotkey-list">
+                {SCREENSHOT_HOTKEY_META.map((meta) => {
+                  const binding = config.hotkeys[meta.key];
+                  const draft = hotkeyDrafts[meta.actionId] ?? binding.shortcut;
+                  const status = hotkeyStatuses[meta.actionId];
+                  const conflict = hotkeyConflicts[meta.actionId];
+                  const isRecording = recordingAction === meta.actionId;
+
+                  return (
+                    <div key={meta.actionId} className="ss-hotkey-row">
+                      <div className="ss-hotkey-info">
+                        <label className="ss-hotkey-title">
+                          <input
+                            type="checkbox"
+                            checked={binding.enabled}
+                            onChange={(e) =>
+                              void applyHotkey(meta.actionId, e.target.checked, draft)
+                            }
+                          />
+                          <span>{meta.label}</span>
+                        </label>
+                        <div className="ss-hotkey-desc">{meta.description}</div>
+                        {(conflict || status?.error) && (
+                          <div className="ss-hotkey-err">{conflict ?? status?.error}</div>
+                        )}
+                        {!conflict && !status?.error && binding.enabled && status?.active && (
+                          <div className="ss-hotkey-ok">
+                            Active: {formatAcceleratorForDisplay(status.shortcut ?? draft)}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="ss-hotkey-controls">
+                        <button
+                          type="button"
+                          className={`aui-btn aui-btn-sm ss-record-btn ${isRecording ? "is-recording" : ""}`}
+                          onClick={() => setRecordingAction(isRecording ? null : meta.actionId)}
+                        >
+                          {isRecording ? "Press keys… (Esc cancel)" : "Record"}
+                        </button>
+                        <input
+                          className="aui-input term-mono-input ss-hotkey-input"
+                          value={draft}
+                          placeholder="e.g. CmdOrCtrl+Alt+S"
+                          aria-label={`${meta.label} hotkey`}
+                          onChange={(e) =>
+                            setHotkeyDrafts((prev) => ({
+                              ...prev,
+                              [meta.actionId]: e.target.value,
+                            }))
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="aui-btn aui-btn-sm"
+                          onClick={() => void applyHotkey(meta.actionId, binding.enabled, draft)}
+                        >
+                          Apply
+                        </button>
+                        <button
+                          type="button"
+                          className="aui-btn aui-btn-sm"
+                          disabled={!draft && !binding.enabled}
+                          onClick={() => {
+                            setHotkeyDrafts((prev) => ({ ...prev, [meta.actionId]: "" }));
+                            void applyHotkey(meta.actionId, false, "");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {previewItem && (
+          <ScreenshotLightbox
+            item={previewItem}
+            onClose={() => setPreviewItem(null)}
+            onCopyImage={handleCopyImage}
+            onCopyPath={handleCopyPath}
+            onReveal={handleReveal}
+            onDelete={handleDelete}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

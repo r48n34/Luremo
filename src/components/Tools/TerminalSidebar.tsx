@@ -50,6 +50,7 @@ interface TerminalSidebarProps {
   onCloseSession: (session: Session) => void;
   onOpenExplorer: (path: string) => void;
   onOpenExternalTerminal: (path: string) => void;
+  onOpenCodeEditor: (path: string) => void;
   onOpenIde: (path: string, ide: IdeEntry) => void;
   onOpenIdeSettings: () => void;
   onCopyPath: (path: string) => void;
@@ -107,6 +108,7 @@ export function TerminalSidebar({
   onCloseSession,
   onOpenExplorer,
   onOpenExternalTerminal,
+  onOpenCodeEditor,
   onOpenIde,
   onOpenIdeSettings,
   onCopyPath,
@@ -328,7 +330,7 @@ export function TerminalSidebar({
     e.preventDefault();
     e.stopPropagation();
     const menuWidth = 236;
-    const itemCount = 8 + (enabledLaunchers.length > 0 ? 1 : 0);
+    const itemCount = 9 + (enabledLaunchers.length > 0 ? 1 : 0);
     const estHeight = Math.min(400, 44 + itemCount * 33);
     const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
     const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
@@ -640,6 +642,18 @@ export function TerminalSidebar({
             <button
               type="button"
               className="aui-icon-btn"
+              title="Open code editor"
+              aria-label={`Open ${baseName} in code editor`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenCodeEditor(root);
+              }}
+            >
+              <FileCode2 size={12} />
+            </button>
+            <button
+              type="button"
+              className="aui-icon-btn"
               title="Open in Explorer"
               aria-label={`Open ${baseName} in Explorer`}
               onClick={(e) => {
@@ -929,6 +943,22 @@ export function TerminalSidebar({
             <SquareTerminal size={14} />
             <span className="term-menu-item-body">
               <strong>Quick shell</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onMouseEnter={scheduleSubmenuClose}
+            onClick={() => {
+              const target = contextMenu.root;
+              setContextMenu(null);
+              onOpenCodeEditor(target);
+            }}
+          >
+            <FileCode2 size={14} />
+            <span className="term-menu-item-body">
+              <strong>Open code editor</strong>
             </span>
           </button>
           <button

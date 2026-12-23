@@ -1,14 +1,192 @@
-use crate::models::{EnvComparison, EnvKeyDiff, ProjectFileEntry, ProjectFilePreview};
+use crate::models::{
+    EnvComparison, EnvKeyDiff, ProjectFileEntry, ProjectFilePreview, ProjectGitBlameLine,
+    ProjectGlobalSearchRequest, ProjectGlobalSearchResult, ProjectTextMatch,
+};
+use chrono::DateTime;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use walkdir::WalkDir;
 
 const MAX_DIR_ENTRIES: usize = 1_500;
 const MAX_SEARCH_FILES: usize = 5_000;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 const MAX_INDEX_DEPTH: usize = 16;
+const DEFAULT_TEXT_SEARCH_RESULTS: usize = 300;
+const MAX_TEXT_SEARCH_RESULTS: usize = 600;
+const DEFAULT_FILE_SEARCH_RESULTS: usize = 100;
+const MAX_FILE_SEARCH_RESULTS: usize = 300;
+const MAX_SEARCH_LINE_CHARS: usize = 240;
+
+const NOISY_CONTENT_FILES: &[&str] = &[
+    "package-lock.json",
+    "bun.lock",
+    "bun.lockb",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "cargo.lock",
+    "poetry.lock",
+    "uv.lock",
+];
+
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn find_match_in_line(
+    line: &str,
+    needle: &str,
+    match_case: bool,
+    whole_word: bool,
+) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    if match_case {
+        let mut offset = 0;
+        while let Some(pos) = line[offset..].find(needle) {
+            let start = offset + pos;
+            let end = start + needle.len();
+            if !whole_word {
+                let col = line[..start].chars().count() + 1;
+                return Some((col, needle.chars().count()));
+            }
+            let left_ok = start == 0 || !is_word_byte(line.as_bytes()[start - 1]);
+            let right_ok = end == line.len() || !is_word_byte(line.as_bytes()[end]);
+            if left_ok && right_ok {
+                let col = line[..start].chars().count() + 1;
+                return Some((col, needle.chars().count()));
+            }
+            offset = end.min(line.len());
+            if !line.is_char_boundary(offset) {
+                offset = line[offset..]
+                    .char_indices()
+                    .next()
+                    .map(|(i, _)| offset + i)
+                    .unwrap_or(line.len());
+            }
+        }
+        None
+    } else {
+        // Fast ASCII-friendly scan using lowercase copy when needed.
+        let lowered = line.to_ascii_lowercase();
+        let bytes = lowered.as_bytes();
+        let nlen = needle.len();
+        let mut offset = 0;
+        while let Some(pos) = lowered[offset..].find(needle) {
+            let start = offset + pos;
+            let end = start + nlen;
+            if !whole_word {
+                let col = lowered[..start].chars().count() + 1;
+                return Some((col, needle.chars().count()));
+            }
+            let left_ok = start == 0 || !is_word_byte(bytes[start - 1]);
+            let right_ok = end == bytes.len() || !is_word_byte(bytes[end]);
+            if left_ok && right_ok {
+                let col = lowered[..start].chars().count() + 1;
+                return Some((col, needle.chars().count()));
+            }
+            offset = end.min(lowered.len());
+            if !lowered.is_char_boundary(offset) {
+                offset = lowered[offset..]
+                    .char_indices()
+                    .next()
+                    .map(|(i, _)| offset + i)
+                    .unwrap_or(lowered.len());
+            }
+        }
+        None
+    }
+}
+
+fn parse_glob_patterns(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(|s| s.trim().replace('\\', "/").to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn matches_simple_glob(pattern: &str, rel_lower: &str, name_lower: &str) -> bool {
+    if let Some(ext) = pattern.strip_prefix("*.") {
+        return name_lower.ends_with(&format!(".{}", ext));
+    }
+    if pattern.ends_with('/') {
+        let prefix = pattern.trim_start_matches('/');
+        return rel_lower.starts_with(prefix) || rel_lower.contains(&format!("/{}", prefix));
+    }
+    if !pattern.contains('*') {
+        return rel_lower.contains(pattern);
+    }
+    // Single/multi '*' wildcard match against rel_lower
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let mut pos = 0usize;
+    for (idx, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        if idx == 0 && !pattern.starts_with('*') {
+            if !rel_lower.starts_with(part) {
+                return false;
+            }
+            pos = part.len();
+        } else if idx == parts.len() - 1 && !pattern.ends_with('*') {
+            return rel_lower[pos..].ends_with(part);
+        } else if let Some(found) = rel_lower[pos..].find(part) {
+            pos += found + part.len();
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn should_include_rel(
+    rel_path: &str,
+    include_patterns: &[String],
+    exclude_patterns: &[String],
+) -> bool {
+    let rel_lower = rel_path.to_ascii_lowercase();
+    let name_lower = rel_lower
+        .rsplit('/')
+        .next()
+        .unwrap_or(&rel_lower);
+    if !include_patterns.is_empty()
+        && !include_patterns
+            .iter()
+            .any(|p| matches_simple_glob(p, &rel_lower, name_lower))
+    {
+        return false;
+    }
+    if exclude_patterns
+        .iter()
+        .any(|p| matches_simple_glob(p, &rel_lower, name_lower))
+    {
+        return false;
+    }
+    true
+}
+
+fn is_noisy_content_file(rel_path: &str) -> bool {
+    let name_lower = rel_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel_path)
+        .to_ascii_lowercase();
+    NOISY_CONTENT_FILES.contains(&name_lower.as_str()) || name_lower.ends_with(".min.js") || name_lower.ends_with(".min.css")
+}
+
+fn has_git_repo(start_dir: &Path) -> bool {
+    let mut cur = Some(start_dir);
+    while let Some(dir) = cur {
+        if dir.join(".git").exists() {
+            return true;
+        }
+        cur = dir.parent();
+    }
+    false
+}
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -441,6 +619,312 @@ fn compare_env_inner(
     })
 }
 
+fn search_text_inner(
+    root: &str,
+    query: &str,
+    match_case: bool,
+    max_results: usize,
+) -> Result<Vec<ProjectTextMatch>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (root_canon, _, _) = resolve_contained_path(root, "")?;
+    let limit = max_results.clamp(1, MAX_TEXT_SEARCH_RESULTS);
+    let needle = if match_case {
+        trimmed.to_string()
+    } else {
+        trimmed.to_ascii_lowercase()
+    };
+
+    let mut matches = Vec::new();
+    let mut visited_files = 0usize;
+    let walker = WalkDir::new(&root_canon)
+        .max_depth(MAX_INDEX_DEPTH)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                let name = entry.file_name().to_string_lossy();
+                return !is_ignored_name(&name);
+            }
+            true
+        });
+
+    for entry in walker.flatten() {
+        if matches.len() >= limit || visited_files >= MAX_SEARCH_FILES {
+            break;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.len() as usize > MAX_PREVIEW_BYTES {
+            continue;
+        }
+        visited_files += 1;
+        let Ok(bytes) = fs::read(entry.path()) else {
+            continue;
+        };
+        let sniff_len = bytes.len().min(8192);
+        if bytes[..sniff_len].contains(&0) {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(&root_canon) else {
+            continue;
+        };
+        let rel_path = rel.to_string_lossy().replace('\\', "/");
+        if rel_path.is_empty() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (idx, line) in text.lines().enumerate() {
+            let hit = if match_case {
+                line.contains(&needle)
+            } else {
+                line.to_ascii_lowercase().contains(&needle)
+            };
+            if hit {
+                let snippet: String = line.trim().chars().take(MAX_SEARCH_LINE_CHARS).collect();
+                matches.push(ProjectTextMatch {
+                    rel_path: rel_path.clone(),
+                    line: idx + 1,
+                    col: 1,
+                    match_len: needle.chars().count(),
+                    text: snippet,
+                });
+                if matches.len() >= limit {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(matches)
+}
+
+fn search_global_inner(
+    req: &ProjectGlobalSearchRequest,
+) -> Result<ProjectGlobalSearchResult, String> {
+    let trimmed = req.query.trim();
+    if trimmed.is_empty() {
+        return Ok(ProjectGlobalSearchResult {
+            file_matches: Vec::new(),
+            content_matches: Vec::new(),
+            total_files_scanned: 0,
+            truncated: false,
+        });
+    }
+    let (root_canon, _, _) = resolve_contained_path(&req.root, "")?;
+    let content_limit = req
+        .max_results
+        .unwrap_or(DEFAULT_TEXT_SEARCH_RESULTS)
+        .clamp(1, MAX_TEXT_SEARCH_RESULTS);
+    let file_limit = req
+        .max_file_results
+        .unwrap_or(DEFAULT_FILE_SEARCH_RESULTS)
+        .clamp(1, MAX_FILE_SEARCH_RESULTS);
+    let include_patterns = parse_glob_patterns(&req.include_pattern);
+    let exclude_patterns = parse_glob_patterns(&req.exclude_pattern);
+    let needle = if req.match_case {
+        trimmed.to_string()
+    } else {
+        trimmed.to_ascii_lowercase()
+    };
+
+    let mut file_matches = Vec::new();
+    let mut content_matches = Vec::new();
+    let mut total_files_scanned = 0usize;
+    let mut truncated = false;
+
+    let walker = WalkDir::new(&root_canon)
+        .max_depth(MAX_INDEX_DEPTH)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                let name = entry.file_name().to_string_lossy();
+                if name == ".git" {
+                    return false;
+                }
+                return req.include_ignored || !is_ignored_name(&name);
+            }
+            true
+        });
+
+    for entry in walker.flatten() {
+        if total_files_scanned >= MAX_SEARCH_FILES {
+            truncated = true;
+            break;
+        }
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(&root_canon) else {
+            continue;
+        };
+        let rel_path = rel.to_string_lossy().replace('\\', "/");
+        if rel_path.is_empty() {
+            continue;
+        }
+        if !should_include_rel(&rel_path, &include_patterns, &exclude_patterns) {
+            continue;
+        }
+        total_files_scanned += 1;
+
+        // 1. Match file path / name
+        let rel_cmp = if req.match_case {
+            rel_path.as_str()
+        } else {
+            ""
+        };
+        let path_hit = if req.match_case {
+            rel_cmp.contains(&needle)
+        } else {
+            rel_path.to_ascii_lowercase().contains(&needle)
+        };
+        if path_hit {
+            if file_matches.len() < file_limit {
+                file_matches.push(rel_path.clone());
+            } else {
+                truncated = true;
+            }
+        }
+
+        // 2. Match inside file content
+        if content_matches.len() >= content_limit {
+            truncated = true;
+            continue;
+        }
+        if !req.include_ignored && include_patterns.is_empty() && is_noisy_content_file(&rel_path) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.len() as usize > MAX_PREVIEW_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(entry.path()) else {
+            continue;
+        };
+        let sniff_len = bytes.len().min(8192);
+        if bytes[..sniff_len].contains(&0) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for (idx, line) in text.lines().enumerate() {
+            if let Some((col, match_len)) =
+                find_match_in_line(line, &needle, req.match_case, req.whole_word)
+            {
+                let snippet: String = line.trim().chars().take(MAX_SEARCH_LINE_CHARS).collect();
+                let trim_delta = line.len().saturating_sub(line.trim_start().len());
+                let trimmed_col = col.saturating_sub(line[..trim_delta].chars().count()).max(1);
+                content_matches.push(ProjectTextMatch {
+                    rel_path: rel_path.clone(),
+                    line: idx + 1,
+                    col: trimmed_col,
+                    match_len,
+                    text: snippet,
+                });
+                if content_matches.len() >= content_limit {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    Ok(ProjectGlobalSearchResult {
+        file_matches,
+        content_matches,
+        total_files_scanned,
+        truncated,
+    })
+}
+
+fn parse_git_blame_porcelain(output: &str) -> Option<ProjectGitBlameLine> {
+    let mut lines = output.lines();
+    let header = lines.next()?;
+    let sha_full = header.split_whitespace().next()?;
+    if sha_full.len() < 7 || sha_full.chars().all(|c| c == '0') {
+        return None;
+    }
+    let commit_sha = sha_full[..7].to_string();
+    let mut author = String::new();
+    let mut author_time: Option<i64> = None;
+    let mut summary = String::new();
+
+    for line in lines {
+        if let Some(rest) = line.strip_prefix("author ") {
+            author = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("author-time ") {
+            author_time = rest.trim().parse::<i64>().ok();
+        } else if let Some(rest) = line.strip_prefix("summary ") {
+            summary = rest.trim().to_string();
+        } else if line.starts_with('\t') {
+            break;
+        }
+    }
+
+    if author.eq_ignore_ascii_case("Not Committed Yet") || author.is_empty() {
+        return None;
+    }
+
+    let date = author_time
+        .and_then(|secs| DateTime::from_timestamp(secs, 0))
+        .map(|dt| dt.format("%b %-d").to_string())
+        .unwrap_or_default();
+
+    Some(ProjectGitBlameLine {
+        author,
+        date,
+        summary,
+        commit_sha,
+    })
+}
+
+fn git_blame_line_inner(
+    root: &str,
+    rel_path: &str,
+    line: usize,
+) -> Result<Option<ProjectGitBlameLine>, String> {
+    if line == 0 {
+        return Ok(None);
+    }
+    let (root_canon, target_canon, clean_rel) = resolve_contained_path(root, rel_path)?;
+    if clean_rel.is_empty() || !target_canon.is_file() || !has_git_repo(&root_canon) {
+        return Ok(None);
+    }
+
+    let range = format!("{},{}", line, line);
+    let mut cmd = Command::new("git");
+    cmd.args(["blame", "-L", &range, "--porcelain", "--", &clean_rel])
+        .current_dir(&root_canon);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let Ok(output) = cmd.output() else {
+        return Ok(None);
+    };
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    Ok(parse_git_blame_porcelain(&stdout))
+}
+
 #[tauri::command]
 pub fn list_project_dir(
     window: tauri::WebviewWindow,
@@ -448,7 +932,7 @@ pub fn list_project_dir(
     rel_dir: String,
     include_ignored: bool,
 ) -> Result<Vec<ProjectFileEntry>, String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     list_dir_inner(&root, &rel_dir, include_ignored)
 }
 
@@ -457,7 +941,7 @@ pub async fn list_project_files_index(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<Vec<String>, String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || list_index_inner(&root))
         .await
         .map_err(|_| "Project file indexing failed.".to_string())?
@@ -469,7 +953,7 @@ pub fn read_project_file_preview(
     root: String,
     rel_path: String,
 ) -> Result<ProjectFilePreview, String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     read_preview_inner(&root, &rel_path)
 }
 
@@ -480,8 +964,50 @@ pub fn compare_env_files(
     env_rel: String,
     example_rel: String,
 ) -> Result<EnvComparison, String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_editor_window(&window)?;
     compare_env_inner(&root, &env_rel, &example_rel)
+}
+
+#[tauri::command]
+pub async fn search_project_text(
+    window: tauri::WebviewWindow,
+    root: String,
+    query: String,
+    match_case: Option<bool>,
+    max_results: Option<usize>,
+) -> Result<Vec<ProjectTextMatch>, String> {
+    crate::require_main_or_editor_window(&window)?;
+    let case_sensitive = match_case.unwrap_or(false);
+    let limit = max_results.unwrap_or(DEFAULT_TEXT_SEARCH_RESULTS);
+    tauri::async_runtime::spawn_blocking(move || {
+        search_text_inner(&root, &query, case_sensitive, limit)
+    })
+    .await
+    .map_err(|_| "Project text search failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn search_project_global(
+    window: tauri::WebviewWindow,
+    request: ProjectGlobalSearchRequest,
+) -> Result<ProjectGlobalSearchResult, String> {
+    crate::require_main_or_editor_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || search_global_inner(&request))
+        .await
+        .map_err(|_| "Global project search failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn get_project_git_blame_line(
+    window: tauri::WebviewWindow,
+    root: String,
+    rel_path: String,
+    line: usize,
+) -> Result<Option<ProjectGitBlameLine>, String> {
+    crate::require_main_or_editor_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || git_blame_line_inner(&root, &rel_path, line))
+        .await
+        .map_err(|_| "Git blame lookup failed.".to_string())?
 }
 
 #[cfg(test)]
@@ -570,5 +1096,103 @@ mod tests {
         let s = "abc🚀"; // 🚀 is 4 bytes
         let cut = &s.as_bytes()[..5]; // "abc" + first 2 bytes of 🚀
         assert_eq!(decode_truncated_utf8(cut), "abc");
+    }
+
+    #[test]
+    fn search_text_skips_ignored_and_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().to_string();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::create_dir_all(dir.path().join("node_modules/pkg")).unwrap();
+        fs::write(dir.path().join("src/main.rs"), "fn main() {\n    println!(\"needle\");\n}\n")
+            .unwrap();
+        fs::write(dir.path().join("node_modules/pkg/index.js"), "needle").unwrap();
+        fs::write(dir.path().join("bin.dat"), b"needle\0bytes").unwrap();
+
+        let hits = search_text_inner(&root, "NEEDLE", false, 50).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].rel_path, "src/main.rs");
+        assert_eq!(hits[0].line, 2);
+
+        let case_hits = search_text_inner(&root, "NEEDLE", true, 50).unwrap();
+        assert!(case_hits.is_empty());
+    }
+
+    #[test]
+    fn parses_git_blame_porcelain_output() {
+        let sample = "\
+84c9b7442e1234567890abcdef1234567890abcdef 19 19 1
+author tlit-hku
+author-mail <dev@example.com>
+author-time 1768262400
+author-tz +0000
+summary Initial commit
+filename push.bash
+\t# Add tags
+";
+        let blame = parse_git_blame_porcelain(sample).expect("should parse blame");
+        assert_eq!(blame.commit_sha, "84c9b74");
+        assert_eq!(blame.author, "tlit-hku");
+        assert_eq!(blame.summary, "Initial commit");
+        assert_eq!(blame.date, "Jan 13");
+
+        let uncommitted = "\
+0000000000000000000000000000000000000000 1 1 1
+author Not Committed Yet
+\tlocal line
+";
+        assert!(parse_git_blame_porcelain(uncommitted).is_none());
+    }
+
+    #[test]
+    fn global_search_matches_files_and_content_with_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().to_string();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(
+            dir.path().join("src/widgetHelper.ts"),
+            "export const widget = 1;\nexport const widgets = 2;\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("src/notes.md"), "About widgetHelper docs").unwrap();
+        fs::write(dir.path().join("package-lock.json"), "{\"widget\": true}").unwrap();
+        fs::write(dir.path().join("bin.dat"), b"widget\0binary").unwrap();
+
+        let res = search_global_inner(&ProjectGlobalSearchRequest {
+            root: root.clone(),
+            query: "widget".into(),
+            match_case: false,
+            whole_word: true,
+            include_ignored: false,
+            include_pattern: String::new(),
+            exclude_pattern: String::new(),
+            max_results: Some(50),
+            max_file_results: Some(50),
+        })
+        .unwrap();
+
+        assert_eq!(res.file_matches, vec!["src/widgetHelper.ts"]);
+        // Whole word matches `widget`, skips `widgets` and `widgetHelper`, skips lockfile & binary.
+        assert_eq!(res.content_matches.len(), 1);
+        assert_eq!(res.content_matches[0].rel_path, "src/widgetHelper.ts");
+        assert_eq!(res.content_matches[0].line, 1);
+        assert!(!res.truncated);
+
+        // Include filter restricts to *.md
+        let md_only = search_global_inner(&ProjectGlobalSearchRequest {
+            root,
+            query: "widgetHelper".into(),
+            match_case: true,
+            whole_word: false,
+            include_ignored: false,
+            include_pattern: "*.md".into(),
+            exclude_pattern: String::new(),
+            max_results: Some(50),
+            max_file_results: Some(50),
+        })
+        .unwrap();
+        assert!(md_only.file_matches.is_empty());
+        assert_eq!(md_only.content_matches.len(), 1);
+        assert_eq!(md_only.content_matches[0].rel_path, "src/notes.md");
     }
 }

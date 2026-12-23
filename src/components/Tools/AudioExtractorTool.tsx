@@ -1,12 +1,4 @@
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  FileAudio,
-  Music,
-  RefreshCw,
-} from "lucide-react";
+import { AlertTriangle, FileAudio, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import {
   AUDIO_BITRATE_OPTIONS,
@@ -20,9 +12,10 @@ import { api } from "../../lib/tauri";
 import { useLocal } from "../../lib/workbench";
 import type { AudioOutputFormat, AudioRuntimeStatus } from "../../types";
 import {
-  MediaActionFooter,
-  MediaOutputRow,
-  MediaQueueCard,
+  MediaFilesStage,
+  MediaOutputControl,
+  MediaSubmitBar,
+  summarizeQueue,
   useMediaOutputDir,
   useMediaQueue,
 } from "./MediaShared";
@@ -40,7 +33,6 @@ export function AudioExtractorTool({
   onBusyChange,
   onNotify,
 }: AudioExtractorToolProps) {
-  const [settingsOpen, setSettingsOpen] = useState(true);
   const [format, setFormat] = useState<AudioOutputFormat>("mp3");
   const [bitrateKbps, setBitrateKbps] = useState(192);
   const [overwrite, setOverwrite] = useState(false);
@@ -50,6 +42,7 @@ export function AudioExtractorTool({
   const [checkingRuntime, setCheckingRuntime] = useState(false);
 
   const lossless = isLosslessAudioFormat(format);
+  const activeFormat = AUDIO_FORMAT_OPTIONS.find((opt) => opt.id === format);
 
   const refreshRuntime = useCallback(async (pathToCheck: string) => {
     setCheckingRuntime(true);
@@ -110,7 +103,6 @@ export function AudioExtractorTool({
     try {
       const picked = await api.pickFfmpegExecutable();
       if (picked) {
-        // Updating customFfmpegPath triggers the runtime probe effect once.
         setCustomFfmpegPath(picked);
       }
     } catch (err) {
@@ -151,26 +143,53 @@ export function AudioExtractorTool({
     }
   };
 
+  const submitLabel =
+    readyItems.length === 0
+      ? "Extract audio"
+      : readyItems.length === 1
+        ? "Extract 1 track"
+        : `Extract ${readyItems.length} tracks`;
+
   return (
-    <div className="media-tool-shell">
-      <div className="media-hero">
-        <div className="media-hero-title">
-          <Music size={26} strokeWidth={1.75} />
-          <h2>Audio Extractor</h2>
+    <div className="media-workspace">
+      <header className="media-tool-header">
+        <div>
+          <h2>Audio extractor</h2>
+          <p>Extract stereo 48 kHz audio locally with no file size limit.</p>
         </div>
-        <p>Extract audio in local Rust runtime, no server upload required</p>
-      </div>
+        {runtime?.available && (
+          <div className="media-runtime-inline" title={runtime.ffmpegPath ?? undefined}>
+            <span className="media-status-dot is-ok" aria-hidden="true" />
+            <span>FFmpeg ready</span>
+            <button
+              type="button"
+              className="media-text-btn"
+              onClick={() => void handleLocateFfmpeg()}
+            >
+              Change
+            </button>
+            {customFfmpegPath && (
+              <button
+                type="button"
+                className="media-text-btn"
+                onClick={() => setCustomFfmpegPath("")}
+              >
+                Use PATH
+              </button>
+            )}
+          </div>
+        )}
+      </header>
 
       {runtime && !runtime.available && (
-        <div className="media-runtime-banner is-missing" role="status">
-          <AlertTriangle size={16} />
+        <div className="media-runtime-banner" role="status">
+          <AlertTriangle size={15} />
           <div className="media-runtime-banner-body">
-            <strong>FFmpeg not detected</strong>
+            <strong>FFmpeg is required</strong>
             <small>
               {runtime.customPathError ? `${runtime.customPathError} ` : ""}
-              Rust orchestrates FFmpeg locally for MP3, M4A, WAV, OGG, and FLAC extraction. Install
-              via <code>winget install Gyan.FFmpeg</code> or locate an existing{" "}
-              <code>ffmpeg</code> binary.
+              Install with <code>winget install Gyan.FFmpeg</code> or select your{" "}
+              <code>ffmpeg</code> executable.
             </small>
           </div>
           <div className="media-runtime-actions">
@@ -196,34 +215,10 @@ export function AudioExtractorTool({
               disabled={checkingRuntime}
               onClick={() => void refreshRuntime(customFfmpegPath)}
             >
-              <RefreshCw size={12} className={checkingRuntime ? "spin" : undefined} /> Re-check
+              <RefreshCw size={12} className={checkingRuntime ? "spin" : undefined} />
+              Re-check
             </button>
           </div>
-        </div>
-      )}
-
-      {runtime?.available && (
-        <div className="media-runtime-pill">
-          <CheckCircle2 size={13} />
-          <span title={runtime.ffmpegPath ?? undefined}>
-            {runtime.version ?? "FFmpeg ready"}
-          </span>
-          <button
-            type="button"
-            className="media-link-btn"
-            onClick={() => void handleLocateFfmpeg()}
-          >
-            Change…
-          </button>
-          {customFfmpegPath && (
-            <button
-              type="button"
-              className="media-link-btn"
-              onClick={() => setCustomFfmpegPath("")}
-            >
-              Use PATH
-            </button>
-          )}
         </div>
       )}
 
@@ -234,126 +229,118 @@ export function AudioExtractorTool({
         </div>
       )}
 
-      <button
-        type="button"
-        className={`media-dropzone ${isDragOver ? "is-drag-over" : ""}`}
-        onClick={() => void handleBrowse()}
-        disabled={isBusy}
-      >
-        <span className="media-dropzone-icon" aria-hidden="true">
-          <FileAudio size={34} strokeWidth={1.4} />
-        </span>
-        <span className="media-dropzone-text">
-          <strong>Drag videos or audio files here or click to select files</strong>
-          <small>Accepted: mp4, mov, webm, mkv, mp3, wav, ogg, flac</small>
-          <small>Attach as many files as you like, up to 2 GB each</small>
-        </span>
-      </button>
+      <div className="media-workbench">
+        <MediaFilesStage
+          ariaLabel="Queued media files"
+          emptyIcon={<FileAudio size={28} strokeWidth={1.5} />}
+          emptyTitle="Drop videos or audio here"
+          emptyFormats="MP4, MOV, WebM, MKV, MP3, WAV, OGG, FLAC"
+          isDragOver={isDragOver}
+          items={queue}
+          isBusy={isBusy}
+          revealTitle="Reveal extracted audio"
+          minProgressBarWidth={4}
+          renderRunningLabel={(item) => `${Math.round(item.progress)}%`}
+          renderDetail={(item) =>
+            [
+              item.ext.toUpperCase(),
+              item.durationSecs ? formatDuration(item.durationSecs) : null,
+              item.sizeBytes > 0 ? formatBytes(item.sizeBytes) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+              .concat(item.outputSize ? ` → ${formatBytes(item.outputSize)}` : "")
+          }
+          onBrowse={() => void handleBrowse()}
+          onClear={clearQueue}
+          onRemove={removeItem}
+          onNotify={onNotify}
+        />
 
-      <MediaQueueCard
-        ariaLabel="Queued media files"
-        items={queue}
-        readyCount={readyItems.length}
-        isBusy={isBusy}
-        revealTitle="Reveal extracted audio"
-        minProgressBarWidth={4}
-        renderRunningLabel={(item) => `${Math.round(item.progress)}%`}
-        renderDetail={(item) =>
-          [
-            item.ext.toUpperCase(),
-            item.durationSecs ? formatDuration(item.durationSecs) : null,
-            item.sizeBytes > 0 ? formatBytes(item.sizeBytes) : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")
-            .concat(item.outputSize ? ` → ${formatBytes(item.outputSize)}` : "")
-        }
-        onRemove={removeItem}
-        onNotify={onNotify}
-      />
-
-      <section className="media-settings-card" aria-label="Basic setting">
-        <button
-          type="button"
-          className="media-settings-header"
-          aria-expanded={settingsOpen}
-          onClick={() => setSettingsOpen((open) => !open)}
-        >
-          <span>Basic setting</span>
-          {settingsOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-        </button>
-
-        {settingsOpen && (
-          <div className="media-settings-body">
-            <div className="media-settings-grid is-audio">
-              <div className="media-field">
-                <label htmlFor="audio-output-format">Output format</label>
-                <small>Select your output audio format</small>
-                <select
-                  id="audio-output-format"
-                  value={format}
+        <aside className="media-inspector" aria-label="Extraction settings">
+          <div className="media-inspector-group">
+            <span className="media-inspector-label">Output format</span>
+            <div
+              className="segmented media-format-grid is-five"
+              role="radiogroup"
+              aria-label="Output format"
+            >
+              {AUDIO_FORMAT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={format === opt.id}
                   disabled={isBusy}
-                  onChange={(e) => setFormat(e.target.value as AudioOutputFormat)}
+                  className={`segmented-btn ${format === opt.id ? "is-active" : ""}`}
+                  onClick={() => setFormat(opt.id)}
                 >
-                  {AUDIO_FORMAT_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="media-field">
-                <label htmlFor="audio-bitrate">Bitrate</label>
-                <small>
-                  {lossless
-                    ? "Not applied to lossless formats"
-                    : "Higher bitrate keeps more detail in the extracted track"}
-                </small>
-                <select
-                  id="audio-bitrate"
-                  value={bitrateKbps}
-                  disabled={lossless || isBusy}
-                  onChange={(e) => setBitrateKbps(Number(e.target.value))}
-                >
-                  {AUDIO_BITRATE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="media-field media-output-summary">
-                <label>Output audio</label>
-                <strong>Stereo, 48 kHz</strong>
-                <small>The first audio track of each file is extracted</small>
-              </div>
+                  {opt.shortLabel}
+                </button>
+              ))}
             </div>
-
-            <MediaOutputRow
-              outputDir={exportDir.effectiveDir}
-              isCustom={exportDir.isCustom}
-              overwrite={overwrite}
-              disabled={isBusy}
-              onPickOutputDir={() => void exportDir.pickOutputDir()}
-              onResetOutputDir={exportDir.resetOutputDir}
-              onOpenOutputDir={() => void exportDir.openOutputDir()}
-              onChangeOverwrite={setOverwrite}
-            />
+            <small className="media-inspector-hint">{activeFormat?.hint}</small>
           </div>
-        )}
-      </section>
 
-      <MediaActionFooter
-        hasItems={queue.length > 0}
-        isBusy={isBusy}
-        submitDisabled={readyItems.length === 0 || !runtime?.available}
-        submitLabel="Extract all audio"
-        onClear={clearQueue}
-        onCancel={() => void cancelJob()}
-        onSubmit={() => void handleExtractAll()}
-      />
+          <div className="media-inspector-group">
+            <div className="media-label-row">
+              <span className="media-inspector-label">Bitrate</span>
+              <span className="media-value-readout">
+                {lossless ? "Lossless" : `${bitrateKbps} kbps`}
+              </span>
+            </div>
+            <div
+              className="segmented media-format-grid is-five"
+              role="radiogroup"
+              aria-label="Audio bitrate"
+            >
+              {AUDIO_BITRATE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={bitrateKbps === opt.value}
+                  disabled={lossless || isBusy}
+                  className={`segmented-btn ${bitrateKbps === opt.value ? "is-active" : ""}`}
+                  onClick={() => setBitrateKbps(opt.value)}
+                >
+                  {opt.shortLabel}
+                </button>
+              ))}
+            </div>
+            <small className="media-inspector-hint">
+              {lossless
+                ? "Bitrate is not applied to lossless formats."
+                : "192 kbps is recommended for most tracks."}
+            </small>
+          </div>
+
+          <div className="media-inspector-group">
+            <span className="media-inspector-label">Channels</span>
+            <small className="media-inspector-spec">Stereo · 48 kHz · First audio track</small>
+          </div>
+
+          <MediaOutputControl
+            outputDir={exportDir.effectiveDir}
+            isCustom={exportDir.isCustom}
+            overwrite={overwrite}
+            disabled={isBusy}
+            onPickOutputDir={() => void exportDir.pickOutputDir()}
+            onResetOutputDir={exportDir.resetOutputDir}
+            onOpenOutputDir={() => void exportDir.openOutputDir()}
+            onChangeOverwrite={setOverwrite}
+          />
+
+          <MediaSubmitBar
+            summary={summarizeQueue(queue)}
+            isBusy={isBusy}
+            submitDisabled={readyItems.length === 0 || !runtime?.available}
+            submitLabel={submitLabel}
+            onCancel={() => void cancelJob()}
+            onSubmit={() => void handleExtractAll()}
+          />
+        </aside>
+      </div>
     </div>
   );
 }

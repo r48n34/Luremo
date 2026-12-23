@@ -48,11 +48,16 @@ test("filterMediaTools matches by tool title, task, format, and category", () =>
   expect(filterMediaTools("mp3").map((t) => t.id)).toEqual(["audio-extractor"]);
   expect(filterMediaTools("mkv").map((t) => t.id)).toEqual(["audio-extractor"]);
   expect(filterMediaTools("extract").map((t) => t.id)).toEqual(["audio-extractor"]);
+  expect(filterMediaTools("microphone").map((t) => t.id)).toEqual(["sound-recorder"]);
+  expect(filterMediaTools("record").map((t) => t.id)).toEqual(["sound-recorder"]);
   expect(filterMediaTools("json").map((t) => t.id)).toEqual(["dev-utilities"]);
   expect(filterMediaTools("clipboard").map((t) => t.id)).toEqual(["dev-utilities"]);
   expect(filterMediaTools("jwt").map((t) => t.id)).toEqual(["dev-utilities"]);
   expect(filterMediaTools("", "image").map((t) => t.id)).toEqual(["image-converter"]);
-  expect(filterMediaTools("", "audio").map((t) => t.id)).toEqual(["audio-extractor"]);
+  expect(filterMediaTools("", "audio").map((t) => t.id)).toEqual([
+    "audio-extractor",
+    "sound-recorder",
+  ]);
   expect(filterMediaTools("", "dev").map((t) => t.id)).toEqual(["dev-utilities"]);
   expect(filterMediaTools("png", "audio")).toEqual([]);
 });
@@ -104,6 +109,7 @@ test("formatting helpers format bytes, durations, and savings", () => {
   expect(formatBytes(1536)).toBe("1.50 KB");
   expect(formatBytes(1023.96 * 1024)).toBe("1.00 MB");
   expect(formatBytes(500 * 1024 * 1024)).toBe("500 MB");
+  expect(formatBytes(5 * 1024 * 1024 * 1024 * 1024)).toBe("5.00 TB");
 
   expect(formatDuration(null)).toBe("—");
   expect(formatDuration(65)).toBe("1:05");
@@ -119,4 +125,13 @@ test("detectDroppedTool routes hub drops to matching tool", () => {
   expect(detectDroppedTool(["C:\\a\\photo.png", "C:\\a\\pic.webp"])).toBe("image-converter");
   expect(detectDroppedTool(["C:\\a\\clip.mp4", "C:\\a\\song.mp3"])).toBe("audio-extractor");
   expect(detectDroppedTool(["C:\\a\\notes.txt", "C:\\a\\doc.pdf"])).toBeNull();
+});
+
+test("media tools advertise no file size limit", () => {
+  const imageTool = MEDIA_TOOLS.find((t) => t.id === "image-converter");
+  const audioTool = MEDIA_TOOLS.find((t) => t.id === "audio-extractor");
+  const recorderTool = MEDIA_TOOLS.find((t) => t.id === "sound-recorder");
+  expect(imageTool?.maxSizeLabel).toBe("No file size limit");
+  expect(audioTool?.maxSizeLabel).toBe("No file size limit");
+  expect(recorderTool?.maxSizeLabel).toBe("No file size limit");
 });

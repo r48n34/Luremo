@@ -1,0 +1,297 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeyStatus {
+    pub action_id: String,
+    pub shortcut: Option<String>,
+    pub active: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+pub struct HotkeyRegistry {
+    entries: Mutex<HashMap<String, RegisteredEntry>>,
+}
+
+struct RegisteredEntry {
+    shortcut: String,
+    normalized: String,
+    #[cfg(desktop)]
+    parsed: Option<tauri_plugin_global_shortcut::Shortcut>,
+    active: bool,
+    error: Option<String>,
+}
+
+pub fn normalize_shortcut_key(raw: &str) -> String {
+    raw.split('+')
+        .map(|part| {
+            let trimmed = part.trim().to_ascii_lowercase();
+            match trimmed.as_str() {
+                "ctrl" | "control" | "cmd" | "command" | "super" | "cmdorctrl" | "commandorcontrol" => {
+                    "cmdorctrl".to_string()
+                }
+                "option" | "alt" => "alt".to_string(),
+                "shift" => "shift".to_string(),
+                other => other.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+impl HotkeyRegistry {
+    pub fn status(&self, action_id: &str) -> HotkeyStatus {
+        let guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.get(action_id) {
+            Some(entry) => HotkeyStatus {
+                action_id: action_id.to_string(),
+                shortcut: if entry.shortcut.is_empty() {
+                    None
+                } else {
+                    Some(entry.shortcut.clone())
+                },
+                active: entry.active,
+                error: entry.error.clone(),
+            },
+            None => HotkeyStatus {
+                action_id: action_id.to_string(),
+                shortcut: None,
+                active: false,
+                error: None,
+            },
+        }
+    }
+
+    pub fn active_shortcut_and_error(&self, action_id: &str) -> (Option<String>, Option<String>) {
+        let st = self.status(action_id);
+        let active = if st.active { st.shortcut } else { None };
+        (active, st.error)
+    }
+
+    pub fn find_conflict(&self, action_id: &str, shortcut_str: &str) -> Option<String> {
+        let norm = normalize_shortcut_key(shortcut_str);
+        if norm.is_empty() {
+            return None;
+        }
+        let guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        for (other_id, entry) in guard.iter() {
+            if other_id != action_id && entry.active && entry.normalized == norm {
+                return Some(other_id.clone());
+            }
+        }
+        None
+    }
+
+    pub fn statuses_for(&self, action_ids: &[&str]) -> Vec<HotkeyStatus> {
+        action_ids.iter().map(|id| self.status(id)).collect()
+    }
+}
+
+pub fn action_display_name(action_id: &str) -> &str {
+    match action_id {
+        "scratchpad" => "Global Scratchpad",
+        "screenshot.region" => "Screenshot: Region",
+        "screenshot.lastRegion" => "Screenshot: Last Region",
+        other => other,
+    }
+}
+
+#[cfg(desktop)]
+pub fn unregister_action(app: &AppHandle, action_id: &str) {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+
+    let registry = app.state::<HotkeyRegistry>();
+    let previous = {
+        let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(action_id).and_then(|entry| entry.parsed)
+    };
+    if let Some(parsed) = previous {
+        let _ = app.global_shortcut().unregister(parsed);
+    }
+}
+
+#[cfg(desktop)]
+pub fn register_action<F>(
+    app: &AppHandle,
+    action_id: &str,
+    shortcut_str: &str,
+    callback: F,
+) -> Result<String, String>
+where
+    F: Fn(&AppHandle) + Send + Sync + 'static,
+{
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+    let registry = app.state::<HotkeyRegistry>();
+    let manager = app.global_shortcut();
+
+    // Unregister only this action's previous binding so other actions stay active.
+    let previous = {
+        let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(action_id).and_then(|entry| entry.parsed)
+    };
+    if let Some(parsed) = previous {
+        let _ = manager.unregister(parsed);
+    }
+
+    let trimmed = shortcut_str.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+
+    let norm = normalize_shortcut_key(trimmed);
+    if let Some(conflict_id) = registry.find_conflict(action_id, trimmed) {
+        let msg = format!(
+            "Shortcut '{}' is already used by {}.",
+            trimmed,
+            action_display_name(&conflict_id)
+        );
+        let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
+        guard.insert(
+            action_id.to_string(),
+            RegisteredEntry {
+                shortcut: trimmed.to_string(),
+                normalized: norm,
+                parsed: None,
+                active: false,
+                error: Some(msg.clone()),
+            },
+        );
+        return Err(msg);
+    }
+
+    let parsed: Shortcut = match trimmed.parse() {
+        Ok(sc) => sc,
+        Err(e) => {
+            let msg = format!("Invalid shortcut '{}': {}", trimmed, e);
+            let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(
+                action_id.to_string(),
+                RegisteredEntry {
+                    shortcut: trimmed.to_string(),
+                    normalized: norm,
+                    parsed: None,
+                    active: false,
+                    error: Some(msg.clone()),
+                },
+            );
+            return Err(msg);
+        }
+    };
+
+    let app_handle = app.clone();
+    match manager.on_shortcut(parsed, move |_app, _shortcut, event| {
+        if event.state == ShortcutState::Pressed {
+            callback(&app_handle);
+        }
+    }) {
+        Ok(()) => {
+            let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(
+                action_id.to_string(),
+                RegisteredEntry {
+                    shortcut: trimmed.to_string(),
+                    normalized: norm,
+                    parsed: Some(parsed),
+                    active: true,
+                    error: None,
+                },
+            );
+            Ok(trimmed.to_string())
+        }
+        Err(err) => {
+            let msg = format!("Could not register global hotkey '{}': {}", trimmed, err);
+            let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
+            guard.insert(
+                action_id.to_string(),
+                RegisteredEntry {
+                    shortcut: trimmed.to_string(),
+                    normalized: norm,
+                    parsed: None,
+                    active: false,
+                    error: Some(msg.clone()),
+                },
+            );
+            Err(msg)
+        }
+    }
+}
+
+#[cfg(not(desktop))]
+pub fn unregister_action(_app: &AppHandle, _action_id: &str) {}
+
+#[cfg(not(desktop))]
+pub fn register_action<F>(
+    _app: &AppHandle,
+    _action_id: &str,
+    shortcut_str: &str,
+    _callback: F,
+) -> Result<String, String>
+where
+    F: Fn(&AppHandle) + Send + Sync + 'static,
+{
+    Ok(shortcut_str.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_shortcut_aliases() {
+        assert_eq!(
+            normalize_shortcut_key("Ctrl+Alt+S"),
+            normalize_shortcut_key("CmdOrCtrl + Option + s")
+        );
+        assert_eq!(
+            normalize_shortcut_key("Control+Shift+Space"),
+            "cmdorctrl+shift+space"
+        );
+    }
+
+    #[test]
+    fn detects_conflicts_only_with_other_active_actions() {
+        let reg = HotkeyRegistry::default();
+        {
+            let mut guard = reg.entries.lock().unwrap();
+            guard.insert(
+                "scratchpad".to_string(),
+                RegisteredEntry {
+                    shortcut: "CmdOrCtrl+Shift+Space".to_string(),
+                    normalized: normalize_shortcut_key("CmdOrCtrl+Shift+Space"),
+                    #[cfg(desktop)]
+                    parsed: None,
+                    active: true,
+                    error: None,
+                },
+            );
+            guard.insert(
+                "screenshot.window".to_string(),
+                RegisteredEntry {
+                    shortcut: "CmdOrCtrl+Alt+W".to_string(),
+                    normalized: normalize_shortcut_key("CmdOrCtrl+Alt+W"),
+                    #[cfg(desktop)]
+                    parsed: None,
+                    active: false,
+                    error: Some("failed".to_string()),
+                },
+            );
+        }
+        assert_eq!(
+            reg.find_conflict("screenshot.region", "Ctrl+Shift+Space"),
+            Some("scratchpad".to_string())
+        );
+        assert_eq!(
+            reg.find_conflict("scratchpad", "Ctrl+Shift+Space"),
+            None
+        );
+        assert_eq!(
+            reg.find_conflict("screenshot.region", "Ctrl+Alt+W"),
+            None
+        );
+    }
+}

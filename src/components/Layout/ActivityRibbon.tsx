@@ -1,20 +1,17 @@
-import { nextTheme } from "../../lib/appearance";
 import {
   RIBBON_ITEMS,
   type RibbonItemId,
   type RibbonMenuItem,
 } from "../../lib/preferences";
-import { Moon, Settings, Sun } from "lucide-react";
-import type { MainView, ThemeMode } from "../../types";
+import { RefreshCw, Settings } from "lucide-react";
+import type { MainView } from "../../types";
 
 interface ActivityRibbonProps {
   menuItems: RibbonMenuItem[];
   mainView: MainView;
-  theme: ThemeMode;
   syncIndicator: "synced" | "pending" | "syncing" | "error" | "disconnected";
   onSelectNotes: () => void;
   onSelectMain: (view: MainView) => void;
-  onToggleTheme: () => void;
 }
 
 const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
@@ -22,17 +19,14 @@ const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
 export function ActivityRibbon({
   menuItems,
   mainView,
-  theme,
   syncIndicator,
   onSelectNotes,
   onSelectMain,
-  onToggleTheme,
 }: ActivityRibbonProps) {
   const activeItem = mainView;
 
   const getTitle = (id: RibbonItemId, label: string) => {
     if (id === "notes") return "Notes Vault (Ctrl+B to toggle sidebar)";
-    if (id === "sync") return "GitHub Sync (Ctrl+Shift+S to sync now)";
     return label;
   };
 
@@ -62,33 +56,12 @@ export function ActivityRibbon({
             aria-current={active ? "page" : undefined}
             onClick={() => handleClick(id)}
           >
-            <Icon
-              size={17}
-              strokeWidth={1.75}
-              className={id === "sync" && syncIndicator === "syncing" ? "spin" : undefined}
-            />
-            {id === "sync" && syncIndicator !== "disconnected" && (
-              <span className={`ribbon-dot ${syncIndicator}`} />
-            )}
+            <Icon size={17} strokeWidth={1.75} />
           </button>
         );
       })}
 
       <div className="ribbon-spacer" />
-
-      <button
-        type="button"
-        className="ribbon-btn"
-        title={"Switch theme to " + nextTheme(theme)}
-        aria-label="Toggle Theme"
-        onClick={onToggleTheme}
-      >
-        {theme === "dark" ? (
-          <Sun size={16} strokeWidth={1.75} />
-        ) : (
-          <Moon size={16} strokeWidth={1.75} />
-        )}
-      </button>
 
       <button
         type="button"
@@ -99,6 +72,24 @@ export function ActivityRibbon({
         onClick={() => onSelectMain("settings")}
       >
         <Settings size={17} strokeWidth={1.75} />
+      </button>
+
+      <button
+        type="button"
+        className={`ribbon-btn ${activeItem === "sync" ? "is-active" : ""}`}
+        title="GitHub Sync (Ctrl+Shift+S to sync now)"
+        aria-label="GitHub Sync"
+        aria-current={activeItem === "sync" ? "page" : undefined}
+        onClick={() => onSelectMain("sync")}
+      >
+        <RefreshCw
+          size={17}
+          strokeWidth={1.75}
+          className={syncIndicator === "syncing" ? "spin" : undefined}
+        />
+        {syncIndicator !== "disconnected" && (
+          <span className={`ribbon-dot ${syncIndicator}`} />
+        )}
       </button>
     </aside>
   );

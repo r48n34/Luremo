@@ -1,0 +1,169 @@
+<svg width="1200" height="270" viewBox="0 0 1200 270" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo Floating Desktop Pill and its 8 visual styles">
+  <defs>
+    <linearGradient id="bgPill" x1="0" y1="0" x2="1200" y2="270" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f1014"/>
+      <stop offset="50%" stop-color="#141521"/>
+      <stop offset="100%" stop-color="#0f1014"/>
+    </linearGradient>
+    <linearGradient id="sCosmic" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#070a14"/>
+      <stop offset="50%" stop-color="#141436"/>
+      <stop offset="100%" stop-color="#1d1b4b"/>
+    </linearGradient>
+    <linearGradient id="sDark" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1d24"/>
+      <stop offset="100%" stop-color="#111318"/>
+    </linearGradient>
+    <linearGradient id="sLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#eef2f7"/>
+    </linearGradient>
+    <linearGradient id="sSky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="55%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="sOcean" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071929"/>
+      <stop offset="60%" stop-color="#0c3550"/>
+      <stop offset="100%" stop-color="#0f4c6e"/>
+    </linearGradient>
+    <linearGradient id="sSunset" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2d142c"/>
+      <stop offset="52%" stop-color="#801336"/>
+      <stop offset="100%" stop-color="#c74b32"/>
+    </linearGradient>
+    <linearGradient id="sForest" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#091c16"/>
+      <stop offset="58%" stop-color="#11362a"/>
+      <stop offset="100%" stop-color="#184f3d"/>
+    </linearGradient>
+    <linearGradient id="sTheme" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1c1d22"/>
+      <stop offset="100%" stop-color="#252833"/>
+    </linearGradient>
+    <clipPath id="clipPillCard">
+      <rect width="1200" height="270" rx="16"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#clipPillCard)">
+    <rect width="1200" height="270" fill="url(#bgPill)"/>
+
+    <!-- Heading -->
+    <text x="600" y="34" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600" letter-spacing="1.2">FLOATING DESKTOP PILL — 8 BUILT-IN STYLES</text>
+
+    <!-- Main Hero Pill Preview -->
+    <g transform="translate(220 58)">
+      <rect width="760" height="60" rx="30" fill="url(#sCosmic)" stroke="rgba(165,180,252,0.40)" stroke-width="1.3"/>
+      <circle cx="92" cy="18" r="1.4" fill="#818cf8" opacity="0.6"/>
+      <circle cx="290" cy="44" r="1.5" fill="#a78bfa" opacity="0.5"/>
+      <circle cx="520" cy="16" r="1.3" fill="#93c5fd" opacity="0.6"/>
+      <circle cx="670" cy="45" r="1.4" fill="#c4b5fd" opacity="0.5"/>
+
+      <!-- Clock -->
+      <text x="38" y="36" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="19" font-weight="700">13:45</text>
+      <line x1="108" y1="16" x2="108" y2="44" stroke="rgba(255,255,255,0.16)"/>
+
+      <!-- Weather -->
+      <circle cx="134" cy="30" r="8" fill="#fde68a"/>
+      <text x="152" y="36" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="17" font-weight="600">22°C</text>
+      <line x1="212" y1="16" x2="212" y2="44" stroke="rgba(255,255,255,0.16)"/>
+
+      <!-- Visualizer -->
+      <rect x="234" y="25" width="4" height="12" rx="2" fill="#fff" opacity="0.82"/>
+      <rect x="242" y="18" width="4" height="26" rx="2" fill="#fff"/>
+      <rect x="250" y="22" width="4" height="18" rx="2" fill="#fff" opacity="0.9"/>
+      <rect x="258" y="15" width="4" height="32" rx="2" fill="#fff"/>
+      <rect x="266" y="21" width="4" height="20" rx="2" fill="#fff" opacity="0.9"/>
+      <rect x="274" y="26" width="4" height="10" rx="2" fill="#fff" opacity="0.78"/>
+      <line x1="298" y1="16" x2="298" y2="44" stroke="rgba(255,255,255,0.16)"/>
+
+      <!-- Stats -->
+      <text x="322" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">CPU</text>
+      <text x="322" y="42" fill="#5eead4" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">18%</text>
+
+      <text x="380" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">GPU</text>
+      <text x="380" y="42" fill="#c4b5fd" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">9%</text>
+
+      <text x="432" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">RAM</text>
+      <text x="432" y="42" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">42%</text>
+
+      <text x="492" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">NET</text>
+      <text x="492" y="42" fill="#60a5fa" font-family="Segoe UI, Inter, sans-serif" font-size="13.5" font-weight="700">↓1.2M  ↑240K</text>
+
+      <line x1="608" y1="16" x2="608" y2="44" stroke="rgba(255,255,255,0.16)"/>
+
+      <text x="630" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">AI</text>
+      <text x="630" y="42" fill="#f9a8d4" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">42%</text>
+
+      <text x="692" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">DISK</text>
+      <text x="692" y="42" fill="#a5b4fc" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">51%</text>
+    </g>
+
+    <!-- Caption hints under pill -->
+    <text x="600" y="142" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">Drag anywhere on your screen  ·  Hover for extra details  ·  Double-click to open Luremo</text>
+
+    <!-- 8 Style Swatches -->
+    <g transform="translate(56 174)">
+      <!-- Cosmic -->
+      <g transform="translate(0 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sCosmic)" stroke="rgba(165,180,252,0.45)"/>
+        <circle cx="32" cy="22" r="5" fill="#5eead4"/>
+        <text x="46" y="26" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Cosmic</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Default</text>
+      </g>
+      <!-- Dark -->
+      <g transform="translate(138 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sDark)" stroke="rgba(255,255,255,0.22)"/>
+        <circle cx="34" cy="22" r="5" fill="#38bdf8"/>
+        <text x="48" y="26" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Dark</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Matte</text>
+      </g>
+      <!-- Light -->
+      <g transform="translate(276 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sLight)" stroke="rgba(15,23,42,0.22)"/>
+        <circle cx="34" cy="22" r="5" fill="#2563eb"/>
+        <text x="48" y="26" fill="#0f172a" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Light</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Clean</text>
+      </g>
+      <!-- Sky -->
+      <g transform="translate(414 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sSky)" stroke="rgba(255,255,255,0.42)"/>
+        <circle cx="36" cy="22" r="5" fill="#fef08a"/>
+        <text x="50" y="26" fill="#ffffff" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Sky</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Daylight</text>
+      </g>
+      <!-- Ocean -->
+      <g transform="translate(552 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sOcean)" stroke="rgba(69,184,221,0.45)"/>
+        <circle cx="32" cy="22" r="5" fill="#67e8f9"/>
+        <text x="46" y="26" fill="#ecfeff" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Ocean</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Deep teal</text>
+      </g>
+      <!-- Sunset -->
+      <g transform="translate(690 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sSunset)" stroke="rgba(253,186,116,0.45)"/>
+        <circle cx="30" cy="22" r="5" fill="#fde047"/>
+        <text x="44" y="26" fill="#fff7ed" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Sunset</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Warm</text>
+      </g>
+      <!-- Forest -->
+      <g transform="translate(828 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sForest)" stroke="rgba(99,198,155,0.45)"/>
+        <circle cx="32" cy="22" r="5" fill="#6ee7b7"/>
+        <text x="46" y="26" fill="#ecfdf5" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Forest</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Emerald</text>
+      </g>
+      <!-- Theme -->
+      <g transform="translate(966 0)">
+        <rect width="124" height="44" rx="22" fill="url(#sTheme)" stroke="rgba(47,107,255,0.55)"/>
+        <circle cx="24" cy="22" r="5" fill="#2f6bff"/>
+        <text x="38" y="26" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">App Theme</text>
+        <text x="62" y="64" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Matches app</text>
+      </g>
+    </g>
+
+    <rect x="0.5" y="0.5" width="1199" height="269" rx="15.5" stroke="rgba(255,255,255,0.11)"/>
+  </g>
+</svg>
