@@ -179,6 +179,9 @@ export function App() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [terminalSidebarOpen, setTerminalSidebarOpen] = useState(true);
+  const [terminalFocusReq, setTerminalFocusReq] = useState<{ root: string; seq: number } | null>(
+    null,
+  );
   const [openNewProfile, setOpenNewProfile] = useState(false);
   const consumeNewProfile = useCallback(() => setOpenNewProfile(false), []);
   const [openIdeSettings, setOpenIdeSettings] = useState(false);
@@ -1022,17 +1025,40 @@ export function App() {
     syncStatus?.connected,
   ]);
 
+  const focusTerminalRoot = useCallback(
+    (targetRoot: string) => {
+      const added = work.addRoot(targetRoot);
+      const resolved = added ?? targetRoot;
+      setMainView("terminal");
+      setTerminalSidebarOpen(true);
+      work.setActive("");
+      setTerminalFocusReq({ root: resolved, seq: Date.now() });
+    },
+    [work.addRoot, work.setActive],
+  );
+  const focusTerminalRootRef = useRef(focusTerminalRoot);
+  focusTerminalRootRef.current = focusTerminalRoot;
+
   useEffect(() => {
     let active = true;
     const unlisteners: (() => void)[] = [];
-    const register = (p: Promise<() => void>) => {
-      void p.then((fn) => {
+    const register = (promise: Promise<() => void>) => {
+      void promise.then((fn) => {
         if (!active) {
           fn();
           return;
         }
         unlisteners.push(fn);
       });
+    };
+
+    const consumeFocus = () => {
+      void api
+        .consumePendingTerminalFocus()
+        .then((pending) => {
+          if (active && pending) focusTerminalRootRef.current(pending);
+        })
+        .catch(() => undefined);
     };
 
     register(
@@ -1061,6 +1087,14 @@ export function App() {
         }
       }),
     );
+
+    register(
+      listen<string>("rbox-focus-terminal-root", () => {
+        consumeFocus();
+      }),
+    );
+
+    consumeFocus();
 
     return () => {
       active = false;
@@ -1728,6 +1762,7 @@ export function App() {
                   vault={vault}
                   ides={ides}
                   aiLaunchers={aiLaunchers}
+                  focusRequest={terminalFocusReq}
                   onCloseSession={closeTerminalSession}
                   onOpenExplorer={(path) => {
                     void api

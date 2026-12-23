@@ -44,6 +44,42 @@ body.is-ce-resizing-y {
   flex-shrink: 0;
 }
 
+.ce-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  margin-right: 4px;
+  padding: 0 8px 0 6px;
+  border: 1px solid var(--aui-border-subtle);
+  border-radius: var(--aui-radius-xs);
+  background: transparent;
+  color: var(--aui-ink-secondary);
+  font-family: var(--aui-font);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease),
+    border-color var(--aui-dur-fast) var(--aui-ease);
+}
+
+.ce-back-btn:hover {
+  background: var(--aui-hover);
+  border-color: var(--aui-border);
+  color: var(--aui-ink);
+}
+
+.ce-back-btn:active {
+  background: var(--aui-active);
+}
+
+.ce-back-btn:focus-visible {
+  outline: 2px solid var(--aui-accent);
+  outline-offset: 1px;
+}
+
 .ce-tabs {
   display: flex;
   align-items: stretch;
@@ -996,4 +1032,221 @@ body.is-ce-resizing-y {
   white-space: nowrap;
   font-size: 11.5px;
   color: var(--aui-ink-muted);
+}
+
+/* ---- Image & PDF previewers ---- */
+.ce-code-scroll.is-pdf {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ce-pdf-frame {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  background: var(--aui-surface);
+}
+
+.ce-code-scroll.is-media {
+  overflow: auto;
+}
+
+.ce-image-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 100%;
+  min-height: 100%;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.ce-image-stage.is-fit {
+  height: 100%;
+}
+
+.ce-media-checker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--aui-radius-xs);
+  border: 1px solid var(--aui-border);
+  background-color: #26262a;
+  background-image:
+    linear-gradient(45deg, rgba(255, 255, 255, 0.08) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255, 255, 255, 0.08) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255, 255, 255, 0.08) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255, 255, 255, 0.08) 75%);
+  background-size: 16px 16px;
+  background-position:
+    0 0,
+    0 8px,
+    8px -8px,
+    -8px 0;
+  overflow: hidden;
+}
+
+.ce-image-stage.is-zoomed .ce-media-checker {
+  max-width: none;
+  max-height: none;
+}
+
+.ce-image-el {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 140px);
+  object-fit: contain;
+  cursor: zoom-in;
+}
+
+.ce-image-stage.is-zoomed .ce-image-el {
+  cursor: zoom-out;
+}
+
+/* ---- Split Editor Panes ---- */
+.ce-topbar-spacer {
+  flex: 1;
+  min-width: 12px;
+}
+
+.ce-split-container {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.ce-split-container.is-right {
+  flex-direction: row;
+}
+
+.ce-split-container.is-down {
+  flex-direction: column;
+}
+
+.ce-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  min-height: 110px;
+  overflow: hidden;
+  background: var(--aui-canvas);
+}
+
+.ce-pane.is-secondary {
+  position: relative;
+}
+
+.ce-group-tabbar {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  flex-shrink: 0;
+  background: var(--aui-surface);
+  border-bottom: 1px solid var(--aui-border);
+  user-select: none;
+}
+
+.ce-group-tabbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  flex-shrink: 0;
+}
+
+.ce-pane:not(.is-active) .ce-tab.is-active {
+  box-shadow: inset 0 2px 0 var(--aui-border-strong);
+  color: var(--aui-ink-secondary);
+}
+
+.ce-split-resizer {
+  flex-shrink: 0;
+  z-index: 4;
+  background: var(--aui-border);
+  transition: background var(--aui-dur-fast) var(--aui-ease);
+}
+
+.ce-split-resizer.is-right {
+  width: 3px;
+  cursor: col-resize;
+}
+
+.ce-split-resizer.is-down {
+  height: 3px;
+  cursor: row-resize;
+}
+
+.ce-split-resizer:hover {
+  background: var(--aui-accent);
+}
+
+/* ---- Tab Drag & Drop ---- */
+body.is-ce-dragging-tab {
+  user-select: none;
+  cursor: grabbing;
+}
+
+body.is-ce-dragging-tab iframe {
+  pointer-events: none;
+}
+
+.ce-tab {
+  position: relative;
+}
+
+.ce-tab.is-dragging {
+  opacity: 0.4;
+}
+
+.ce-tab.is-drop-before::before,
+.ce-tab.is-drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--aui-accent);
+  pointer-events: none;
+  z-index: 6;
+}
+
+.ce-tab.is-drop-before::before {
+  left: -1px;
+}
+
+.ce-tab.is-drop-after::after {
+  right: -1px;
+}
+
+.ce-tabs.is-drop-append {
+  box-shadow: inset 0 -2px 0 var(--aui-accent-border);
+}
+
+.ce-pane.is-drop-target {
+  box-shadow: inset 0 0 0 2px var(--aui-accent);
+  background: color-mix(in srgb, var(--aui-accent-soft) 35%, var(--aui-canvas));
+}
+
+.ce-tab-drag-ghost {
+  position: fixed;
+  z-index: 120;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--aui-radius-xs);
+  border: 1px solid var(--aui-accent-border);
+  background: var(--aui-surface-elevated);
+  color: var(--aui-ink);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--aui-shadow-popover, var(--aui-shadow-card));
 }

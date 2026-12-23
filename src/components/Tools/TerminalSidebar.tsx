@@ -47,6 +47,7 @@ interface TerminalSidebarProps {
   vault: string;
   ides: IdeEntry[];
   aiLaunchers: AiCliLauncher[];
+  focusRequest?: { root: string; seq: number } | null;
   onCloseSession: (session: Session) => void;
   onOpenExplorer: (path: string) => void;
   onOpenExternalTerminal: (path: string) => void;
@@ -105,6 +106,7 @@ export function TerminalSidebar({
   vault,
   ides,
   aiLaunchers,
+  focusRequest,
   onCloseSession,
   onOpenExplorer,
   onOpenExternalTerminal,
@@ -137,6 +139,8 @@ export function TerminalSidebar({
   const [adding, setAdding] = useState(false);
   const [draftPath, setDraftPath] = useState("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [pulsingRootKey, setPulsingRootKey] = useState("");
+  const pulseTimerRef = useRef<number | undefined>(undefined);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [contextMenu, setContextMenu] = useState<MenuState | null>(null);
   const [submenu, setSubmenu] = useState<SubmenuState | null>(null);
@@ -156,7 +160,34 @@ export function TerminalSidebar({
   const reorderRootsRef = useRef(reorderRoots);
   reorderRootsRef.current = reorderRoots;
 
-  useEffect(() => () => cleanupDragRef.current?.(), []);
+  useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+      window.clearTimeout(pulseTimerRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!focusRequest?.root) return;
+    const targetKey = rootKey(focusRequest.root);
+    if (!targetKey) return;
+    setSidebarTab("roots");
+    setQuery("");
+    setPulsingRootKey(targetKey);
+    window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => {
+      setPulsingRootKey((cur) => (cur === targetKey ? "" : cur));
+    }, 1250);
+    const raf = requestAnimationFrame(() => {
+      const container = listRef.current;
+      if (!container) return;
+      const selector = `[data-root-key="${CSS.escape(targetKey)}"]`;
+      const row = container.querySelector<HTMLElement>(selector);
+      row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [focusRequest?.root, focusRequest?.seq]);
 
   useEffect(() => {
     if (adding) {
@@ -534,6 +565,7 @@ export function TerminalSidebar({
           className={[
             "term-root-row",
             isSelected ? "is-selected" : "",
+            pulsingRootKey === key ? "is-focus-pulse" : "",
             isLauncherActive ? "is-launcher" : "",
             pinned ? "is-pinned" : "",
             canDrag ? "is-draggable" : "",

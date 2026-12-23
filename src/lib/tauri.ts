@@ -7,6 +7,7 @@ import type {
   AudioRuntimeStatus,
   ClipboardEntry,
   ConflictResolution,
+  ContextMenuStatus,
   DeviceCodeStart,
   DevicePollResult,
   EnvComparison,
@@ -31,6 +32,7 @@ import type {
   ProjectGitBlameLine,
   ProjectGlobalSearchRequest,
   ProjectGlobalSearchResult,
+  ProjectMediaPreview,
   ProjectTextMatch,
   RecordingFileResult,
   RecordingStartRequest,
@@ -73,6 +75,13 @@ export const api = {
   openNoteWindow: (path: string, x?: number, y?: number) =>
     invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),
   openCodeEditorWindow: (root: string) => invoke<void>("open_code_editor_window", { root }),
+  openMainTerminalForRoot: (root: string) => invoke<void>("open_main_terminal_for_root", { root }),
+  consumePendingTerminalFocus: () => invoke<string | null>("consume_pending_terminal_focus"),
+  getContextMenuStatus: () => invoke<ContextMenuStatus>("get_context_menu_status"),
+  setClassicContextMenu: (enabled: boolean) =>
+    invoke<ContextMenuStatus>("set_classic_context_menu", { enabled }),
+  registerModernContextMenu: () => invoke<ContextMenuStatus>("register_modern_context_menu"),
+  unregisterModernContextMenu: () => invoke<ContextMenuStatus>("unregister_modern_context_menu"),
   confirmExitApp: () => invoke<void>("confirm_exit_app"),
 
   // Settings & Synced Terminal Profiles (local directories stay excluded)
@@ -140,6 +149,12 @@ export const api = {
   listProjectFilesIndex: (root: string) => invoke<string[]>("list_project_files_index", { root }),
   readProjectFilePreview: (root: string, relPath: string) =>
     invoke<ProjectFilePreview>("read_project_file_preview", { root, relPath }),
+  readProjectMediaPreview: (root: string, relPath: string) =>
+    invoke<ProjectMediaPreview>("read_project_media_preview", { root, relPath }),
+  revealProjectEntryInOs: (root: string, relPath: string) =>
+    invoke<void>("reveal_project_entry_in_os", { root, relPath }),
+  deleteProjectEntry: (root: string, relPath: string) =>
+    invoke<void>("delete_project_entry", { root, relPath }),
   compareEnvFiles: (root: string, envRel: string, exampleRel: string) =>
     invoke<EnvComparison>("compare_env_files", { root, envRel, exampleRel }),
   searchProjectText: (root: string, query: string, matchCase = false, maxResults = 200) =>

@@ -1,22 +1,30 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   ChevronsDownUp,
+  Columns2,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
+  FileImage,
+  FileText,
   FolderTree,
   GitCommitHorizontal,
   ListTree,
   Lock,
+  Maximize2,
+  Minimize2,
+  Minus,
   PanelLeft,
   Plus,
   RefreshCw,
+  Rows2,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -43,6 +51,7 @@ import type {
   ProjectFilePreview,
   ProjectGitBlameLine,
   ProjectGlobalSearchResult,
+  ProjectMediaPreview,
   ProjectTextMatch,
   ThemeMode,
   ToastMessage,
@@ -64,6 +73,80 @@ interface EditorTab {
 
 type SidebarMode = "files" | "search" | "outline";
 type SearchScope = "all" | "files" | "content";
+type PaneId = "primary" | "secondary";
+type SplitDir = "right" | "down" | null;
+
+interface EditorPaneState {
+  id: PaneId;
+  tabs: EditorTab[];
+  activeTabId: string;
+}
+
+interface TabDragState {
+  sourcePane: PaneId;
+  tab: EditorTab;
+  x: number;
+  y: number;
+}
+
+interface TabDropTarget {
+  paneId: PaneId;
+  tabId: string | null;
+  position: "before" | "after" | "append";
+}
+
+const TAB_DRAG_THRESHOLD_PX = 4;
+
+function readStoredRatio(key: string, fallback: number): number {
+  try {
+    const raw = Number(localStorage.getItem(key));
+    return Number.isFinite(raw) && raw >= 0.2 && raw <= 0.8 ? raw : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStoredRatio(key: string, value: number) {
+  try {
+    localStorage.setItem(key, value.toFixed(4));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const PaneCodeViewer = memo(function PaneCodeViewer({
+  tabId,
+  preview,
+  wrap,
+  isEnvFile,
+  activeLine,
+  highlightLine,
+  highlightQuery,
+  activeBlame,
+  jumpSeq,
+  onSelectLine,
+}: Omit<CodeViewerProps, "tokenizedLines">) {
+  const tokenizedLines = useMemo(() => {
+    const lang = preview.language ?? "plain";
+    return preview.content.split(/\r?\n/).map((line) => tokenizeCodeLine(line, lang));
+  }, [preview.content, preview.language]);
+
+  return (
+    <CodeViewer
+      tabId={tabId}
+      preview={preview}
+      tokenizedLines={tokenizedLines}
+      wrap={wrap}
+      isEnvFile={isEnvFile}
+      activeLine={activeLine}
+      highlightLine={highlightLine}
+      highlightQuery={highlightQuery}
+      activeBlame={activeBlame}
+      jumpSeq={jumpSeq}
+      onSelectLine={onSelectLine}
+    />
+  );
+});
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -81,6 +164,134 @@ function fileNameOf(relPath: string): string {
   const idx = Math.max(relPath.lastIndexOf("/"), relPath.lastIndexOf("\\"));
   return idx >= 0 ? relPath.slice(idx + 1) : relPath;
 }
+
+type MediaFileKind = "image" | "svg" | "pdf" | null;
+
+function detectMediaFileKind(relPath: string): MediaFileKind {
+  const name = fileNameOf(relPath);
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return null;
+  const ext = name.slice(dot + 1).toLowerCase();
+  if (ext === "pdf") return "pdf";
+  if (ext === "svg") return "svg";
+  if (
+    ext === "png" ||
+    ext === "jpg" ||
+    ext === "jpeg" ||
+    ext === "webp" ||
+    ext === "gif" ||
+    ext === "bmp" ||
+    ext === "ico" ||
+    ext === "tif" ||
+    ext === "tiff" ||
+    ext === "avif"
+  ) {
+    return "image";
+  }
+  return null;
+}
+
+function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+const ImageViewer = memo(function ImageViewer({
+  media,
+  zoom,
+  onToggleFit,
+  onDimensions,
+}: {
+  media: ProjectMediaPreview;
+  zoom: number | "fit";
+  onToggleFit: () => void;
+  onDimensions: (dims: { width: number; height: number } | null) => void;
+}) {
+  const src = useMemo(
+    () => `data:${media.mimeType};base64,${media.dataBase64}`,
+    [media.dataBase64, media.mimeType],
+  );
+  const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
+  const isFit = zoom === "fit";
+
+  useEffect(() => {
+    setDims(null);
+    onDimensions(null);
+  }, [media.relPath, onDimensions]);
+
+  const zoomedStyle =
+    !isFit && dims
+      ? {
+          width: `${Math.max(16, Math.round(dims.width * zoom))}px`,
+          height: `${Math.max(16, Math.round(dims.height * zoom))}px`,
+          maxWidth: "none",
+          maxHeight: "none",
+        }
+      : !isFit
+        ? {
+            maxWidth: "none",
+            maxHeight: "none",
+          }
+        : undefined;
+
+  return (
+    <div className={`ce-image-stage ${isFit ? "is-fit" : "is-zoomed"}`}>
+      <div className="ce-media-checker">
+        <img
+          src={src}
+          alt={fileNameOf(media.relPath)}
+          className="ce-image-el"
+          style={zoomedStyle}
+          onClick={onToggleFit}
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              const next = { width: img.naturalWidth, height: img.naturalHeight };
+              setDims(next);
+              onDimensions(next);
+            }
+          }}
+          title={isFit ? "Click to view at actual size" : "Click to fit in window"}
+        />
+      </div>
+    </div>
+  );
+});
+
+const PdfViewer = memo(function PdfViewer({ media }: { media: ProjectMediaPreview }) {
+  const [blobUrl, setBlobUrl] = useState<string>("");
+  const [decodeError, setDecodeError] = useState<string>("");
+
+  useEffect(() => {
+    setDecodeError("");
+    let url = "";
+    try {
+      const bytes = base64ToUint8Array(media.dataBase64);
+      const blob = new Blob([bytes], { type: "application/pdf" });
+      url = URL.createObjectURL(blob);
+      setBlobUrl(url);
+    } catch (err) {
+      setBlobUrl("");
+      setDecodeError(String(err));
+    }
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [media.dataBase64, media.relPath]);
+
+  if (decodeError) {
+    return <div className="pfv-state is-error">Could not open PDF: {decodeError}</div>;
+  }
+  if (!blobUrl) {
+    return <div className="pfv-state">Preparing PDF preview…</div>;
+  }
+  return <iframe className="ce-pdf-frame" src={blobUrl} title={fileNameOf(media.relPath)} />;
+});
 
 function readStoredNumber(key: string, fallback: number): number {
   try {
@@ -298,13 +509,63 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [envRefreshSeq, setEnvRefreshSeq] = useState(0);
 
-  const [tabs, setTabs] = useState<EditorTab[]>([]);
-  const tabsRef = useRef<EditorTab[]>([]);
-  tabsRef.current = tabs;
-  const [activeTabId, setActiveTabId] = useState<string>("");
+  const [primaryPane, setPrimaryPane] = useState<EditorPaneState>({
+    id: "primary",
+    tabs: [],
+    activeTabId: "",
+  });
+  const [secondaryPane, setSecondaryPane] = useState<EditorPaneState>({
+    id: "secondary",
+    tabs: [],
+    activeTabId: "",
+  });
+  const [splitDir, setSplitDir] = useState<SplitDir>(null);
+  const [splitRatio, setSplitRatio] = useState(() =>
+    readStoredRatio("rbox.editor.splitRatio", 0.5),
+  );
+  const [activePaneId, setActivePaneId] = useState<PaneId>("primary");
+  const [tabDrag, setTabDrag] = useState<TabDragState | null>(null);
+  const [tabDropTarget, setTabDropTarget] = useState<TabDropTarget | null>(null);
+  const tabDragRef = useRef<TabDragState | null>(null);
+  tabDragRef.current = tabDrag;
+  const tabDropTargetRef = useRef<TabDropTarget | null>(null);
+  tabDropTargetRef.current = tabDropTarget;
+  const pendingTabDragRef = useRef<{
+    sourcePane: PaneId;
+    tab: EditorTab;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const suppressTabClickRef = useRef(false);
+
+  const primaryPaneRef = useRef(primaryPane);
+  primaryPaneRef.current = primaryPane;
+  const secondaryPaneRef = useRef(secondaryPane);
+  secondaryPaneRef.current = secondaryPane;
+  const splitDirRef = useRef(splitDir);
+  splitDirRef.current = splitDir;
+  const splitRatioRef = useRef(splitRatio);
+  splitRatioRef.current = splitRatio;
+  const activePaneIdRef = useRef(activePaneId);
+  activePaneIdRef.current = activePaneId;
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+
+  const tabs = activePaneId === "secondary" && splitDir ? secondaryPane.tabs : primaryPane.tabs;
+  const activeTabId =
+    activePaneId === "secondary" && splitDir
+      ? secondaryPane.activeTabId
+      : primaryPane.activeTabId;
+
   const [previewCache, setPreviewCache] = useState<Record<string, ProjectFilePreview>>({});
-  const [loadingFile, setLoadingFile] = useState(false);
-  const [fileError, setFileError] = useState("");
+  const [mediaCache, setMediaCache] = useState<Record<string, ProjectMediaPreview>>({});
+  const [svgSourceTabs, setSvgSourceTabs] = useState<Record<string, boolean>>({});
+  const [imageZoomByPane, setImageZoomByPane] = useState<Record<string, number | "fit">>({});
+  const [imageDimsByPane, setImageDimsByPane] = useState<
+    Record<string, { width: number; height: number } | null>
+  >({});
+  const [loadingByPath, setLoadingByPath] = useState<Record<string, boolean>>({});
+  const [errorByPath, setErrorByPath] = useState<Record<string, string>>({});
   const [activeLineByTab, setActiveLineByTab] = useState<Record<string, number>>({});
   const [wrap, setWrap] = useState(false);
 
@@ -348,7 +609,8 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
 
   // Bottom integrated terminal drawer
   // A hidden drawer keeps shells alive. Closing the last tab unmounts it.
-  const [termOpen, setTermOpen] = useState<boolean | null>(true);
+  // Start unmounted (null) so no shell spawns until the user opens it.
+  const [termOpen, setTermOpen] = useState<boolean | null>(null);
   const [termHeight, setTermHeight] = useState(() =>
     readStoredNumber("rbox.editor.termHeight", 220),
   );
@@ -359,7 +621,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastTimersRef = useRef<Set<number>>(new Set());
-  const resizeModeRef = useRef<"x" | "y" | null>(null);
+  const resizeModeRef = useRef<"x" | "y" | "split" | null>(null);
   const resizeRafRef = useRef<number | null>(null);
 
   useLook(theme);
@@ -420,10 +682,19 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         resizeRafRef.current = null;
         if (mode === "x") {
           setSidebarWidth(Math.max(190, Math.min(520, clientX)));
-        } else {
+        } else if (mode === "y") {
           setTermHeight(
             Math.max(120, Math.min(window.innerHeight - 200, window.innerHeight - clientY)),
           );
+        } else if (mode === "split") {
+          const box = splitContainerRef.current?.getBoundingClientRect();
+          if (box && box.width > 0 && box.height > 0) {
+            const raw =
+              splitDirRef.current === "down"
+                ? (clientY - box.top) / box.height
+                : (clientX - box.left) / box.width;
+            setSplitRatio(Math.max(0.2, Math.min(0.8, raw)));
+          }
         }
       });
     };
@@ -437,7 +708,8 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       }
       document.body.classList.remove("is-ce-resizing-x", "is-ce-resizing-y");
       if (mode === "x") writeStoredNumber("rbox.editor.sidebarWidth", sidebarWidthRef.current);
-      else writeStoredNumber("rbox.editor.termHeight", termHeightRef.current);
+      else if (mode === "y") writeStoredNumber("rbox.editor.termHeight", termHeightRef.current);
+      else if (mode === "split") writeStoredRatio("rbox.editor.splitRatio", splitRatioRef.current);
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -453,27 +725,70 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     [activeTabId, tabs],
   );
 
+  const activeMediaKind = useMemo(
+    () => (activeTab?.kind === "file" ? detectMediaFileKind(activeTab.relPath) : null),
+    [activeTab],
+  );
+  const activeSvgAsSource = Boolean(activeTab && svgSourceTabs[activeTab.relPath]);
+  const isShowingMedia = Boolean(
+    activeTab?.kind === "file" &&
+      (activeMediaKind === "image" ||
+        activeMediaKind === "pdf" ||
+        (activeMediaKind === "svg" && !activeSvgAsSource)),
+  );
+
   const activePreview = useMemo(() => {
-    if (!activeTab || activeTab.kind !== "file") return null;
+    if (!activeTab || activeTab.kind !== "file" || isShowingMedia) return null;
     return previewCache[activeTab.relPath] ?? null;
-  }, [activeTab, previewCache]);
+  }, [activeTab, isShowingMedia, previewCache]);
+
+  const setPaneState = useCallback(
+    (paneId: PaneId, updater: (prev: EditorPaneState) => EditorPaneState) => {
+      if (paneId === "secondary") setSecondaryPane(updater);
+      else setPrimaryPane(updater);
+    },
+    [],
+  );
+
+  const getPaneRef = useCallback(
+    (paneId: PaneId) => (paneId === "secondary" ? secondaryPaneRef.current : primaryPaneRef.current),
+    [],
+  );
 
   const openFileTab = useCallback(
-    (relPath: string, line?: number, col?: number, highlightTerm?: string) => {
+    (
+      relPath: string,
+      line?: number,
+      col?: number,
+      highlightTerm?: string,
+      targetPane?: PaneId,
+    ) => {
       const clean = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
       if (!clean) return;
-      const existing = tabsRef.current.find((t) => t.kind === "file" && t.relPath === clean);
+      const paneId: PaneId =
+        targetPane ?? (splitDirRef.current ? activePaneIdRef.current : "primary");
+      if (paneId === "secondary" && !splitDirRef.current) {
+        setSplitDir("right");
+      }
+      setActivePaneId(paneId);
+
+      const pane = getPaneRef(paneId);
+      const existing = pane.tabs.find((t) => t.kind === "file" && t.relPath === clean);
       if (existing) {
-        setActiveTabId(existing.id);
+        setPaneState(paneId, (prev) => ({
+          ...prev,
+          activeTabId: existing.id,
+          tabs:
+            line && line > 0
+              ? prev.tabs.map((t) =>
+                  t.id === existing.id
+                    ? { ...t, targetLine: line, targetCol: col, jumpSeq: t.jumpSeq + 1 }
+                    : t,
+                )
+              : prev.tabs,
+        }));
         if (line && line > 0) {
-          setActiveLineByTab((m) => ({ ...m, [existing.id]: line }));
-          setTabs((prev) =>
-            prev.map((t) =>
-              t.id === existing.id
-                ? { ...t, targetLine: line, targetCol: col, jumpSeq: t.jumpSeq + 1 }
-                : t,
-            ),
-          );
+          setActiveLineByTab((m) => ({ ...m, [`${paneId}:${existing.id}`]: line }));
           setJumpHighlightQuery(highlightTerm ?? "");
         } else if (highlightTerm !== undefined) {
           setJumpHighlightQuery(highlightTerm);
@@ -491,85 +806,204 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         targetCol: col,
         jumpSeq: 1,
       };
-      setTabs((prev) => [...prev, next]);
-      setActiveTabId(id);
+      setPaneState(paneId, (prev) => ({
+        ...prev,
+        tabs: [...prev.tabs, next],
+        activeTabId: id,
+      }));
       if (line && line > 0) {
-        setActiveLineByTab((m) => ({ ...m, [id]: line }));
+        setActiveLineByTab((m) => ({ ...m, [`${paneId}:${id}`]: line }));
       }
       setJumpHighlightQuery(highlightTerm ?? "");
     },
-    [],
+    [getPaneRef, setPaneState],
   );
 
-  const openEnvCompareTab = useCallback(() => {
-    const id = "env:compare";
-    if (!tabsRef.current.some((t) => t.id === id)) {
-      setTabs((prev) => [
-        ...prev,
-        { id, relPath: ".env", name: ".env diff", kind: "env", jumpSeq: 1 },
-      ]);
+  const openEnvCompareTab = useCallback(
+    (targetPane?: PaneId) => {
+      const paneId: PaneId =
+        targetPane ?? (splitDirRef.current ? activePaneIdRef.current : "primary");
+      const id = "env:compare";
+      setActivePaneId(paneId);
+      setPaneState(paneId, (prev) => {
+        if (prev.tabs.some((t) => t.id === id)) {
+          return { ...prev, activeTabId: id };
+        }
+        return {
+          ...prev,
+          tabs: [
+            ...prev.tabs,
+            { id, relPath: ".env", name: ".env diff", kind: "env", jumpSeq: 1 },
+          ],
+          activeTabId: id,
+        };
+      });
+    },
+    [setPaneState],
+  );
+
+  const closePane = useCallback((paneId: PaneId) => {
+    if (!splitDirRef.current) return;
+    if (paneId === "primary") {
+      const promoted = secondaryPaneRef.current;
+      setPrimaryPane({
+        id: "primary",
+        tabs: promoted.tabs,
+        activeTabId: promoted.activeTabId,
+      });
     }
-    setActiveTabId(id);
+    setSecondaryPane({ id: "secondary", tabs: [], activeTabId: "" });
+    setSplitDir(null);
+    setActivePaneId("primary");
   }, []);
 
   const closeTab = useCallback(
-    (id: string) => {
-      const cur = tabsRef.current;
-      const idx = cur.findIndex((t) => t.id === id);
+    (id: string, targetPane?: PaneId) => {
+      const paneId: PaneId =
+        targetPane ?? (splitDirRef.current ? activePaneIdRef.current : "primary");
+      const cur = getPaneRef(paneId);
+      const idx = cur.tabs.findIndex((t) => t.id === id);
       if (idx === -1) return;
-      const next = cur.filter((t) => t.id !== id);
-      setTabs(next);
-      if (activeTabId === id) {
-        const fallback = next[Math.min(idx, next.length - 1)];
-        setActiveTabId(fallback?.id ?? "");
+      const next = cur.tabs.filter((t) => t.id !== id);
+      if (next.length === 0 && splitDirRef.current) {
+        closePane(paneId);
+        return;
       }
+      const nextActive =
+        cur.activeTabId === id ? (next[Math.min(idx, next.length - 1)]?.id ?? "") : cur.activeTabId;
+      setPaneState(paneId, (prev) => ({
+        ...prev,
+        tabs: next,
+        activeTabId: nextActive,
+      }));
     },
-    [activeTabId],
+    [closePane, getPaneRef, setPaneState],
   );
 
-  // Load active file preview
-  useEffect(() => {
-    if (!activeTab || activeTab.kind !== "file") return;
-    if (previewCache[activeTab.relPath]) {
-      setFileError("");
-      setLoadingFile(false);
-      return;
-    }
-    let cancelled = false;
-    setLoadingFile(true);
-    setFileError("");
-    void api
-      .readProjectFilePreview(root, activeTab.relPath)
-      .then((res) => {
-        if (!cancelled) {
-          setPreviewCache((prev) => ({ ...prev, [activeTab.relPath]: res }));
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) setFileError(String(err));
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingFile(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, previewCache, root]);
+  const splitEditor = useCallback(
+    (dir: "right" | "down", sourcePaneId?: PaneId) => {
+      const srcId: PaneId =
+        sourcePaneId ?? (splitDirRef.current ? activePaneIdRef.current : "primary");
+      const src = getPaneRef(srcId);
+      const srcTab = src.tabs.find((t) => t.id === src.activeTabId) ?? null;
 
-  // Load env comparison when active tab is env compare
+      if (!splitDirRef.current) {
+        setSplitDir(dir);
+        if (srcTab) {
+          setSecondaryPane({
+            id: "secondary",
+            tabs: [{ ...srcTab, jumpSeq: 1 }],
+            activeTabId: srcTab.id,
+          });
+        } else {
+          setSecondaryPane({ id: "secondary", tabs: [], activeTabId: "" });
+        }
+        setActivePaneId("secondary");
+        return;
+      }
+
+      if (splitDirRef.current !== dir) {
+        setSplitDir(dir);
+        return;
+      }
+
+      const dstId: PaneId = srcId === "primary" ? "secondary" : "primary";
+      if (srcTab) {
+        setPaneState(dstId, (prev) => {
+          const exists = prev.tabs.some((t) => t.id === srcTab.id);
+          return {
+            ...prev,
+            tabs: exists ? prev.tabs : [...prev.tabs, { ...srcTab, jumpSeq: 1 }],
+            activeTabId: srcTab.id,
+          };
+        });
+      }
+      setActivePaneId(dstId);
+    },
+    [getPaneRef, setPaneState],
+  );
+
+  // Load previews for active tabs in BOTH primary and secondary panes
+  const primaryActiveTab = useMemo(
+    () => primaryPane.tabs.find((t) => t.id === primaryPane.activeTabId) ?? null,
+    [primaryPane],
+  );
+  const secondaryActiveTab = useMemo(
+    () =>
+      splitDir
+        ? (secondaryPane.tabs.find((t) => t.id === secondaryPane.activeTabId) ?? null)
+        : null,
+    [secondaryPane, splitDir],
+  );
+
   useEffect(() => {
-    if (!activeTab || activeTab.kind !== "env") return;
+    const targets = [primaryActiveTab, secondaryActiveTab].filter(
+      (t): t is EditorTab => Boolean(t && t.kind === "file"),
+    );
+    const seen = new Set<string>();
+    for (const tab of targets) {
+      const rel = tab.relPath;
+      if (seen.has(rel)) continue;
+      seen.add(rel);
+      const mediaKind = detectMediaFileKind(rel);
+      const wantsMedia =
+        mediaKind === "image" ||
+        mediaKind === "pdf" ||
+        (mediaKind === "svg" && !svgSourceTabs[rel]);
+      const cacheKey = `${wantsMedia ? "media" : "text"}:${rel}`;
+      if (wantsMedia ? mediaCache[rel] : previewCache[rel]) continue;
+      if (loadingByPath[cacheKey] || errorByPath[cacheKey]) continue;
+
+      setLoadingByPath((prev) => ({ ...prev, [cacheKey]: true }));
+      const promise = wantsMedia
+        ? api.readProjectMediaPreview(root, rel).then((res) => {
+            setMediaCache((prev) => ({ ...prev, [rel]: res }));
+          })
+        : api.readProjectFilePreview(root, rel).then((res) => {
+            setPreviewCache((prev) => ({ ...prev, [rel]: res }));
+          });
+      void promise
+        .catch((err) => {
+          setErrorByPath((prev) => ({ ...prev, [cacheKey]: String(err) }));
+        })
+        .finally(() => {
+          setLoadingByPath((prev) => {
+            const next = { ...prev };
+            delete next[cacheKey];
+            return next;
+          });
+        });
+    }
+  }, [
+    errorByPath,
+    loadingByPath,
+    mediaCache,
+    previewCache,
+    primaryActiveTab,
+    root,
+    secondaryActiveTab,
+    svgSourceTabs,
+  ]);
+
+  // Load env comparison when either visible pane shows env compare
+  const envTabVisible = primaryActiveTab?.kind === "env" || secondaryActiveTab?.kind === "env";
+  useEffect(() => {
+    if (!envTabVisible) return;
     let cancelled = false;
     const t = window.setTimeout(() => {
       setEnvLoading(true);
-      setFileError("");
+      setErrorByPath((prev) => {
+        const next = { ...prev };
+        delete next["env:compare"];
+        return next;
+      });
       void api
         .compareEnvFiles(root, envRel, exampleRel)
         .then((res) => {
           if (!cancelled) setEnvDiff(res);
         })
         .catch((err) => {
-          if (!cancelled) setFileError(String(err));
+          if (!cancelled) setErrorByPath((prev) => ({ ...prev, "env:compare": String(err) }));
         })
         .finally(() => {
           if (!cancelled) setEnvLoading(false);
@@ -579,7 +1013,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [activeTab, envRefreshSeq, envRel, exampleRel, root]);
+  }, [envRefreshSeq, envRel, envTabVisible, exampleRel, root]);
 
   // Debounced global search (code files + inside content)
   useEffect(() => {
@@ -692,11 +1126,6 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     return activePreview.content.split(/\r?\n/);
   }, [activePreview]);
 
-  const tokenizedLines = useMemo(() => {
-    const lang = activePreview?.language ?? "plain";
-    return lines.map((line) => tokenizeCodeLine(line, lang));
-  }, [activePreview?.language, lines]);
-
   // Lazy: only parse outline when Outline sidebar is actually visible
   const outlineSymbols: OutlineSymbol[] = useMemo(() => {
     if (!sidebarOpen || sidebarMode !== "outline" || !activePreview || activePreview.isBinary) {
@@ -720,7 +1149,9 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     setActiveMatchIdx(0);
   }, [findQuery]);
 
-  const activeLine = activeTab ? (activeLineByTab[activeTab.id] ?? activeTab.targetLine ?? 0) : 0;
+  const activeLine = activeTab
+    ? (activeLineByTab[`${activePaneId}:${activeTab.id}`] ?? activeTab.targetLine ?? 0)
+    : 0;
 
   // Fetch inline git blame for active line (debounced + cached)
   const blameKey =
@@ -744,8 +1175,6 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       window.clearTimeout(timer);
     };
   }, [activeLine, activeTab, blameCache, blameKey, root]);
-
-  const activeBlame = blameKey ? (blameCache[blameKey] ?? null) : null;
 
   const openGlobalSearch = useCallback(() => {
     setSidebarOpen(true);
@@ -786,10 +1215,13 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         requestAnimationFrame(() => findInputRef.current?.select());
       } else if (key === "w" && activeTabId) {
         e.preventDefault();
-        closeTab(activeTabId);
+        closeTab(activeTabId, activePaneId);
       } else if (key === "b") {
         e.preventDefault();
         setSidebarOpen((v) => !v);
+      } else if (e.key === "\\") {
+        e.preventDefault();
+        splitEditor(e.altKey ? "down" : "right");
       } else if (e.key === "`") {
         e.preventDefault();
         setTermOpen((v) => !v);
@@ -799,12 +1231,14 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         const nextIdx = e.shiftKey
           ? (cur - 1 + tabs.length) % tabs.length
           : (cur + 1) % tabs.length;
-        setActiveTabId(tabs[nextIdx].id);
+        const nextId = tabs[nextIdx].id;
+        setPaneState(activePaneId, (prev) => ({ ...prev, activeTabId: nextId }));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    activePaneId,
     activeTab?.kind,
     activeTabId,
     applyZoomAction,
@@ -812,6 +1246,8 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     findOpen,
     openGlobalSearch,
     quickOpen,
+    setPaneState,
+    splitEditor,
     tabs,
   ]);
 
@@ -828,11 +1264,17 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     setQuickIndex(null);
     setBlameCache({});
     setPreviewCache({});
+    setMediaCache({});
+    setErrorByPath({});
   };
 
-  const handleSelectLine = useCallback((tabId: string, lineNum: number) => {
-    setActiveLineByTab((prev) => ({ ...prev, [tabId]: lineNum }));
-  }, []);
+  const handleSelectLine = useCallback(
+    (paneId: PaneId, tabId: string, lineNum: number) => {
+      setActivePaneId(paneId);
+      setActiveLineByTab((prev) => ({ ...prev, [`${paneId}:${tabId}`]: lineNum }));
+    },
+    [],
+  );
 
   const handleOpenFileLink = useCallback(
     (relPath: string, line: number, col?: number) => {
@@ -841,24 +1283,787 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     [openFileTab],
   );
 
-  const activeFullPath = activeTab
-    ? `${root.replace(/[/\\]+$/, "")}/${activeTab.relPath}`.replace(
-        /\//g,
-        navigator.userAgent.includes("Windows") ? "\\" : "/",
-      )
-    : root;
-
-  const isEnvFile = Boolean(
-    activeTab?.kind === "file" &&
-    (activeTab.relPath.endsWith(".env") || activeTab.relPath.includes(".env.")),
-  );
-
-  const highlightLine =
-    findOpen && matchLines.length > 0 ? matchLines[activeMatchIdx % matchLines.length] : activeLine;
-
-  const effectiveHighlightQuery = findOpen ? findQuery : jumpHighlightQuery;
   const visibleFileMatches = searchScope === "content" ? [] : (searchResult?.fileMatches ?? []);
   const visibleContentGroups = searchScope === "files" ? [] : groupedContentMatches;
+
+  const moveTabToTarget = useCallback(
+    (sourcePane: PaneId, tab: EditorTab, target: TabDropTarget) => {
+      const insertAt = (list: EditorTab[], item: EditorTab): EditorTab[] => {
+        const filtered = list.filter((t) => t.id !== item.id);
+        if (target.position === "append" || !target.tabId) {
+          return [...filtered, item];
+        }
+        const idx = filtered.findIndex((t) => t.id === target.tabId);
+        if (idx === -1) return [...filtered, item];
+        const pos = target.position === "after" ? idx + 1 : idx;
+        const copy = [...filtered];
+        copy.splice(pos, 0, item);
+        return copy;
+      };
+
+      if (sourcePane === target.paneId) {
+        const cur = getPaneRef(sourcePane);
+        if (target.tabId === tab.id) return;
+        const nextTabs = insertAt(cur.tabs, tab);
+        setPaneState(sourcePane, (prev) => ({
+          ...prev,
+          tabs: nextTabs,
+          activeTabId: tab.id,
+        }));
+        setActivePaneId(sourcePane);
+        return;
+      }
+
+      const src = getPaneRef(sourcePane);
+      const dst = getPaneRef(target.paneId);
+      const srcIdx = src.tabs.findIndex((t) => t.id === tab.id);
+      if (srcIdx === -1) return;
+      const nextSrcTabs = src.tabs.filter((t) => t.id !== tab.id);
+      const nextDstTabs = insertAt(dst.tabs, tab);
+
+      if (nextSrcTabs.length === 0 && splitDirRef.current) {
+        // Source pane became empty: promote remaining tabs into primary and collapse split.
+        setPrimaryPane({
+          id: "primary",
+          tabs: nextDstTabs,
+          activeTabId: tab.id,
+        });
+        setSecondaryPane({ id: "secondary", tabs: [], activeTabId: "" });
+        setSplitDir(null);
+        setActivePaneId("primary");
+        return;
+      }
+
+      const nextSrcActive =
+        src.activeTabId === tab.id
+          ? (nextSrcTabs[Math.min(srcIdx, nextSrcTabs.length - 1)]?.id ?? "")
+          : src.activeTabId;
+      setPaneState(sourcePane, (prev) => ({
+        ...prev,
+        tabs: nextSrcTabs,
+        activeTabId: nextSrcActive,
+      }));
+      setPaneState(target.paneId, (prev) => ({
+        ...prev,
+        tabs: nextDstTabs,
+        activeTabId: tab.id,
+      }));
+      setActivePaneId(target.paneId);
+    },
+    [getPaneRef, setPaneState],
+  );
+
+  useEffect(() => {
+    const resolveDrop = (clientX: number, clientY: number, sourcePane: PaneId): TabDropTarget | null => {
+      const el = document.elementFromPoint(clientX, clientY);
+      if (!(el instanceof Element)) return null;
+
+      const tabEl = el.closest<HTMLElement>(".ce-tab[data-tab-id][data-pane-id]");
+      if (tabEl) {
+        const paneId = tabEl.dataset.paneId as PaneId | undefined;
+        const tabId = tabEl.dataset.tabId ?? null;
+        if (paneId === "primary" || paneId === "secondary") {
+          const rect = tabEl.getBoundingClientRect();
+          const position = clientX < rect.left + rect.width / 2 ? "before" : "after";
+          return { paneId, tabId, position };
+        }
+      }
+
+      const stripEl = el.closest<HTMLElement>(".ce-tabs[data-pane-id]");
+      if (stripEl) {
+        const paneId = stripEl.dataset.paneId as PaneId | undefined;
+        if (paneId === "primary" || paneId === "secondary") {
+          return { paneId, tabId: null, position: "append" };
+        }
+      }
+
+      if (splitDirRef.current) {
+        const paneEl = el.closest<HTMLElement>(".ce-pane[data-pane-id]");
+        if (paneEl) {
+          const paneId = paneEl.dataset.paneId as PaneId | undefined;
+          if ((paneId === "primary" || paneId === "secondary") && paneId !== sourcePane) {
+            return { paneId, tabId: null, position: "append" };
+          }
+        }
+      }
+      return null;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const pending = pendingTabDragRef.current;
+      if (!pending) return;
+      if (!pending.active) {
+        const dx = e.clientX - pending.startX;
+        const dy = e.clientY - pending.startY;
+        if (Math.hypot(dx, dy) < TAB_DRAG_THRESHOLD_PX) return;
+        pending.active = true;
+        document.body.classList.add("is-ce-dragging-tab");
+      }
+      setTabDrag({
+        sourcePane: pending.sourcePane,
+        tab: pending.tab,
+        x: e.clientX,
+        y: e.clientY,
+      });
+      setTabDropTarget(resolveDrop(e.clientX, e.clientY, pending.sourcePane));
+    };
+
+    const finishDrag = () => {
+      const pending = pendingTabDragRef.current;
+      if (!pending) return;
+      pendingTabDragRef.current = null;
+      const wasActive = pending.active;
+      const drop = tabDropTargetRef.current;
+      document.body.classList.remove("is-ce-dragging-tab");
+      setTabDrag(null);
+      setTabDropTarget(null);
+      if (wasActive) {
+        suppressTabClickRef.current = true;
+        window.setTimeout(() => {
+          suppressTabClickRef.current = false;
+        }, 0);
+        if (drop) {
+          moveTabToTarget(pending.sourcePane, pending.tab, drop);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+      document.body.classList.remove("is-ce-dragging-tab");
+    };
+  }, [moveTabToTarget]);
+
+  const renderTabStrip = (pane: EditorPaneState) => {
+    const isStripAppendTarget =
+      tabDropTarget?.paneId === pane.id && tabDropTarget.position === "append";
+    return (
+      <div
+        className={`ce-tabs ${isStripAppendTarget ? "is-drop-append" : ""}`}
+        data-pane-id={pane.id}
+        role="tablist"
+        aria-label="Open files"
+      >
+        {pane.tabs.map((tab) => {
+          const isActive = tab.id === pane.activeTabId;
+          const isDraggingThis =
+            tabDrag?.sourcePane === pane.id && tabDrag.tab.id === tab.id;
+          const dropPos =
+            tabDropTarget?.paneId === pane.id && tabDropTarget.tabId === tab.id
+              ? tabDropTarget.position
+              : null;
+          return (
+            <div
+              key={tab.id}
+              data-tab-id={tab.id}
+              data-pane-id={pane.id}
+              role="tab"
+              aria-selected={isActive}
+              className={`ce-tab ${isActive ? "is-active" : ""} ${
+                isDraggingThis ? "is-dragging" : ""
+              } ${dropPos === "before" ? "is-drop-before" : ""} ${
+                dropPos === "after" ? "is-drop-after" : ""
+              }`}
+              title={tab.relPath}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return;
+                if ((e.target as Element | null)?.closest(".ce-tab-close")) return;
+                pendingTabDragRef.current = {
+                  sourcePane: pane.id,
+                  tab,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  active: false,
+                };
+              }}
+              onClick={() => {
+                if (suppressTabClickRef.current) {
+                  suppressTabClickRef.current = false;
+                  return;
+                }
+                setActivePaneId(pane.id);
+                setPaneState(pane.id, (prev) => ({ ...prev, activeTabId: tab.id }));
+              }}
+              onMouseDown={(e) => {
+                if (e.button === 1) {
+                  e.preventDefault();
+                  closeTab(tab.id, pane.id);
+                }
+              }}
+            >
+              {tab.kind === "env" ? (
+                <ShieldCheck size={12} className="ce-tab-icon" />
+              ) : detectMediaFileKind(tab.relPath) === "pdf" ? (
+                <FileText size={12} className="ce-tab-icon" />
+              ) : detectMediaFileKind(tab.relPath) ? (
+                <FileImage size={12} className="ce-tab-icon" />
+              ) : (
+                <FileCode2 size={12} className="ce-tab-icon" />
+              )}
+              <span className="ce-tab-name">{tab.name}</span>
+              <button
+                type="button"
+                className="ce-tab-close"
+                aria-label={`Close ${tab.name}`}
+                title="Close (Ctrl+W)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.id, pane.id);
+                }}
+              >
+                <X size={11} />
+              </button>
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          className="aui-icon-btn ce-tab-add"
+          title="Quick Open file (Ctrl+P)"
+          aria-label="Quick Open file"
+          onClick={() => {
+            setActivePaneId(pane.id);
+            setQuickOpen(true);
+          }}
+        >
+          <Plus size={14} />
+        </button>
+      </div>
+    );
+  };
+
+  const renderPane = (pane: EditorPaneState, styleOverride?: React.CSSProperties) => {
+    const isFocusedPane = pane.id === activePaneId || !splitDir;
+    const paneTab = pane.tabs.find((t) => t.id === pane.activeTabId) ?? null;
+    const paneMediaKind = paneTab?.kind === "file" ? detectMediaFileKind(paneTab.relPath) : null;
+    const paneSvgAsSource = Boolean(paneTab && svgSourceTabs[paneTab.relPath]);
+    const paneIsMedia = Boolean(
+      paneTab?.kind === "file" &&
+        (paneMediaKind === "image" ||
+          paneMediaKind === "pdf" ||
+          (paneMediaKind === "svg" && !paneSvgAsSource)),
+    );
+    const paneCacheKey = paneTab ? `${paneIsMedia ? "media" : "text"}:${paneTab.relPath}` : "";
+    const panePreview =
+      paneTab?.kind === "file" && !paneIsMedia ? (previewCache[paneTab.relPath] ?? null) : null;
+    const paneMedia =
+      paneTab?.kind === "file" && paneIsMedia ? (mediaCache[paneTab.relPath] ?? null) : null;
+    const paneLoading = Boolean(paneCacheKey && loadingByPath[paneCacheKey]);
+    const paneError =
+      paneTab?.kind === "env"
+        ? (errorByPath["env:compare"] ?? "")
+        : paneCacheKey
+          ? (errorByPath[paneCacheKey] ?? "")
+          : "";
+    const paneFullPath = paneTab
+      ? `${root.replace(/[/\\]+$/, "")}/${paneTab.relPath}`.replace(
+          /\//g,
+          navigator.userAgent.includes("Windows") ? "\\" : "/",
+        )
+      : root;
+    const paneIsEnvFile = Boolean(
+      paneTab?.kind === "file" &&
+        (paneTab.relPath.endsWith(".env") || paneTab.relPath.includes(".env.")),
+    );
+    const paneLine = paneTab
+      ? (activeLineByTab[`${pane.id}:${paneTab.id}`] ?? paneTab.targetLine ?? 0)
+      : 0;
+    const paneBlameKey =
+      paneTab?.kind === "file" && paneLine > 0 ? `${paneTab.relPath}:${paneLine}` : "";
+    const paneBlame = paneBlameKey ? (blameCache[paneBlameKey] ?? null) : null;
+    const paneFindOpen = isFocusedPane && paneTab?.kind === "file" && !paneIsMedia && findOpen;
+    const paneHighlightLine =
+      paneFindOpen && matchLines.length > 0
+        ? matchLines[activeMatchIdx % matchLines.length]
+        : paneLine;
+    const paneHighlightQuery = paneFindOpen ? findQuery : jumpHighlightQuery;
+    const paneZoomKey = paneTab ? `${pane.id}:${paneTab.relPath}` : pane.id;
+    const paneImageZoom = imageZoomByPane[paneZoomKey] ?? "fit";
+    const paneImageDims = imageDimsByPane[paneZoomKey] ?? null;
+
+    const isPaneDropTarget = Boolean(
+      tabDrag &&
+        tabDrag.sourcePane !== pane.id &&
+        tabDropTarget?.paneId === pane.id &&
+        tabDropTarget.position === "append",
+    );
+
+    return (
+      <div
+        key={pane.id}
+        data-pane-id={pane.id}
+        className={`ce-pane ${isFocusedPane ? "is-active" : ""} ${
+          pane.id === "secondary" ? "is-secondary" : ""
+        } ${isPaneDropTarget ? "is-drop-target" : ""}`}
+        style={styleOverride}
+        onMouseDown={() => {
+          if (activePaneId !== pane.id) setActivePaneId(pane.id);
+        }}
+      >
+        {splitDir && (
+          <div className="ce-group-tabbar">
+            {renderTabStrip(pane)}
+            <div className="ce-group-tabbar-actions">
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title={
+                  splitDir === "right"
+                    ? "Switch to Split Down (Alt+Click)"
+                    : "Switch to Split Right"
+                }
+                aria-label="Toggle split orientation"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  splitEditor(splitDir === "right" ? "down" : "right", pane.id);
+                }}
+              >
+                {splitDir === "right" ? <Rows2 size={13} /> : <Columns2 size={13} />}
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="Split Editor Right (Ctrl+\) · [Alt] Split Editor Down"
+                aria-label="Split Editor"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  splitEditor(e.altKey ? "down" : "right", pane.id);
+                }}
+              >
+                <Columns2 size={13} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="Close Editor Group"
+                aria-label="Close Editor Group"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closePane(pane.id);
+                }}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {paneTab && (
+          <div className="ce-breadcrumb">
+            <div className="ce-breadcrumb-path" title={paneFullPath}>
+              {paneTab.kind === "env" ? (
+                <span>.env vs .env.example</span>
+              ) : (
+                paneTab.relPath.split("/").map((seg, i, arr) => (
+                  <span key={i} className="ce-crumb">
+                    {i > 0 && <ChevronRight size={11} className="ce-crumb-sep" />}
+                    <span className={i === arr.length - 1 ? "is-leaf" : ""}>{seg}</span>
+                  </span>
+                ))
+              )}
+            </div>
+            <div className="ce-breadcrumb-meta">
+              {paneTab.kind === "file" && paneIsMedia && paneMedia && (
+                <span className="term-badge">
+                  {paneMedia.kind === "pdf"
+                    ? "pdf"
+                    : paneMedia.mimeType.replace("image/", "")}{" "}
+                  · {formatBytes(paneMedia.size)}
+                  {paneMedia.kind === "image" && paneImageDims
+                    ? ` · ${paneImageDims.width} × ${paneImageDims.height}`
+                    : ""}
+                </span>
+              )}
+              {paneTab.kind === "file" && !paneIsMedia && panePreview && (
+                <span className="term-badge">
+                  {panePreview.language} · {formatBytes(panePreview.size)}
+                  {panePreview.truncated ? " · truncated" : ""}
+                </span>
+              )}
+              {paneTab.kind === "file" && !paneIsMedia && paneLine > 0 && (
+                <span className="term-badge">L{paneLine}</span>
+              )}
+              <span className="term-badge">read-only</span>
+              {paneTab.kind === "file" && paneMediaKind === "svg" && (
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() =>
+                    setSvgSourceTabs((prev) => ({
+                      ...prev,
+                      [paneTab.relPath]: !prev[paneTab.relPath],
+                    }))
+                  }
+                >
+                  {paneSvgAsSource ? "Preview" : "Source"}
+                </button>
+              )}
+              {paneIsEnvFile && (
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => openEnvCompareTab(pane.id)}
+                >
+                  <ShieldCheck size={12} />
+                  Compare .env
+                </button>
+              )}
+              {paneTab.kind === "file" && paneIsMedia && paneMedia?.kind === "image" && (
+                <>
+                  <button
+                    type="button"
+                    className="aui-icon-btn"
+                    title="Zoom out"
+                    aria-label="Zoom out"
+                    onClick={() =>
+                      setImageZoomByPane((prev) => {
+                        const cur = (prev[paneZoomKey] ?? "fit") === "fit" ? 1 : (prev[paneZoomKey] as number);
+                        return {
+                          ...prev,
+                          [paneZoomKey]: Math.max(0.1, Math.round((cur - 0.25) * 100) / 100),
+                        };
+                      })
+                    }
+                  >
+                    <Minus size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    title={paneImageZoom === "fit" ? "Show actual size" : "Fit to window"}
+                    onClick={() =>
+                      setImageZoomByPane((prev) => ({
+                        ...prev,
+                        [paneZoomKey]: (prev[paneZoomKey] ?? "fit") === "fit" ? 1 : "fit",
+                      }))
+                    }
+                  >
+                    {paneImageZoom === "fit" ? (
+                      <>
+                        <Maximize2 size={11} /> Fit
+                      </>
+                    ) : (
+                      <>
+                        <Minimize2 size={11} /> {Math.round(paneImageZoom * 100)}%
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="aui-icon-btn"
+                    title="Zoom in"
+                    aria-label="Zoom in"
+                    onClick={() =>
+                      setImageZoomByPane((prev) => {
+                        const cur = (prev[paneZoomKey] ?? "fit") === "fit" ? 1 : (prev[paneZoomKey] as number);
+                        return {
+                          ...prev,
+                          [paneZoomKey]: Math.min(8, Math.round((cur + 0.25) * 100) / 100),
+                        };
+                      })
+                    }
+                  >
+                    <Plus size={13} />
+                  </button>
+                </>
+              )}
+              {paneTab.kind === "file" && (
+                <>
+                  {!paneIsMedia && (
+                    <>
+                      <button
+                        type="button"
+                        className={`aui-icon-btn ${paneFindOpen ? "is-active" : ""}`}
+                        title="Find in file (Ctrl+F)"
+                        aria-label="Find in file"
+                        onClick={() => {
+                          setActivePaneId(pane.id);
+                          setFindOpen(true);
+                          requestAnimationFrame(() => findInputRef.current?.select());
+                        }}
+                      >
+                        <Search size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`aui-icon-btn ${wrap ? "is-active" : ""}`}
+                        title="Toggle word wrap"
+                        aria-pressed={wrap}
+                        onClick={() => setWrap((v) => !v)}
+                      >
+                        <WrapText size={13} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="aui-icon-btn"
+                    title="Copy file path"
+                    onClick={() => copyText(paneFullPath, "Path")}
+                  >
+                    <Copy size={13} />
+                  </button>
+                  {!paneIsMedia && panePreview && !panePreview.isBinary && (
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => copyText(panePreview.content, "File contents")}
+                    >
+                      Copy
+                    </button>
+                  )}
+                </>
+              )}
+              <button
+                type="button"
+                className="aui-icon-btn"
+                title="Open project folder in Explorer"
+                onClick={() =>
+                  void api
+                    .openFolderInExplorer(root)
+                    .catch((err) => notify("error", String(err)))
+                }
+              >
+                <ExternalLink size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {paneFindOpen && (
+          <div className="pfv-find-bar">
+            <input
+              ref={findInputRef}
+              className="aui-input"
+              placeholder="Find in file…"
+              value={findQuery}
+              onChange={(e) => setFindQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && matchLines.length > 0) {
+                  e.preventDefault();
+                  setActiveMatchIdx((i) =>
+                    e.shiftKey
+                      ? (i - 1 + matchLines.length) % matchLines.length
+                      : (i + 1) % matchLines.length,
+                  );
+                }
+              }}
+            />
+            <span className="pfv-find-count">
+              {findQuery.trim()
+                ? matchLines.length === 0
+                  ? "0 matches"
+                  : `${(activeMatchIdx % matchLines.length) + 1} / ${matchLines.length} lines`
+                : ""}
+            </span>
+            <button
+              type="button"
+              className="aui-icon-btn"
+              disabled={matchLines.length === 0}
+              onClick={() =>
+                setActiveMatchIdx((i) => (i - 1 + matchLines.length) % matchLines.length)
+              }
+            >
+              <ChevronUp size={13} />
+            </button>
+            <button
+              type="button"
+              className="aui-icon-btn"
+              disabled={matchLines.length === 0}
+              onClick={() => setActiveMatchIdx((i) => (i + 1) % matchLines.length)}
+            >
+              <ChevronDown size={13} />
+            </button>
+            <button type="button" className="aui-icon-btn" onClick={() => setFindOpen(false)}>
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        <div
+          className={`ce-code-scroll ${
+            paneMedia?.kind === "pdf" ? "is-pdf" : paneIsMedia ? "is-media" : ""
+          }`}
+        >
+          {!paneTab ? (
+            <div className="ce-empty-state">
+              <span className="ce-empty-badge">{initialsForFolder(folderName)}</span>
+              <h2>{folderName}</h2>
+              <p>Lightweight read-only code reader for this project directory.</p>
+              <div className="ce-shortcuts">
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => {
+                    setActivePaneId(pane.id);
+                    setQuickOpen(true);
+                  }}
+                >
+                  <Search size={13} /> Quick Open <kbd>Ctrl+P</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={openGlobalSearch}
+                >
+                  <Search size={13} /> Global Search <kbd>Ctrl+Shift+F</kbd>
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => setTermOpen(true)}
+                >
+                  <SquareTerminal size={13} /> Terminal <kbd>Ctrl+`</kbd>
+                </button>
+              </div>
+            </div>
+          ) : paneTab.kind === "env" ? (
+            <div className="pfv-env-wrap">
+              <div className="pfv-env-controls">
+                <label>
+                  Local file
+                  <input
+                    className="aui-input"
+                    value={envRel}
+                    onChange={(e) => setEnvRel(e.target.value)}
+                  />
+                </label>
+                <label>
+                  Example file
+                  <input
+                    className="aui-input"
+                    value={exampleRel}
+                    onChange={(e) => setExampleRel(e.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="pfv-env-note">
+                Values are masked by default and never leave your machine or sync to GitHub.
+              </p>
+              {envLoading ? (
+                <div className="pfv-state">Comparing environment keys…</div>
+              ) : paneError ? (
+                <div className="pfv-state is-error">{paneError}</div>
+              ) : (
+                envDiff && (
+                  <table className="pfv-env-table">
+                    <thead>
+                      <tr>
+                        <th>Key</th>
+                        <th>Status</th>
+                        <th>Local value</th>
+                        <th>Example hint</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {envDiff.keys.length === 0 ? (
+                        <tr>
+                          <td colSpan={4}>No keys found in either file.</td>
+                        </tr>
+                      ) : (
+                        envDiff.keys.map((row) => {
+                          const status = !row.inEnv
+                            ? "Missing in .env"
+                            : !row.inExample
+                              ? "Extra"
+                              : row.isEmptyInEnv
+                                ? "Empty"
+                                : "Present";
+                          const statusClass = !row.inEnv
+                            ? "is-miss"
+                            : row.isEmptyInEnv
+                              ? "is-warn"
+                              : !row.inExample
+                                ? "is-extra"
+                                : "is-ok";
+                          return (
+                            <tr key={row.key}>
+                              <td>
+                                <code>{row.key}</code>
+                              </td>
+                              <td>
+                                <span className={`pfv-env-status ${statusClass}`}>{status}</span>
+                              </td>
+                              <td>
+                                {row.inEnv ? (
+                                  <span className="pfv-env-masked">
+                                    <code>
+                                      {row.isEmptyInEnv ? "(empty)" : row.maskedValue || "••••"}
+                                    </code>
+                                    {!row.isEmptyInEnv && (
+                                      <span
+                                        className="pfv-env-lock"
+                                        title="Raw secret values are never sent to the UI"
+                                      >
+                                        <Lock size={11} aria-hidden="true" />
+                                      </span>
+                                    )}
+                                  </span>
+                                ) : (
+                                  "—"
+                                )}
+                              </td>
+                              <td>
+                                <code>{row.exampleHint ?? "—"}</code>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                )
+              )}
+            </div>
+          ) : paneLoading ? (
+            <div className="pfv-state">Loading file…</div>
+          ) : paneError ? (
+            <div className="pfv-state is-error">{paneError}</div>
+          ) : paneIsMedia && paneMedia ? (
+            paneMedia.kind === "pdf" ? (
+              <PdfViewer media={paneMedia} />
+            ) : (
+              <ImageViewer
+                media={paneMedia}
+                zoom={paneImageZoom}
+                onToggleFit={() =>
+                  setImageZoomByPane((prev) => ({
+                    ...prev,
+                    [paneZoomKey]: (prev[paneZoomKey] ?? "fit") === "fit" ? 1 : "fit",
+                  }))
+                }
+                onDimensions={(dims) =>
+                  setImageDimsByPane((prev) => ({ ...prev, [paneZoomKey]: dims }))
+                }
+              />
+            )
+          ) : panePreview?.isBinary ? (
+            <div className="pfv-state">
+              Binary file ({formatBytes(panePreview.size)}) — preview disabled.
+            </div>
+          ) : panePreview ? (
+            <PaneCodeViewer
+              tabId={paneTab.id}
+              preview={panePreview}
+              wrap={wrap}
+              isEnvFile={paneIsEnvFile}
+              activeLine={paneLine}
+              highlightLine={paneHighlightLine}
+              highlightQuery={paneHighlightQuery}
+              activeBlame={paneBlame}
+              jumpSeq={paneTab.jumpSeq}
+              onSelectLine={(tabId, lineNum) => handleSelectLine(pane.id, tabId, lineNum)}
+            />
+          ) : null}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="ce-shell">
@@ -870,6 +2075,20 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         <div className="ce-topbar-left">
           <button
             type="button"
+            className="ce-back-btn"
+            title={`Back to Luremo Terminals (${root})`}
+            aria-label="Back to Luremo Terminals"
+            onClick={() =>
+              void api
+                .openMainTerminalForRoot(root)
+                .catch((err) => notify("error", String(err)))
+            }
+          >
+            <ArrowLeft size={13} aria-hidden="true" />
+            <span>Luremo</span>
+          </button>
+          <button
+            type="button"
             className={`aui-icon-btn ${sidebarOpen ? "is-active" : ""}`}
             title="Toggle sidebar (Ctrl+B)"
             aria-label="Toggle sidebar"
@@ -879,57 +2098,24 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
           </button>
         </div>
 
-        <div className="ce-tabs" role="tablist" aria-label="Open files">
-          {tabs.map((tab) => {
-            const isActive = tab.id === activeTabId;
-            return (
-              <div
-                key={tab.id}
-                role="tab"
-                aria-selected={isActive}
-                className={`ce-tab ${isActive ? "is-active" : ""}`}
-                title={tab.relPath}
-                onClick={() => setActiveTabId(tab.id)}
-                onMouseDown={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    closeTab(tab.id);
-                  }
-                }}
-              >
-                {tab.kind === "env" ? (
-                  <ShieldCheck size={12} className="ce-tab-icon" />
-                ) : (
-                  <FileCode2 size={12} className="ce-tab-icon" />
-                )}
-                <span className="ce-tab-name">{tab.name}</span>
-                <button
-                  type="button"
-                  className="ce-tab-close"
-                  aria-label={`Close ${tab.name}`}
-                  title="Close (Ctrl+W)"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    closeTab(tab.id);
-                  }}
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            className="aui-icon-btn ce-tab-add"
-            title="Quick Open file (Ctrl+P)"
-            aria-label="Quick Open file"
-            onClick={() => setQuickOpen(true)}
-          >
-            <Plus size={14} />
-          </button>
-        </div>
+        {splitDir ? (
+          <div className="ce-topbar-spacer" />
+        ) : (
+          renderTabStrip(primaryPane)
+        )}
 
         <div className="ce-topbar-right">
+          {!splitDir && (
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title="Split Editor Right (Ctrl+\) · [Alt] Split Editor Down"
+              aria-label="Split Editor Right"
+              onClick={(e) => splitEditor(e.altKey ? "down" : "right", "primary")}
+            >
+              <Columns2 size={14} />
+            </button>
+          )}
           <button
             type="button"
             className={`aui-icon-btn ${sidebarOpen && sidebarMode === "search" ? "is-active" : ""}`}
@@ -1038,7 +2224,66 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                     refreshSignal={refreshSignal}
                     showIgnoredOverride={showIgnored}
                     onOpenFile={(_r, relPath) => openFileTab(relPath)}
-                    onCompareEnv={openEnvCompareTab}
+                    onOpenToSide={(_r, relPath) => {
+                      if (!splitDirRef.current) setSplitDir("right");
+                      openFileTab(relPath, undefined, undefined, undefined, "secondary");
+                    }}
+                    onCompareEnv={() => openEnvCompareTab()}
+                    onNotify={notify}
+                    onEntryDeleted={(relPath, isDir) => {
+                      const matches = (p: string) =>
+                        isDir ? p === relPath || p.startsWith(`${relPath}/`) : p === relPath;
+                      const prunePane = (pane: EditorPaneState): EditorPaneState => {
+                        const next = pane.tabs.filter(
+                          (t) => t.kind !== "file" || !matches(t.relPath),
+                        );
+                        const nextActive = next.some((t) => t.id === pane.activeTabId)
+                          ? pane.activeTabId
+                          : (next[next.length - 1]?.id ?? "");
+                        return { ...pane, tabs: next, activeTabId: nextActive };
+                      };
+                      const nextPrimary = prunePane(primaryPaneRef.current);
+                      const nextSecondary = prunePane(secondaryPaneRef.current);
+                      if (splitDirRef.current && nextSecondary.tabs.length === 0) {
+                        setPrimaryPane(nextPrimary);
+                        setSecondaryPane({ id: "secondary", tabs: [], activeTabId: "" });
+                        setSplitDir(null);
+                        setActivePaneId("primary");
+                      } else if (splitDirRef.current && nextPrimary.tabs.length === 0) {
+                        setPrimaryPane({
+                          id: "primary",
+                          tabs: nextSecondary.tabs,
+                          activeTabId: nextSecondary.activeTabId,
+                        });
+                        setSecondaryPane({ id: "secondary", tabs: [], activeTabId: "" });
+                        setSplitDir(null);
+                        setActivePaneId("primary");
+                      } else {
+                        setPrimaryPane(nextPrimary);
+                        setSecondaryPane(nextSecondary);
+                      }
+                      setPreviewCache((prev) => {
+                        const next: Record<string, ProjectFilePreview> = {};
+                        for (const [k, v] of Object.entries(prev)) {
+                          if (!matches(k)) next[k] = v;
+                        }
+                        return next;
+                      });
+                      setMediaCache((prev) => {
+                        const next: Record<string, ProjectMediaPreview> = {};
+                        for (const [k, v] of Object.entries(prev)) {
+                          if (!matches(k)) next[k] = v;
+                        }
+                        return next;
+                      });
+                      setQuickIndex(null);
+                    }}
+                    onFindInFolder={(relFolder) => {
+                      const clean = relFolder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+                      setSearchInclude(clean ? `${clean}/` : "");
+                      if (clean) setSearchFiltersOpen(true);
+                      openGlobalSearch();
+                    }}
                   />
                 )}
 
@@ -1304,7 +2549,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
                 <button
                   type="button"
                   className="ce-footer-btn"
-                  onClick={openEnvCompareTab}
+                  onClick={() => openEnvCompareTab()}
                   title="Compare .env vs .env.example (values masked)"
                 >
                   <ShieldCheck size={12} />
@@ -1330,305 +2575,31 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
         <main className="ce-main">
           {(!termOpen || !termMaximized) && (
             <section className="ce-editor-area">
-              {activeTab && (
-                <div className="ce-breadcrumb">
-                  <div className="ce-breadcrumb-path" title={activeFullPath}>
-                    {activeTab.kind === "env" ? (
-                      <span>.env vs .env.example</span>
-                    ) : (
-                      activeTab.relPath.split("/").map((seg, i, arr) => (
-                        <span key={i} className="ce-crumb">
-                          {i > 0 && <ChevronRight size={11} className="ce-crumb-sep" />}
-                          <span className={i === arr.length - 1 ? "is-leaf" : ""}>{seg}</span>
-                        </span>
-                      ))
-                    )}
-                  </div>
-                  <div className="ce-breadcrumb-meta">
-                    {activeTab.kind === "file" && activePreview && (
-                      <span className="term-badge">
-                        {activePreview.language} · {formatBytes(activePreview.size)}
-                        {activePreview.truncated ? " · truncated" : ""}
-                      </span>
-                    )}
-                    {activeTab.kind === "file" && activeLine > 0 && (
-                      <span className="term-badge">L{activeLine}</span>
-                    )}
-                    <span className="term-badge">read-only</span>
-                    {isEnvFile && (
-                      <button
-                        type="button"
-                        className="aui-btn aui-btn-sm"
-                        onClick={openEnvCompareTab}
-                      >
-                        <ShieldCheck size={12} />
-                        Compare .env
-                      </button>
-                    )}
-                    {activeTab.kind === "file" && (
-                      <>
-                        <button
-                          type="button"
-                          className={`aui-icon-btn ${findOpen ? "is-active" : ""}`}
-                          title="Find in file (Ctrl+F)"
-                          aria-label="Find in file"
-                          onClick={() => {
-                            setFindOpen(true);
-                            requestAnimationFrame(() => findInputRef.current?.select());
-                          }}
-                        >
-                          <Search size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className={`aui-icon-btn ${wrap ? "is-active" : ""}`}
-                          title="Toggle word wrap"
-                          aria-pressed={wrap}
-                          onClick={() => setWrap((v) => !v)}
-                        >
-                          <WrapText size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="aui-icon-btn"
-                          title="Copy file path"
-                          onClick={() => copyText(activeFullPath, "Path")}
-                        >
-                          <Copy size={13} />
-                        </button>
-                        {activePreview && !activePreview.isBinary && (
-                          <button
-                            type="button"
-                            className="aui-btn aui-btn-sm"
-                            onClick={() => copyText(activePreview.content, "File contents")}
-                          >
-                            Copy
-                          </button>
-                        )}
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      className="aui-icon-btn"
-                      title="Open project folder in Explorer"
-                      onClick={() =>
-                        void api
-                          .openFolderInExplorer(root)
-                          .catch((err) => notify("error", String(err)))
-                      }
-                    >
-                      <ExternalLink size={13} />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {activeTab?.kind === "file" && findOpen && (
-                <div className="pfv-find-bar">
-                  <input
-                    ref={findInputRef}
-                    className="aui-input"
-                    placeholder="Find in file…"
-                    value={findQuery}
-                    onChange={(e) => setFindQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && matchLines.length > 0) {
-                        e.preventDefault();
-                        setActiveMatchIdx((i) =>
-                          e.shiftKey
-                            ? (i - 1 + matchLines.length) % matchLines.length
-                            : (i + 1) % matchLines.length,
+              {splitDir ? (
+                <div
+                  ref={splitContainerRef}
+                  className={`ce-split-container is-${splitDir}`}
+                >
+                  {renderPane(primaryPane, { flex: `${splitRatio} 1 0` })}
+                  <div
+                    className={`ce-split-resizer is-${splitDir}`}
+                    role="separator"
+                    aria-orientation={splitDir === "right" ? "vertical" : "horizontal"}
+                    aria-label="Resize split editor"
+                    onMouseDown={(e) => {
+                      if (e.button === 0) {
+                        resizeModeRef.current = "split";
+                        document.body.classList.add(
+                          splitDir === "right" ? "is-ce-resizing-x" : "is-ce-resizing-y",
                         );
                       }
                     }}
                   />
-                  <span className="pfv-find-count">
-                    {findQuery.trim()
-                      ? matchLines.length === 0
-                        ? "0 matches"
-                        : `${(activeMatchIdx % matchLines.length) + 1} / ${matchLines.length} lines`
-                      : ""}
-                  </span>
-                  <button
-                    type="button"
-                    className="aui-icon-btn"
-                    disabled={matchLines.length === 0}
-                    onClick={() =>
-                      setActiveMatchIdx((i) => (i - 1 + matchLines.length) % matchLines.length)
-                    }
-                  >
-                    <ChevronUp size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="aui-icon-btn"
-                    disabled={matchLines.length === 0}
-                    onClick={() => setActiveMatchIdx((i) => (i + 1) % matchLines.length)}
-                  >
-                    <ChevronDown size={13} />
-                  </button>
-                  <button type="button" className="aui-icon-btn" onClick={() => setFindOpen(false)}>
-                    <X size={13} />
-                  </button>
+                  {renderPane(secondaryPane, { flex: `${1 - splitRatio} 1 0` })}
                 </div>
+              ) : (
+                renderPane(primaryPane, { flex: "1 1 0" })
               )}
-
-              <div className="ce-code-scroll">
-                {!activeTab ? (
-                  <div className="ce-empty-state">
-                    <span className="ce-empty-badge">{initialsForFolder(folderName)}</span>
-                    <h2>{folderName}</h2>
-                    <p>Lightweight read-only code reader for this project directory.</p>
-                    <div className="ce-shortcuts">
-                      <button
-                        type="button"
-                        className="aui-btn aui-btn-sm"
-                        onClick={() => setQuickOpen(true)}
-                      >
-                        <Search size={13} /> Quick Open <kbd>Ctrl+P</kbd>
-                      </button>
-                      <button
-                        type="button"
-                        className="aui-btn aui-btn-sm"
-                        onClick={openGlobalSearch}
-                      >
-                        <Search size={13} /> Global Search <kbd>Ctrl+Shift+F</kbd>
-                      </button>
-                      <button
-                        type="button"
-                        className="aui-btn aui-btn-sm"
-                        onClick={() => setTermOpen(true)}
-                      >
-                        <SquareTerminal size={13} /> Terminal <kbd>Ctrl+`</kbd>
-                      </button>
-                    </div>
-                  </div>
-                ) : activeTab.kind === "env" ? (
-                  <div className="pfv-env-wrap">
-                    <div className="pfv-env-controls">
-                      <label>
-                        Local file
-                        <input
-                          className="aui-input"
-                          value={envRel}
-                          onChange={(e) => setEnvRel(e.target.value)}
-                        />
-                      </label>
-                      <label>
-                        Example file
-                        <input
-                          className="aui-input"
-                          value={exampleRel}
-                          onChange={(e) => setExampleRel(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    <p className="pfv-env-note">
-                      Values are masked by default and never leave your machine or sync to GitHub.
-                    </p>
-                    {envLoading ? (
-                      <div className="pfv-state">Comparing environment keys…</div>
-                    ) : fileError ? (
-                      <div className="pfv-state is-error">{fileError}</div>
-                    ) : (
-                      envDiff && (
-                        <table className="pfv-env-table">
-                          <thead>
-                            <tr>
-                              <th>Key</th>
-                              <th>Status</th>
-                              <th>Local value</th>
-                              <th>Example hint</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {envDiff.keys.length === 0 ? (
-                              <tr>
-                                <td colSpan={4}>No keys found in either file.</td>
-                              </tr>
-                            ) : (
-                              envDiff.keys.map((row) => {
-                                const status = !row.inEnv
-                                  ? "Missing in .env"
-                                  : !row.inExample
-                                    ? "Extra"
-                                    : row.isEmptyInEnv
-                                      ? "Empty"
-                                      : "Present";
-                                const statusClass = !row.inEnv
-                                  ? "is-miss"
-                                  : row.isEmptyInEnv
-                                    ? "is-warn"
-                                    : !row.inExample
-                                      ? "is-extra"
-                                      : "is-ok";
-                                return (
-                                  <tr key={row.key}>
-                                    <td>
-                                      <code>{row.key}</code>
-                                    </td>
-                                    <td>
-                                      <span className={`pfv-env-status ${statusClass}`}>
-                                        {status}
-                                      </span>
-                                    </td>
-                                    <td>
-                                      {row.inEnv ? (
-                                        <span className="pfv-env-masked">
-                                          <code>
-                                            {row.isEmptyInEnv
-                                              ? "(empty)"
-                                              : row.maskedValue || "••••"}
-                                          </code>
-                                          {!row.isEmptyInEnv && (
-                                            <span
-                                              className="pfv-env-lock"
-                                              title="Raw secret values are never sent to the UI"
-                                            >
-                                              <Lock size={11} aria-hidden="true" />
-                                            </span>
-                                          )}
-                                        </span>
-                                      ) : (
-                                        "—"
-                                      )}
-                                    </td>
-                                    <td>
-                                      <code>{row.exampleHint ?? "—"}</code>
-                                    </td>
-                                  </tr>
-                                );
-                              })
-                            )}
-                          </tbody>
-                        </table>
-                      )
-                    )}
-                  </div>
-                ) : loadingFile ? (
-                  <div className="pfv-state">Loading file…</div>
-                ) : fileError ? (
-                  <div className="pfv-state is-error">{fileError}</div>
-                ) : activePreview?.isBinary ? (
-                  <div className="pfv-state">
-                    Binary file ({formatBytes(activePreview.size)}) — preview disabled.
-                  </div>
-                ) : activePreview ? (
-                  <CodeViewer
-                    tabId={activeTab.id}
-                    preview={activePreview}
-                    tokenizedLines={tokenizedLines}
-                    wrap={wrap}
-                    isEnvFile={isEnvFile}
-                    activeLine={activeLine}
-                    highlightLine={highlightLine}
-                    highlightQuery={effectiveHighlightQuery}
-                    activeBlame={activeBlame}
-                    jumpSeq={activeTab.jumpSeq}
-                    onSelectLine={handleSelectLine}
-                  />
-                ) : null}
-              </div>
             </section>
           )}
 
@@ -1745,6 +2716,25 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {tabDrag && (
+        <div
+          className="ce-tab-drag-ghost"
+          style={{ left: tabDrag.x + 12, top: tabDrag.y + 12 }}
+          aria-hidden="true"
+        >
+          {tabDrag.tab.kind === "env" ? (
+            <ShieldCheck size={12} />
+          ) : detectMediaFileKind(tabDrag.tab.relPath) === "pdf" ? (
+            <FileText size={12} />
+          ) : detectMediaFileKind(tabDrag.tab.relPath) ? (
+            <FileImage size={12} />
+          ) : (
+            <FileCode2 size={12} />
+          )}
+          <span>{tabDrag.tab.name}</span>
         </div>
       )}
 

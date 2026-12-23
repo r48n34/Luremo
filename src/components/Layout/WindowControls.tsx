@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-const INTERACTIVE_SELECTOR = "button, a, input, select, textarea, [role='button'], [role='switch']";
+const INTERACTIVE_SELECTOR =
+  "button, a, input, select, textarea, [role='button'], [role='switch'], [role='tab'], [role='menuitem']";
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest(INTERACTIVE_SELECTOR));

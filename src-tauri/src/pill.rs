@@ -641,9 +641,16 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
 }
 
 pub fn focus_main_window(app: &AppHandle, view: Option<String>) -> Result<(), String> {
+    crate::mark_main_shown();
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
         let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        if let Some(v) = view {
+            let _ = win.emit("rbox-navigate", v);
+        }
+    } else {
+        let win = crate::build_main_window(app, true)?;
         let _ = win.set_focus();
         if let Some(v) = view {
             let _ = win.emit("rbox-navigate", v);

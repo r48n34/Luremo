@@ -382,6 +382,14 @@ export interface ProjectFilePreview {
   language: string;
 }
 
+export interface ProjectMediaPreview {
+  relPath: string;
+  kind: "image" | "pdf";
+  mimeType: string;
+  size: number;
+  dataBase64: string;
+}
+
 export interface EnvKeyDiff {
   key: string;
   inEnv: boolean;
@@ -616,4 +624,12 @@ export interface HotkeyStatus {
   shortcut: string | null;
   active: boolean;
   error: string | null;
+}
+
+export interface ContextMenuStatus {
+  supported: boolean;
+  classicRegistered: boolean;
+  modernRegistered: boolean;
+  modernPackageAvailable: boolean;
+  exePath: string;
 }

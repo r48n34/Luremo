@@ -136,11 +136,12 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         if target.contains(['"', ',', '\r', '\n']) {
             return Err("Path contains characters unsupported by Explorer /select.".to_string());
         }
         Command::new("explorer.exe")
-            .arg(format!("/select,{}", target))
+            .raw_arg(format!("/select,\"{}\"", target))
             .spawn()
             .map_err(|e| format!("Failed to reveal item in Explorer: {}", e))?;
         Ok(())

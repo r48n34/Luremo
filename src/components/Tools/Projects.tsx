@@ -1,10 +1,12 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ChevronDown,
   ChevronRight,
   Clock3,
   Copy,
   FolderOpen,
+  MoreHorizontal,
   Pencil,
   Pin,
   Play,
@@ -482,6 +484,54 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   const [draft, set] = useState<Profile | null>(null);
   const [inlineRoot, setInlineRoot] = useState("");
   const [profileQuery, setProfileQuery] = useState("");
+  const [profileMenu, setProfileMenu] = useState<{
+    id: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!profileMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (profileMenuRef.current?.contains(target) || target?.closest(".term-profile-menu-btn")) {
+        return;
+      }
+      setProfileMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setProfileMenu(null);
+      }
+    };
+    const onClose = () => setProfileMenu(null);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("scroll", onClose, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("scroll", onClose, true);
+    };
+  }, [profileMenu]);
+
+  const toggleProfileMenu = (profileId: string, button: HTMLButtonElement) => {
+    if (profileMenu?.id === profileId) {
+      setProfileMenu(null);
+      return;
+    }
+    const rect = button.getBoundingClientRect();
+    const menuWidth = 176;
+    const estHeight = 160;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const fitsBelow = rect.bottom + 6 + estHeight <= window.innerHeight - 8;
+    const top = fitsBelow ? rect.bottom + 6 : Math.max(8, rect.top - estHeight - 6);
+    setProfileMenu({ id: profileId, top, left });
+  };
 
   const filteredProfiles = useMemo(
     () => filterProfiles(profiles, profileQuery),
@@ -563,6 +613,11 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
         <div className="grow">
           <div className="term-profile-title-row">
             <strong>{p.name}</strong>
+            {isPinned && (
+              <span className="term-profile-pinned-badge" title="Pinned to top" aria-label="Pinned">
+                <Pin size={12} aria-hidden="true" />
+              </span>
+            )}
             {hasLegacy && (
               <span
                 className="term-badge is-warn"
@@ -610,37 +665,14 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
         </div>
         <button
           type="button"
-          className={`aui-icon-btn term-profile-pin-btn ${isPinned ? "is-pinned" : ""}`}
-          title={isPinned ? "Unpin profile" : "Pin profile to top"}
-          aria-label={isPinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
-          aria-pressed={isPinned}
-          onClick={() => togglePinProfile(p.id)}
+          className={`aui-icon-btn term-profile-menu-btn ${profileMenu?.id === p.id ? "is-active" : ""}`}
+          title="More actions"
+          aria-label={`More actions for ${p.name}`}
+          aria-haspopup="menu"
+          aria-expanded={profileMenu?.id === p.id}
+          onClick={(e) => toggleProfileMenu(p.id, e.currentTarget)}
         >
-          <Pin size={14} />
-        </button>
-        <button
-          className="aui-icon-btn"
-          title="Duplicate profile"
-          onClick={() => duplicateProfile(p)}
-        >
-          <Copy size={14} />
-        </button>
-        <button
-          className="aui-icon-btn"
-          title="Edit profile"
-          onClick={() => set(makeEditableProfile(p))}
-        >
-          <Pencil size={14} />
-        </button>
-        <button
-          className="aui-icon-btn danger"
-          title="Remove profile"
-          onClick={() => {
-            if (confirm("Delete profile " + p.name + "?"))
-              setProfiles((prev) => prev.filter((x) => x.id !== p.id));
-          }}
-        >
-          <Trash2 size={14} />
+          <MoreHorizontal size={16} />
         </button>
         <button
           className="aui-btn aui-btn-primary"
@@ -658,6 +690,9 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   };
 
   const draftHasLegacyDefaultCwd = Boolean(draft && isLegacyAbsoluteCwd(draft.defaultCwd));
+  const activeMenuProfile = profileMenu
+    ? (profiles.find((x) => x.id === profileMenu.id) ?? null)
+    : null;
 
   return (
     <div className="tools panel-scroll">
@@ -1045,6 +1080,70 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           </>
         )}
         {unpinnedProfiles.map(renderProfileCard)}
+        {activeMenuProfile &&
+          profileMenu &&
+          createPortal(
+            <div
+              ref={profileMenuRef}
+              className="term-menu-popover term-profile-menu"
+              role="menu"
+              aria-label={`Actions for ${activeMenuProfile.name}`}
+              style={{ top: profileMenu.top, left: profileMenu.left }}
+            >
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  togglePinProfile(activeMenuProfile.id);
+                  setProfileMenu(null);
+                }}
+              >
+                <Pin size={14} aria-hidden="true" />
+                <span>{activeMenuProfile.pinned ? "Unpin profile" : "Pin to top"}</span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  duplicateProfile(activeMenuProfile);
+                  setProfileMenu(null);
+                }}
+              >
+                <Copy size={14} aria-hidden="true" />
+                <span>Copy / Duplicate</span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  set(makeEditableProfile(activeMenuProfile));
+                  setProfileMenu(null);
+                }}
+              >
+                <Pencil size={14} aria-hidden="true" />
+                <span>Edit</span>
+              </button>
+              <div className="term-menu-divider" role="separator" />
+              <button
+                type="button"
+                className="term-menu-item danger"
+                role="menuitem"
+                onClick={() => {
+                  const target = activeMenuProfile;
+                  setProfileMenu(null);
+                  if (confirm("Delete profile " + target.name + "?"))
+                    setProfiles((prev) => prev.filter((x) => x.id !== target.id));
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            </div>,
+            document.body,
+          )}
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ mod audio_engine;
 mod auth;
 mod bookmarks;
 mod clipboard;
+mod context_menu;
 mod desktop;
 mod github_sync;
 mod hotkeys;
@@ -33,12 +34,18 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 static EXIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
+static MAIN_EVER_SHOWN: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_main_shown() {
+    MAIN_EVER_SHOWN.store(true, Ordering::SeqCst);
+}
 
 struct AppState {
     storage: StorageManager,
     cached_user: Mutex<Option<GitHubUser>>,
     auth_gen: AtomicU64,
     sync_lock: tokio::sync::Mutex<()>,
+    pending_terminal_focus: Mutex<Option<String>>,
 }
 
 pub(crate) fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -333,14 +340,43 @@ fn editor_window_label(root: &str) -> String {
     format!("editor-{}", &digest[..12])
 }
 
-#[tauri::command]
-async fn open_code_editor_window(
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-    root: String,
-) -> Result<(), String> {
-    require_main_or_editor_window(&window)?;
-    let trimmed = root.trim();
+pub(crate) fn parse_open_editor_arg<I, S>(args: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        let s = arg.as_ref();
+        if s == "--open-editor" {
+            let next = iter.next()?;
+            let trimmed = next.as_ref().trim();
+            if !trimmed.is_empty() && trimmed != "--" {
+                return Some(trimmed.to_string());
+            }
+            return None;
+        }
+        if let Some(rest) = s.strip_prefix("--open-editor=") {
+            let trimmed = rest.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+            return None;
+        }
+    }
+    None
+}
+
+fn strip_matching_quotes(raw: &str) -> &str {
+    if raw.len() >= 2 && raw.starts_with('"') && raw.ends_with('"') {
+        raw[1..raw.len() - 1].trim()
+    } else {
+        raw
+    }
+}
+
+pub(crate) fn resolve_editor_root(raw: &str) -> Result<(String, String), String> {
+    let trimmed = strip_matching_quotes(raw.trim());
     if trimmed.is_empty() {
         return Err("Project root is empty.".to_string());
     }
@@ -364,12 +400,41 @@ async fn open_code_editor_window(
             s
         }
     };
-    let folder_name = root_path
+    let folder_name = std::path::Path::new(&display_root)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| display_root.clone());
+    Ok((display_root, folder_name))
+}
 
+pub(crate) fn build_main_window(
+    app: &tauri::AppHandle,
+    visible: bool,
+) -> Result<tauri::WebviewWindow, String> {
+    let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Luremo")
+        .inner_size(1200.0, 780.0)
+        .min_inner_size(820.0, 540.0)
+        .center()
+        .resizable(true)
+        .decorations(false)
+        .visible(visible);
+
+    if let Some(cfg) = app.config().app.windows.first() {
+        if let Some(args) = cfg.additional_browser_args.as_deref() {
+            builder = builder.additional_browser_args(args);
+        }
+        if let Some(bg) = cfg.background_color {
+            builder = builder.background_color(bg);
+        }
+    }
+
+    builder.build().map_err(|e| e.to_string())
+}
+
+pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> Result<(), String> {
+    let (display_root, folder_name) = resolve_editor_root(root)?;
     let label = editor_window_label(&display_root);
     if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.unminimize();
@@ -384,7 +449,7 @@ async fn open_code_editor_window(
     );
 
     let mut builder = WebviewWindowBuilder::new(
-        &app,
+        app,
         label,
         WebviewUrl::App("index.html?window=editor".into()),
     )
@@ -406,8 +471,64 @@ async fn open_code_editor_window(
         builder = builder.additional_browser_args(args);
     }
 
-    builder.build().map_err(|e| e.to_string())?;
+    let win = builder.build().map_err(|e| e.to_string())?;
+    let _ = win.set_focus();
     Ok(())
+}
+
+fn ensure_main_window_and_focus_terminal(
+    app: &tauri::AppHandle,
+    root: &str,
+) -> Result<(), String> {
+    let (display_root, _) = resolve_editor_root(root)?;
+    let state = app.state::<AppState>();
+    if let Ok(mut guard) = state.pending_terminal_focus.lock() {
+        *guard = Some(display_root.clone());
+    }
+    mark_main_shown();
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.unminimize();
+        let _ = main_win.show();
+        let _ = main_win.set_focus();
+        let _ = main_win.emit("rbox-focus-terminal-root", &display_root);
+    } else {
+        let win = build_main_window(app, true)?;
+        let _ = win.set_focus();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_code_editor_window(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<(), String> {
+    require_main_or_editor_window(&window)?;
+    open_or_focus_code_editor(&app, &root)
+}
+
+#[tauri::command]
+async fn open_main_terminal_for_root(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    root: String,
+) -> Result<(), String> {
+    require_main_or_editor_window(&window)?;
+    ensure_main_window_and_focus_terminal(&app, &root)
+}
+
+#[tauri::command]
+fn consume_pending_terminal_focus(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, String> {
+    require_main_window(&window)?;
+    Ok(state
+        .pending_terminal_focus
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take()))
 }
 
 #[tauri::command]
@@ -858,7 +979,28 @@ fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if let Some(root) = parse_open_editor_arg(argv.iter().skip(1)) {
+                let app_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = open_or_focus_code_editor(&app_handle, &root) {
+                        eprintln!("Failed to open code editor from CLI args: {err}");
+                    }
+                });
+                return;
+            }
+            if argv.iter().any(|a| a == "--autostart") {
+                return;
+            }
+            let _ = pill::focus_main_window(app, None);
+        }));
+    }
+
+    builder = builder
         .manage(terminal::Sessions::default())
         .manage(desktop::Monitor::default())
         .manage(pill::PillRuntime::default())
@@ -901,6 +1043,7 @@ pub fn run() {
                 cached_user: Mutex::new(None),
                 auth_gen: AtomicU64::new(0),
                 sync_lock: tokio::sync::Mutex::new(()),
+                pending_terminal_focus: Mutex::new(None),
             });
 
             if let Err(err) = setup_tray(app, pill_cfg.enabled) {
@@ -920,8 +1063,18 @@ pub fn run() {
                 screenshot::register_configured_hotkeys(app.handle());
             }
 
+            let open_editor_root = parse_open_editor_arg(std::env::args().skip(1));
             let launched_at_login = std::env::args().any(|a| a == "--autostart");
-            if !launched_at_login {
+            if let Some(root) = open_editor_root {
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = open_or_focus_code_editor(&app_handle, &root) {
+                        eprintln!("Failed to open code editor from launch args: {err}");
+                        let _ = pill::focus_main_window(&app_handle, None);
+                    }
+                });
+            } else if !launched_at_login {
+                mark_main_shown();
                 if let Some(main_win) = app.get_webview_window("main") {
                     let _ = main_win.show();
                     let _ = main_win.set_focus();
@@ -971,6 +1124,30 @@ pub fn run() {
                     let sessions = window.state::<terminal::Sessions>().inner().clone();
                     let owner = label.to_string();
                     std::thread::spawn(move || sessions.close_for_window(&owner));
+
+                    if !MAIN_EVER_SHOWN.load(Ordering::SeqCst) {
+                        let app_handle = window.app_handle();
+                        let other_editors_open = app_handle
+                            .webview_windows()
+                            .keys()
+                            .any(|k| k.starts_with("editor-") && k != label);
+                        if !other_editors_open {
+                            let state = app_handle.state::<AppState>();
+                            let pill_enabled = state
+                                .storage
+                                .get_pill_config()
+                                .map(|c| c.enabled)
+                                .unwrap_or(false);
+                            let close_behavior = state
+                                .storage
+                                .get_settings()
+                                .map(|s| s.effective_close_behavior().to_string())
+                                .unwrap_or_else(|_| "saveAndClose".to_string());
+                            if !pill_enabled && close_behavior != "tray" {
+                                shutdown_app(app_handle);
+                            }
+                        }
+                    }
                 }
                 return;
             }
@@ -1037,6 +1214,9 @@ pub fn run() {
             project_fs::list_project_dir,
             project_fs::list_project_files_index,
             project_fs::read_project_file_preview,
+            project_fs::read_project_media_preview,
+            project_fs::reveal_project_entry_in_os,
+            project_fs::delete_project_entry,
             project_fs::compare_env_files,
             project_fs::search_project_text,
             project_fs::search_project_global,
@@ -1096,6 +1276,12 @@ pub fn run() {
             reveal_note_in_os,
             open_note_window,
             open_code_editor_window,
+            open_main_terminal_for_root,
+            consume_pending_terminal_focus,
+            context_menu::get_context_menu_status,
+            context_menu::set_classic_context_menu,
+            context_menu::register_modern_context_menu,
+            context_menu::unregister_modern_context_menu,
             confirm_exit_app,
             get_settings,
             save_settings,
@@ -1125,4 +1311,46 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Luremo");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_open_editor_arg_variants() {
+        assert_eq!(parse_open_editor_arg(["--autostart"]), None);
+        assert_eq!(parse_open_editor_arg(["--open-editor"]), None);
+        assert_eq!(parse_open_editor_arg(["--open-editor", "  "]), None);
+        assert_eq!(
+            parse_open_editor_arg(["--open-editor", r"D:\Github\dev-rbox"]),
+            Some(r"D:\Github\dev-rbox".to_string())
+        );
+        assert_eq!(
+            parse_open_editor_arg(["--foo", "--open-editor", r"D:\My Folder\."]),
+            Some(r"D:\My Folder\.".to_string())
+        );
+        assert_eq!(
+            parse_open_editor_arg([r"--open-editor=C:\."]),
+            Some(r"C:\.".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_editor_root_validates_and_normalizes() {
+        assert!(resolve_editor_root("").is_err());
+        assert!(resolve_editor_root("relative/path").is_err());
+        assert!(resolve_editor_root(r"\\server\share\repo").is_err());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let with_dot = dir.path().join(".");
+        let (display, name) =
+            resolve_editor_root(&with_dot.to_string_lossy()).expect("resolve dir/.");
+        assert!(!display.ends_with('.'));
+        assert!(!name.is_empty());
+
+        let file = dir.path().join("file.txt");
+        std::fs::write(&file, "x").expect("write file");
+        assert!(resolve_editor_root(&file.to_string_lossy()).is_err());
+    }
 }

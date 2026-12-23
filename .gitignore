@@ -4,6 +4,7 @@ dist/
 
 # Rust / Tauri
 src-tauri/target/
+src-tauri/shell-ext/target/
 src-tauri/gen/
 
 # Logs & OS

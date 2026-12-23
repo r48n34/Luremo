@@ -2,7 +2,9 @@ use crate::models::{
     EnvComparison, EnvKeyDiff, ProjectFileEntry, ProjectFilePreview, ProjectGitBlameLine,
     ProjectGlobalSearchRequest, ProjectGlobalSearchResult, ProjectTextMatch,
 };
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use chrono::DateTime;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
@@ -13,7 +15,64 @@ use walkdir::WalkDir;
 const MAX_DIR_ENTRIES: usize = 1_500;
 const MAX_SEARCH_FILES: usize = 5_000;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
+const MAX_MEDIA_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_INDEX_DEPTH: usize = 16;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectMediaPreview {
+    pub rel_path: String,
+    pub kind: String,
+    pub mime_type: String,
+    pub size: u64,
+    pub data_base64: String,
+}
+
+fn detect_media_kind_and_mime(rel_path: &str) -> Option<(&'static str, &'static str)> {
+    let ext = Path::new(rel_path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())?;
+    match ext.as_str() {
+        "png" => Some(("image", "image/png")),
+        "jpg" | "jpeg" => Some(("image", "image/jpeg")),
+        "webp" => Some(("image", "image/webp")),
+        "gif" => Some(("image", "image/gif")),
+        "bmp" => Some(("image", "image/bmp")),
+        "ico" => Some(("image", "image/x-icon")),
+        "tif" | "tiff" => Some(("image", "image/tiff")),
+        "avif" => Some(("image", "image/avif")),
+        "svg" => Some(("image", "image/svg+xml")),
+        "pdf" => Some(("pdf", "application/pdf")),
+        _ => None,
+    }
+}
+
+fn read_media_preview_inner(root: &str, rel_path: &str) -> Result<ProjectMediaPreview, String> {
+    let (_, target, clean_rel) = resolve_contained_path(root, rel_path)?;
+    if !target.is_file() {
+        return Err(format!("Not a file: {}", clean_rel));
+    }
+    let Some((kind, mime_type)) = detect_media_kind_and_mime(&clean_rel) else {
+        return Err("Unsupported media file type.".to_string());
+    };
+    let meta = fs::metadata(&target).map_err(|e| format!("Could not read file info: {}", e))?;
+    let size = meta.len();
+    if size > MAX_MEDIA_PREVIEW_BYTES {
+        return Err(format!(
+            "File is too large to preview ({:.1} MiB; limit is 25 MiB).",
+            size as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    let bytes = fs::read(&target).map_err(|e| format!("Could not read file: {}", e))?;
+    Ok(ProjectMediaPreview {
+        rel_path: clean_rel,
+        kind: kind.to_string(),
+        mime_type: mime_type.to_string(),
+        size,
+        data_base64: BASE64_STANDARD.encode(&bytes),
+    })
+}
 const DEFAULT_TEXT_SEARCH_RESULTS: usize = 300;
 const MAX_TEXT_SEARCH_RESULTS: usize = 600;
 const DEFAULT_FILE_SEARCH_RESULTS: usize = 100;
@@ -959,6 +1018,117 @@ pub fn read_project_file_preview(
 }
 
 #[tauri::command]
+pub async fn read_project_media_preview(
+    window: tauri::WebviewWindow,
+    root: String,
+    rel_path: String,
+) -> Result<ProjectMediaPreview, String> {
+    crate::require_main_or_editor_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || read_media_preview_inner(&root, &rel_path))
+        .await
+        .map_err(|_| "Media preview task failed.".to_string())?
+}
+
+fn strip_windows_extended_prefix(path: &Path) -> String {
+    let s = path.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    {
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{rest}")
+        } else {
+            s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        s
+    }
+}
+
+#[cfg(windows)]
+fn move_to_trash_win(target: &str) -> Result<(), String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{
+        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
+        SHFILEOPSTRUCTW,
+    };
+
+    // SHFileOperationW requires a double-null-terminated UTF-16 string.
+    let wide: Vec<u16> = OsStr::new(target)
+        .encode_wide()
+        .chain([0u16, 0u16])
+        .collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: PCWSTR(wide.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO.0 | FOF_NOCONFIRMATION.0 | FOF_NOERRORUI.0 | FOF_SILENT.0) as u16,
+        ..Default::default()
+    };
+    let rc = unsafe { SHFileOperationW(&mut op) };
+    if rc != 0 || op.fAnyOperationsAborted.as_bool() {
+        return Err(format!("Could not move item to Recycle Bin (code {rc})."));
+    }
+    Ok(())
+}
+
+fn validate_deletable_target(root: &str, rel_path: &str) -> Result<(PathBuf, String), String> {
+    let (root_canon, target, clean_rel) = resolve_contained_path(root, rel_path)?;
+    if clean_rel.is_empty() || target == root_canon {
+        return Err("Cannot delete the project root folder.".to_string());
+    }
+    if !target.starts_with(&root_canon) {
+        return Err("Refusing to delete a path outside the project root.".to_string());
+    }
+    if !target.exists() {
+        return Err(format!("Item does not exist: {clean_rel}"));
+    }
+    Ok((target, clean_rel))
+}
+
+fn delete_project_entry_inner(root: &str, rel_path: &str) -> Result<(), String> {
+    let (target, _clean_rel) = validate_deletable_target(root, rel_path)?;
+    #[cfg(windows)]
+    {
+        let display_target = strip_windows_extended_prefix(&target);
+        move_to_trash_win(&display_target)
+    }
+    #[cfg(not(windows))]
+    {
+        if target.is_dir() {
+            fs::remove_dir_all(&target).map_err(|e| format!("Failed to delete folder: {e}"))
+        } else {
+            fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))
+        }
+    }
+}
+
+#[tauri::command]
+pub fn reveal_project_entry_in_os(
+    window: tauri::WebviewWindow,
+    root: String,
+    rel_path: String,
+) -> Result<(), String> {
+    crate::require_main_or_editor_window(&window)?;
+    let (_, target, _) = resolve_contained_path(&root, &rel_path)?;
+    let display_target = strip_windows_extended_prefix(&target);
+    crate::os_nav::reveal_in_explorer(&display_target)
+}
+
+#[tauri::command]
+pub async fn delete_project_entry(
+    window: tauri::WebviewWindow,
+    root: String,
+    rel_path: String,
+) -> Result<(), String> {
+    crate::require_main_or_editor_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || delete_project_entry_inner(&root, &rel_path))
+        .await
+        .map_err(|_| "Delete task failed.".to_string())?
+}
+
+#[tauri::command]
 pub fn compare_env_files(
     window: tauri::WebviewWindow,
     root: String,
@@ -1198,5 +1368,53 @@ author Not Committed Yet
         assert!(md_only.file_matches.is_empty());
         assert_eq!(md_only.content_matches.len(), 1);
         assert_eq!(md_only.content_matches[0].rel_path, "src/notes.md");
+    }
+
+    #[test]
+    fn reads_image_and_pdf_media_previews_and_rejects_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().to_string();
+
+        let png_bytes = b"\x89PNG\r\n\x1a\nfake";
+        fs::write(dir.path().join("logo.png"), png_bytes).unwrap();
+        let png = read_media_preview_inner(&root, "logo.png").unwrap();
+        assert_eq!(png.kind, "image");
+        assert_eq!(png.mime_type, "image/png");
+        assert_eq!(png.size, png_bytes.len() as u64);
+        assert_eq!(png.data_base64, BASE64_STANDARD.encode(png_bytes));
+
+        let svg_bytes = br#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#;
+        fs::write(dir.path().join("icon.svg"), svg_bytes).unwrap();
+        let svg = read_media_preview_inner(&root, "icon.svg").unwrap();
+        assert_eq!(svg.kind, "image");
+        assert_eq!(svg.mime_type, "image/svg+xml");
+
+        let pdf_bytes = b"%PDF-1.7\n";
+        fs::write(dir.path().join("doc.PDF"), pdf_bytes).unwrap();
+        let pdf = read_media_preview_inner(&root, "doc.PDF").unwrap();
+        assert_eq!(pdf.kind, "pdf");
+        assert_eq!(pdf.mime_type, "application/pdf");
+
+        fs::write(dir.path().join("notes.txt"), b"hello").unwrap();
+        assert!(read_media_preview_inner(&root, "notes.txt").is_err());
+        assert!(read_media_preview_inner(&root, "../escape.png").is_err());
+    }
+
+    #[test]
+    fn validates_deletable_target_and_strips_extended_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().to_string();
+        assert!(validate_deletable_target(&root, "").is_err());
+        assert!(validate_deletable_target(&root, "../outside").is_err());
+        assert!(validate_deletable_target(&root, "missing.txt").is_err());
+
+        let file = dir.path().join("sample.txt");
+        fs::write(&file, "x").unwrap();
+        let (target, clean) = validate_deletable_target(&root, "sample.txt").unwrap();
+        assert_eq!(clean, "sample.txt");
+        let display = strip_windows_extended_prefix(&target);
+        #[cfg(windows)]
+        assert!(!display.starts_with(r"\\?\"));
+        assert!(Path::new(&display).exists());
     }
 }

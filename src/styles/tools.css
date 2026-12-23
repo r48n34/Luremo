@@ -1720,6 +1720,20 @@ button.tool-card:hover,
   background: var(--aui-accent-soft);
   border-color: var(--aui-accent-border);
 }
+@keyframes term-root-focus-pulse {
+  0% {
+    box-shadow: 0 0 0 0 var(--aui-accent);
+  }
+  45% {
+    box-shadow: 0 0 0 3px var(--aui-accent-border);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+.term-root-row.is-focus-pulse {
+  animation: term-root-focus-pulse 1.2s var(--aui-ease);
+}
 .term-root-chevron {
   width: 18px;
   height: 18px;
@@ -2629,6 +2643,26 @@ body.is-term-root-dragging * {
 .term-profile-pin-btn.is-pinned {
   color: var(--aui-accent);
   background: var(--aui-accent-soft);
+}
+.term-profile-pinned-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--aui-accent);
+  flex-shrink: 0;
+}
+.term-profile-menu-btn.is-active {
+  background: var(--aui-active);
+  color: var(--aui-ink);
+}
+.term-profile-menu {
+  width: 176px;
+}
+.proj-tree-menu {
+  width: 244px;
+}
+.proj-tree-row.is-context-target {
+  background: var(--aui-hover);
+  box-shadow: inset 0 0 0 1px var(--aui-accent-border);
 }
 /* ---- Settings: Code IDEs ---- */
 .ide-settings-card {

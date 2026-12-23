@@ -77,7 +77,14 @@ import {
   SYNC_STRATEGY_OPTIONS,
   type SyncIntervalUnit,
 } from "../../lib/settingsSync";
-import type { AppSettings, EditorMode, PillConfig, PillDockPreset, PillItemId } from "../../types";
+import type {
+  AppSettings,
+  ContextMenuStatus,
+  EditorMode,
+  PillConfig,
+  PillDockPreset,
+  PillItemId,
+} from "../../types";
 
 const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
 
@@ -326,9 +333,69 @@ export function SettingsPanel({
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [newLauncherLabel, setNewLauncherLabel] = useState("");
   const [newLauncherCmd, setNewLauncherCmd] = useState("");
+  const [ctxMenuStatus, setCtxMenuStatus] = useState<ContextMenuStatus | null>(null);
+  const [ctxMenuBusy, setCtxMenuBusy] = useState(false);
+  const [ctxMenuMsg, setCtxMenuMsg] = useState<{ kind: "success" | "error"; text: string } | null>(
+    null,
+  );
   useEffect(() => {
     setShortcutDraft(scratchpadShortcut);
   }, [scratchpadShortcut]);
+  useEffect(() => {
+    if (activeSection !== "workspace") return;
+    let cancelled = false;
+    void api
+      .getContextMenuStatus()
+      .then((status) => {
+        if (!cancelled) setCtxMenuStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setCtxMenuStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSection]);
+
+  const handleToggleClassicContextMenu = async (enabled: boolean) => {
+    setCtxMenuBusy(true);
+    setCtxMenuMsg(null);
+    try {
+      const next = await api.setClassicContextMenu(enabled);
+      setCtxMenuStatus(next);
+      setCtxMenuMsg({
+        kind: "success",
+        text: enabled
+          ? 'Added "Open in Luremo" to Windows classic context menu.'
+          : 'Removed "Open in Luremo" from Windows classic context menu.',
+      });
+    } catch (err) {
+      setCtxMenuMsg({ kind: "error", text: String(err) });
+    } finally {
+      setCtxMenuBusy(false);
+    }
+  };
+
+  const handleToggleModernContextMenu = async (enable: boolean) => {
+    setCtxMenuBusy(true);
+    setCtxMenuMsg(null);
+    try {
+      const next = enable
+        ? await api.registerModernContextMenu()
+        : await api.unregisterModernContextMenu();
+      setCtxMenuStatus(next);
+      setCtxMenuMsg({
+        kind: "success",
+        text: enable
+          ? 'Registered "Open in Luremo" on the Windows 11 top-level context menu.'
+          : 'Removed "Open in Luremo" from the Windows 11 top-level context menu.',
+      });
+    } catch (err) {
+      setCtxMenuMsg({ kind: "error", text: String(err) });
+    } finally {
+      setCtxMenuBusy(false);
+    }
+  };
   useEffect(() => {
     if (activeSection !== "workspace") return;
     void api
@@ -1797,6 +1864,85 @@ export function SettingsPanel({
                     })}
                   </div>
                 </div>
+
+                {ctxMenuStatus?.supported && (
+                  <>
+                    <div className="settings-row">
+                      <div className="settings-row-info">
+                        <div className="settings-row-title">
+                          Explorer Context Menu (“Open in Luremo”)
+                        </div>
+                        <div className="settings-row-desc">
+                          {ctxMenuStatus.modernRegistered
+                            ? "Active in both the Windows 11 top-level menu and classic menu."
+                            : ctxMenuStatus.classicRegistered
+                              ? 'Active in Windows classic menu ("Show more options"). No admin rights needed.'
+                              : "Add right-click support on folders and folder backgrounds to open them in Luremo Code Editor."}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={ctxMenuStatus.classicRegistered}
+                        aria-label="Enable classic Windows context menu"
+                        disabled={ctxMenuBusy || ctxMenuStatus.modernRegistered}
+                        title={
+                          ctxMenuStatus.modernRegistered
+                            ? "Suppressed automatically while the Windows 11 top-level package is registered to prevent duplicate entries."
+                            : "Toggle per-user HKCU classic context menu (no admin rights required)."
+                        }
+                        className={`aui-switch ${ctxMenuStatus.classicRegistered ? "is-on" : ""}`}
+                        onClick={() =>
+                          void handleToggleClassicContextMenu(!ctxMenuStatus.classicRegistered)
+                        }
+                      />
+                    </div>
+
+                    <div className="settings-row">
+                      <div className="settings-row-info">
+                        <div className="settings-row-title">Windows 11 Top-Level Menu</div>
+                        <div className="settings-row-desc">
+                          {ctxMenuStatus.modernRegistered
+                            ? "Registered via sparse MSIX package (Open in Luremo appears next to Open in Terminal and VS Code)."
+                            : ctxMenuStatus.modernPackageAvailable
+                              ? "Package files detected next to Luremo. Register to show Open in Luremo directly on the top-level menu."
+                              : "To appear directly on the top-level menu, run scripts/install-context-menu.ps1 once (self-signed dev cert trust requires a one-time prompt)."}
+                        </div>
+                        {ctxMenuMsg && (
+                          <div
+                            className="settings-row-desc"
+                            style={{
+                              color:
+                                ctxMenuMsg.kind === "error"
+                                  ? "var(--aui-danger, #f87171)"
+                                  : "var(--aui-success, #4ade80)",
+                              marginTop: 6,
+                            }}
+                          >
+                            {ctxMenuMsg.text}
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className={`aui-btn aui-btn-sm ${ctxMenuStatus.modernRegistered ? "" : "aui-btn-primary"}`}
+                        disabled={
+                          ctxMenuBusy ||
+                          (!ctxMenuStatus.modernRegistered && !ctxMenuStatus.modernPackageAvailable)
+                        }
+                        onClick={() =>
+                          void handleToggleModernContextMenu(!ctxMenuStatus.modernRegistered)
+                        }
+                      >
+                        {ctxMenuBusy
+                          ? "Working…"
+                          : ctxMenuStatus.modernRegistered
+                            ? "Remove"
+                            : "Enable"}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div ref={ideCardRef} className="aui-card ide-settings-card">
