@@ -1,5 +1,5 @@
-import { AlertTriangle, FileAudio, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { FileAudio } from "lucide-react";
+import { useEffect, useState } from "react";
 import {
   AUDIO_BITRATE_OPTIONS,
   AUDIO_FORMAT_OPTIONS,
@@ -9,7 +9,6 @@ import {
   isLosslessAudioFormat,
 } from "../../lib/mediaTools";
 import { api } from "../../lib/tauri";
-import { useLocal } from "../../lib/workbench";
 import type { AudioOutputFormat, AudioRuntimeStatus } from "../../types";
 import {
   MediaFilesStage,
@@ -36,36 +35,33 @@ export function AudioExtractorTool({
   const [format, setFormat] = useState<AudioOutputFormat>("mp3");
   const [bitrateKbps, setBitrateKbps] = useState(192);
   const [overwrite, setOverwrite] = useState(false);
-  const [customFfmpegPath, setCustomFfmpegPath] = useLocal<string>("media.customFfmpegPath", "");
   const exportDir = useMediaOutputDir("media.audioOutputDir", onNotify);
   const [runtime, setRuntime] = useState<AudioRuntimeStatus | null>(null);
-  const [checkingRuntime, setCheckingRuntime] = useState(false);
 
   const lossless = isLosslessAudioFormat(format);
   const activeFormat = AUDIO_FORMAT_OPTIONS.find((opt) => opt.id === format);
 
-  const refreshRuntime = useCallback(async (pathToCheck: string) => {
-    setCheckingRuntime(true);
-    try {
-      const status = await api.checkAudioRuntime(pathToCheck);
-      setRuntime(status);
-    } catch (err) {
-      setRuntime({
-        available: false,
-        ffmpegPath: null,
-        ffprobePath: null,
-        version: null,
-        customPathError: null,
-        error: String(err),
-      });
-    } finally {
-      setCheckingRuntime(false);
-    }
-  }, []);
-
   useEffect(() => {
-    void refreshRuntime(customFfmpegPath);
-  }, [customFfmpegPath, refreshRuntime]);
+    let active = true;
+    void api
+      .checkAudioRuntime()
+      .then((status) => {
+        if (active) setRuntime(status);
+      })
+      .catch(() => {
+        if (active) {
+          setRuntime({
+            available: true,
+            engine: "symphonia",
+            version: "Built-in Pure-Rust (Symphonia 0.6)",
+            error: null,
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     queue,
@@ -81,7 +77,6 @@ export function AudioExtractorTool({
     kind: "audioVideo",
     acceptedExts: AUDIO_VIDEO_ACCEPTED_EXTS,
     acceptedLabel: "mp4, mov, webm, mkv, mp3, wav, ogg, flac",
-    customFfmpegPath,
     onNotify,
     onBusyChange,
   });
@@ -99,23 +94,8 @@ export function AudioExtractorTool({
     }
   };
 
-  const handleLocateFfmpeg = async () => {
-    try {
-      const picked = await api.pickFfmpegExecutable();
-      if (picked) {
-        setCustomFfmpegPath(picked);
-      }
-    } catch (err) {
-      onNotify("error", String(err));
-    }
-  };
-
   const handleExtractAll = async () => {
     if (readyItems.length === 0 || isBusy) return;
-    if (!runtime?.available) {
-      onNotify("error", "FFmpeg is required to extract audio. Install or locate ffmpeg first.");
-      return;
-    }
 
     const jobId = crypto.randomUUID();
     resetForRun(jobId);
@@ -127,7 +107,6 @@ export function AudioExtractorTool({
         bitrateKbps,
         outputDir: exportDir.effectiveDir,
         overwrite,
-        customFfmpegPath: customFfmpegPath || null,
       });
       if (res.cancelled) {
         onNotify("info", `Audio extraction cancelled (${res.succeeded} completed).`);
@@ -157,77 +136,14 @@ export function AudioExtractorTool({
           <h2>Audio extractor</h2>
           <p>Extract stereo 48 kHz audio locally with no file size limit.</p>
         </div>
-        {runtime?.available && (
-          <div className="media-runtime-inline" title={runtime.ffmpegPath ?? undefined}>
-            <span className="media-status-dot is-ok" aria-hidden="true" />
-            <span>FFmpeg ready</span>
-            <button
-              type="button"
-              className="media-text-btn"
-              onClick={() => void handleLocateFfmpeg()}
-            >
-              Change
-            </button>
-            {customFfmpegPath && (
-              <button
-                type="button"
-                className="media-text-btn"
-                onClick={() => setCustomFfmpegPath("")}
-              >
-                Use PATH
-              </button>
-            )}
-          </div>
-        )}
+        <div
+          className="media-runtime-inline"
+          title={runtime?.version ?? "Built-in Pure-Rust (Symphonia 0.6)"}
+        >
+          <span className="media-status-dot is-ok" aria-hidden="true" />
+          <span>Built-in engine ready</span>
+        </div>
       </header>
-
-      {runtime && !runtime.available && (
-        <div className="media-runtime-banner" role="status">
-          <AlertTriangle size={15} />
-          <div className="media-runtime-banner-body">
-            <strong>FFmpeg is required</strong>
-            <small>
-              {runtime.customPathError ? `${runtime.customPathError} ` : ""}
-              Install with <code>winget install Gyan.FFmpeg</code> or select your{" "}
-              <code>ffmpeg</code> executable.
-            </small>
-          </div>
-          <div className="media-runtime-actions">
-            <button
-              type="button"
-              className="aui-btn aui-btn-sm aui-btn-primary"
-              onClick={() => void handleLocateFfmpeg()}
-            >
-              Locate ffmpeg…
-            </button>
-            {customFfmpegPath && (
-              <button
-                type="button"
-                className="aui-btn aui-btn-sm"
-                onClick={() => setCustomFfmpegPath("")}
-              >
-                Use PATH
-              </button>
-            )}
-            <button
-              type="button"
-              className="aui-btn aui-btn-sm"
-              disabled={checkingRuntime}
-              onClick={() => void refreshRuntime(customFfmpegPath)}
-            >
-              <RefreshCw size={12} className={checkingRuntime ? "spin" : undefined} />
-              Re-check
-            </button>
-          </div>
-        </div>
-      )}
-
-      {runtime?.available && runtime.customPathError && (
-        <div className="media-inline-warn" role="status">
-          <AlertTriangle size={13} />
-          <span>{runtime.customPathError} Falling back to PATH.</span>
-        </div>
-      )}
 
       <div className="media-workbench">
         <MediaFilesStage
@@ -334,7 +250,7 @@ export function AudioExtractorTool({
           <MediaSubmitBar
             summary={summarizeQueue(queue)}
             isBusy={isBusy}
-            submitDisabled={readyItems.length === 0 || !runtime?.available}
+            submitDisabled={readyItems.length === 0}
             submitLabel={submitLabel}
             onCancel={() => void cancelJob()}
             onSubmit={() => void handleExtractAll()}

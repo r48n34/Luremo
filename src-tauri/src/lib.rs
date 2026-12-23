@@ -1,5 +1,6 @@
 mod app_icons;
 mod audio;
+mod audio_engine;
 mod auth;
 mod bookmarks;
 mod clipboard;

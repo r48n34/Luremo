@@ -47,10 +47,17 @@ export const SCREENSHOT_FORMAT_OPTIONS: readonly {
   ext: string;
   hint: string;
 }[] = [
-  { id: "png", label: "PNG", ext: "png", hint: "Lossless, crisp text & UI" },
-  { id: "jpeg", label: "JPEG", ext: "jpg", hint: "Smaller files with quality slider" },
-  { id: "webp", label: "WebP", ext: "webp", hint: "Lossless WebP (pure Rust)" },
+  { id: "png", label: "PNG", ext: "png", hint: "Lossless, crisp text & UI with transparency" },
+  { id: "jpeg", label: "JPEG", ext: "jpg", hint: "Smaller files with adjustable quality" },
+  { id: "webp", label: "WebP", ext: "webp", hint: "Lossless WebP with transparency" },
+  { id: "bmp", label: "BMP", ext: "bmp", hint: "Uncompressed bitmap (opaque)" },
+  { id: "gif", label: "GIF", ext: "gif", hint: "256-color palette for simple graphics" },
+  { id: "tiff", label: "TIFF", ext: "tiff", hint: "Lossless archival format with transparency" },
 ] as const;
+
+export function getFormatLabel(format: ScreenshotFormat): string {
+  return SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === format)?.label ?? format.toUpperCase();
+}
 
 export const SUBFOLDER_OPTIONS: readonly {
   id: SubfolderPattern;
@@ -97,6 +104,8 @@ export function defaultScreenshotConfig(): ScreenshotConfig {
     filenamePattern: "screenshot_%y-%mo-%d_%h-%mi-%s",
     format: "png",
     jpegQuality: 90,
+    multiFormatEnabled: false,
+    additionalFormats: [],
     duplicateAction: "appendNumber",
     lastRegion: null,
     hotkeys: {
@@ -149,6 +158,90 @@ export function formatSubfolderPreview(pattern: SubfolderPattern, now = new Date
     case "yearMonthDay":
       return `${y}-${mo}-${d}`;
   }
+}
+
+export function getEffectiveScreenshotFormats(
+  config: Pick<ScreenshotConfig, "format" | "multiFormatEnabled" | "additionalFormats">,
+): ScreenshotFormat[] {
+  const out: ScreenshotFormat[] = [config.format];
+  if (config.multiFormatEnabled) {
+    for (const fmt of config.additionalFormats ?? []) {
+      if (fmt !== config.format && !out.includes(fmt)) {
+        out.push(fmt);
+      }
+    }
+  }
+  return out;
+}
+
+export function defaultAdditionalFormat(primary: ScreenshotFormat): ScreenshotFormat {
+  return primary === "jpeg" ? "png" : "jpeg";
+}
+
+export function selectPrimaryFormatPatch(
+  config: Pick<ScreenshotConfig, "format" | "multiFormatEnabled" | "additionalFormats">,
+  nextPrimary: ScreenshotFormat,
+): Pick<ScreenshotConfig, "format" | "additionalFormats"> {
+  if (nextPrimary === config.format) {
+    return { format: nextPrimary, additionalFormats: config.additionalFormats };
+  }
+  const currentAdditional = config.additionalFormats ?? [];
+  const rawNext =
+    config.multiFormatEnabled && currentAdditional.includes(nextPrimary)
+      ? // Keep the previously selected primary format so changing primary doesn't drop a format.
+        currentAdditional.map((fmt) => (fmt === nextPrimary ? config.format : fmt))
+      : currentAdditional;
+  const nextAdditional: ScreenshotFormat[] = [];
+  for (const fmt of rawNext) {
+    if (fmt !== nextPrimary && !nextAdditional.includes(fmt)) {
+      nextAdditional.push(fmt);
+    }
+  }
+  return { format: nextPrimary, additionalFormats: nextAdditional };
+}
+
+export function toggleAdditionalFormatPatch(
+  config: Pick<ScreenshotConfig, "format" | "additionalFormats">,
+  format: ScreenshotFormat,
+): ScreenshotFormat[] {
+  const current: ScreenshotFormat[] = [];
+  for (const f of config.additionalFormats ?? []) {
+    if (f !== config.format && !current.includes(f)) {
+      current.push(f);
+    }
+  }
+  if (format === config.format) return current;
+  return current.includes(format)
+    ? current.filter((f) => f !== format)
+    : [...current, format];
+}
+
+export function formatHistoryFormatsSummary(item: ScreenshotHistoryItem): string {
+  const extras = item.extraFiles ?? [];
+  if (extras.length === 0) return getFormatLabel(item.format);
+  return [item.format, ...extras.map((f) => f.format)].map(getFormatLabel).join(" + ");
+}
+
+export function totalHistoryItemBytes(item: ScreenshotHistoryItem): number {
+  const extras = item.extraFiles ?? [];
+  return item.sizeBytes + extras.reduce((sum, ef) => sum + ef.sizeBytes, 0);
+}
+
+export function previewFilenamePatterns(
+  config: Pick<
+    ScreenshotConfig,
+    "filenamePattern" | "subfolderPattern" | "format" | "multiFormatEnabled" | "additionalFormats"
+  >,
+  options?: {
+    now?: Date;
+    mode?: ScreenshotMode;
+    width?: number;
+    height?: number;
+    randHex?: string;
+  },
+): string[] {
+  const formats = getEffectiveScreenshotFormats(config);
+  return formats.map((format) => previewFilenamePattern({ ...config, format }, options));
 }
 
 export function previewFilenamePattern(
@@ -354,14 +447,23 @@ export function filterScreenshotHistory(
 ): ScreenshotHistoryItem[] {
   const q = query.trim().toLowerCase();
   return items.filter((item) => {
-    if (filter === "missing" && (item.fileExists || !item.filePath)) {
+    const extras = item.extraFiles ?? [];
+    const hasMissing =
+      (item.filePath && !item.fileExists) || extras.some((ef) => !ef.fileExists);
+    if (filter === "missing" && !hasMissing) {
       return false;
     }
     if (!q) return true;
     return (
       item.fileName.toLowerCase().includes(q) ||
       (item.filePath?.toLowerCase().includes(q) ?? false) ||
-      item.format.toLowerCase().includes(q)
+      item.format.toLowerCase().includes(q) ||
+      extras.some(
+        (ef) =>
+          ef.fileName.toLowerCase().includes(q) ||
+          ef.filePath.toLowerCase().includes(q) ||
+          ef.format.toLowerCase().includes(q),
+      )
     );
   });
 }

@@ -4,11 +4,14 @@ use crate::AppState;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use chrono::{DateTime, Local, Utc};
+use image::codecs::bmp::BmpEncoder;
+use image::codecs::gif::GifEncoder;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
+use image::codecs::tiff::TiffEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::imageops::FilterType;
-use image::{ExtendedColorType, ImageEncoder, Rgb, RgbImage, RgbaImage};
+use image::{ExtendedColorType, Frame, ImageEncoder, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -74,6 +77,9 @@ pub enum ScreenshotFormat {
     Png,
     Jpeg,
     Webp,
+    Bmp,
+    Gif,
+    Tiff,
 }
 
 impl ScreenshotFormat {
@@ -82,6 +88,20 @@ impl ScreenshotFormat {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
+            Self::Bmp => "bmp",
+            Self::Gif => "gif",
+            Self::Tiff => "tiff",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Png => "PNG",
+            Self::Jpeg => "JPEG",
+            Self::Webp => "WebP",
+            Self::Bmp => "BMP",
+            Self::Gif => "GIF",
+            Self::Tiff => "TIFF",
         }
     }
 
@@ -90,8 +110,24 @@ impl ScreenshotFormat {
             Self::Png => "image/png",
             Self::Jpeg => "image/jpeg",
             Self::Webp => "image/webp",
+            Self::Bmp => "image/bmp",
+            Self::Gif => "image/gif",
+            Self::Tiff => "image/tiff",
         }
     }
+}
+
+fn normalized_additional_formats(
+    primary: ScreenshotFormat,
+    additional: Vec<ScreenshotFormat>,
+) -> Vec<ScreenshotFormat> {
+    let mut out = Vec::new();
+    for fmt in additional {
+        if fmt != primary && !out.contains(&fmt) {
+            out.push(fmt);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -203,6 +239,10 @@ pub struct ScreenshotConfig {
     #[serde(default = "default_jpeg_quality")]
     pub jpeg_quality: u8,
     #[serde(default)]
+    pub multi_format_enabled: bool,
+    #[serde(default)]
+    pub additional_formats: Vec<ScreenshotFormat>,
+    #[serde(default)]
     pub duplicate_action: DuplicateAction,
     // Last captured region
     #[serde(default)]
@@ -230,6 +270,8 @@ impl Default for ScreenshotConfig {
             filename_pattern: default_filename_pattern(),
             format: ScreenshotFormat::Png,
             jpeg_quality: default_jpeg_quality(),
+            multi_format_enabled: false,
+            additional_formats: Vec::new(),
             duplicate_action: DuplicateAction::AppendNumber,
             last_region: None,
             hotkeys: ScreenshotHotkeys::default(),
@@ -238,9 +280,23 @@ impl Default for ScreenshotConfig {
 }
 
 impl ScreenshotConfig {
+    pub fn effective_formats(&self) -> Vec<ScreenshotFormat> {
+        let mut formats = vec![self.format];
+        if self.multi_format_enabled {
+            for &fmt in &self.additional_formats {
+                if fmt != self.format && !formats.contains(&fmt) {
+                    formats.push(fmt);
+                }
+            }
+        }
+        formats
+    }
+
     pub fn normalized(mut self) -> Self {
         self.delay_secs = self.delay_secs.min(30);
         self.jpeg_quality = self.jpeg_quality.clamp(10, 100);
+        self.additional_formats =
+            normalized_additional_formats(self.format, self.additional_formats);
         if self.filename_pattern.trim().is_empty() {
             self.filename_pattern = default_filename_pattern();
         } else {
@@ -256,6 +312,17 @@ impl ScreenshotConfig {
         }
         self
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotSavedFile {
+    pub file_path: String,
+    pub file_name: String,
+    pub format: ScreenshotFormat,
+    pub size_bytes: u64,
+    #[serde(default = "default_true")]
+    pub file_exists: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,6 +341,8 @@ pub struct ScreenshotHistoryItem {
     pub has_thumbnail: bool,
     #[serde(default = "default_true")]
     pub file_exists: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_files: Vec<ScreenshotSavedFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -571,6 +640,7 @@ pub fn expand_filename_pattern(
     sanitize_filename_segment(&expanded, 120)
 }
 
+#[cfg(test)]
 fn save_encoded_with_duplicate_policy(
     dir: &Path,
     stem: &str,
@@ -578,30 +648,81 @@ fn save_encoded_with_duplicate_policy(
     bytes: &[u8],
     duplicate_action: DuplicateAction,
 ) -> Result<(PathBuf, String), String> {
+    let saved = save_multi_encoded_with_duplicate_policy(
+        dir,
+        stem,
+        &[(ScreenshotFormat::Png, ext, bytes)],
+        duplicate_action,
+    )?;
+    let first = saved
+        .into_iter()
+        .next()
+        .ok_or_else(|| "No encoded file to save.".to_string())?;
+    Ok((first.1, first.2))
+}
+
+fn save_multi_encoded_with_duplicate_policy(
+    dir: &Path,
+    stem: &str,
+    files: &[(ScreenshotFormat, &str, &[u8])],
+    duplicate_action: DuplicateAction,
+) -> Result<Vec<(ScreenshotFormat, PathBuf, String, u64)>, String> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
     fs::create_dir_all(dir).map_err(|e| format!("Could not create save folder: {e}"))?;
     match duplicate_action {
         DuplicateAction::Overwrite => {
-            let name = format!("{stem}.{ext}");
-            let full = dir.join(&name);
-            write_bytes_atomic(&full, bytes, false)?;
-            Ok((full, name))
+            let mut saved = Vec::with_capacity(files.len());
+            for &(fmt, ext, bytes) in files {
+                let name = format!("{stem}.{ext}");
+                let full = dir.join(&name);
+                write_bytes_atomic(&full, bytes, false)?;
+                saved.push((fmt, full, name, bytes.len() as u64));
+            }
+            Ok(saved)
         }
         DuplicateAction::AppendNumber => {
             for attempt in 0..1000u32 {
-                let name = if attempt == 0 {
-                    format!("{stem}.{ext}")
+                let candidate_stem = if attempt == 0 {
+                    stem.to_string()
                 } else {
-                    format!("{stem}_{attempt}.{ext}")
+                    format!("{stem}_{attempt}")
                 };
-                let full = dir.join(&name);
-                if full.exists() {
+                // Pick one shared stem that is free across every target format.
+                let any_exists = files
+                    .iter()
+                    .any(|(_, ext, _)| dir.join(format!("{candidate_stem}.{ext}")).exists());
+                if any_exists {
                     continue;
                 }
-                match write_bytes_atomic(&full, bytes, true) {
-                    Ok(()) => return Ok((full, name)),
-                    Err(_) if full.exists() => continue,
-                    Err(e) => return Err(e),
+                let mut saved = Vec::with_capacity(files.len());
+                let mut collided = false;
+                for &(fmt, ext, bytes) in files {
+                    let name = format!("{candidate_stem}.{ext}");
+                    let full = dir.join(&name);
+                    match write_bytes_atomic(&full, bytes, true) {
+                        Ok(()) => saved.push((fmt, full, name, bytes.len() as u64)),
+                        Err(_) if full.exists() => {
+                            // Clean up partial files from this racing attempt and retry next number.
+                            for (_, p, _, _) in saved.drain(..) {
+                                let _ = fs::remove_file(p);
+                            }
+                            collided = true;
+                            break;
+                        }
+                        Err(e) => {
+                            for (_, p, _, _) in saved.drain(..) {
+                                let _ = fs::remove_file(p);
+                            }
+                            return Err(e);
+                        }
+                    }
                 }
+                if collided {
+                    continue;
+                }
+                return Ok(saved);
             }
             Err("Could not find an available filename after 1000 attempts.".to_string())
         }
@@ -649,6 +770,22 @@ fn encode_image(
             WebPEncoder::new_lossless(&mut out)
                 .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
                 .map_err(|e| format!("WebP encoding failed: {e}"))?;
+        }
+        ScreenshotFormat::Bmp => {
+            let rgb = flatten_rgba_to_rgb(img, Rgb([255, 255, 255]));
+            BmpEncoder::new(&mut out)
+                .encode(rgb.as_raw(), w, h, ExtendedColorType::Rgb8)
+                .map_err(|e| format!("BMP encoding failed: {e}"))?;
+        }
+        ScreenshotFormat::Gif => {
+            let mut enc = GifEncoder::new(&mut out);
+            enc.encode_frame(Frame::new(img.clone()))
+                .map_err(|e| format!("GIF encoding failed: {e}"))?;
+        }
+        ScreenshotFormat::Tiff => {
+            TiffEncoder::new(std::io::Cursor::new(&mut out))
+                .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
+                .map_err(|e| format!("TIFF encoding failed: {e}"))?;
         }
     }
     Ok(out)
@@ -719,17 +856,39 @@ fn send_capture_notification(app: &AppHandle, result: &ScreenshotCaptureResult) 
     #[cfg(desktop)]
     {
         use tauri_plugin_notification::NotificationExt;
+        let count = 1 + item.extra_files.len();
+        let format_summary = if count > 1 {
+            let labels = std::iter::once(item.format.label())
+                .chain(item.extra_files.iter().map(|f| f.format.label()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!("{count} formats ({labels})"))
+        } else {
+            None
+        };
         let body = if item.copied_to_clipboard && item.file_path.is_some() {
-            format!(
-                "{} ({}×{}) · Saved & copied",
-                item.file_name, item.width, item.height
-            )
+            match format_summary {
+                Some(summary) => format!(
+                    "{} ({}×{}) · {summary} · Saved & copied",
+                    item.file_name, item.width, item.height
+                ),
+                None => format!(
+                    "{} ({}×{}) · Saved & copied",
+                    item.file_name, item.width, item.height
+                ),
+            }
         } else if item.copied_to_clipboard {
             format!("{}×{} · Copied to clipboard", item.width, item.height)
         } else if item.file_path.is_none() {
             "Only a thumbnail is available in history.".to_string()
         } else {
-            format!("{} ({}×{})", item.file_name, item.width, item.height)
+            match format_summary {
+                Some(summary) => format!(
+                    "{} ({}×{}) · {summary}",
+                    item.file_name, item.width, item.height
+                ),
+                None => format!("{} ({}×{})", item.file_name, item.width, item.height),
+            }
         };
         let _ = app
             .notification()
@@ -771,39 +930,79 @@ fn finalize_capture(
         rand_hex,
     );
 
-    let save = || -> Result<_, String> {
-        let encoded = encode_image(&img, config.format, config.jpeg_quality)?;
-        let size = encoded.len() as u64;
+    let target_formats = config.effective_formats();
+    let save = || -> Result<Vec<(ScreenshotFormat, String, String, u64)>, String> {
+        let mut encoded_files: Vec<(ScreenshotFormat, Vec<u8>)> =
+            Vec::with_capacity(target_formats.len());
+        let mut encode_errors = Vec::new();
+        for &fmt in &target_formats {
+            match encode_image(&img, fmt, config.jpeg_quality) {
+                Ok(bytes) => encoded_files.push((fmt, bytes)),
+                Err(err) => encode_errors.push(format!("{}: {err}", fmt.label())),
+            }
+        }
+        if encoded_files.is_empty() {
+            return Err(encode_errors.join("; "));
+        }
         let mut dir = resolve_base_save_dir(app, config)?;
         if let Some(sub) = subfolder_for_time(config.subfolder_pattern, &now_local) {
             dir = dir.join(sub);
         }
-        // Serialize replacement with deletion of a previous capture at this path.
+        let file_refs: Vec<(ScreenshotFormat, &str, &[u8])> = encoded_files
+            .iter()
+            .map(|(fmt, bytes)| (*fmt, fmt.extension(), bytes.as_slice()))
+            .collect();
+        // Serialize replacement with deletion of a previous capture at these paths.
         let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let (path, name) = save_encoded_with_duplicate_policy(
+        let saved = save_multi_encoded_with_duplicate_policy(
             &dir,
             &stem,
-            config.format.extension(),
-            &encoded,
+            &file_refs,
             config.duplicate_action,
         )?;
-        Ok((path.to_string_lossy().to_string(), name, size))
+        Ok(saved
+            .into_iter()
+            .map(|(fmt, path, name, size)| (fmt, path.to_string_lossy().to_string(), name, size))
+            .collect())
     };
-    let saved = if config.save_to_file {
+    let saved_files = if config.save_to_file {
         match save() {
-            Ok(result) => Some(result),
+            Ok(result) => {
+                // Report if any individual format failed to encode while others succeeded.
+                for &fmt in &target_formats {
+                    if !result.iter().any(|(saved_fmt, _, _, _)| *saved_fmt == fmt) {
+                        warnings.push(format!("Could not save {} copy.", fmt.label()));
+                    }
+                }
+                result
+            }
             Err(err) => {
                 warnings.push(format!("Screenshot was not saved: {err}"));
-                None
+                Vec::new()
             }
         }
     } else {
-        None
+        Vec::new()
     };
-    let (saved_path, file_name, size_bytes) = match saved {
-        Some((path, name, size)) => (Some(path), name, size),
-        None => (None, format!("{stem}.{}", config.format.extension()), 0),
+    let mut iter = saved_files.into_iter();
+    let (primary_format, saved_path, file_name, size_bytes) = match iter.next() {
+        Some((fmt, path, name, size)) => (fmt, Some(path), name, size),
+        None => (
+            config.format,
+            None,
+            format!("{stem}.{}", config.format.extension()),
+            0,
+        ),
     };
+    let extra_files: Vec<ScreenshotSavedFile> = iter
+        .map(|(fmt, path, name, size)| ScreenshotSavedFile {
+            file_path: path,
+            file_name: name,
+            format: fmt,
+            size_bytes: size,
+            file_exists: true,
+        })
+        .collect();
 
     let has_thumbnail = match write_thumbnail(&meta_dir, &id, &img) {
         Ok(ok) => ok,
@@ -847,10 +1046,11 @@ fn finalize_capture(
         width,
         height,
         size_bytes,
-        format: config.format,
+        format: primary_format,
         created_at: now_utc,
         copied_to_clipboard,
         has_thumbnail,
+        extra_files,
     };
 
     let removed_ids = history::record_capture(&runtime, &meta_dir, &item).map_err(|err| {
@@ -4098,17 +4298,42 @@ pub async fn get_screenshot_thumbnail(
 }
 
 fn saved_screenshot(meta: &Path, id: &str) -> Result<(String, ScreenshotFormat), String> {
+    saved_screenshot_for_format(meta, id, None)
+}
+
+fn saved_screenshot_for_format(
+    meta: &Path,
+    id: &str,
+    format: Option<ScreenshotFormat>,
+) -> Result<(String, ScreenshotFormat), String> {
     let item = load_history_raw_from_meta(meta)?
         .into_iter()
         .find(|e| e.id == id)
         .ok_or("Screenshot entry not found.")?;
-    let path = item
-        .file_path
-        .ok_or("No saved file available for this screenshot.")?;
+    let (path, resolved_fmt) = match format {
+        None => (
+            item.file_path
+                .ok_or("No saved file available for this screenshot.")?,
+            item.format,
+        ),
+        Some(target) if target == item.format => (
+            item.file_path
+                .ok_or("No saved file available for this screenshot.")?,
+            item.format,
+        ),
+        Some(target) => {
+            let extra = item
+                .extra_files
+                .into_iter()
+                .find(|ef| ef.format == target)
+                .ok_or_else(|| format!("No saved {} file for this screenshot.", target.label()))?;
+            (extra.file_path, extra.format)
+        }
+    };
     if !Path::new(&path).is_file() {
         return Err("Screenshot file no longer exists on disk.".into());
     }
-    Ok((path, item.format))
+    Ok((path, resolved_fmt))
 }
 
 fn read_screenshot(meta: &Path, id: &str) -> Result<(Vec<u8>, ScreenshotFormat), String> {
@@ -4142,6 +4367,14 @@ pub async fn get_screenshot_preview(
     let meta_dir = state.storage.meta_dir();
     tauri::async_runtime::spawn_blocking(move || {
         let (bytes, format) = read_screenshot(&meta_dir, &id)?;
+        // Chromium/WebView2 cannot display TIFF natively in <img> tags.
+        if format == ScreenshotFormat::Tiff {
+            let decoded = image::load_from_memory(&bytes)
+                .map_err(|e| format!("Could not decode TIFF preview: {e}"))?
+                .into_rgba8();
+            let png = encode_image(&decoded, ScreenshotFormat::Png, 90)?;
+            return Ok(format!("data:image/png;base64,{}", BASE64.encode(png)));
+        }
         Ok(format!(
             "data:{};base64,{}",
             format.mime_type(),
@@ -4207,13 +4440,14 @@ pub fn copy_screenshot_path(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    format: Option<ScreenshotFormat>,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
     if !is_valid_entry_id(&id) {
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let (file_path, _) = saved_screenshot(&meta_dir, &id)?;
+    let (file_path, _) = saved_screenshot_for_format(&meta_dir, &id, format)?;
     copy_text_to_clipboard(&file_path)
 }
 
@@ -4222,13 +4456,14 @@ pub fn reveal_screenshot_in_os(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
+    format: Option<ScreenshotFormat>,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
     if !is_valid_entry_id(&id) {
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let (file_path, _) = saved_screenshot(&meta_dir, &id)?;
+    let (file_path, _) = saved_screenshot_for_format(&meta_dir, &id, format)?;
     crate::os_nav::reveal_in_explorer(&file_path)
 }
 
@@ -4425,7 +4660,7 @@ mod tests {
     }
 
     #[test]
-    fn encodes_png_jpeg_and_webp() {
+    fn encodes_all_supported_formats() {
         let img = RgbaImage::from_pixel(16, 12, image::Rgba([20, 120, 220, 128]));
         let png = encode_image(&img, ScreenshotFormat::Png, 90).unwrap();
         assert!(png.starts_with(&[137, 80, 78, 71]));
@@ -4433,13 +4668,75 @@ mod tests {
         assert!(jpg.starts_with(&[0xFF, 0xD8]));
         let webp = encode_image(&img, ScreenshotFormat::Webp, 90).unwrap();
         assert!(webp.starts_with(b"RIFF"));
+        let bmp = encode_image(&img, ScreenshotFormat::Bmp, 90).unwrap();
+        assert!(bmp.starts_with(b"BM"));
+        let gif = encode_image(&img, ScreenshotFormat::Gif, 90).unwrap();
+        assert!(gif.starts_with(b"GIF8"));
+        let tiff = encode_image(&img, ScreenshotFormat::Tiff, 90).unwrap();
+        assert!(tiff.starts_with(b"II*\0") || tiff.starts_with(b"MM\0*"));
     }
 
     #[test]
-    fn config_normalization_clamps_values() {
+    fn saves_multiple_formats_with_shared_stem() {
+        let dir = tempfile::tempdir().unwrap();
+        // Pre-occupy only the JPEG file; both PNG and JPEG should advance to _1.
+        fs::write(dir.path().join("shot.jpg"), b"existing").unwrap();
+        let saved = save_multi_encoded_with_duplicate_policy(
+            dir.path(),
+            "shot",
+            &[
+                (ScreenshotFormat::Png, "png", b"png-bytes"),
+                (ScreenshotFormat::Jpeg, "jpg", b"jpg-bytes"),
+                (ScreenshotFormat::Webp, "webp", b"webp-bytes"),
+            ],
+            DuplicateAction::AppendNumber,
+        )
+        .unwrap();
+        let names: Vec<&str> = saved.iter().map(|(_, _, n, _)| n.as_str()).collect();
+        assert_eq!(names, ["shot_1.png", "shot_1.jpg", "shot_1.webp"]);
+        assert_eq!(fs::read(dir.path().join("shot.jpg")).unwrap(), b"existing");
+        assert_eq!(
+            fs::read(dir.path().join("shot_1.png")).unwrap(),
+            b"png-bytes"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("shot_1.jpg")).unwrap(),
+            b"jpg-bytes"
+        );
+        assert_eq!(
+            fs::read(dir.path().join("shot_1.webp")).unwrap(),
+            b"webp-bytes"
+        );
+
+        let overwritten = save_multi_encoded_with_duplicate_policy(
+            dir.path(),
+            "shot",
+            &[
+                (ScreenshotFormat::Png, "png", b"new-png"),
+                (ScreenshotFormat::Jpeg, "jpg", b"new-jpg"),
+            ],
+            DuplicateAction::Overwrite,
+        )
+        .unwrap();
+        let ow_names: Vec<&str> = overwritten.iter().map(|(_, _, n, _)| n.as_str()).collect();
+        assert_eq!(ow_names, ["shot.png", "shot.jpg"]);
+        assert_eq!(fs::read(dir.path().join("shot.png")).unwrap(), b"new-png");
+        assert_eq!(fs::read(dir.path().join("shot.jpg")).unwrap(), b"new-jpg");
+    }
+
+    #[test]
+    fn config_normalization_clamps_values_and_deduplicates_formats() {
         let cfg = ScreenshotConfig {
             delay_secs: 99,
             jpeg_quality: 2,
+            format: ScreenshotFormat::Png,
+            multi_format_enabled: true,
+            additional_formats: vec![
+                ScreenshotFormat::Png,
+                ScreenshotFormat::Jpeg,
+                ScreenshotFormat::Jpeg,
+                ScreenshotFormat::Webp,
+            ],
             filename_pattern: "   ".to_string(),
             save_dir: Some("   ".to_string()),
             ..ScreenshotConfig::default()
@@ -4449,6 +4746,23 @@ mod tests {
         assert_eq!(cfg.jpeg_quality, 10);
         assert_eq!(cfg.filename_pattern, "screenshot_%y-%mo-%d_%h-%mi-%s");
         assert_eq!(cfg.save_dir, None);
+        assert_eq!(
+            cfg.additional_formats,
+            vec![ScreenshotFormat::Jpeg, ScreenshotFormat::Webp]
+        );
+        assert_eq!(
+            cfg.effective_formats(),
+            vec![
+                ScreenshotFormat::Png,
+                ScreenshotFormat::Jpeg,
+                ScreenshotFormat::Webp
+            ]
+        );
+        let single = ScreenshotConfig {
+            multi_format_enabled: false,
+            ..cfg
+        };
+        assert_eq!(single.effective_formats(), vec![ScreenshotFormat::Png]);
     }
 
     #[test]

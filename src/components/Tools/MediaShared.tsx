@@ -18,7 +18,6 @@ interface UseMediaQueueOptions {
   kind: MediaKind;
   acceptedExts: readonly string[];
   acceptedLabel: string;
-  customFfmpegPath?: string;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
   onBusyChange?: (busy: boolean) => void;
 }
@@ -27,7 +26,6 @@ export function useMediaQueue({
   kind,
   acceptedExts,
   acceptedLabel,
-  customFfmpegPath,
   onNotify,
   onBusyChange,
 }: UseMediaQueueOptions) {
@@ -90,7 +88,7 @@ export function useMediaQueue({
       if (valid.length === 0) return;
 
       try {
-        const probed = await api.probeMediaFiles(valid, kind, customFfmpegPath);
+        const probed = await api.probeMediaFiles(valid, kind);
         setQueue((prev) => {
           const existing = new Set(prev.map((item) => item.path.toLowerCase()));
           const additions: QueuedMediaItem[] = [];
@@ -113,7 +111,7 @@ export function useMediaQueue({
         onNotify("error", String(err));
       }
     },
-    [acceptedExts, acceptedLabel, customFfmpegPath, kind, onNotify],
+    [acceptedExts, acceptedLabel, kind, onNotify],
   );
 
   const resetForRun = useCallback((jobId: string) => {

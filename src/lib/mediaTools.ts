@@ -168,7 +168,7 @@ export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
     shortName: "Audio extractor",
     subtitle: "Extract stereo 48 kHz audio locally with no file size limit.",
     description:
-      "Pull audio tracks from videos or re-encode audio to MP3, M4A, WAV, OGG, or FLAC using local FFmpeg.",
+      "Pull audio tracks from videos or re-encode audio to MP3, M4A, WAV, OGG, or FLAC using the built-in pure-Rust engine.",
     category: "audio",
     acceptedExtensions: ["mp4", "mov", "webm", "mkv", "mp3", "wav", "ogg", "flac"],
     outputFormats: ["MP3", "M4A", "WAV", "OGG", "FLAC"],

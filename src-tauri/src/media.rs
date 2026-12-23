@@ -1,5 +1,5 @@
 use crate::app_icons::is_unc_or_device_path;
-use crate::os_nav::resolve_command_path;
+use crate::audio_engine::{self, ExtractOutcome};
 use crate::require_main_window;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -14,28 +14,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tauri::{Emitter, Manager, State};
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
 
 const MAX_IMAGE_OUTPUT_EDGE: u32 = 16_384;
 const MAX_IMAGE_WORKERS: usize = 4;
 const PROGRESS_EVENT: &str = "media-job-progress";
-const FFPROBE_ARGS: &[&str] = &[
-    "-v",
-    "error",
-    "-show_entries",
-    "format=duration",
-    "-of",
-    "default=noprint_wrappers=1:nokey=1",
-];
-
-#[cfg(target_os = "windows")]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct ActiveRecording {
     path: PathBuf,
@@ -187,17 +172,14 @@ pub struct AudioExtractRequest {
     pub bitrate_kbps: u32,
     pub output_dir: Option<String>,
     pub overwrite: bool,
-    pub custom_ffmpeg_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioRuntimeStatus {
     pub available: bool,
-    pub ffmpeg_path: Option<String>,
-    pub ffprobe_path: Option<String>,
+    pub engine: String,
     pub version: Option<String>,
-    pub custom_path_error: Option<String>,
     pub error: Option<String>,
 }
 
@@ -552,204 +534,6 @@ fn convert_single_image(
         .map_err(|e| format!("Failed to read output size: {e}"))
 }
 
-struct ResolvedFfmpeg {
-    ffmpeg: Option<PathBuf>,
-    ffprobe: Option<PathBuf>,
-    custom_path_error: Option<String>,
-}
-
-fn resolve_ffmpeg_binaries(custom_ffmpeg: Option<&str>) -> ResolvedFfmpeg {
-    let mut custom_path_error = None;
-    let custom = match custom_ffmpeg.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) if is_unc_or_device_path(raw) => {
-            custom_path_error = Some("Custom FFmpeg path cannot be a network/UNC path.".into());
-            None
-        }
-        Some(raw) => {
-            let path = PathBuf::from(raw);
-            if !path.is_absolute() {
-                custom_path_error = Some("Custom FFmpeg path must be absolute.".into());
-                None
-            } else if !path.is_file() {
-                custom_path_error = Some(format!("Custom FFmpeg binary not found: {raw}"));
-                None
-            } else {
-                Some(path)
-            }
-        }
-        None => None,
-    };
-
-    let ffmpeg = custom.or_else(|| resolve_command_path("ffmpeg"));
-    let ffprobe = ffmpeg
-        .as_ref()
-        .and_then(|bin| {
-            let probe_name = if cfg!(windows) {
-                "ffprobe.exe"
-            } else {
-                "ffprobe"
-            };
-            bin.parent()
-                .map(|dir| dir.join(probe_name))
-                .filter(|p| p.is_file())
-        })
-        .or_else(|| resolve_command_path("ffprobe"));
-
-    ResolvedFfmpeg {
-        ffmpeg,
-        ffprobe,
-        custom_path_error,
-    }
-}
-
-fn build_audio_extract_args(
-    src: &Path,
-    dest: &Path,
-    format: AudioOutputFormat,
-    bitrate_kbps: u32,
-) -> Vec<String> {
-    let safe_bitrate = bitrate_kbps.clamp(64, 320);
-    let mut args = vec![
-        "-nostdin".to_string(),
-        "-hide_banner".to_string(),
-        "-loglevel".to_string(),
-        "error".to_string(),
-        "-y".to_string(),
-        "-progress".to_string(),
-        "pipe:1".to_string(),
-        "-i".to_string(),
-        src.to_string_lossy().to_string(),
-        "-map".to_string(),
-        "0:a:0".to_string(),
-        "-vn".to_string(),
-        "-ac".to_string(),
-        "2".to_string(),
-        "-ar".to_string(),
-        "48000".to_string(),
-    ];
-
-    match format {
-        AudioOutputFormat::Mp3 => args.extend([
-            "-c:a".to_string(),
-            "libmp3lame".to_string(),
-            "-b:a".to_string(),
-            format!("{safe_bitrate}k"),
-        ]),
-        AudioOutputFormat::M4a => args.extend([
-            "-c:a".to_string(),
-            "aac".to_string(),
-            "-b:a".to_string(),
-            format!("{safe_bitrate}k"),
-            "-movflags".to_string(),
-            "+faststart".to_string(),
-        ]),
-        AudioOutputFormat::Wav => args.extend(["-c:a".to_string(), "pcm_s16le".to_string()]),
-        AudioOutputFormat::Ogg => args.extend([
-            "-c:a".to_string(),
-            "libvorbis".to_string(),
-            "-b:a".to_string(),
-            format!("{safe_bitrate}k"),
-        ]),
-        AudioOutputFormat::Flac => args.extend(["-c:a".to_string(), "flac".to_string()]),
-    }
-
-    args.push(dest.to_string_lossy().to_string());
-    args
-}
-
-fn friendly_ffmpeg_error(stderr: &str) -> String {
-    let trimmed = stderr.trim();
-    if trimmed.is_empty() {
-        return "Audio extraction failed.".to_string();
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.contains("matches no streams") || lower.contains("does not contain any stream") {
-        return "No audio track found in this file.".to_string();
-    }
-    trimmed.to_string()
-}
-
-fn parse_progress_time_us(line: &str) -> Option<f64> {
-    let trimmed = line.trim();
-    let val = trimmed
-        .strip_prefix("out_time_us=")
-        .or_else(|| trimmed.strip_prefix("out_time_ms="))?;
-    // FFmpeg reports both keys in microseconds.
-    val.trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|v| v.is_finite() && *v >= 0.0)
-}
-
-fn parse_duration_output(stdout: &[u8]) -> Option<f64> {
-    String::from_utf8_lossy(stdout)
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|d| d.is_finite() && *d > 0.0)
-}
-
-async fn probe_duration_secs(ffprobe: &Path, src: &Path) -> Option<f64> {
-    let mut cmd = Command::new(ffprobe);
-    cmd.args(FFPROBE_ARGS)
-        .arg(src)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = cmd.output().await.ok()?;
-    output
-        .status
-        .success()
-        .then(|| parse_duration_output(&output.stdout))
-        .flatten()
-}
-
-fn probe_duration_secs_sync(ffprobe: &Path, src: &Path) -> Option<f64> {
-    let mut cmd = std::process::Command::new(ffprobe);
-    cmd.args(FFPROBE_ARGS)
-        .arg(src)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = cmd.output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| parse_duration_output(&output.stdout))
-        .flatten()
-}
-
-fn read_ffmpeg_version(ffmpeg: &Path) -> Option<String> {
-    let mut cmd = std::process::Command::new(ffmpeg);
-    cmd.arg("-version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    let output = cmd.output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
 fn emit_running(app: &tauri::AppHandle, job_id: &str, path: &str, progress: f32) {
     let _ = app.emit_to(
         "main",
@@ -867,16 +651,9 @@ pub async fn probe_media_files(
     window: tauri::WebviewWindow,
     paths: Vec<String>,
     kind: MediaKind,
-    custom_ffmpeg_path: Option<String>,
 ) -> Result<Vec<MediaFileInfo>, String> {
     require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let ffprobe = if kind == MediaKind::AudioVideo {
-            resolve_ffmpeg_binaries(custom_ffmpeg_path.as_deref()).ffprobe
-        } else {
-            None
-        };
-
         dedupe_paths(paths)
             .into_iter()
             .map(|raw| {
@@ -902,9 +679,7 @@ pub async fn probe_media_files(
                             (None, None)
                         };
                         let duration_secs = if kind == MediaKind::AudioVideo {
-                            ffprobe
-                                .as_deref()
-                                .and_then(|probe| probe_duration_secs_sync(probe, &valid_path))
+                            audio_engine::probe_duration_secs(&valid_path)
                         } else {
                             None
                         };
@@ -940,37 +715,14 @@ pub async fn probe_media_files(
 #[tauri::command]
 pub async fn check_audio_runtime(
     window: tauri::WebviewWindow,
-    custom_ffmpeg_path: Option<String>,
 ) -> Result<AudioRuntimeStatus, String> {
     require_main_window(&window)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let resolved = resolve_ffmpeg_binaries(custom_ffmpeg_path.as_deref());
-        match resolved.ffmpeg {
-            Some(bin) => {
-                let version = read_ffmpeg_version(&bin);
-                AudioRuntimeStatus {
-                    available: true,
-                    ffmpeg_path: Some(bin.to_string_lossy().to_string()),
-                    ffprobe_path: resolved.ffprobe.map(|p| p.to_string_lossy().to_string()),
-                    version,
-                    custom_path_error: resolved.custom_path_error,
-                    error: None,
-                }
-            }
-            None => AudioRuntimeStatus {
-                available: false,
-                ffmpeg_path: None,
-                ffprobe_path: None,
-                version: None,
-                custom_path_error: resolved.custom_path_error,
-                error: Some(
-                    "FFmpeg was not found in PATH or the selected custom path.".to_string(),
-                ),
-            },
-        }
+    Ok(AudioRuntimeStatus {
+        available: true,
+        engine: "symphonia".to_string(),
+        version: Some("Built-in Pure-Rust (Symphonia 0.6)".to_string()),
+        error: None,
     })
-    .await
-    .map_err(|_| "Failed to check audio runtime.".to_string())
 }
 
 fn resolve_effective_output_dir(
@@ -1133,13 +885,6 @@ pub async fn extract_audio(
         return Err("No media files selected.".to_string());
     }
     let output_dir = resolve_effective_output_dir(&app, request.output_dir.as_deref())?;
-    let resolved = resolve_ffmpeg_binaries(request.custom_ffmpeg_path.as_deref());
-    let ffmpeg = resolved.ffmpeg.ok_or_else(|| {
-        resolved.custom_path_error.unwrap_or_else(|| {
-            "FFmpeg is required to extract audio. Install FFmpeg or locate ffmpeg executable first."
-                .to_string()
-        })
-    })?;
 
     let cancel_flag = state.register_job(&request.job_id)?;
     let _guard = JobGuard {
@@ -1147,182 +892,91 @@ pub async fn extract_audio(
         job_id: request.job_id.clone(),
     };
 
-    let reserved = Mutex::new(HashSet::new());
-    let mut items = Vec::with_capacity(paths.len());
-    let mut succeeded = 0usize;
-    let mut failed = 0usize;
-    let mut was_cancelled = false;
+    let job_id = request.job_id.clone();
+    let app_handle = app.clone();
+    let format = request.format;
+    let bitrate_kbps = request.bitrate_kbps;
+    let overwrite = request.overwrite;
 
-    for raw in paths {
-        if cancel_flag.load(Ordering::SeqCst) {
-            was_cancelled = true;
-            items.push(record_cancelled(&app, &request.job_id, raw));
-            continue;
-        }
+    tauri::async_runtime::spawn_blocking(move || {
+        let reserved = Mutex::new(HashSet::new());
+        let mut items = Vec::with_capacity(paths.len());
+        let mut succeeded = 0usize;
+        let mut failed = 0usize;
+        let mut was_cancelled = false;
 
-        let validated = validate_input_file(&raw, MediaKind::AudioVideo).and_then(|(src, _)| {
-            let dest = resolve_output_path_reserved(
+        for raw in paths {
+            if cancel_flag.load(Ordering::SeqCst) {
+                was_cancelled = true;
+                items.push(record_cancelled(&app_handle, &job_id, raw));
+                continue;
+            }
+
+            let validated = validate_input_file(&raw, MediaKind::AudioVideo).and_then(|(src, _)| {
+                let dest = resolve_output_path_reserved(
+                    &src,
+                    output_dir.as_deref(),
+                    format.extension(),
+                    overwrite,
+                    &reserved,
+                )?;
+                Ok((src, dest))
+            });
+
+            let (src, dest) = match validated {
+                Ok(pair) => pair,
+                Err(err) => {
+                    failed += 1;
+                    items.push(record_error(&app_handle, &job_id, raw, err));
+                    continue;
+                }
+            };
+
+            emit_running(&app_handle, &job_id, &raw, 0.0);
+
+            let outcome = audio_engine::extract_audio_file(
                 &src,
-                output_dir.as_deref(),
-                request.format.extension(),
-                request.overwrite,
-                &reserved,
-            )?;
-            Ok((src, dest))
-        });
+                &dest,
+                format,
+                bitrate_kbps,
+                &cancel_flag,
+                |pct| emit_running(&app_handle, &job_id, &raw, pct),
+            );
 
-        let (src, dest) = match validated {
-            Ok(pair) => pair,
-            Err(err) => {
-                failed += 1;
-                items.push(record_error(&app, &request.job_id, raw, err));
-                continue;
-            }
-        };
-
-        let duration_secs = match resolved.ffprobe.as_deref() {
-            Some(probe) => probe_duration_secs(probe, &src).await,
-            None => None,
-        };
-
-        emit_running(&app, &request.job_id, &raw, 0.0);
-
-        let args = build_audio_extract_args(&src, &dest, request.format, request.bitrate_kbps);
-        let mut cmd = Command::new(&ffmpeg);
-        cmd.args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(target_os = "windows")]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(err) => {
-                failed += 1;
-                items.push(record_error(
-                    &app,
-                    &request.job_id,
-                    raw,
-                    format!("Failed to start FFmpeg: {err}"),
-                ));
-                continue;
-            }
-        };
-
-        let stdout = child.stdout.take();
-        let stderr = child.stderr.take();
-        let stderr_task = tokio::spawn(async move {
-            let mut text = String::new();
-            if let Some(err_stream) = stderr {
-                let mut reader = BufReader::new(err_stream).lines();
-                while let Ok(Some(line)) = reader.next_line().await {
-                    if text.len() < 2048 {
-                        if !text.is_empty() {
-                            text.push('\n');
-                        }
-                        text.push_str(&line);
-                    }
+            match outcome {
+                Ok(ExtractOutcome::Done(size)) => {
+                    succeeded += 1;
+                    items.push(record_done(
+                        &app_handle,
+                        &job_id,
+                        raw,
+                        dest.to_string_lossy().to_string(),
+                        size,
+                    ));
                 }
-            }
-            text
-        });
-
-        let mut cancelled_this = false;
-        let mut last_reported: i32 = -1;
-        let mut poll = tokio::time::interval(Duration::from_millis(120));
-        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        if let Some(out_stream) = stdout {
-            let mut lines = BufReader::new(out_stream).lines();
-            loop {
-                tokio::select! {
-                    biased;
-                    _ = poll.tick() => {
-                        if cancel_flag.load(Ordering::SeqCst) {
-                            cancelled_this = true;
-                            let _ = child.kill().await;
-                            break;
-                        }
-                    }
-                    line_res = lines.next_line() => {
-                        if cancel_flag.load(Ordering::SeqCst) {
-                            cancelled_this = true;
-                            let _ = child.kill().await;
-                            break;
-                        }
-                        match line_res {
-                            Ok(Some(line)) => {
-                                if let (Some(total_s), Some(us)) = (duration_secs, parse_progress_time_us(&line)) {
-                                    let pct = ((us / (total_s * 1_000_000.0)) * 100.0).clamp(0.0, 99.0);
-                                    let bucket = pct as i32;
-                                    if bucket > last_reported {
-                                        last_reported = bucket;
-                                        emit_running(&app, &request.job_id, &raw, pct as f32);
-                                    }
-                                }
-                            }
-                            _ => break,
-                        }
-                    }
+                Ok(ExtractOutcome::Cancelled) => {
+                    was_cancelled = true;
+                    let _ = fs::remove_file(&dest);
+                    items.push(record_cancelled(&app_handle, &job_id, raw));
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&dest);
+                    failed += 1;
+                    items.push(record_error(&app_handle, &job_id, raw, err));
                 }
             }
         }
 
-        let status = loop {
-            tokio::select! {
-                biased;
-                res = child.wait() => break res,
-                _ = poll.tick() => {
-                    if !cancelled_this && cancel_flag.load(Ordering::SeqCst) {
-                        cancelled_this = true;
-                        let _ = child.kill().await;
-                    }
-                }
-            }
-        };
-        let stderr_text = stderr_task.await.unwrap_or_default();
-
-        if cancelled_this || cancel_flag.load(Ordering::SeqCst) {
-            was_cancelled = true;
-            let _ = fs::remove_file(&dest);
-            items.push(record_cancelled(&app, &request.job_id, raw));
-            continue;
+        MediaBatchResult {
+            job_id,
+            succeeded,
+            failed,
+            cancelled: was_cancelled,
+            items,
         }
-
-        match status {
-            Ok(exit) if exit.success() => {
-                let size = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
-                succeeded += 1;
-                items.push(record_done(
-                    &app,
-                    &request.job_id,
-                    raw,
-                    dest.to_string_lossy().to_string(),
-                    size,
-                ));
-            }
-            _ => {
-                let _ = fs::remove_file(&dest);
-                failed += 1;
-                items.push(record_error(
-                    &app,
-                    &request.job_id,
-                    raw,
-                    friendly_ffmpeg_error(&stderr_text),
-                ));
-            }
-        }
-    }
-
-    Ok(MediaBatchResult {
-        job_id: request.job_id,
-        succeeded,
-        failed,
-        cancelled: was_cancelled,
-        items,
     })
+    .await
+    .map_err(|_| "Audio extraction worker failed.".to_string())
 }
 
 #[tauri::command]
@@ -1651,49 +1305,6 @@ mod tests {
         fs::write(&txt, b"hello").unwrap();
         assert!(validate_input_file(&txt.to_string_lossy(), MediaKind::Image).is_err());
         assert!(validate_input_file(&txt.to_string_lossy(), MediaKind::AudioVideo).is_err());
-    }
-
-    #[test]
-    fn builds_expected_ffmpeg_args_parses_progress_and_maps_errors() {
-        let args = build_audio_extract_args(
-            Path::new("C:/in/video.mp4"),
-            Path::new("C:/out/video.mp3"),
-            AudioOutputFormat::Mp3,
-            192,
-        );
-        assert!(args.contains(&"-map".to_string()));
-        assert!(args.contains(&"0:a:0".to_string()));
-        assert!(args.contains(&"libmp3lame".to_string()));
-        assert!(args.contains(&"192k".to_string()));
-        assert!(args.contains(&"48000".to_string()));
-        assert!(args.contains(&"2".to_string()));
-
-        assert_eq!(
-            parse_progress_time_us("out_time_us=1250000"),
-            Some(1_250_000.0)
-        );
-        assert_eq!(
-            parse_progress_time_us("out_time_ms=2500000"),
-            Some(2_500_000.0)
-        );
-        assert_eq!(parse_progress_time_us("progress=continue"), None);
-        assert_eq!(parse_progress_time_us("out_time_us=N/A"), None);
-        assert_eq!(parse_duration_output(b"123.45\n"), Some(123.45));
-        assert_eq!(parse_duration_output(b"0\n"), None);
-
-        assert_eq!(
-            friendly_ffmpeg_error("Stream map '0:a:0' matches no streams."),
-            "No audio track found in this file."
-        );
-        assert_eq!(friendly_ffmpeg_error("   "), "Audio extraction failed.");
-    }
-
-    #[test]
-    fn reports_invalid_custom_ffmpeg_path() {
-        let res = resolve_ffmpeg_binaries(Some(r"\\server\share\ffmpeg.exe"));
-        assert!(res.custom_path_error.is_some());
-        let rel = resolve_ffmpeg_binaries(Some("relative/ffmpeg.exe"));
-        assert!(rel.custom_path_error.is_some());
     }
 
     #[test]

@@ -24,15 +24,21 @@ import {
   SCREENSHOT_FORMAT_OPTIONS,
   SCREENSHOT_HOTKEY_META,
   SUBFOLDER_OPTIONS,
+  defaultAdditionalFormat,
   defaultScreenshotConfig,
   filterScreenshotHistory,
   findHotkeyConflicts,
   formatAcceleratorForDisplay,
+  formatHistoryFormatsSummary,
   formatScreenshotTimestamp,
+  getEffectiveScreenshotFormats,
   getScreenshotModeLabel,
   keyboardEventToAccelerator,
   mergeScreenshotCapture,
-  previewFilenamePattern,
+  previewFilenamePatterns,
+  selectPrimaryFormatPatch,
+  toggleAdditionalFormatPatch,
+  totalHistoryItemBytes,
   type ScreenshotHotkeyActionId,
 } from "../../lib/screenshot";
 import {
@@ -204,7 +210,8 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   }, [tab]);
 
   const effectiveSaveDir = config.saveDir || defaultDir;
-  const filenamePreview = useMemo(() => previewFilenamePattern(config), [config]);
+  const effectiveFormats = useMemo(() => getEffectiveScreenshotFormats(config), [config]);
+  const filenamePreviews = useMemo(() => previewFilenamePatterns(config), [config]);
   const hotkeyConflicts = useMemo(
     () => findHotkeyConflicts(config.hotkeys, scratchpadShortcut),
     [config.hotkeys, scratchpadShortcut],
@@ -214,7 +221,12 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     [history, query, filter],
   );
   const missingCount = useMemo(
-    () => history.filter((item) => item.filePath && !item.fileExists).length,
+    () =>
+      history.filter(
+        (item) =>
+          (item.filePath && !item.fileExists) ||
+          (item.extraFiles?.some((ef) => !ef.fileExists) ?? false),
+      ).length,
     [history],
   );
 
@@ -314,9 +326,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   );
 
   const handleCopyPath = useCallback(
-    (item: ScreenshotHistoryItem) => {
+    (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => {
       void api
-        .copyScreenshotPath(item.id)
+        .copyScreenshotPath(item.id, format)
         .then(() => onNotify("success", "File path copied to clipboard"))
         .catch((err) => onNotify("error", String(err)));
     },
@@ -324,8 +336,10 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   );
 
   const handleReveal = useCallback(
-    (item: ScreenshotHistoryItem) => {
-      void api.revealScreenshotInOs(item.id).catch((err) => onNotify("error", String(err)));
+    (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => {
+      void api
+        .revealScreenshotInOs(item.id, format)
+        .catch((err) => onNotify("error", String(err)));
     },
     [onNotify],
   );
@@ -460,22 +474,56 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
             </button>
           </div>
 
-          <label className="ss-delay-select">
-            <span>Delay</span>
-            <select
-              className="aui-select"
-              value={quickDelay}
-              disabled={captureBusy}
-              aria-label="Capture delay in seconds"
-              onChange={(e) => setQuickDelay(Number(e.target.value))}
-            >
-              {SCREENSHOT_DELAY_OPTIONS.map((sec) => (
-                <option key={sec} value={sec}>
-                  {sec === 0 ? "Instant" : `${sec}s`}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="ss-quick-controls">
+            <label className="ss-delay-select">
+              <span>Format</span>
+              <select
+                className="aui-select"
+                value={config.format}
+                disabled={captureBusy}
+                aria-label="Capture image format"
+                onChange={(e) =>
+                  void updateConfig(
+                    selectPrimaryFormatPatch(config, e.target.value as ScreenshotFormat),
+                  )
+                }
+              >
+                {SCREENSHOT_FORMAT_OPTIONS.map((fmt) => (
+                  <option key={fmt.id} value={fmt.id}>
+                    {fmt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {config.multiFormatEnabled && effectiveFormats.length > 1 && (
+              <button
+                type="button"
+                className="ss-multi-badge"
+                title={`Saving ${effectiveFormats.length} formats per capture: ${effectiveFormats
+                  .map((f) => f.toUpperCase())
+                  .join(", ")}. Click to configure.`}
+                onClick={() => setTab("destinations")}
+              >
+                +{effectiveFormats.length - 1} more
+              </button>
+            )}
+            <label className="ss-delay-select">
+              <span>Delay</span>
+              <select
+                className="aui-select"
+                value={quickDelay}
+                disabled={captureBusy}
+                aria-label="Capture delay in seconds"
+                onChange={(e) => setQuickDelay(Number(e.target.value))}
+              >
+                {SCREENSHOT_DELAY_OPTIONS.map((sec) => (
+                  <option key={sec} value={sec}>
+                    {sec === 0 ? "Instant" : `${sec}s`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         </section>
 
         <nav className="ss-tabs" role="tablist" aria-label="Screenshot sections">
@@ -670,7 +718,11 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
             ) : viewMode === "grid" ? (
               <div className="ss-grid">
                 {filteredHistory.map((item) => {
+                  const extraFiles = item.extraFiles ?? [];
                   const isMissing = Boolean(item.filePath && !item.fileExists);
+                  const hasAnyMissing = isMissing || extraFiles.some((ef) => !ef.fileExists);
+                  const totalBytes = totalHistoryItemBytes(item);
+                  const formatSummary = formatHistoryFormatsSummary(item);
                   return (
                     <article
                       key={item.id}
@@ -684,20 +736,32 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                       >
                         <ScreenshotThumbnail item={item} size={24} />
                         <span className="ss-card-mode">{getScreenshotModeLabel(item.mode)}</span>
-                        {isMissing && <span className="ss-card-missing">Missing</span>}
+                        {extraFiles.length > 0 && (
+                          <span
+                            className="ss-card-multi"
+                            title={`Saved in ${extraFiles.length + 1} formats: ${formatSummary}`}
+                          >
+                            {extraFiles.length + 1} formats
+                          </span>
+                        )}
+                        {hasAnyMissing && (
+                          <span className="ss-card-missing">
+                            {isMissing ? "Missing" : "Partial"}
+                          </span>
+                        )}
                       </button>
 
                       <div className="ss-card-body">
                         <strong className="ss-card-name" title={item.filePath ?? item.fileName}>
                           {item.fileName}
                         </strong>
-                        <span className="ss-card-meta">
-                          {item.width}×{item.height} · {item.format.toUpperCase()}
+                        <span className="ss-card-meta" title={formatSummary}>
+                          {item.width}×{item.height} · {formatSummary}
                           {!item.filePath
                             ? item.copiedToClipboard && !item.sizeBytes
                               ? " · Clipboard"
                               : " · Thumbnail only"
-                            : ` · ${formatBytes(item.sizeBytes)}`}
+                            : ` · ${formatBytes(totalBytes)}`}
                         </span>
                         <span className="ss-card-time">
                           {formatScreenshotTimestamp(item.createdAt)}
@@ -765,7 +829,11 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   </thead>
                   <tbody>
                     {filteredHistory.map((item) => {
+                      const extraFiles = item.extraFiles ?? [];
                       const isMissing = Boolean(item.filePath && !item.fileExists);
+                      const hasAnyMissing = isMissing || extraFiles.some((ef) => !ef.fileExists);
+                      const totalBytes = totalHistoryItemBytes(item);
+                      const formatSummary = formatHistoryFormatsSummary(item);
                       return (
                         <tr key={item.id} className={isMissing ? "is-missing" : undefined}>
                           <td>
@@ -787,13 +855,18 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                             >
                               {item.fileName}
                             </button>
-                            {isMissing && <span className="ss-missing-badge">Missing on disk</span>}
+                            <div className="ss-list-sub">{formatSummary}</div>
+                            {hasAnyMissing && (
+                              <span className="ss-missing-badge">
+                                {isMissing ? "Missing on disk" : "Some formats missing"}
+                              </span>
+                            )}
                           </td>
                           <td>{getScreenshotModeLabel(item.mode)}</td>
                           <td className="ss-nowrap">
                             {item.width}×{item.height}
-                            {item.sizeBytes > 0 && (
-                              <div className="ss-list-sub">{formatBytes(item.sizeBytes)}</div>
+                            {totalBytes > 0 && (
+                              <div className="ss-list-sub">{formatBytes(totalBytes)}</div>
                             )}
                           </td>
                           <td className="ss-nowrap">{formatScreenshotTimestamp(item.createdAt)}</td>
@@ -1175,25 +1248,35 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
               </div>
 
               <div className="ss-preview-path">
-                <span>Preview</span>
-                <code>{filenamePreview}</code>
+                <span>{filenamePreviews.length > 1 ? "Previews" : "Preview"}</span>
+                <div className="ss-preview-list">
+                  {filenamePreviews.map((p) => (
+                    <code key={p} title={p}>
+                      {p}
+                    </code>
+                  ))}
+                </div>
               </div>
 
-              <div className="settings-row">
+              <div className="settings-row settings-row-stacked">
                 <div className="settings-row-info">
                   <div className="settings-row-title">Image format</div>
                   <div className="settings-row-desc">
                     {SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.hint}
                   </div>
                 </div>
-                <div className="segmented" role="group" aria-label="Screenshot image format">
+                <div
+                  className="segmented ss-format-grid"
+                  role="group"
+                  aria-label="Screenshot image format"
+                >
                   {SCREENSHOT_FORMAT_OPTIONS.map((fmt) => (
                     <button
                       key={fmt.id}
                       type="button"
                       aria-pressed={config.format === fmt.id}
                       className={`segmented-btn ${config.format === fmt.id ? "is-active" : ""}`}
-                      onClick={() => void updateConfig({ format: fmt.id as ScreenshotFormat })}
+                      onClick={() => void updateConfig(selectPrimaryFormatPatch(config, fmt.id))}
                     >
                       {fmt.label}
                     </button>
@@ -1201,7 +1284,83 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 </div>
               </div>
 
-              {config.format === "jpeg" && (
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Save multiple formats (optional)</div>
+                  <div className="settings-row-desc">
+                    Save the same capture in 2 or more image formats automatically.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.multiFormatEnabled}
+                  onChange={(e) => {
+                    const enabled = e.target.checked;
+                    const nextAdditional =
+                      enabled && (config.additionalFormats ?? []).length === 0
+                        ? [defaultAdditionalFormat(config.format)]
+                        : config.additionalFormats;
+                    void updateConfig({
+                      multiFormatEnabled: enabled,
+                      additionalFormats: nextAdditional,
+                    });
+                  }}
+                />
+              </label>
+
+              {config.multiFormatEnabled && (
+                <div className="ss-multi-formats">
+                  <div className="ss-multi-formats-head">
+                    <span>Formats saved per capture ({effectiveFormats.length})</span>
+                    <span className="ss-multi-formats-hint">
+                      Primary format is always included
+                    </span>
+                  </div>
+                  <div
+                    className="ss-format-chips"
+                    role="group"
+                    aria-label="Additional screenshot image formats"
+                  >
+                    {SCREENSHOT_FORMAT_OPTIONS.map((fmt) => {
+                      const isPrimary = fmt.id === config.format;
+                      const isChecked =
+                        isPrimary || (config.additionalFormats ?? []).includes(fmt.id);
+                      return (
+                        <label
+                          key={fmt.id}
+                          className={`ss-format-chip ${isChecked ? "is-selected" : ""} ${
+                            isPrimary ? "is-primary" : ""
+                          }`}
+                          title={isPrimary ? `${fmt.label} is the primary format` : fmt.hint}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            disabled={isPrimary}
+                            onChange={() =>
+                              void updateConfig({
+                                additionalFormats: toggleAdditionalFormatPatch(config, fmt.id),
+                              })
+                            }
+                          />
+                          <span>{fmt.label}</span>
+                          {isPrimary && <em className="ss-primary-tag">Primary</em>}
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {effectiveFormats.length < 2 && (
+                    <p className="ss-inline-warn">
+                      Select at least one additional format above to save multiple files per
+                      capture (currently saving only{" "}
+                      <b>{SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.label}</b>
+                      ).
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {effectiveFormats.includes("jpeg") && (
                 <div className="settings-row">
                   <div className="settings-row-info">
                     <div className="settings-row-title">JPEG quality ({config.jpegQuality}%)</div>

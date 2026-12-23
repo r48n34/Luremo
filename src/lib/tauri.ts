@@ -38,6 +38,7 @@ import type {
   HotkeyStatus,
   ScreenshotCaptureResult,
   ScreenshotConfig,
+  ScreenshotFormat,
   ScreenshotHistoryItem,
   ScreenshotMode,
   SyncRepoTarget,
@@ -174,17 +175,13 @@ export const api = {
     invoke<string>("set_scratchpad_shortcut", { shortcut }),
 
   // Multimedia (Rust runtime)
-  probeMediaFiles: (paths: string[], kind: MediaKind, customFfmpegPath?: string | null) =>
+  probeMediaFiles: (paths: string[], kind: MediaKind) =>
     invoke<MediaFileInfo[]>("probe_media_files", {
       paths,
       kind,
-      customFfmpegPath: customFfmpegPath?.trim() ? customFfmpegPath.trim() : null,
     }),
   getDefaultMediaOutputDir: () => invoke<string | null>("get_default_media_output_dir"),
-  checkAudioRuntime: (customFfmpegPath?: string | null) =>
-    invoke<AudioRuntimeStatus>("check_audio_runtime", {
-      customFfmpegPath: customFfmpegPath?.trim() ? customFfmpegPath.trim() : null,
-    }),
+  checkAudioRuntime: () => invoke<AudioRuntimeStatus>("check_audio_runtime"),
   convertImages: (request: ImageConvertRequest) =>
     invoke<MediaBatchResult>("convert_images", { request }),
   extractAudio: (request: AudioExtractRequest) =>
@@ -215,8 +212,10 @@ export const api = {
   clearScreenshotHistory: (deleteFiles = false, ids?: string[]) =>
     invoke<void>("clear_screenshot_history", { deleteFiles, ids }),
   copyScreenshotImage: (id: string) => invoke<void>("copy_screenshot_image", { id }),
-  copyScreenshotPath: (id: string) => invoke<void>("copy_screenshot_path", { id }),
-  revealScreenshotInOs: (id: string) => invoke<void>("reveal_screenshot_in_os", { id }),
+  copyScreenshotPath: (id: string, format?: ScreenshotFormat) =>
+    invoke<void>("copy_screenshot_path", { id, format: format ?? null }),
+  revealScreenshotInOs: (id: string, format?: ScreenshotFormat) =>
+    invoke<void>("reveal_screenshot_in_os", { id, format: format ?? null }),
   openScreenshotDir: () => invoke<void>("open_screenshot_dir"),
   triggerScreenshotCapture: (
     mode: ScreenshotMode,
@@ -297,15 +296,6 @@ export const api = {
     });
     if (Array.isArray(selected)) return selected;
     return typeof selected === "string" ? [selected] : [];
-  },
-  pickFfmpegExecutable: async (): Promise<string | null> => {
-    const selected = await openDialog({
-      directory: false,
-      multiple: false,
-      title: "Locate FFmpeg Executable",
-      filters: [{ name: "FFmpeg Binary", extensions: ["exe", "*"] }],
-    });
-    return typeof selected === "string" ? selected : null;
   },
   openExternalUrl: async (url: string) => {
     if (!isSafeHttpUrl(url)) {

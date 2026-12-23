@@ -1,14 +1,21 @@
 import { expect, test } from "bun:test";
 import { HOME_TARGETS, RIBBON_ITEMS } from "../src/lib/preferences";
 import {
+  defaultAdditionalFormat,
   defaultScreenshotConfig,
   filterScreenshotHistory,
   findHotkeyConflicts,
+  formatHistoryFormatsSummary,
   formatSubfolderPreview,
+  getEffectiveScreenshotFormats,
   keyboardEventToAccelerator,
   mergeScreenshotCapture,
   previewFilenamePattern,
+  previewFilenamePatterns,
   sanitizePreviewSegment,
+  selectPrimaryFormatPatch,
+  toggleAdditionalFormatPatch,
+  totalHistoryItemBytes,
 } from "../src/lib/screenshot";
 import { createScreenshotSettings } from "../src/lib/screenshotSettings";
 import type { ScreenshotHistoryItem } from "../src/types";
@@ -224,4 +231,65 @@ test("failed optimistic settings writes restore the last confirmed values", asyn
   expect(store.current.saveDir).toBeNull();
   expect(store.current.format).toBe("jpeg");
   expect(errors).toHaveLength(1);
+});
+
+test("multi-format helpers handle format selection, previewing, and history filtering", () => {
+  const cfg = defaultScreenshotConfig();
+  expect(getEffectiveScreenshotFormats(cfg)).toEqual(["png"]);
+  expect(defaultAdditionalFormat("png")).toBe("jpeg");
+  expect(defaultAdditionalFormat("jpeg")).toBe("png");
+
+  const multi = {
+    ...cfg,
+    format: "png" as const,
+    multiFormatEnabled: true,
+    additionalFormats: ["jpeg" as const, "webp" as const, "png" as const, "jpeg" as const],
+  };
+  expect(getEffectiveScreenshotFormats(multi)).toEqual(["png", "jpeg", "webp"]);
+
+  // Switching primary to an already-selected extra format swaps them instead of dropping a format.
+  const swapped = selectPrimaryFormatPatch(multi, "jpeg");
+  expect(swapped.format).toBe("jpeg");
+  expect(swapped.additionalFormats).toEqual(["png", "webp"]);
+
+  // Toggling extra formats adds/removes without modifying primary.
+  expect(toggleAdditionalFormatPatch(multi, "bmp")).toEqual(["jpeg", "webp", "bmp"]);
+  expect(toggleAdditionalFormatPatch(multi, "jpeg")).toEqual(["webp"]);
+  expect(toggleAdditionalFormatPatch(multi, "png")).toEqual(["jpeg", "webp"]);
+
+  const now = new Date(2026, 11, 23, 15, 4, 9);
+  expect(previewFilenamePatterns(multi, { now, randHex: "ab12" })).toEqual([
+    "2026-12/screenshot_2026-12-23_15-04-09.png",
+    "2026-12/screenshot_2026-12-23_15-04-09.jpg",
+    "2026-12/screenshot_2026-12-23_15-04-09.webp",
+  ]);
+
+  const item: ScreenshotHistoryItem = {
+    id: "m1",
+    filePath: "C:\\shots\\shot.png",
+    fileName: "shot.png",
+    mode: "region",
+    width: 800,
+    height: 600,
+    sizeBytes: 1000,
+    format: "png",
+    createdAt: "2026-12-23T07:00:00Z",
+    copiedToClipboard: true,
+    hasThumbnail: true,
+    fileExists: true,
+    extraFiles: [
+      {
+        filePath: "C:\\shots\\shot.tiff",
+        fileName: "shot.tiff",
+        format: "tiff",
+        sizeBytes: 2500,
+        fileExists: false,
+      },
+    ],
+  };
+
+  expect(formatHistoryFormatsSummary(item)).toBe("PNG + TIFF");
+  expect(totalHistoryItemBytes(item)).toBe(3500);
+  expect(filterScreenshotHistory([item], "tiff", "all")).toHaveLength(1);
+  expect(filterScreenshotHistory([item], "", "missing")).toHaveLength(1);
 });

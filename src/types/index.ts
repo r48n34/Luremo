@@ -475,15 +475,12 @@ export interface AudioExtractRequest {
   bitrateKbps: number;
   outputDir: string | null;
   overwrite: boolean;
-  customFfmpegPath: string | null;
 }
 
 export interface AudioRuntimeStatus {
   available: boolean;
-  ffmpegPath: string | null;
-  ffprobePath: string | null;
+  engine: string;
   version: string | null;
-  customPathError: string | null;
   error: string | null;
 }
 
@@ -537,7 +534,7 @@ export interface RecordingFileResult {
 
 export type ScreenshotMode = "region" | "lastRegion";
 
-export type ScreenshotFormat = "png" | "jpeg" | "webp";
+export type ScreenshotFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff";
 
 export type SubfolderPattern = "none" | "yearMonth" | "yearSlashMonth" | "yearMonthDay";
 
@@ -576,9 +573,19 @@ export interface ScreenshotConfig {
   filenamePattern: string;
   format: ScreenshotFormat;
   jpegQuality: number;
+  multiFormatEnabled: boolean;
+  additionalFormats: ScreenshotFormat[];
   duplicateAction: DuplicateAction;
   lastRegion: SavedRegion | null;
   hotkeys: ScreenshotHotkeys;
+}
+
+export interface ScreenshotSavedFile {
+  filePath: string;
+  fileName: string;
+  format: ScreenshotFormat;
+  sizeBytes: number;
+  fileExists: boolean;
 }
 
 export interface ScreenshotHistoryItem {
@@ -594,6 +601,7 @@ export interface ScreenshotHistoryItem {
   copiedToClipboard: boolean;
   hasThumbnail: boolean;
   fileExists: boolean;
+  extraFiles?: ScreenshotSavedFile[];
 }
 
 export interface ScreenshotCaptureResult {

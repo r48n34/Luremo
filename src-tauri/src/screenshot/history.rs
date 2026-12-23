@@ -14,6 +14,14 @@ fn path_key(path: &str) -> String {
     path.to_owned()
 }
 
+fn is_valid_saved_path(p: &str, file_name: &str, ext: &str) -> bool {
+    let path = Path::new(p);
+    !is_unc_or_device_path(p)
+        && path.is_absolute()
+        && path.file_name().and_then(|name| name.to_str()) == Some(file_name)
+        && path.extension().and_then(|e| e.to_str()) == Some(ext)
+}
+
 pub(super) fn load_history_raw_from_meta(
     meta: &Path,
 ) -> Result<Vec<ScreenshotHistoryItem>, String> {
@@ -42,17 +50,18 @@ pub(super) fn load_history_raw_from_meta(
         }
         // Older overwrites retain their thumbnail but must never operate on the new file.
         if let Some(p) = &item.file_path {
-            let path = Path::new(p);
-            if is_unc_or_device_path(p)
-                || !path.is_absolute()
-                || path.file_name().and_then(|name| name.to_str()) != Some(&item.file_name)
-                || path.extension().and_then(|ext| ext.to_str()) != Some(item.format.extension())
+            if !is_valid_saved_path(p, &item.file_name, item.format.extension())
                 || !paths.insert(path_key(p))
             {
                 item.file_path = None;
                 item.file_exists = false;
             }
         }
+        item.extra_files.retain(|ef| {
+            ef.format != item.format
+                && is_valid_saved_path(&ef.file_path, &ef.file_name, ef.format.extension())
+                && paths.insert(path_key(&ef.file_path))
+        });
         items.push(item);
     }
     Ok(items)
@@ -65,6 +74,9 @@ pub(super) fn load_history_from_meta(meta: &Path) -> Result<Vec<ScreenshotHistor
             .file_path
             .as_deref()
             .is_some_and(|p| Path::new(p).is_file());
+        for ef in &mut item.extra_files {
+            ef.file_exists = Path::new(&ef.file_path).is_file();
+        }
         item.has_thumbnail = screenshot_thumb_path(meta, &item.id).is_file();
     }
     Ok(items)
@@ -90,10 +102,22 @@ pub(super) fn record_capture(
     let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
     let mut history = load_history_raw_from_meta(meta)?;
     let mut removed = Vec::new();
+    let mut new_paths = HashSet::new();
     if let Some(path) = &item.file_path {
-        let key = path_key(path);
-        history.retain(|old| {
-            if old.file_path.as_deref().is_some_and(|p| path_key(p) == key) {
+        new_paths.insert(path_key(path));
+    }
+    for ef in &item.extra_files {
+        new_paths.insert(path_key(&ef.file_path));
+    }
+    if !new_paths.is_empty() {
+        history.retain_mut(|old| {
+            old.extra_files
+                .retain(|ef| !new_paths.contains(&path_key(&ef.file_path)));
+            if old
+                .file_path
+                .as_deref()
+                .is_some_and(|p| new_paths.contains(&path_key(p)))
+            {
                 removed.push(old.id.clone());
                 return false;
             }
@@ -126,12 +150,26 @@ pub(super) fn remove_entries(
         if ids.as_ref().is_some_and(|ids| !ids.contains(&item.id)) {
             return true;
         }
-        if let Some(p) = item.file_path.as_ref().filter(|_| delete_files) {
-            if let Err(err) = fs::remove_file(p) {
-                if err.kind() != ErrorKind::NotFound {
-                    failures.push(format!("{}: {err}", item.file_name));
-                    return true;
+        if delete_files {
+            let mut item_failed = false;
+            if let Some(p) = item.file_path.as_ref() {
+                if let Err(err) = fs::remove_file(p) {
+                    if err.kind() != ErrorKind::NotFound {
+                        failures.push(format!("{}: {err}", item.file_name));
+                        item_failed = true;
+                    }
                 }
+            }
+            for ef in &item.extra_files {
+                if let Err(err) = fs::remove_file(&ef.file_path) {
+                    if err.kind() != ErrorKind::NotFound {
+                        failures.push(format!("{}: {err}", ef.file_name));
+                        item_failed = true;
+                    }
+                }
+            }
+            if item_failed {
+                return true;
             }
         }
         removed.push(item.id.clone());
@@ -169,6 +207,7 @@ mod tests {
             copied_to_clipboard: false,
             has_thumbnail: true,
             file_exists: true,
+            extra_files: Vec::new(),
         }
     }
 
@@ -239,5 +278,60 @@ mod tests {
         remove_entries(&ScreenshotRuntime::default(), meta, None, true).unwrap();
         assert!(meta.join("important.txt").exists());
         assert!(meta.join("escape.jpg").exists());
+    }
+
+    #[test]
+    fn multi_format_entries_delete_all_files_and_strip_overwritten_extras() {
+        use crate::screenshot::ScreenshotSavedFile;
+
+        let dir = tempfile::tempdir().unwrap();
+        let meta = dir.path();
+        let runtime = ScreenshotRuntime::default();
+
+        let mut first = entry(meta, "first");
+        let extra_jpg = meta.join("first.jpg");
+        let extra_webp = meta.join("first.webp");
+        fs::write(meta.join("first.png"), b"png").unwrap();
+        fs::write(&extra_jpg, b"jpg").unwrap();
+        fs::write(&extra_webp, b"webp").unwrap();
+        first.extra_files = vec![
+            ScreenshotSavedFile {
+                file_path: extra_jpg.to_string_lossy().into_owned(),
+                file_name: "first.jpg".into(),
+                format: ScreenshotFormat::Jpeg,
+                size_bytes: 3,
+                file_exists: true,
+            },
+            ScreenshotSavedFile {
+                file_path: extra_webp.to_string_lossy().into_owned(),
+                file_name: "first.webp".into(),
+                format: ScreenshotFormat::Webp,
+                size_bytes: 4,
+                file_exists: true,
+            },
+        ];
+        record_capture(&runtime, meta, &first).unwrap();
+
+        // A new capture overwrites only first.jpg; first should drop ownership of first.jpg.
+        let second = ScreenshotHistoryItem {
+            id: "second".into(),
+            file_path: Some(extra_jpg.to_string_lossy().into_owned()),
+            file_name: "first.jpg".into(),
+            format: ScreenshotFormat::Jpeg,
+            ..entry(meta, "second")
+        };
+        fs::write(&extra_jpg, b"new-jpg").unwrap();
+        record_capture(&runtime, meta, &second).unwrap();
+
+        let loaded = load_history_from_meta(meta).unwrap();
+        let kept_first = loaded.iter().find(|i| i.id == "first").unwrap();
+        assert_eq!(kept_first.extra_files.len(), 1);
+        assert_eq!(kept_first.extra_files[0].file_name, "first.webp");
+
+        // Deleting `first` with delete_files must delete first.png and first.webp, not new first.jpg.
+        remove_entries(&runtime, meta, Some(vec!["first".into()]), true).unwrap();
+        assert!(!meta.join("first.png").exists());
+        assert!(!extra_webp.exists());
+        assert_eq!(fs::read(&extra_jpg).unwrap(), b"new-jpg");
     }
 }

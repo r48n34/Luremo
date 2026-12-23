@@ -114,7 +114,7 @@ Open **Tools** from the left menu (or drag and drop a file right onto the window
 | Tool | What it helps you do |
 | :--- | :--- |
 | **Image Converter** | Convert and resize photos or graphics between **PNG, JPEG, WebP, BMP, TIFF, and GIF** with quality controls — completely offline. |
-| **Audio Extractor** | Pull sound out of videos (`MP4`, `MOV`, `WebM`, `MKV`) or convert audio into **MP3, M4A, WAV, OGG, or FLAC**. *(Uses FFmpeg installed on your computer — you can also pick its location in the tool.)* |
+| **Audio Extractor** | Pull sound out of videos (`MP4`, `MOV`, `WebM`, `MKV`) or convert audio into **MP3, M4A, WAV, OGG, or FLAC**. *(Powered by a built-in pure-Rust audio engine — no FFmpeg install required.)* |
 | **Quick Utilities** | Handy text helpers for formatting JSON, checking timestamps, encoding/decoding Base64 or URLs, inspecting JWTs, testing text patterns, and creating UUIDs or checksums. |
 | **Clipboard History** | Keep a temporary list of recent items you copied so you can search, pin, and reuse them. Pause recording anytime, and choose to **skip** or **mask** sensitive text automatically. |
 

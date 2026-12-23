@@ -1,16 +1,22 @@
 import { Copy, FolderOpen, Link, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/mediaTools";
-import { formatScreenshotTimestamp, getScreenshotModeLabel } from "../../lib/screenshot";
+import {
+  formatHistoryFormatsSummary,
+  formatScreenshotTimestamp,
+  getFormatLabel,
+  getScreenshotModeLabel,
+  totalHistoryItemBytes,
+} from "../../lib/screenshot";
 import { api } from "../../lib/tauri";
-import type { ScreenshotHistoryItem } from "../../types";
+import type { ScreenshotFormat, ScreenshotHistoryItem } from "../../types";
 
 interface ScreenshotLightboxProps {
   item: ScreenshotHistoryItem;
   onClose: () => void;
   onCopyImage: (item: ScreenshotHistoryItem) => void;
-  onCopyPath: (item: ScreenshotHistoryItem) => void;
-  onReveal: (item: ScreenshotHistoryItem) => void;
+  onCopyPath: (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => void;
+  onReveal: (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => void;
   onDelete: (item: ScreenshotHistoryItem, deleteFile: boolean) => Promise<void>;
 }
 
@@ -80,6 +86,26 @@ export function ScreenshotLightbox({
     };
   }, []);
 
+  const extraFiles = item.extraFiles ?? [];
+  const allSavedFiles = [
+    ...(item.filePath
+      ? [
+          {
+            filePath: item.filePath,
+            fileName: item.fileName,
+            format: item.format,
+            sizeBytes: item.sizeBytes,
+            fileExists: item.fileExists,
+            isPrimary: true,
+          },
+        ]
+      : []),
+    ...extraFiles.map((ef) => ({ ...ef, isPrimary: false })),
+  ];
+  const anyExistingFile = allSavedFiles.some((f) => f.fileExists);
+  const totalBytes = totalHistoryItemBytes(item);
+  const formatSummary = formatHistoryFormatsSummary(item);
+
   return (
     <div
       className="ss-lightbox-backdrop"
@@ -113,9 +139,8 @@ export function ScreenshotLightbox({
           <div className="ss-lightbox-title">
             <strong title={item.fileName}>{item.fileName}</strong>
             <span>
-              {getScreenshotModeLabel(item.mode)} · {item.width} × {item.height} ·{" "}
-              {item.format.toUpperCase()}
-              {item.sizeBytes > 0 ? ` · ${formatBytes(item.sizeBytes)}` : ""}
+              {getScreenshotModeLabel(item.mode)} · {item.width} × {item.height} · {formatSummary}
+              {totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ""}
             </span>
           </div>
           <button
@@ -150,13 +175,50 @@ export function ScreenshotLightbox({
             <span>{formatScreenshotTimestamp(item.createdAt)}</span>
             {src && error && <span className="ss-missing-badge">Showing thumbnail · {error}</span>}
             {src && !item.filePath && <span>Thumbnail only · No saved file</span>}
-            {item.filePath && (
+            {extraFiles.length === 0 && item.filePath && (
               <code className="ss-lightbox-path" title={item.filePath}>
                 {item.filePath}
               </code>
             )}
-            {item.filePath && !item.fileExists && (
+            {extraFiles.length === 0 && item.filePath && !item.fileExists && (
               <span className="ss-missing-badge">File missing on disk</span>
+            )}
+            {extraFiles.length > 0 && (
+              <div className="ss-lightbox-files" aria-label="Saved image formats">
+                {allSavedFiles.map((file) => (
+                  <div key={`${file.format}-${file.filePath}`} className="ss-lightbox-file-row">
+                    <span className="ss-fmt-badge">{getFormatLabel(file.format)}</span>
+                    <code className="ss-lightbox-file-name" title={file.filePath}>
+                      {file.fileName}
+                    </code>
+                    <span className="ss-lightbox-file-size">
+                      {file.fileExists ? formatBytes(file.sizeBytes) : "Missing"}
+                    </span>
+                    {file.fileExists && (
+                      <div className="ss-lightbox-file-actions">
+                        <button
+                          type="button"
+                          className="aui-icon-btn"
+                          title={`Copy ${getFormatLabel(file.format)} file path`}
+                          aria-label={`Copy ${getFormatLabel(file.format)} file path`}
+                          onClick={() => onCopyPath(item, file.format)}
+                        >
+                          <Link size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="aui-icon-btn"
+                          title={`Reveal ${getFormatLabel(file.format)} file in folder`}
+                          aria-label={`Reveal ${getFormatLabel(file.format)} file in folder`}
+                          onClick={() => onReveal(item, file.format)}
+                        >
+                          <FolderOpen size={12} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 
@@ -196,7 +258,7 @@ export function ScreenshotLightbox({
               </button>
             ) : (
               <div className="ss-inline-confirm">
-                {item.filePath && item.fileExists && (
+                {anyExistingFile && (
                   <label className="ss-check-inline">
                     <input
                       type="checkbox"
@@ -204,7 +266,11 @@ export function ScreenshotLightbox({
                       disabled={deleting}
                       onChange={(e) => setDeleteFile(e.target.checked)}
                     />
-                    <span>Also delete file</span>
+                    <span>
+                      {allSavedFiles.length > 1
+                        ? `Also delete ${allSavedFiles.filter((f) => f.fileExists).length} files`
+                        : "Also delete file"}
+                    </span>
                   </label>
                 )}
                 <button
@@ -214,7 +280,7 @@ export function ScreenshotLightbox({
                   onClick={async () => {
                     closeButton.current?.focus();
                     setDeleting(true);
-                    await onDelete(item, deleteFile && item.fileExists);
+                    await onDelete(item, deleteFile && anyExistingFile);
                     setDeleting(false);
                   }}
                 >
