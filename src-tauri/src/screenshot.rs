@@ -389,7 +389,18 @@ fn save_config_to_meta(
     Ok(normalized)
 }
 
-fn load_history_from_meta(meta_dir: &Path) -> Vec<ScreenshotHistoryItem> {
+fn update_last_region_in_meta(
+    runtime: &ScreenshotRuntime,
+    meta_dir: &Path,
+    region: SavedRegion,
+) -> Result<(), String> {
+    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cfg = load_config_from_meta(meta_dir);
+    cfg.last_region = Some(region);
+    write_json_owner_only(&screenshot_config_path(meta_dir), &cfg)
+}
+
+fn load_history_raw_from_meta(meta_dir: &Path) -> Vec<ScreenshotHistoryItem> {
     let path = screenshot_history_path(meta_dir);
     if !path.exists() {
         return Vec::new();
@@ -408,14 +419,21 @@ fn load_history_from_meta(meta_dir: &Path) -> Vec<ScreenshotHistoryItem> {
                 val["mode"] = serde_json::json!("region");
             }
         }
-        if let Ok(mut item) = serde_json::from_value::<ScreenshotHistoryItem>(val) {
-            item.file_exists = item
-                .file_path
-                .as_deref()
-                .is_some_and(|p| Path::new(p).is_file());
-            item.has_thumbnail = screenshot_thumb_path(meta_dir, &item.id).is_file();
+        if let Ok(item) = serde_json::from_value::<ScreenshotHistoryItem>(val) {
             items.push(item);
         }
+    }
+    items
+}
+
+fn load_history_from_meta(meta_dir: &Path) -> Vec<ScreenshotHistoryItem> {
+    let mut items = load_history_raw_from_meta(meta_dir);
+    for item in &mut items {
+        item.file_exists = item
+            .file_path
+            .as_deref()
+            .is_some_and(|p| Path::new(p).is_file());
+        item.has_thumbnail = screenshot_thumb_path(meta_dir, &item.id).is_file();
     }
     items
 }
@@ -456,9 +474,9 @@ fn subfolder_for_time(pattern: SubfolderPattern, now: &DateTime<Local>) -> Optio
     match pattern {
         SubfolderPattern::None => None,
         SubfolderPattern::YearMonth => Some(PathBuf::from(now.format("%Y-%m").to_string())),
-        SubfolderPattern::YearSlashMonth => Some(
-            PathBuf::from(now.format("%Y").to_string()).join(now.format("%m").to_string()),
-        ),
+        SubfolderPattern::YearSlashMonth => {
+            Some(PathBuf::from(now.format("%Y").to_string()).join(now.format("%m").to_string()))
+        }
         SubfolderPattern::YearMonthDay => Some(PathBuf::from(now.format("%Y-%m-%d").to_string())),
     }
 }
@@ -466,9 +484,7 @@ fn subfolder_for_time(pattern: SubfolderPattern, now: &DateTime<Local>) -> Optio
 pub fn sanitize_filename_segment(raw: &str, max_chars: usize) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
-        if ch.is_control()
-            || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-        {
+        if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
             out.push('_');
         } else {
             out.push(ch);
@@ -485,9 +501,28 @@ pub fn sanitize_filename_segment(raw: &str, max_chars: usize) -> String {
     let stem = upper.split('.').next().unwrap_or(&upper);
     if matches!(
         stem,
-        "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "COM4" | "COM5" | "COM6"
-            | "COM7" | "COM8" | "COM9" | "LPT1" | "LPT2" | "LPT3" | "LPT4" | "LPT5" | "LPT6"
-            | "LPT7" | "LPT8" | "LPT9"
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
     ) {
         format!("_{final_str}")
     } else {
@@ -598,7 +633,11 @@ fn flatten_rgba_to_rgb(img: &RgbaImage, bg: Rgb<u8>) -> RgbImage {
     rgb
 }
 
-fn encode_image(img: &RgbaImage, format: ScreenshotFormat, jpeg_quality: u8) -> Result<Vec<u8>, String> {
+fn encode_image(
+    img: &RgbaImage,
+    format: ScreenshotFormat,
+    jpeg_quality: u8,
+) -> Result<Vec<u8>, String> {
     let (w, h) = img.dimensions();
     let mut out = Vec::new();
     match format {
@@ -681,7 +720,10 @@ fn send_capture_notification(app: &AppHandle, item: &ScreenshotHistoryItem) {
     {
         use tauri_plugin_notification::NotificationExt;
         let body = if item.copied_to_clipboard && item.file_path.is_some() {
-            format!("{} ({}×{}) · Saved & copied", item.file_name, item.width, item.height)
+            format!(
+                "{} ({}×{}) · Saved & copied",
+                item.file_name, item.width, item.height
+            )
         } else if item.copied_to_clipboard {
             format!("{}×{} · Copied to clipboard", item.width, item.height)
         } else {
@@ -790,7 +832,7 @@ fn finalize_capture(
 
     {
         let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut history = load_history_from_meta(&meta_dir);
+        let mut history = load_history_raw_from_meta(&meta_dir);
         history.insert(0, item.clone());
         while history.len() > MAX_HISTORY_ITEMS {
             if let Some(removed) = history.pop() {
@@ -855,19 +897,21 @@ pub fn pixelate_bgra_buffer(buf: &mut [u8], width: u32, height: u32, block: u32)
                     count += 1;
                 }
             }
-            if count > 0 {
-                let avg_b = (sum_b / count) as u8;
-                let avg_g = (sum_g / count) as u8;
-                let avg_r = (sum_r / count) as u8;
-                for y in by..y_end {
-                    let row = y * w * 4;
-                    for x in bx..x_end {
-                        let i = row + x * 4;
-                        buf[i] = avg_b;
-                        buf[i + 1] = avg_g;
-                        buf[i + 2] = avg_r;
-                        buf[i + 3] = 255;
-                    }
+            if count == 0 {
+                bx += step;
+                continue;
+            }
+            let avg_b = sum_b.checked_div(count).unwrap_or(0) as u8;
+            let avg_g = sum_g.checked_div(count).unwrap_or(0) as u8;
+            let avg_r = sum_r.checked_div(count).unwrap_or(0) as u8;
+            for y in by..y_end {
+                let row = y * w * 4;
+                for x in bx..x_end {
+                    let i = row + x * 4;
+                    buf[i] = avg_b;
+                    buf[i + 1] = avg_g;
+                    buf[i + 2] = avg_r;
+                    buf[i + 3] = 255;
                 }
             }
             bx += step;
@@ -908,8 +952,7 @@ fn point_in_polygon(px: f64, py: f64, poly: &[(i32, i32)]) -> bool {
         let yi = poly[i].1 as f64;
         let xj = poly[j].0 as f64;
         let yj = poly[j].1 as f64;
-        let intersects = ((yi > py) != (yj > py))
-            && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+        let intersects = ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
         if intersects {
             inside = !inside;
         }
@@ -930,6 +973,118 @@ pub fn apply_polygon_mask(img: &mut RgbaImage, poly: &[(i32, i32)]) {
     }
 }
 
+/// Dim tightly-packed 32-bit BGRA pixels by 50% using word-level bit masking.
+pub fn dim_bgra_rect_into(
+    src: &[u8],
+    dst: &mut [u8],
+    full_w: usize,
+    full_h: usize,
+    rect: (usize, usize, usize, usize),
+) {
+    let (rx, ry, rw, rh) = rect;
+    let x_end = (rx + rw).min(full_w);
+    let y_end = (ry + rh).min(full_h);
+    if rx >= x_end || ry >= y_end {
+        return;
+    }
+    let row_bytes = full_w * 4;
+    if src.len() < y_end * row_bytes || dst.len() < y_end * row_bytes {
+        return;
+    }
+    for y in ry..y_end {
+        let start = y * row_bytes + rx * 4;
+        let end = y * row_bytes + x_end * 4;
+        let (src_px, _) = src[start..end].as_chunks::<4>();
+        let (dst_px, _) = dst[start..end].as_chunks_mut::<4>();
+        for (s, d) in src_px.iter().zip(dst_px.iter_mut()) {
+            let px = u32::from_ne_bytes(*s);
+            let dimmed = ((px >> 1) & 0x007F_7F7F) | 0xFF00_0000;
+            *d = dimmed.to_ne_bytes();
+        }
+    }
+}
+
+fn dist_to_segment_sq(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 0.001 {
+        let ex = px - x0;
+        let ey = py - y0;
+        return ex * ex + ey * ey;
+    }
+    let t = (((px - x0) * dx + (py - y0) * dy) / len_sq).clamp(0.0, 1.0);
+    let cx = x0 + t * dx;
+    let cy = y0 + t * dy;
+    let ex = px - cx;
+    let ey = py - cy;
+    ex * ex + ey * ey
+}
+
+/// Rasterize capsule coverage for a polyline into a 1-byte-per-pixel mask in O(sum segment bbox).
+pub fn rasterize_highlighter_mask(
+    origin_x: i32,
+    origin_y: i32,
+    width: usize,
+    height: usize,
+    radius: i32,
+    points: &[(i32, i32)],
+) -> Vec<u8> {
+    let mut mask = vec![0u8; width.saturating_mul(height)];
+    if width == 0 || height == 0 || points.is_empty() {
+        return mask;
+    }
+    let r = radius.max(1);
+    let r_sq = (r as f64) * (r as f64);
+    let w_i = width as i32;
+    let h_i = height as i32;
+
+    if points.len() == 1 {
+        let (px, py) = points[0];
+        let x0 = (px - r - origin_x).clamp(0, w_i - 1);
+        let y0 = (py - r - origin_y).clamp(0, h_i - 1);
+        let x1 = (px + r - origin_x).clamp(0, w_i - 1);
+        let y1 = (py + r - origin_y).clamp(0, h_i - 1);
+        for ly in y0..=y1 {
+            let gy = (origin_y + ly) as f64;
+            let dy = gy - py as f64;
+            let row = ly as usize * width;
+            for lx in x0..=x1 {
+                let gx = (origin_x + lx) as f64;
+                let dx = gx - px as f64;
+                if dx * dx + dy * dy <= r_sq {
+                    mask[row + lx as usize] = 1;
+                }
+            }
+        }
+        return mask;
+    }
+
+    for seg in points.windows(2) {
+        let (ax, ay) = seg[0];
+        let (bx, by) = seg[1];
+        let x0 = (ax.min(bx) - r - origin_x).clamp(0, w_i - 1);
+        let y0 = (ay.min(by) - r - origin_y).clamp(0, h_i - 1);
+        let x1 = (ax.max(bx) + r - origin_x).clamp(0, w_i - 1);
+        let y1 = (ay.max(by) + r - origin_y).clamp(0, h_i - 1);
+        for ly in y0..=y1 {
+            let gy = (origin_y + ly) as f64;
+            let row = ly as usize * width;
+            for lx in x0..=x1 {
+                let idx = row + lx as usize;
+                if mask[idx] != 0 {
+                    continue;
+                }
+                let gx = (origin_x + lx) as f64;
+                if dist_to_segment_sq(gx, gy, ax as f64, ay as f64, bx as f64, by as f64) <= r_sq {
+                    mask[idx] = 1;
+                }
+            }
+        }
+    }
+    mask
+}
+
 // =========================================================================
 // Native ShareX-style region capture backends
 // =========================================================================
@@ -937,26 +1092,28 @@ pub fn apply_polygon_mask(img: &mut RgbaImage, poly: &[(i32, i32)]) {
 #[cfg(target_os = "windows")]
 mod platform {
     use super::{
-        apply_ellipse_mask, apply_polygon_mask, pixelate_bgra_buffer, SavedRegion,
-        ScreenshotConfig,
+        apply_ellipse_mask, apply_polygon_mask, dim_bgra_rect_into, pixelate_bgra_buffer,
+        rasterize_highlighter_mask, SavedRegion, ScreenshotConfig,
     };
     use image::RgbaImage;
     use std::ffi::c_void;
     use std::ptr::null_mut;
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    };
     use windows::Win32::Graphics::Dwm::DwmFlush;
     use windows::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateEllipticRgn,
-        CreateFontW, CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC, DeleteObject,
-        DrawTextW, Ellipse, EndPaint, FillRect, GetDC, GetDIBits, GetMonitorInfoW, GetStockObject,
-        InvalidateRect, LineTo, MonitorFromPoint, MoveToEx, Polygon, ReleaseDC, RoundRect,
-        SelectClipRgn, SelectObject, SetBkMode, SetDIBits, SetTextColor, StretchBlt, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-        DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER,
-        FF_SWISS, FW_SEMIBOLD, HBITMAP, HDC, HFONT, HGDIOBJ, HOLLOW_BRUSH, MONITORINFO,
-        MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
-        WINDING,
+        BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
+        CreateEllipticRgn, CreateFontW, CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC,
+        DeleteObject, DrawTextW, Ellipse, EndPaint, FillRect, GdiFlush, GetDC, GetDIBits,
+        GetDeviceCaps, GetMonitorInfoW, GetStockObject, GetTextExtentPoint32W, InvalidateRect,
+        LineTo, MonitorFromPoint, MoveToEx, Polygon, Polyline, ReleaseDC, RoundRect, SelectClipRgn,
+        SelectObject, SetBkMode, SetDIBits, SetTextColor, StretchBlt, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+        DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HBITMAP, HDC,
+        HFONT, HGDIOBJ, HOLLOW_BRUSH, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT, WINDING,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
@@ -1009,7 +1166,7 @@ mod platform {
         fn drop(&mut self) {
             if !self.0.is_invalid() {
                 unsafe {
-                    let _ = DeleteObject(HGDIOBJ(self.0.0));
+                    let _ = DeleteObject(HGDIOBJ(self.0 .0));
                 }
             }
         }
@@ -1020,7 +1177,7 @@ mod platform {
         fn drop(&mut self) {
             if !self.0.is_invalid() {
                 unsafe {
-                    let _ = DeleteObject(HGDIOBJ(self.0.0));
+                    let _ = DeleteObject(HGDIOBJ(self.0 .0));
                 }
             }
         }
@@ -1040,9 +1197,123 @@ mod platform {
         }
     }
 
+    struct OwnedDibSection {
+        bmp: HBITMAP,
+        bits: *mut u8,
+        width: usize,
+        height: usize,
+    }
+    impl OwnedDibSection {
+        unsafe fn create(dc: HDC, width: i32, height: i32) -> Option<Self> {
+            if width <= 0 || height <= 0 {
+                return None;
+            }
+            let bmi = make_bmi(width, height);
+            let mut ptr: *mut c_void = null_mut();
+            let bmp = CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut ptr, None, 0).ok()?;
+            if bmp.is_invalid() || ptr.is_null() {
+                if !bmp.is_invalid() {
+                    let _ = DeleteObject(HGDIOBJ(bmp.0));
+                }
+                return None;
+            }
+            Some(Self {
+                bmp,
+                bits: ptr as *mut u8,
+                width: width as usize,
+                height: height as usize,
+            })
+        }
+
+        fn byte_len(&self) -> usize {
+            self.width * self.height * 4
+        }
+
+        unsafe fn as_slice(&self) -> &[u8] {
+            std::slice::from_raw_parts(self.bits, self.byte_len())
+        }
+
+        unsafe fn as_slice_mut(&mut self) -> &mut [u8] {
+            std::slice::from_raw_parts_mut(self.bits, self.byte_len())
+        }
+    }
+    impl Drop for OwnedDibSection {
+        fn drop(&mut self) {
+            if !self.bmp.is_invalid() {
+                unsafe {
+                    let _ = DeleteObject(HGDIOBJ(self.bmp.0));
+                }
+            }
+        }
+    }
+
     pub fn wait_for_compositor() {
         unsafe {
             let _ = DwmFlush();
+        }
+    }
+
+    unsafe fn copy_rect_from_dib(
+        bits: *const u8,
+        full_w: usize,
+        full_h: usize,
+        x: i32,
+        y: i32,
+        w: u32,
+        h: u32,
+    ) -> Option<Vec<u8>> {
+        if bits.is_null() || w == 0 || h == 0 {
+            return None;
+        }
+        let rx = x.clamp(0, full_w as i32) as usize;
+        let ry = y.clamp(0, full_h as i32) as usize;
+        let rw = (w as usize).min(full_w.saturating_sub(rx));
+        let rh = (h as usize).min(full_h.saturating_sub(ry));
+        if rw == 0 || rh == 0 {
+            return None;
+        }
+        let src = std::slice::from_raw_parts(bits, full_w * full_h * 4);
+        let mut out = vec![0u8; rw * rh * 4];
+        let src_stride = full_w * 4;
+        let dst_stride = rw * 4;
+        for row in 0..rh {
+            let s0 = (ry + row) * src_stride + rx * 4;
+            let d0 = row * dst_stride;
+            out[d0..d0 + dst_stride].copy_from_slice(&src[s0..s0 + dst_stride]);
+        }
+        Some(out)
+    }
+
+    unsafe fn blend_highlighter_into_dib(
+        bits: *mut u8,
+        full_w: usize,
+        full_h: usize,
+        bounds: (i32, i32, usize, usize),
+        color: (u8, u8, u8),
+        mask: &[u8],
+    ) {
+        let (bx, by, bw, bh) = bounds;
+        if bits.is_null() || bw == 0 || bh == 0 {
+            return;
+        }
+        let dst = std::slice::from_raw_parts_mut(bits, full_w * full_h * 4);
+        let alpha = 96u32;
+        let inv = 255 - alpha;
+        let stride = full_w * 4;
+        for y in 0..bh {
+            let row_mask = y * bw;
+            let row_dst = (by as usize + y) * stride + bx as usize * 4;
+            for x in 0..bw {
+                if mask[row_mask + x] != 0 {
+                    let i = row_dst + x * 4;
+                    dst[i] = ((dst[i] as u32 * inv + color.2 as u32 * alpha + 127) / 255) as u8;
+                    dst[i + 1] =
+                        ((dst[i + 1] as u32 * inv + color.1 as u32 * alpha + 127) / 255) as u8;
+                    dst[i + 2] =
+                        ((dst[i + 2] as u32 * inv + color.0 as u32 * alpha + 127) / 255) as u8;
+                    dst[i + 3] = 255;
+                }
+            }
         }
     }
 
@@ -1108,12 +1379,20 @@ mod platform {
             if tmp_dc.0.is_invalid() || tmp_bmp.0.is_invalid() {
                 return None;
             }
-            let prev = SelectObject(tmp_dc.0, HGDIOBJ(tmp_bmp.0.0));
-            let _sel = SelectGuard {
-                dc: tmp_dc.0,
-                prev,
-            };
-            BitBlt(tmp_dc.0, 0, 0, w as i32, h as i32, Some(src_dc), x, y, SRCCOPY).ok()?;
+            let prev = SelectObject(tmp_dc.0, HGDIOBJ(tmp_bmp.0 .0));
+            let _sel = SelectGuard { dc: tmp_dc.0, prev };
+            BitBlt(
+                tmp_dc.0,
+                0,
+                0,
+                w as i32,
+                h as i32,
+                Some(src_dc),
+                x,
+                y,
+                SRCCOPY,
+            )
+            .ok()?;
             let mut bmi = make_bmi(w as i32, h as i32);
             let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
             let mut pixels = vec![0u8; byte_len];
@@ -1143,11 +1422,8 @@ mod platform {
             if tmp_dc.0.is_invalid() || tmp_bmp.0.is_invalid() {
                 return;
             }
-            let prev = SelectObject(tmp_dc.0, HGDIOBJ(tmp_bmp.0.0));
-            let _sel = SelectGuard {
-                dc: tmp_dc.0,
-                prev,
-            };
+            let prev = SelectObject(tmp_dc.0, HGDIOBJ(tmp_bmp.0 .0));
+            let _sel = SelectGuard { dc: tmp_dc.0, prev };
             let bmi = make_bmi(w as i32, h as i32);
             if SetDIBits(
                 Some(tmp_dc.0),
@@ -1159,7 +1435,17 @@ mod platform {
                 DIB_RGB_COLORS,
             ) != 0
             {
-                let _ = BitBlt(dst_dc, x, y, w as i32, h as i32, Some(tmp_dc.0), 0, 0, SRCCOPY);
+                let _ = BitBlt(
+                    dst_dc,
+                    x,
+                    y,
+                    w as i32,
+                    h as i32,
+                    Some(tmp_dc.0),
+                    0,
+                    0,
+                    SRCCOPY,
+                );
             }
         }
     }
@@ -1173,7 +1459,7 @@ mod platform {
     ) -> Result<RgbaImage, String> {
         let mut pixels = read_dc_rect_bgra(src_dc, x, y, width, height)
             .ok_or_else(|| "Could not read captured bitmap pixels.".to_string())?;
-        for chunk in pixels.chunks_exact_mut(4) {
+        for chunk in pixels.as_chunks_mut::<4>().0 {
             chunk.swap(0, 2);
             chunk[3] = 255;
         }
@@ -1202,11 +1488,8 @@ mod platform {
             if mem_dc.0.is_invalid() || bitmap.0.is_invalid() {
                 return Err("Could not allocate capture bitmap.".to_string());
             }
-            let prev = SelectObject(mem_dc.0, HGDIOBJ(bitmap.0.0));
-            let _sel = SelectGuard {
-                dc: mem_dc.0,
-                prev,
-            };
+            let prev = SelectObject(mem_dc.0, HGDIOBJ(bitmap.0 .0));
+            let _sel = SelectGuard { dc: mem_dc.0, prev };
             BitBlt(
                 mem_dc.0,
                 0,
@@ -1345,13 +1628,13 @@ mod platform {
         Cancel,
     }
 
-    const COLOR_PALETTE: [(u8, u8, u8); 6] = [
-        (239, 68, 68),  // Red
-        (245, 158, 11), // Amber / Highlighter
-        (34, 197, 94),  // Green
-        (59, 130, 246), // Blue
-        (255, 255, 255), // White
-        (24, 24, 27),   // Dark
+    const COLOR_PALETTE: [(u8, u8, u8, &str); 6] = [
+        (239, 68, 68, "Red"),
+        (245, 158, 11, "Amber"),
+        (34, 197, 94, "Green"),
+        (59, 130, 246, "Blue"),
+        (255, 255, 255, "White"),
+        (24, 24, 27, "Dark"),
     ];
     const STROKE_WIDTHS: [i32; 4] = [2, 4, 6, 10];
 
@@ -1392,21 +1675,27 @@ mod platform {
     const TB_BTN_H: i32 = 28;
     const TB_GAP: i32 = 2;
 
-    fn item_width(item: ToolbarItem) -> i32 {
-        match item {
+    fn scale_px(px: i32, scale: f32) -> i32 {
+        (px as f32 * scale).round().max(1.0) as i32
+    }
+
+    fn item_width(item: ToolbarItem, scale: f32) -> i32 {
+        let base = match item {
             ToolbarItem::Grip => 14,
             ToolbarItem::Sep => 9,
             ToolbarItem::ColorSwatch(_) => 20,
             _ => TB_BTN_W,
-        }
+        };
+        scale_px(base, scale)
     }
 
-    fn toolbar_total_width() -> i32 {
-        let mut w = TB_PAD_X * 2;
+    fn toolbar_total_width(scale: f32) -> i32 {
+        let mut w = scale_px(TB_PAD_X, scale) * 2;
+        let gap = scale_px(TB_GAP, scale);
         for (i, item) in TOOLBAR_ITEMS.iter().enumerate() {
-            w += item_width(*item);
+            w += item_width(*item, scale);
             if i + 1 < TOOLBAR_ITEMS.len() {
-                w += TB_GAP;
+                w += gap;
             }
         }
         w
@@ -1424,25 +1713,112 @@ mod platform {
         (lx, ly, (rx - lx).max(0), (ry - ly).max(0))
     }
 
-    fn dist_to_segment_sq(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
-        let dx = x1 - x0;
-        let dy = y1 - y0;
-        let len_sq = dx * dx + dy * dy;
-        if len_sq < 0.001 {
-            let ex = px - x0;
-            let ey = py - y0;
-            return ex * ex + ey * ey;
+    fn annotation_bounds(ann: &Annotation, vw: i32, vh: i32) -> Option<(i32, i32, i32, i32)> {
+        let (mut min_x, mut min_y, mut max_x, mut max_y) = match ann {
+            Annotation::Pen { points, width, .. } => {
+                if points.is_empty() {
+                    return None;
+                }
+                let pad = (*width).max(2) + 4;
+                let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+                for &(px, py) in points {
+                    x0 = x0.min(px - pad);
+                    y0 = y0.min(py - pad);
+                    x1 = x1.max(px + pad);
+                    y1 = y1.max(py + pad);
+                }
+                (x0, y0, x1, y1)
+            }
+            Annotation::Highlighter { points, width, .. } => {
+                if points.is_empty() {
+                    return None;
+                }
+                let r = (*width * 2).max(8) + 2;
+                let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+                for &(px, py) in points {
+                    x0 = x0.min(px - r);
+                    y0 = y0.min(py - r);
+                    x1 = x1.max(px + r);
+                    y1 = y1.max(py + r);
+                }
+                (x0, y0, x1, y1)
+            }
+            Annotation::Line {
+                x0,
+                y0,
+                x1,
+                y1,
+                width,
+                ..
+            }
+            | Annotation::RectOutline {
+                x0,
+                y0,
+                x1,
+                y1,
+                width,
+                ..
+            }
+            | Annotation::EllipseOutline {
+                x0,
+                y0,
+                x1,
+                y1,
+                width,
+                ..
+            } => {
+                let pad = (*width).max(2) + 4;
+                (
+                    (*x0).min(*x1) - pad,
+                    (*y0).min(*y1) - pad,
+                    (*x0).max(*x1) + pad,
+                    (*y0).max(*y1) + pad,
+                )
+            }
+            Annotation::Arrow {
+                x0,
+                y0,
+                x1,
+                y1,
+                width,
+                ..
+            } => {
+                let pad = ((*width as f64 * 3.5).max(14.0).ceil() as i32) + 4;
+                (
+                    (*x0).min(*x1) - pad,
+                    (*y0).min(*y1) - pad,
+                    (*x0).max(*x1) + pad,
+                    (*y0).max(*y1) + pad,
+                )
+            }
+            Annotation::SolidMask { x0, y0, x1, y1, .. }
+            | Annotation::Pixelate { x0, y0, x1, y1, .. } => (
+                (*x0).min(*x1),
+                (*y0).min(*y1),
+                (*x0).max(*x1),
+                (*y0).max(*y1),
+            ),
+            Annotation::Step { x, y, .. } => {
+                let pad = 28;
+                (x - pad, y - pad, x + pad, y + pad)
+            }
+        };
+        min_x = min_x.clamp(0, vw);
+        min_y = min_y.clamp(0, vh);
+        max_x = max_x.clamp(0, vw);
+        max_y = max_y.clamp(0, vh);
+        let rw = (max_x - min_x).max(0);
+        let rh = (max_y - min_y).max(0);
+        if rw > 0 && rh > 0 {
+            Some((min_x, min_y, rw, rh))
+        } else {
+            None
         }
-        let t = (((px - x0) * dx + (py - y0) * dy) / len_sq).clamp(0.0, 1.0);
-        let cx = x0 + t * dx;
-        let cy = y0 + t * dy;
-        let ex = px - cx;
-        let ey = py - cy;
-        ex * ex + ey * ey
     }
 
-    fn draw_highlighter_into_dc(
+    unsafe fn draw_highlighter_fast(
         dc: HDC,
+        dst_bits: Option<*mut u8>,
         vw: i32,
         vh: i32,
         color: (u8, u8, u8),
@@ -1465,56 +1841,41 @@ mod platform {
         }
         let bx = min_x.clamp(0, vw);
         let by = min_y.clamp(0, vh);
-        let bw = (max_x.clamp(0, vw) - bx).max(0) as u32;
-        let bh = (max_y.clamp(0, vh) - by).max(0) as u32;
+        let bw = (max_x.clamp(0, vw) - bx).max(0) as usize;
+        let bh = (max_y.clamp(0, vh) - by).max(0) as usize;
         if bw == 0 || bh == 0 {
             return;
         }
-        let Some(mut buf) = read_dc_rect_bgra(dc, bx, by, bw, bh) else {
+        let mask = rasterize_highlighter_mask(bx, by, bw, bh, r, points);
+        if let Some(bits) = dst_bits {
+            let _ = GdiFlush();
+            blend_highlighter_into_dib(
+                bits,
+                vw as usize,
+                vh as usize,
+                (bx, by, bw, bh),
+                color,
+                &mask,
+            );
+            return;
+        }
+        let Some(mut buf) = read_dc_rect_bgra(dc, bx, by, bw as u32, bh as u32) else {
             return;
         };
-        let radius_sq = (r as f64) * (r as f64);
         let alpha = 96u32;
         let inv = 255 - alpha;
-        let w_us = bw as usize;
-
-        for y in 0..bh as i32 {
-            let gy = (by + y) as f64;
-            for x in 0..bw as i32 {
-                let gx = (bx + x) as f64;
-                let mut hit = false;
-                if points.len() == 1 {
-                    let dx = gx - points[0].0 as f64;
-                    let dy = gy - points[0].1 as f64;
-                    hit = dx * dx + dy * dy <= radius_sq;
-                } else {
-                    for seg in points.windows(2) {
-                        if dist_to_segment_sq(
-                            gx,
-                            gy,
-                            seg[0].0 as f64,
-                            seg[0].1 as f64,
-                            seg[1].0 as f64,
-                            seg[1].1 as f64,
-                        ) <= radius_sq
-                        {
-                            hit = true;
-                            break;
-                        }
-                    }
-                }
-                if hit {
-                    let idx = (y as usize * w_us + x as usize) * 4;
-                    buf[idx] = ((buf[idx] as u32 * inv + color.2 as u32 * alpha + 127) / 255) as u8;
-                    buf[idx + 1] =
-                        ((buf[idx + 1] as u32 * inv + color.1 as u32 * alpha + 127) / 255) as u8;
-                    buf[idx + 2] =
-                        ((buf[idx + 2] as u32 * inv + color.0 as u32 * alpha + 127) / 255) as u8;
-                    buf[idx + 3] = 255;
-                }
+        for (i, &m) in mask.iter().enumerate() {
+            if m != 0 {
+                let idx = i * 4;
+                buf[idx] = ((buf[idx] as u32 * inv + color.2 as u32 * alpha + 127) / 255) as u8;
+                buf[idx + 1] =
+                    ((buf[idx + 1] as u32 * inv + color.1 as u32 * alpha + 127) / 255) as u8;
+                buf[idx + 2] =
+                    ((buf[idx + 2] as u32 * inv + color.0 as u32 * alpha + 127) / 255) as u8;
+                buf[idx + 3] = 255;
             }
         }
-        write_bgra_to_dc_rect(dc, bx, by, bw, bh, &buf);
+        write_bgra_to_dc_rect(dc, bx, by, bw as u32, bh as u32, &buf);
     }
 
     unsafe fn draw_arrow_gdi(
@@ -1567,14 +1928,26 @@ mod platform {
         }
     }
 
-    unsafe fn render_annotation(
+    struct RenderCtx {
         dc: HDC,
-        bg_dc: HDC,
+        dst_bits: Option<*mut u8>,
+        bg_bits: *const u8,
         vw: i32,
         vh: i32,
         font: HFONT,
-        ann: &Annotation,
-    ) {
+        scale: f32,
+    }
+
+    unsafe fn render_annotation(ctx: &RenderCtx, ann: &Annotation) {
+        let RenderCtx {
+            dc,
+            dst_bits,
+            bg_bits,
+            vw,
+            vh,
+            font,
+            scale,
+        } = *ctx;
         match ann {
             Annotation::Pen {
                 color,
@@ -1604,7 +1977,7 @@ mod platform {
                 width,
                 points,
             } => {
-                draw_highlighter_into_dc(dc, vw, vh, *color, *width, points);
+                draw_highlighter_fast(dc, dst_bits, vw, vh, *color, *width, points);
             }
             Annotation::Line {
                 color,
@@ -1703,7 +2076,9 @@ mod platform {
                 let cw = ((lx + rw).clamp(0, vw) - cx).max(0) as u32;
                 let ch = ((ly + rh).clamp(0, vh) - cy).max(0) as u32;
                 if cw > 0 && ch > 0 {
-                    if let Some(mut buf) = read_dc_rect_bgra(bg_dc, cx, cy, cw, ch) {
+                    if let Some(mut buf) =
+                        copy_rect_from_dib(bg_bits, vw as usize, vh as usize, cx, cy, cw, ch)
+                    {
                         pixelate_bgra_buffer(&mut buf, cw, ch, *block);
                         write_bgra_to_dc_rect(dc, cx, cy, cw, ch, &buf);
                     }
@@ -1715,9 +2090,9 @@ mod platform {
                 x,
                 y,
             } => {
-                let r = 14;
+                let r = scale_px(14, scale);
                 let brush = CreateSolidBrush(rgb(color.0, color.1, color.2));
-                let pen = CreatePen(PS_SOLID, 2, rgb(255, 255, 255));
+                let pen = CreatePen(PS_SOLID, scale_px(2, scale), rgb(255, 255, 255));
                 let pb = SelectObject(dc, HGDIOBJ(brush.0));
                 let pp = SelectObject(dc, HGDIOBJ(pen.0));
                 let _ = Ellipse(dc, x - r, y - r, x + r, y + r);
@@ -1726,7 +2101,7 @@ mod platform {
                 let _ = DeleteObject(HGDIOBJ(brush.0));
                 let _ = DeleteObject(HGDIOBJ(pen.0));
 
-                let lum = (*color).0 as u32 * 299 + (*color).1 as u32 * 587 + (*color).2 as u32 * 114;
+                let lum = color.0 as u32 * 299 + color.1 as u32 * 587 + color.2 as u32 * 114;
                 let text_color = if lum > 155_000 {
                     rgb(20, 20, 24)
                 } else {
@@ -1742,7 +2117,12 @@ mod platform {
                     right: x + r,
                     bottom: y + r,
                 };
-                let _ = DrawTextW(dc, &mut wide, &mut tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                let _ = DrawTextW(
+                    dc,
+                    &mut wide,
+                    &mut tr,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                );
                 SelectObject(dc, prev_font);
             }
         }
@@ -1759,11 +2139,15 @@ mod platform {
         vy: i32,
         vw: i32,
         vh: i32,
+        scale: f32,
         bg_dc: HDC,
+        bg_bits: *const u8,
         work_dc: HDC,
+        work_bits: *mut u8,
         dim_dc: HDC,
-        dim_bmp: HBITMAP,
+        dim_bits: *mut u8,
         back_dc: HDC,
+        back_bits: *mut u8,
         font: HFONT,
         small_font: HFONT,
         cross_cursor: HCURSOR,
@@ -1777,6 +2161,7 @@ mod platform {
         tb_x: i32,
         tb_y: i32,
         tb_w: i32,
+        tb_h: i32,
         tb_dragging: bool,
         tb_drag_off_x: i32,
         tb_drag_off_y: i32,
@@ -1790,6 +2175,7 @@ mod platform {
         active_annotation: Option<Annotation>,
         // Region drag state
         dragging: bool,
+        right_click_cancel_exit: bool,
         start_x: i32,
         start_y: i32,
         end_x: i32,
@@ -1799,8 +2185,13 @@ mod platform {
     }
 
     impl SelectorState {
+        fn sc(&self, px: i32) -> i32 {
+            scale_px(px, self.scale)
+        }
+
         fn current_color(&self) -> (u8, u8, u8) {
-            COLOR_PALETTE[self.color_idx]
+            let c = COLOR_PALETTE[self.color_idx];
+            (c.0, c.1, c.2)
         }
 
         fn current_stroke(&self) -> i32 {
@@ -1812,24 +2203,27 @@ mod platform {
                 left: self.tb_x,
                 top: self.tb_y,
                 right: self.tb_x + self.tb_w,
-                bottom: self.tb_y + TB_HEIGHT,
+                bottom: self.tb_y + self.tb_h,
             }
         }
 
         fn toolbar_item_rect(&self, index: usize) -> RECT {
-            let mut x = self.tb_x + TB_PAD_X;
-            let top = self.tb_y + (TB_HEIGHT - TB_BTN_H) / 2;
+            let pad_x = self.sc(TB_PAD_X);
+            let btn_h = self.sc(TB_BTN_H);
+            let gap = self.sc(TB_GAP);
+            let mut x = self.tb_x + pad_x;
+            let top = self.tb_y + (self.tb_h - btn_h) / 2;
             for (i, item) in TOOLBAR_ITEMS.iter().enumerate() {
-                let iw = item_width(*item);
+                let iw = item_width(*item, self.scale);
                 if i == index {
                     return RECT {
                         left: x,
                         top,
                         right: x + iw,
-                        bottom: top + TB_BTN_H,
+                        bottom: top + btn_h,
                     };
                 }
-                x += iw + TB_GAP;
+                x += iw + gap;
             }
             RECT::default()
         }
@@ -1872,7 +2266,11 @@ mod platform {
                 let y0 = min_y.clamp(0, self.vh);
                 let w = (max_x.clamp(0, self.vw) - x0).max(0);
                 let h = (max_y.clamp(0, self.vh) - y0).max(0);
-                return if w > 0 && h > 0 { Some((x0, y0, w, h)) } else { None };
+                return if w > 0 && h > 0 {
+                    Some((x0, y0, w, h))
+                } else {
+                    None
+                };
             }
             let (x0, y0, w, h) = norm_rect(
                 self.start_x.clamp(0, self.vw),
@@ -1880,49 +2278,79 @@ mod platform {
                 self.end_x.clamp(0, self.vw),
                 self.end_y.clamp(0, self.vh),
             );
-            if w > 0 && h > 0 { Some((x0, y0, w, h)) } else { None }
+            if w > 0 && h > 0 {
+                Some((x0, y0, w, h))
+            } else {
+                None
+            }
+        }
+
+        fn commit_annotation(&mut self, ann: Annotation) {
+            unsafe {
+                let ctx = RenderCtx {
+                    dc: self.work_dc,
+                    dst_bits: Some(self.work_bits),
+                    bg_bits: self.bg_bits,
+                    vw: self.vw,
+                    vh: self.vh,
+                    font: self.font,
+                    scale: self.scale,
+                };
+                render_annotation(&ctx, &ann);
+                let _ = GdiFlush();
+                if self.dim_background {
+                    if let Some((bx, by, bw, bh)) = annotation_bounds(&ann, self.vw, self.vh) {
+                        let full_w = self.vw as usize;
+                        let full_h = self.vh as usize;
+                        let byte_len = full_w * full_h * 4;
+                        let src = std::slice::from_raw_parts(self.work_bits, byte_len);
+                        let dst = std::slice::from_raw_parts_mut(self.dim_bits, byte_len);
+                        dim_bgra_rect_into(
+                            src,
+                            dst,
+                            full_w,
+                            full_h,
+                            (bx as usize, by as usize, bw as usize, bh as usize),
+                        );
+                    }
+                }
+            }
+            self.annotations.push(ann);
         }
 
         fn rebuild_work_layers(&self) {
             unsafe {
-                let _ = BitBlt(self.work_dc, 0, 0, self.vw, self.vh, Some(self.bg_dc), 0, 0, SRCCOPY);
+                let _ = BitBlt(
+                    self.work_dc,
+                    0,
+                    0,
+                    self.vw,
+                    self.vh,
+                    Some(self.bg_dc),
+                    0,
+                    0,
+                    SRCCOPY,
+                );
+                let ctx = RenderCtx {
+                    dc: self.work_dc,
+                    dst_bits: Some(self.work_bits),
+                    bg_bits: self.bg_bits,
+                    vw: self.vw,
+                    vh: self.vh,
+                    font: self.font,
+                    scale: self.scale,
+                };
                 for ann in &self.annotations {
-                    render_annotation(self.work_dc, self.bg_dc, self.vw, self.vh, self.font, ann);
+                    render_annotation(&ctx, ann);
                 }
+                let _ = GdiFlush();
                 if self.dim_background {
-                    let bmi = make_bmi(self.vw, self.vh);
-                    if let Some(mut dim_bytes) = read_dc_rect_bgra(
-                        self.work_dc,
-                        0,
-                        0,
-                        self.vw as u32,
-                        self.vh as u32,
-                    ) {
-                        for b in dim_bytes.iter_mut() {
-                            *b >>= 1;
-                        }
-                        let _ = SetDIBits(
-                            Some(self.dim_dc),
-                            self.dim_bmp,
-                            0,
-                            self.vh as u32,
-                            dim_bytes.as_ptr() as *const c_void,
-                            &bmi,
-                            DIB_RGB_COLORS,
-                        );
-                    } else {
-                        let _ = BitBlt(
-                            self.dim_dc,
-                            0,
-                            0,
-                            self.vw,
-                            self.vh,
-                            Some(self.work_dc),
-                            0,
-                            0,
-                            SRCCOPY,
-                        );
-                    }
+                    let full_w = self.vw as usize;
+                    let full_h = self.vh as usize;
+                    let byte_len = full_w * full_h * 4;
+                    let src = std::slice::from_raw_parts(self.work_bits, byte_len);
+                    let dst = std::slice::from_raw_parts_mut(self.dim_bits, byte_len);
+                    dim_bgra_rect_into(src, dst, full_w, full_h, (0, 0, full_w, full_h));
                 }
             }
         }
@@ -1998,26 +2426,30 @@ mod platform {
     ) {
         let cx = (r.left + r.right) / 2;
         let cy = (r.top + r.bottom) / 2;
+        let s = |px: i32| st.sc(px);
         let fg = if active {
             rgb(255, 255, 255)
         } else {
             rgb(228, 228, 231)
         };
-        let pen = CreatePen(PS_SOLID, 1, fg);
+        let pen = CreatePen(PS_SOLID, s(1), fg);
         let hollow = GetStockObject(HOLLOW_BRUSH);
 
         match item {
             ToolbarItem::Grip => {
                 let dot = CreateSolidBrush(rgb(113, 113, 122));
+                let dot_sz = s(2);
                 for gy in [-6, 0, 6] {
                     for gx in [-2, 2] {
+                        let ox = cx + (gx as f32 * st.scale).round() as i32;
+                        let oy = cy + (gy as f32 * st.scale).round() as i32;
                         let _ = FillRect(
                             dc,
                             &RECT {
-                                left: cx + gx,
-                                top: cy + gy,
-                                right: cx + gx + 2,
-                                bottom: cy + gy + 2,
+                                left: ox,
+                                top: oy,
+                                right: ox + dot_sz,
+                                bottom: oy + dot_sz,
                             },
                             dot,
                         );
@@ -2027,13 +2459,14 @@ mod platform {
             }
             ToolbarItem::Sep => {
                 let sep = CreateSolidBrush(rgb(63, 63, 70));
+                let pad = s(4);
                 let _ = FillRect(
                     dc,
                     &RECT {
                         left: cx,
-                        top: r.top + 4,
-                        right: cx + 1,
-                        bottom: r.bottom - 4,
+                        top: r.top + pad,
+                        right: cx + s(1),
+                        bottom: r.bottom - pad,
                     },
                     sep,
                 );
@@ -2043,26 +2476,28 @@ mod platform {
                 let c = COLOR_PALETTE[idx];
                 let selected = st.color_idx == idx;
                 if selected {
-                    let ring_pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
+                    let ring_r = s(8);
+                    let ring_pen = CreatePen(PS_SOLID, s(2), rgb(96, 165, 250));
                     let pr = SelectObject(dc, HGDIOBJ(ring_pen.0));
                     let pb = SelectObject(dc, hollow);
-                    let _ = Ellipse(dc, cx - 8, cy - 8, cx + 8, cy + 8);
+                    let _ = Ellipse(dc, cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r);
                     SelectObject(dc, pr);
                     SelectObject(dc, pb);
                     let _ = DeleteObject(HGDIOBJ(ring_pen.0));
                 }
+                let sw_r = s(5);
                 let sw_brush = CreateSolidBrush(rgb(c.0, c.1, c.2));
                 let sw_pen = CreatePen(PS_SOLID, 1, rgb(82, 82, 91));
                 let pb = SelectObject(dc, HGDIOBJ(sw_brush.0));
                 let pp = SelectObject(dc, HGDIOBJ(sw_pen.0));
-                let _ = Ellipse(dc, cx - 5, cy - 5, cx + 5, cy + 5);
+                let _ = Ellipse(dc, cx - sw_r, cy - sw_r, cx + sw_r, cy + sw_r);
                 SelectObject(dc, pb);
                 SelectObject(dc, pp);
                 let _ = DeleteObject(HGDIOBJ(sw_brush.0));
                 let _ = DeleteObject(HGDIOBJ(sw_pen.0));
             }
             ToolbarItem::StrokeCycle => {
-                let d = (st.current_stroke() / 2 + 2).clamp(2, 7);
+                let d = s((st.current_stroke() / 2 + 2).clamp(2, 7));
                 let br = CreateSolidBrush(fg);
                 let pb = SelectObject(dc, HGDIOBJ(br.0));
                 let pp = SelectObject(dc, HGDIOBJ(pen.0));
@@ -2117,12 +2552,30 @@ mod platform {
                     }
                     Tool::RegionFreehand => {
                         let pts = [
-                            POINT { x: cx - 6, y: cy + 4 },
-                            POINT { x: cx - 7, y: cy - 3 },
-                            POINT { x: cx - 1, y: cy - 6 },
-                            POINT { x: cx + 6, y: cy - 2 },
-                            POINT { x: cx + 2, y: cy + 2 },
-                            POINT { x: cx + 6, y: cy + 5 },
+                            POINT {
+                                x: cx - 6,
+                                y: cy + 4,
+                            },
+                            POINT {
+                                x: cx - 7,
+                                y: cy - 3,
+                            },
+                            POINT {
+                                x: cx - 1,
+                                y: cy - 6,
+                            },
+                            POINT {
+                                x: cx + 6,
+                                y: cy - 2,
+                            },
+                            POINT {
+                                x: cx + 2,
+                                y: cy + 2,
+                            },
+                            POINT {
+                                x: cx + 6,
+                                y: cy + 5,
+                            },
                         ];
                         let _ = Polygon(dc, &pts);
                     }
@@ -2291,12 +2744,21 @@ mod platform {
         let _ = DeleteObject(HGDIOBJ(pen.0));
     }
 
+    unsafe fn measure_text_width(dc: HDC, text: &str, font: HFONT) -> i32 {
+        let prev_font = SelectObject(dc, HGDIOBJ(font.0));
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut sz = SIZE::default();
+        let _ = GetTextExtentPoint32W(dc, &wide, &mut sz);
+        SelectObject(dc, prev_font);
+        sz.cx
+    }
+
     fn toolbar_item_tooltip(item: ToolbarItem, st: &SelectorState) -> Option<String> {
         match item {
             ToolbarItem::Grip => Some("Drag to move toolbar".to_string()),
             ToolbarItem::ToolBtn(_, label) => Some(label.to_string()),
             ToolbarItem::Sep => None,
-            ToolbarItem::ColorSwatch(_) => Some("Annotation color".to_string()),
+            ToolbarItem::ColorSwatch(idx) => Some(format!("Color: {}", COLOR_PALETTE[idx].3)),
             ToolbarItem::StrokeCycle => Some(format!("Stroke width: {} px", st.current_stroke())),
             ToolbarItem::Undo => Some("Undo (Ctrl+Z)".to_string()),
             ToolbarItem::Clear => Some("Clear annotations (Del)".to_string()),
@@ -2311,7 +2773,10 @@ mod platform {
         let border = CreatePen(PS_SOLID, 1, rgb(70, 70, 80));
         let pb = SelectObject(target_dc, HGDIOBJ(bg.0));
         let pp = SelectObject(target_dc, HGDIOBJ(border.0));
-        let _ = RoundRect(target_dc, tr.left, tr.top, tr.right, tr.bottom, 10, 10);
+        let radius = st.sc(10);
+        let _ = RoundRect(
+            target_dc, tr.left, tr.top, tr.right, tr.bottom, radius, radius,
+        );
         SelectObject(target_dc, pb);
         SelectObject(target_dc, pp);
         let _ = DeleteObject(HGDIOBJ(bg.0));
@@ -2320,8 +2785,8 @@ mod platform {
         for (i, &item) in TOOLBAR_ITEMS.iter().enumerate() {
             let r = st.toolbar_item_rect(i);
             let active = matches!(item, ToolbarItem::ToolBtn(t, _) if t == st.active_tool);
-            let hovered = st.hover_item == Some(i)
-                && !matches!(item, ToolbarItem::Sep | ToolbarItem::Grip);
+            let hovered =
+                st.hover_item == Some(i) && !matches!(item, ToolbarItem::Sep | ToolbarItem::Grip);
 
             if active || hovered {
                 let fill = if active {
@@ -2336,7 +2801,8 @@ mod platform {
                 };
                 let fb = SelectObject(target_dc, HGDIOBJ(fill.0));
                 let fp = SelectObject(target_dc, HGDIOBJ(bp.0));
-                let _ = RoundRect(target_dc, r.left, r.top, r.right, r.bottom, 6, 6);
+                let br = st.sc(6);
+                let _ = RoundRect(target_dc, r.left, r.top, r.right, r.bottom, br, br);
                 SelectObject(target_dc, fb);
                 SelectObject(target_dc, fp);
                 let _ = DeleteObject(HGDIOBJ(fill.0));
@@ -2349,14 +2815,16 @@ mod platform {
         if let Some(idx) = st.hover_item {
             if let Some(tip) = toolbar_item_tooltip(TOOLBAR_ITEMS[idx], st) {
                 let ir = st.toolbar_item_rect(idx);
-                let tip_w = (tip.len() as i32 * 7 + 20).clamp(80, 260);
-                let tip_h = 22;
+                let tip_w = (measure_text_width(target_dc, &tip, st.small_font) + st.sc(18))
+                    .clamp(st.sc(80), st.sc(280));
+                let tip_h = st.sc(22);
+                let tip_gap = st.sc(6);
                 let tip_cx = (ir.left + ir.right) / 2;
                 let tip_left = (tip_cx - tip_w / 2).clamp(4, (st.vw - tip_w - 4).max(4));
-                let tip_top = if tr.bottom + tip_h + 8 < st.vh {
-                    tr.bottom + 6
+                let tip_top = if tr.bottom + tip_h + tip_gap + 2 < st.vh {
+                    tr.bottom + tip_gap
                 } else {
-                    (tr.top - tip_h - 6).max(4)
+                    (tr.top - tip_h - tip_gap).max(4)
                 };
                 draw_pill_text(
                     target_dc,
@@ -2383,7 +2851,16 @@ mod platform {
 
         // Live preview of an in-progress annotation/mask before mouse release.
         if let Some(ref active_ann) = st.active_annotation {
-            render_annotation(target_dc, st.bg_dc, st.vw, st.vh, st.font, active_ann);
+            let ctx = RenderCtx {
+                dc: target_dc,
+                dst_bits: Some(st.back_bits),
+                bg_bits: st.bg_bits,
+                vw: st.vw,
+                vh: st.vh,
+                font: st.font,
+                scale: st.scale,
+            };
+            render_annotation(&ctx, active_ann);
         }
 
         let sel = st.selection_rect();
@@ -2393,17 +2870,8 @@ mod platform {
                     let rgn = CreateEllipticRgn(sx, sy, sx + sw, sy + sh);
                     if !rgn.is_invalid() {
                         SelectClipRgn(target_dc, Some(rgn));
-                        let _ = BitBlt(
-                            target_dc,
-                            sx,
-                            sy,
-                            sw,
-                            sh,
-                            Some(st.work_dc),
-                            sx,
-                            sy,
-                            SRCCOPY,
-                        );
+                        let _ =
+                            BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
                         SelectClipRgn(target_dc, None);
                         let _ = DeleteObject(HGDIOBJ(rgn.0));
                     }
@@ -2416,50 +2884,46 @@ mod platform {
                     SelectObject(target_dc, pb);
                     let _ = DeleteObject(HGDIOBJ(pen.0));
                 }
-                Tool::RegionFreehand if st.freehand_pts.len() >= 3 => {
+                Tool::RegionFreehand if st.freehand_pts.len() >= 2 => {
                     let pts: Vec<POINT> = st
                         .freehand_pts
                         .iter()
                         .map(|&(px, py)| POINT { x: px, y: py })
                         .collect();
-                    let rgn = CreatePolygonRgn(&pts, WINDING);
-                    if !rgn.is_invalid() {
-                        SelectClipRgn(target_dc, Some(rgn));
-                        let _ = BitBlt(
-                            target_dc,
-                            sx,
-                            sy,
-                            sw,
-                            sh,
-                            Some(st.work_dc),
-                            sx,
-                            sy,
-                            SRCCOPY,
-                        );
-                        SelectClipRgn(target_dc, None);
-                        let _ = DeleteObject(HGDIOBJ(rgn.0));
-                    }
                     let pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
                     let hollow = GetStockObject(HOLLOW_BRUSH);
-                    let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
-                    let pb = SelectObject(target_dc, hollow);
-                    let _ = Polygon(target_dc, &pts);
-                    SelectObject(target_dc, pp);
-                    SelectObject(target_dc, pb);
+                    if pts.len() >= 3 {
+                        let rgn = CreatePolygonRgn(&pts, WINDING);
+                        if !rgn.is_invalid() {
+                            SelectClipRgn(target_dc, Some(rgn));
+                            let _ = BitBlt(
+                                target_dc,
+                                sx,
+                                sy,
+                                sw,
+                                sh,
+                                Some(st.work_dc),
+                                sx,
+                                sy,
+                                SRCCOPY,
+                            );
+                            SelectClipRgn(target_dc, None);
+                            let _ = DeleteObject(HGDIOBJ(rgn.0));
+                        }
+                        let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
+                        let pb = SelectObject(target_dc, hollow);
+                        let _ = Polygon(target_dc, &pts);
+                        SelectObject(target_dc, pp);
+                        SelectObject(target_dc, pb);
+                    } else {
+                        let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
+                        let _ = Polyline(target_dc, &pts);
+                        SelectObject(target_dc, pp);
+                    }
                     let _ = DeleteObject(HGDIOBJ(pen.0));
                 }
                 _ => {
-                    let _ = BitBlt(
-                        target_dc,
-                        sx,
-                        sy,
-                        sw,
-                        sh,
-                        Some(st.work_dc),
-                        sx,
-                        sy,
-                        SRCCOPY,
-                    );
+                    let _ = BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
                     let pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
                     let hollow = GetStockObject(HOLLOW_BRUSH);
                     let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
@@ -2478,9 +2942,15 @@ mod platform {
             }
 
             let label = format!("{sw} × {sh}");
-            let pill_w = 104;
-            let pill_h = 24;
-            let pill_top = if sy >= pill_h + 6 { sy - pill_h - 6 } else { sy + 6 };
+            let pill_w =
+                (measure_text_width(target_dc, &label, st.font) + st.sc(20)).max(st.sc(96));
+            let pill_h = st.sc(24);
+            let pill_gap = st.sc(6);
+            let pill_top = if sy >= pill_h + pill_gap {
+                sy - pill_h - pill_gap
+            } else {
+                sy + pill_gap
+            };
             let pill_left = sx.clamp(4, (st.vw - pill_w - 4).max(4));
             draw_pill_text(
                 target_dc,
@@ -2493,7 +2963,10 @@ mod platform {
                 &label,
                 st.font,
             );
-        } else if st.show_crosshair && !st.is_over_toolbar(st.cursor_x, st.cursor_y) && !st.tb_dragging {
+        } else if st.show_crosshair
+            && !st.is_over_toolbar(st.cursor_x, st.cursor_y)
+            && !st.tb_dragging
+        {
             let guide_brush = CreateSolidBrush(rgb(96, 165, 250));
             let _ = FillRect(
                 target_dc,
@@ -2521,10 +2994,10 @@ mod platform {
         // Paint magnifier loupe when cursor isn't over the toolbar.
         if st.show_magnifier && !st.is_over_toolbar(st.cursor_x, st.cursor_y) && !st.tb_dragging {
             let mon = st.active_monitor_client_rect();
-            let loupe_size = 120;
-            let footer_h = 22;
+            let loupe_size = st.sc(120);
+            let footer_h = st.sc(22);
             let sample = 30; // 4x zoom
-            let offset = 22;
+            let offset = st.sc(22);
             let lx = if st.cursor_x + offset + loupe_size + 6 > mon.right {
                 (st.cursor_x - offset - loupe_size).max(mon.left + 6)
             } else {
@@ -2660,6 +3133,9 @@ mod platform {
                 }
             }
             ToolbarItem::Clear => {
+                st.dragging = false;
+                st.active_annotation = None;
+                st.freehand_pts.clear();
                 st.annotations.clear();
                 st.step_counter = 1;
                 st.rebuild_work_layers();
@@ -2732,7 +3208,7 @@ mod platform {
 
                 if st.tb_dragging {
                     st.tb_x = (x - st.tb_drag_off_x).clamp(4, (st.vw - st.tb_w - 4).max(4));
-                    st.tb_y = (y - st.tb_drag_off_y).clamp(4, (st.vh - TB_HEIGHT - 4).max(4));
+                    st.tb_y = (y - st.tb_drag_off_y).clamp(4, (st.vh - st.tb_h - 4).max(4));
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
@@ -2754,8 +3230,7 @@ mod platform {
                     }
                 } else if let Some(ref mut ann) = st.active_annotation {
                     match ann {
-                        Annotation::Pen { points, .. }
-                        | Annotation::Highlighter { points, .. } => {
+                        Annotation::Pen { points, .. } | Annotation::Highlighter { points, .. } => {
                             let add = points
                                 .last()
                                 .map(|&(lx, ly)| (lx - x).abs() + (ly - y).abs() >= 2)
@@ -2793,14 +3268,14 @@ mod platform {
                 }
 
                 if st.active_tool == Tool::StepNumber {
-                    st.annotations.push(Annotation::Step {
+                    let ann = Annotation::Step {
                         color: st.current_color(),
                         number: st.step_counter,
                         x,
                         y,
-                    });
+                    };
                     st.step_counter += 1;
-                    st.rebuild_work_layers();
+                    st.commit_annotation(ann);
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
@@ -2954,8 +3429,7 @@ mod platform {
                             Annotation::Step { .. } => true,
                         };
                         if meaningful {
-                            st.annotations.push(ann);
-                            st.rebuild_work_layers();
+                            st.commit_annotation(ann);
                         }
                     }
                 }
@@ -2982,25 +3456,33 @@ mod platform {
                 }
                 LRESULT(0)
             }
-            WM_RBUTTONDOWN | WM_RBUTTONUP => {
-                if msg == WM_RBUTTONDOWN {
-                    if st.dragging {
-                        let _ = ReleaseCapture();
-                        st.dragging = false;
-                        st.active_annotation = None;
-                        st.freehand_pts.clear();
-                        let _ = InvalidateRect(Some(hwnd), None, false);
-                        return LRESULT(0);
-                    }
-                    if !st.active_tool.is_region() {
-                        st.active_tool = Tool::RegionRect;
-                        let _ = InvalidateRect(Some(hwnd), None, false);
-                        return LRESULT(0);
-                    }
+            WM_RBUTTONDOWN => {
+                if st.dragging {
+                    let _ = ReleaseCapture();
+                    st.dragging = false;
+                    st.active_annotation = None;
+                    st.freehand_pts.clear();
+                    st.right_click_cancel_exit = false;
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    return LRESULT(0);
                 }
-                let _ = ReleaseCapture();
-                st.result = None;
-                let _ = DestroyWindow(hwnd);
+                if !st.active_tool.is_region() {
+                    st.active_tool = Tool::RegionRect;
+                    st.right_click_cancel_exit = false;
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    return LRESULT(0);
+                }
+                st.right_click_cancel_exit = true;
+                LRESULT(0)
+            }
+            WM_RBUTTONUP => {
+                let should_exit = st.right_click_cancel_exit;
+                st.right_click_cancel_exit = false;
+                if should_exit {
+                    let _ = ReleaseCapture();
+                    st.result = None;
+                    let _ = DestroyWindow(hwnd);
+                }
                 LRESULT(0)
             }
             WM_KEYDOWN => {
@@ -3037,6 +3519,10 @@ mod platform {
                     return LRESULT(0);
                 }
                 if vk == VK_DELETE_CODE {
+                    let _ = ReleaseCapture();
+                    st.dragging = false;
+                    st.active_annotation = None;
+                    st.freehand_pts.clear();
                     st.annotations.clear();
                     st.step_counter = 1;
                     st.rebuild_work_layers();
@@ -3094,56 +3580,73 @@ mod platform {
             if screen_dc.0.is_invalid() {
                 return Err("Could not acquire screen device context.".to_string());
             }
+            let dpi = GetDeviceCaps(Some(screen_dc.0), LOGPIXELSX);
+            let scale = (dpi as f32 / 96.0).clamp(1.0, 3.0);
 
-            // 1. Freeze desktop instantly in video memory.
+            // 1. Freeze desktop instantly in a DIB section (direct CPU read for Pixelate/Highlighter).
             let bg_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
-            let bg_bmp = OwnedBitmap(CreateCompatibleBitmap(screen_dc.0, vw, vh));
-            if bg_dc.0.is_invalid() || bg_bmp.0.is_invalid() {
-                return Err("Could not allocate screen snapshot buffer.".to_string());
+            let bg_dib = OwnedDibSection::create(bg_dc.0, vw, vh)
+                .ok_or_else(|| "Could not allocate screen snapshot buffer.".to_string())?;
+            if bg_dc.0.is_invalid() {
+                return Err("Could not allocate screen snapshot DC.".to_string());
             }
-            let bg_prev = SelectObject(bg_dc.0, HGDIOBJ(bg_bmp.0.0));
+            let bg_prev = SelectObject(bg_dc.0, HGDIOBJ(bg_dib.bmp.0));
             let _bg_sel = SelectGuard {
                 dc: bg_dc.0,
                 prev: bg_prev,
             };
-            BitBlt(bg_dc.0, 0, 0, vw, vh, Some(screen_dc.0), vx, vy, SRCCOPY | CAPTUREBLT)
-                .map_err(|e| format!("Screen BitBlt failed: {e}"))?;
+            BitBlt(
+                bg_dc.0,
+                0,
+                0,
+                vw,
+                vh,
+                Some(screen_dc.0),
+                vx,
+                vy,
+                SRCCOPY | CAPTUREBLT,
+            )
+            .map_err(|e| format!("Screen BitBlt failed: {e}"))?;
             if config.include_cursor {
                 draw_cursor_into_dc(bg_dc.0, vx, vy);
             }
+            let _ = GdiFlush();
 
-            // 2. Working canvas (frozen desktop + committed annotations/masks).
+            // 2. Working canvas DIB section (frozen desktop + committed annotations/masks).
             let work_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
-            let work_bmp = OwnedBitmap(CreateCompatibleBitmap(screen_dc.0, vw, vh));
-            if work_dc.0.is_invalid() || work_bmp.0.is_invalid() {
-                return Err("Could not allocate annotation buffer.".to_string());
+            let mut work_dib = OwnedDibSection::create(work_dc.0, vw, vh)
+                .ok_or_else(|| "Could not allocate annotation buffer.".to_string())?;
+            if work_dc.0.is_invalid() {
+                return Err("Could not allocate annotation DC.".to_string());
             }
-            let work_prev = SelectObject(work_dc.0, HGDIOBJ(work_bmp.0.0));
+            let work_prev = SelectObject(work_dc.0, HGDIOBJ(work_dib.bmp.0));
             let _work_sel = SelectGuard {
                 dc: work_dc.0,
                 prev: work_prev,
             };
-            let _ = BitBlt(work_dc.0, 0, 0, vw, vh, Some(bg_dc.0), 0, 0, SRCCOPY);
+            work_dib.as_slice_mut().copy_from_slice(bg_dib.as_slice());
 
-            // 3. Dimmed working buffer (~50% brightness via single bit-shift per byte).
+            // 3. Dimmed working DIB section (~50% brightness via word-level bit shift).
             let dim_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
-            let dim_bmp = OwnedBitmap(CreateCompatibleBitmap(screen_dc.0, vw, vh));
-            if dim_dc.0.is_invalid() || dim_bmp.0.is_invalid() {
-                return Err("Could not allocate dim overlay buffer.".to_string());
+            let mut dim_dib = OwnedDibSection::create(dim_dc.0, vw, vh)
+                .ok_or_else(|| "Could not allocate dim overlay buffer.".to_string())?;
+            if dim_dc.0.is_invalid() {
+                return Err("Could not allocate dim overlay DC.".to_string());
             }
-            let dim_prev = SelectObject(dim_dc.0, HGDIOBJ(dim_bmp.0.0));
+            let dim_prev = SelectObject(dim_dc.0, HGDIOBJ(dim_dib.bmp.0));
             let _dim_sel = SelectGuard {
                 dc: dim_dc.0,
                 prev: dim_prev,
             };
 
-            // 4. Double-buffer back DC for zero-flicker 144Hz+ dragging.
+            // 4. Double-buffer back DIB section for zero-flicker 144Hz+ dragging.
             let back_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
-            let back_bmp = OwnedBitmap(CreateCompatibleBitmap(screen_dc.0, vw, vh));
-            if back_dc.0.is_invalid() || back_bmp.0.is_invalid() {
-                return Err("Could not allocate back buffer.".to_string());
+            let back_dib = OwnedDibSection::create(back_dc.0, vw, vh)
+                .ok_or_else(|| "Could not allocate back buffer.".to_string())?;
+            if back_dc.0.is_invalid() {
+                return Err("Could not allocate back DC.".to_string());
             }
-            let back_prev = SelectObject(back_dc.0, HGDIOBJ(back_bmp.0.0));
+            let back_prev = SelectObject(back_dc.0, HGDIOBJ(back_dib.bmp.0));
             let _back_sel = SelectGuard {
                 dc: back_dc.0,
                 prev: back_prev,
@@ -3151,7 +3654,7 @@ mod platform {
 
             let font_name: Vec<u16> = "Segoe UI\0".encode_utf16().collect();
             let font = OwnedFont(CreateFontW(
-                15,
+                scale_px(15, scale),
                 0,
                 0,
                 0,
@@ -3167,7 +3670,7 @@ mod platform {
                 PCWSTR(font_name.as_ptr()),
             ));
             let small_font = OwnedFont(CreateFontW(
-                13,
+                scale_px(13, scale),
                 0,
                 0,
                 0,
@@ -3190,17 +3693,22 @@ mod platform {
             let cx = (cur_pt.x - vx).clamp(0, vw);
             let cy = (cur_pt.y - vy).clamp(0, vh);
 
-            let tb_w = toolbar_total_width();
+            let tb_w = toolbar_total_width(scale);
+            let tb_h = scale_px(TB_HEIGHT, scale);
             let mut state = SelectorState {
                 vx,
                 vy,
                 vw,
                 vh,
+                scale,
                 bg_dc: bg_dc.0,
+                bg_bits: bg_dib.bits,
                 work_dc: work_dc.0,
+                work_bits: work_dib.bits,
                 dim_dc: dim_dc.0,
-                dim_bmp: dim_bmp.0,
+                dim_bits: dim_dib.bits,
                 back_dc: back_dc.0,
+                back_bits: back_dib.bits,
                 font: font.0,
                 small_font: small_font.0,
                 cross_cursor,
@@ -3211,8 +3719,9 @@ mod platform {
                 cursor_x: cx,
                 cursor_y: cy,
                 tb_x: 0,
-                tb_y: 14,
+                tb_y: scale_px(14, scale),
                 tb_w,
+                tb_h,
                 tb_dragging: false,
                 tb_drag_off_x: 0,
                 tb_drag_off_y: 0,
@@ -3224,6 +3733,7 @@ mod platform {
                 annotations: Vec::new(),
                 active_annotation: None,
                 dragging: false,
+                right_click_cancel_exit: false,
                 start_x: 0,
                 start_y: 0,
                 end_x: 0,
@@ -3234,10 +3744,18 @@ mod platform {
 
             // Center toolbar on the monitor under the cursor.
             let mon = state.active_monitor_client_rect();
-            state.tb_x = (mon.left + ((mon.right - mon.left) - tb_w) / 2)
-                .clamp(4, (vw - tb_w - 4).max(4));
-            state.tb_y = (mon.top + 14).clamp(4, (vh - TB_HEIGHT - 4).max(4));
-            state.rebuild_work_layers();
+            state.tb_x =
+                (mon.left + ((mon.right - mon.left) - tb_w) / 2).clamp(4, (vw - tb_w - 4).max(4));
+            state.tb_y = (mon.top + scale_px(14, scale)).clamp(4, (vh - tb_h - 4).max(4));
+            if state.dim_background {
+                dim_bgra_rect_into(
+                    work_dib.as_slice(),
+                    dim_dib.as_slice_mut(),
+                    vw as usize,
+                    vh as usize,
+                    (0, 0, vw as usize, vh as usize),
+                );
+            }
 
             let hinst = HINSTANCE(GetModuleHandleW(null_mut()));
             let cls_name: Vec<u16> = format!(
@@ -3307,11 +3825,23 @@ mod platform {
 
             if let Some(outcome) = state.result {
                 let (rx, ry, rw, rh) = outcome.rect;
-                let mut img = read_dc_rect_to_rgba(work_dc.0, rx, ry, rw, rh)?;
+                let _ = GdiFlush();
+                let mut pixels =
+                    copy_rect_from_dib(work_dib.bits, vw as usize, vh as usize, rx, ry, rw, rh)
+                        .ok_or_else(|| "Could not read captured bitmap pixels.".to_string())?;
+                for chunk in pixels.as_chunks_mut::<4>().0 {
+                    chunk.swap(0, 2);
+                    chunk[3] = 255;
+                }
+                let mut img = RgbaImage::from_raw(rw, rh, pixels)
+                    .ok_or_else(|| "Failed assembling RGBA image buffer.".to_string())?;
                 match outcome.shape {
                     CaptureShape::Rect => {}
                     CaptureShape::Ellipse => apply_ellipse_mask(&mut img),
-                    CaptureShape::Freehand => apply_polygon_mask(&mut img, &outcome.polygon),
+                    CaptureShape::Freehand if outcome.polygon.len() >= 3 => {
+                        apply_polygon_mask(&mut img, &outcome.polygon)
+                    }
+                    CaptureShape::Freehand => {}
                 }
                 let saved = SavedRegion {
                     x: vx + rx,
@@ -3503,9 +4033,9 @@ pub fn trigger_capture_inner(
                 if restore_main {
                     restore_main_window(app);
                 }
-                config.last_region = Some(saved_region);
+                config.last_region = Some(saved_region.clone());
                 let meta_dir = app.state::<AppState>().storage.meta_dir();
-                let _ = save_config_to_meta(&runtime, &meta_dir, config.clone());
+                let _ = update_last_region_in_meta(&runtime, &meta_dir, saved_region);
                 Some(img)
             }
             Ok(None) => {
@@ -3622,10 +4152,7 @@ pub fn save_screenshot_config(
 }
 
 #[tauri::command]
-pub fn get_default_screenshot_dir(
-    window: WebviewWindow,
-    app: AppHandle,
-) -> Result<String, String> {
+pub fn get_default_screenshot_dir(window: WebviewWindow, app: AppHandle) -> Result<String, String> {
     crate::require_main_window(&window)?;
     Ok(default_screenshot_dir(&app).to_string_lossy().to_string())
 }
@@ -3654,11 +4181,14 @@ pub fn get_screenshot_thumbnail(
         return Ok(None);
     }
     let bytes = fs::read(&path).map_err(|e| format!("Failed reading thumbnail: {e}"))?;
-    Ok(Some(format!("data:image/jpeg;base64,{}", BASE64.encode(bytes))))
+    Ok(Some(format!(
+        "data:image/jpeg;base64,{}",
+        BASE64.encode(bytes)
+    )))
 }
 
 #[tauri::command]
-pub fn get_screenshot_preview(
+pub async fn get_screenshot_preview(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
@@ -3668,28 +4198,35 @@ pub fn get_screenshot_preview(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let history = load_history_from_meta(&meta_dir);
-    let item = history
-        .into_iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| "Screenshot entry not found.".to_string())?;
-    let Some(file_path) = item.file_path else {
-        return Err("This screenshot was copied to clipboard only (no file saved).".to_string());
-    };
-    let path = Path::new(&file_path);
-    if !path.is_file() {
-        return Err("Screenshot file no longer exists on disk.".to_string());
-    }
-    let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    if meta.len() > MAX_PREVIEW_BYTES {
-        return Err("Screenshot exceeds the 25 MiB preview limit. Reveal it in Explorer/Finder to view.".to_string());
-    }
-    let bytes = fs::read(path).map_err(|e| format!("Failed reading screenshot file: {e}"))?;
-    Ok(format!(
-        "data:{};base64,{}",
-        item.format.mime_type(),
-        BASE64.encode(bytes)
-    ))
+    tauri::async_runtime::spawn_blocking(move || {
+        let history = load_history_raw_from_meta(&meta_dir);
+        let item = history
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| "Screenshot entry not found.".to_string())?;
+        let Some(file_path) = item.file_path else {
+            return Err("This screenshot was copied to clipboard only (no file saved).".to_string());
+        };
+        if is_unc_or_device_path(&file_path) {
+            return Err("Network/UNC screenshot paths are not allowed.".to_string());
+        }
+        let path = Path::new(&file_path);
+        if !path.is_file() {
+            return Err("Screenshot file no longer exists on disk.".to_string());
+        }
+        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+        if meta.len() > MAX_PREVIEW_BYTES {
+            return Err("Screenshot exceeds the 25 MiB preview limit. Reveal it in Explorer/Finder to view.".to_string());
+        }
+        let bytes = fs::read(path).map_err(|e| format!("Failed reading screenshot file: {e}"))?;
+        Ok(format!(
+            "data:{};base64,{}",
+            item.format.mime_type(),
+            BASE64.encode(bytes)
+        ))
+    })
+    .await
+    .map_err(|_| "Preview task failed.".to_string())?
 }
 
 #[tauri::command]
@@ -3706,7 +4243,7 @@ pub fn delete_screenshot_entry(
     }
     let meta_dir = state.storage.meta_dir();
     let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut history = load_history_from_meta(&meta_dir);
+    let mut history = load_history_raw_from_meta(&meta_dir);
     if let Some(pos) = history.iter().position(|e| e.id == id) {
         let removed = history.remove(pos);
         let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &removed.id));
@@ -3732,7 +4269,7 @@ pub fn clear_screenshot_history(
     crate::require_main_window(&window)?;
     let meta_dir = state.storage.meta_dir();
     let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-    let history = load_history_from_meta(&meta_dir);
+    let history = load_history_raw_from_meta(&meta_dir);
     for item in history {
         let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &item.id));
         if delete_files {
@@ -3747,7 +4284,7 @@ pub fn clear_screenshot_history(
 }
 
 #[tauri::command]
-pub fn copy_screenshot_image(
+pub async fn copy_screenshot_image(
     window: WebviewWindow,
     state: State<'_, AppState>,
     id: String,
@@ -3757,19 +4294,34 @@ pub fn copy_screenshot_image(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let history = load_history_from_meta(&meta_dir);
-    let item = history
-        .into_iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| "Screenshot entry not found.".to_string())?;
-    let file_path = item
-        .file_path
-        .ok_or_else(|| "No saved file available for this screenshot.".to_string())?;
-    let bytes = fs::read(&file_path).map_err(|e| format!("Could not read screenshot file: {e}"))?;
-    let rgba = image::load_from_memory(&bytes)
-        .map_err(|e| format!("Could not decode screenshot image: {e}"))?
-        .to_rgba8();
-    copy_rgba_to_clipboard(&rgba)
+    tauri::async_runtime::spawn_blocking(move || {
+        let history = load_history_raw_from_meta(&meta_dir);
+        let item = history
+            .into_iter()
+            .find(|e| e.id == id)
+            .ok_or_else(|| "Screenshot entry not found.".to_string())?;
+        let file_path = item
+            .file_path
+            .ok_or_else(|| "No saved file available for this screenshot.".to_string())?;
+        if is_unc_or_device_path(&file_path) {
+            return Err("Network/UNC screenshot paths are not allowed.".to_string());
+        }
+        let path = Path::new(&file_path);
+        if !path.is_file() {
+            return Err("Screenshot file no longer exists on disk.".to_string());
+        }
+        let meta = fs::metadata(path).map_err(|e| e.to_string())?;
+        if meta.len() > MAX_PREVIEW_BYTES {
+            return Err("Screenshot exceeds the 25 MiB clipboard copy limit.".to_string());
+        }
+        let bytes = fs::read(path).map_err(|e| format!("Could not read screenshot file: {e}"))?;
+        let rgba = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Could not decode screenshot image: {e}"))?
+            .to_rgba8();
+        copy_rgba_to_clipboard(&rgba)
+    })
+    .await
+    .map_err(|_| "Copy image task failed.".to_string())?
 }
 
 #[tauri::command]
@@ -3783,7 +4335,7 @@ pub fn copy_screenshot_path(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let history = load_history_from_meta(&meta_dir);
+    let history = load_history_raw_from_meta(&meta_dir);
     let item = history
         .into_iter()
         .find(|e| e.id == id)
@@ -3805,7 +4357,7 @@ pub fn reveal_screenshot_in_os(
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    let history = load_history_from_meta(&meta_dir);
+    let history = load_history_raw_from_meta(&meta_dir);
     let item = history
         .into_iter()
         .find(|e| e.id == id)
@@ -3813,6 +4365,9 @@ pub fn reveal_screenshot_in_os(
     let file_path = item
         .file_path
         .ok_or_else(|| "No saved file path for this screenshot.".to_string())?;
+    if is_unc_or_device_path(&file_path) {
+        return Err("Network/UNC screenshot paths are not allowed.".to_string());
+    }
     crate::os_nav::reveal_in_explorer(&file_path)
 }
 
@@ -3878,7 +4433,11 @@ pub fn set_screenshot_hotkey(
         crate::hotkeys::unregister_action(&app, &action_id);
         return Ok(HotkeyStatus {
             action_id,
-            shortcut: if trimmed.is_empty() { None } else { Some(trimmed) },
+            shortcut: if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            },
             active: false,
             error: None,
         });
@@ -3924,7 +4483,10 @@ mod tests {
     #[test]
     fn sanitizes_reserved_and_invalid_filenames() {
         assert_eq!(sanitize_filename_segment("CON", 50), "_CON");
-        assert_eq!(sanitize_filename_segment("a<b>c:d/e\\f|g?h*i", 50), "a_b_c_d_e_f_g_h_i");
+        assert_eq!(
+            sanitize_filename_segment("a<b>c:d/e\\f|g?h*i", 50),
+            "a_b_c_d_e_f_g_h_i"
+        );
         assert_eq!(sanitize_filename_segment("   ...   ", 50), "screenshot");
     }
 
@@ -4075,5 +4637,28 @@ mod tests {
         apply_polygon_mask(&mut poly_img, &tri);
         assert_eq!(poly_img.get_pixel(0, 0)[3], 0);
         assert_eq!(poly_img.get_pixel(10, 14)[3], 255);
+    }
+
+    #[test]
+    fn dim_bgra_rect_dims_only_requested_region() {
+        let mut src = vec![200u8; 4 * 4 * 4];
+        let mut dst = vec![200u8; 4 * 4 * 4];
+        src[0..4].copy_from_slice(&[200, 100, 50, 255]);
+        dim_bgra_rect_into(&src, &mut dst, 4, 4, (0, 0, 2, 2));
+        // Inside dimmed rect
+        assert_eq!(&dst[0..4], &[100, 50, 25, 255]);
+        // Outside dimmed rect remains untouched
+        let outside = (3 * 4 + 3) * 4;
+        assert_eq!(&dst[outside..outside + 4], &[200, 200, 200, 200]);
+    }
+
+    #[test]
+    fn rasterize_highlighter_mask_covers_segment_without_corners() {
+        let mask = rasterize_highlighter_mask(0, 0, 20, 20, 3, &[(2, 10), (17, 10)]);
+        assert_eq!(mask[10 * 20 + 10], 1);
+        assert_eq!(mask[10 * 20 + 2], 1);
+        assert_eq!(mask[10 * 20 + 17], 1);
+        assert_eq!(mask[0], 0);
+        assert_eq!(mask[19 * 20 + 19], 0);
     }
 }

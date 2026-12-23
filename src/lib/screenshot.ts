@@ -196,27 +196,40 @@ export function previewFilenamePattern(
 }
 
 export function normalizeShortcutKey(raw: string): string {
-  return raw
-    .split("+")
-    .map((part) => {
-      const t = part.trim().toLowerCase();
-      if (
-        t === "ctrl" ||
-        t === "control" ||
-        t === "cmd" ||
-        t === "command" ||
-        t === "super" ||
-        t === "cmdorctrl" ||
-        t === "commandorcontrol"
-      ) {
-        return "cmdorctrl";
-      }
-      if (t === "option" || t === "alt") return "alt";
-      if (t === "shift") return "shift";
-      return t;
-    })
-    .filter(Boolean)
-    .join("+");
+  let hasCtrl = false;
+  let hasAlt = false;
+  let hasShift = false;
+  const keys: string[] = [];
+
+  for (const part of raw.split("+")) {
+    const t = part.trim().toLowerCase();
+    if (!t) continue;
+    if (
+      t === "ctrl" ||
+      t === "control" ||
+      t === "cmd" ||
+      t === "command" ||
+      t === "super" ||
+      t === "cmdorctrl" ||
+      t === "commandorcontrol"
+    ) {
+      hasCtrl = true;
+    } else if (t === "option" || t === "alt") {
+      hasAlt = true;
+    } else if (t === "shift") {
+      hasShift = true;
+    } else {
+      keys.push(t);
+    }
+  }
+
+  const out: string[] = [];
+  if (hasCtrl) out.push("cmdorctrl");
+  if (hasAlt) out.push("alt");
+  if (hasShift) out.push("shift");
+  keys.sort();
+  out.push(...keys);
+  return out.join("+");
 }
 
 export function findHotkeyConflicts(

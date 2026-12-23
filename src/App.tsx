@@ -772,7 +772,9 @@ export function App() {
           "success",
           item.filePath
             ? `Screenshot saved: ${item.fileName}`
-            : `Screenshot copied (${item.width}×${item.height})`,
+            : item.copiedToClipboard
+              ? `Screenshot copied (${item.width}×${item.height})`
+              : `Screenshot captured (${item.width}×${item.height})`,
         );
       }
     }).then((fn) => {

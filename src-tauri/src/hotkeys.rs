@@ -27,20 +27,39 @@ struct RegisteredEntry {
 }
 
 pub fn normalize_shortcut_key(raw: &str) -> String {
-    raw.split('+')
-        .map(|part| {
-            let trimmed = part.trim().to_ascii_lowercase();
-            match trimmed.as_str() {
-                "ctrl" | "control" | "cmd" | "command" | "super" | "cmdorctrl" | "commandorcontrol" => {
-                    "cmdorctrl".to_string()
-                }
-                "option" | "alt" => "alt".to_string(),
-                "shift" => "shift".to_string(),
-                other => other.to_string(),
+    let mut has_ctrl = false;
+    let mut has_alt = false;
+    let mut has_shift = false;
+    let mut keys = Vec::new();
+
+    for part in raw.split('+') {
+        let trimmed = part.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match trimmed.as_str() {
+            "ctrl" | "control" | "cmd" | "command" | "super" | "cmdorctrl" | "commandorcontrol" => {
+                has_ctrl = true;
             }
-        })
-        .collect::<Vec<_>>()
-        .join("+")
+            "option" | "alt" => has_alt = true,
+            "shift" => has_shift = true,
+            other => keys.push(other.to_string()),
+        }
+    }
+
+    let mut out = Vec::with_capacity(3 + keys.len());
+    if has_ctrl {
+        out.push("cmdorctrl".to_string());
+    }
+    if has_alt {
+        out.push("alt".to_string());
+    }
+    if has_shift {
+        out.push("shift".to_string());
+    }
+    keys.sort();
+    out.extend(keys);
+    out.join("+")
 }
 
 impl HotkeyRegistry {
@@ -248,6 +267,14 @@ mod tests {
             normalize_shortcut_key("CmdOrCtrl + Option + s")
         );
         assert_eq!(
+            normalize_shortcut_key("Alt+Ctrl+S"),
+            normalize_shortcut_key("Ctrl+Alt+S")
+        );
+        assert_eq!(
+            normalize_shortcut_key("Shift+Option+Control+S"),
+            "cmdorctrl+alt+shift+s"
+        );
+        assert_eq!(
             normalize_shortcut_key("Control+Shift+Space"),
             "cmdorctrl+shift+space"
         );
@@ -270,7 +297,7 @@ mod tests {
                 },
             );
             guard.insert(
-                "screenshot.window".to_string(),
+                "screenshot.lastRegion".to_string(),
                 RegisteredEntry {
                     shortcut: "CmdOrCtrl+Alt+W".to_string(),
                     normalized: normalize_shortcut_key("CmdOrCtrl+Alt+W"),
@@ -282,16 +309,10 @@ mod tests {
             );
         }
         assert_eq!(
-            reg.find_conflict("screenshot.region", "Ctrl+Shift+Space"),
+            reg.find_conflict("screenshot.region", "Shift+Ctrl+Space"),
             Some("scratchpad".to_string())
         );
-        assert_eq!(
-            reg.find_conflict("scratchpad", "Ctrl+Shift+Space"),
-            None
-        );
-        assert_eq!(
-            reg.find_conflict("screenshot.region", "Ctrl+Alt+W"),
-            None
-        );
+        assert_eq!(reg.find_conflict("scratchpad", "Ctrl+Shift+Space"), None);
+        assert_eq!(reg.find_conflict("screenshot.region", "Ctrl+Alt+W"), None);
     }
 }

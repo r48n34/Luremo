@@ -102,12 +102,12 @@ test("findHotkeyConflicts detects duplicate region and scratchpad shortcuts", ()
   const cfg = defaultScreenshotConfig();
   expect(findHotkeyConflicts(cfg.hotkeys, "CmdOrCtrl+Shift+Space")).toEqual({});
 
-  cfg.hotkeys.lastRegion = { enabled: true, shortcut: "Ctrl+Alt+S" };
+  cfg.hotkeys.lastRegion = { enabled: true, shortcut: "Alt+Ctrl+S" };
   const conflicts = findHotkeyConflicts(cfg.hotkeys, "CmdOrCtrl+Shift+Space");
   expect(conflicts["screenshot.region"]).toBeDefined();
   expect(conflicts["screenshot.lastRegion"]).toBeDefined();
 
-  cfg.hotkeys.lastRegion = { enabled: true, shortcut: "CmdOrCtrl+Shift+Space" };
+  cfg.hotkeys.lastRegion = { enabled: true, shortcut: "Shift+Ctrl+Space" };
   const spConflicts = findHotkeyConflicts(cfg.hotkeys, "CmdOrCtrl+Shift+Space");
   expect(spConflicts["screenshot.lastRegion"]).toContain("Global Scratchpad");
 });
