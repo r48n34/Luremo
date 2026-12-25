@@ -2,16 +2,26 @@ import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
 import type {
+  ApiSendRequest,
+  ApiSendResponse,
+  ApiWorkspace,
   AppBackgroundImage,
   AppSettings,
+  ArchiveCreateRequest,
+  ArchiveExtractRequest,
+  ArchiveInspectResult,
+  ArchiveOperationResult,
   AudioExtractRequest,
   AudioRuntimeStatus,
   ClipboardEntry,
   ConflictResolution,
   ContextMenuStatus,
+  CursorPixelSample,
   DeviceCodeStart,
   DevicePollResult,
   EnvComparison,
+  ExtractPaletteRequest,
+  ExtractedSwatch,
   GitBranchInfo,
   GitCommitInfo,
   GitHubRepo,
@@ -20,6 +30,14 @@ import type {
   ImageEditorExportRequest,
   ImageEditorExportResult,
   ImageEditorSource,
+  ImageMetadataReport,
+  ImageOptimizeBatchRequest,
+  ImageOptimizePreviewRequest,
+  ImageOptimizePreviewResult,
+  OptimizerBatchResult,
+  VaultDecryptRequest,
+  VaultEncryptRequest,
+  VaultFileInfo,
   MediaBatchResult,
   MediaFileInfo,
   MediaKind,
@@ -27,13 +45,19 @@ import type {
   NoteDocument,
   NoteSearchRequest,
   NoteSearchResult,
+  PdfCompressRequest,
+  PdfDecryptRequest,
+  PdfEncryptRequest,
+  PdfExportPagesRequest,
   PdfFileInfo,
   PdfImagesRequest,
   PdfMergeRequest,
   PdfMetadataRequest,
   PdfOperationResult,
   PdfOrganizeRequest,
+  PdfSaveTextRequest,
   PdfSplitRequest,
+  PdfStampRequest,
   PillAiUsageSummary,
   PillConfig,
   PillNoticeEvent,
@@ -64,6 +88,8 @@ import type {
   SyncRepoTarget,
   SyncReport,
   SyncStatusSummary,
+  UpdateCheckResult,
+  UpdaterInfo,
   VaultEntry,
 } from "../types";
 
@@ -277,6 +303,17 @@ export const api = {
     invoke<PdfOperationResult>("images_to_pdf", { request }),
   updatePdfMetadata: (request: PdfMetadataRequest) =>
     invoke<PdfOperationResult>("update_pdf_metadata", { request }),
+  savePdfExportedPages: (request: PdfExportPagesRequest) =>
+    invoke<PdfOperationResult>("save_pdf_exported_pages", { request }),
+  savePdfExtractedText: (request: PdfSaveTextRequest) =>
+    invoke<PdfOperationResult>("save_pdf_extracted_text", { request }),
+  stampPdf: (request: PdfStampRequest) => invoke<PdfOperationResult>("stamp_pdf", { request }),
+  compressPdfImages: (request: PdfCompressRequest) =>
+    invoke<PdfOperationResult>("compress_pdf_images", { request }),
+  encryptPdf: (request: PdfEncryptRequest) =>
+    invoke<PdfOperationResult>("encrypt_pdf", { request }),
+  decryptPdf: (request: PdfDecryptRequest) =>
+    invoke<PdfOperationResult>("decrypt_pdf", { request }),
   cancelPdfJob: (jobId: string) => invoke<boolean>("cancel_pdf_job", { jobId }),
 
   // QR Studio (Rust qrcode + rqrr runtime)
@@ -287,6 +324,47 @@ export const api = {
   decodeQrFromBytes: (imageBase64: string) =>
     invoke<QrDecodedItem[]>("decode_qr_from_bytes", { imageBase64 }),
   decodeQrFromClipboard: () => invoke<QrDecodedItem[]>("decode_qr_from_clipboard"),
+
+  // Color Studio
+  getCursorPixel: () => invoke<CursorPixelSample>("get_cursor_pixel"),
+  extractImagePalette: (request: ExtractPaletteRequest) =>
+    invoke<ExtractedSwatch[]>("extract_image_palette", { request }),
+
+  // Image Optimizer & EXIF Scrubber
+  inspectImageMetadata: (path: string) =>
+    invoke<ImageMetadataReport>("inspect_image_metadata", { path }),
+  previewOptimizedImage: (request: ImageOptimizePreviewRequest) =>
+    invoke<ImageOptimizePreviewResult>("preview_optimized_image", { request }),
+  optimizeImagesBatch: (request: ImageOptimizeBatchRequest) =>
+    invoke<OptimizerBatchResult>("optimize_images_batch", { request }),
+  cancelImageOptimizerJob: (jobId: string) =>
+    invoke<boolean>("cancel_image_optimizer_job", { jobId }),
+
+  // Archive Studio & .lenc Encryptor
+  inspectArchive: (path: string) => invoke<ArchiveInspectResult>("inspect_archive", { path }),
+  extractArchive: (request: ArchiveExtractRequest) =>
+    invoke<ArchiveOperationResult>("extract_archive", { request }),
+  createArchive: (request: ArchiveCreateRequest) =>
+    invoke<ArchiveOperationResult>("create_archive", { request }),
+  inspectVaultFile: (path: string) => invoke<VaultFileInfo>("inspect_vault_file", { path }),
+  encryptFileVault: (request: VaultEncryptRequest) =>
+    invoke<ArchiveOperationResult>("encrypt_file_vault", { request }),
+  decryptFileVault: (request: VaultDecryptRequest) =>
+    invoke<ArchiveOperationResult>("decrypt_file_vault", { request }),
+  cancelArchiveJob: (jobId: string) => invoke<boolean>("cancel_archive_job", { jobId }),
+
+  // Local API Client
+  apiClientLoadWorkspace: () => invoke<ApiWorkspace>("api_client_load_workspace"),
+  apiClientSaveWorkspace: (workspace: ApiWorkspace) =>
+    invoke<void>("api_client_save_workspace", { workspace }),
+  apiClientSetEnvSecret: (envId: string, varId: string, value: string | null) =>
+    invoke<void>("api_client_set_env_secret", { envId, varId, value }),
+  apiClientListEnvSecretIds: (envId: string, varIds: string[]) =>
+    invoke<string[]>("api_client_list_env_secret_ids", { envId, varIds }),
+  apiClientSend: (request: ApiSendRequest) => invoke<ApiSendResponse>("api_client_send", { request }),
+  apiClientCancel: (requestId: string) => invoke<boolean>("api_client_cancel", { requestId }),
+  apiClientSaveResponse: (outputPath: string, content: string) =>
+    invoke<void>("api_client_save_response", { outputPath, content }),
 
   // Screenshots (ShareX-style local capture)
   getScreenshotConfig: () => invoke<ScreenshotConfig>("get_screenshot_config"),
@@ -417,6 +495,25 @@ export const api = {
     if (Array.isArray(selected)) return selected;
     return typeof selected === "string" ? [selected] : [];
   },
+  pickArchiveFiles: async (multiple = false, title = "Select Archive"): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple,
+      title,
+      filters: [{ name: "Archives", extensions: ["zip", "tar", "tgz", "gz", "lenc"] }],
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
+  pickAnyFiles: async (multiple = true, title = "Select Files"): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple,
+      title,
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
   pickSaveFile: async (
     title: string,
     defaultPath?: string,
@@ -481,4 +578,8 @@ export const api = {
       remoteContent,
     }),
   getSyncStatus: () => invoke<SyncStatusSummary>("get_sync_status"),
+
+  // App Updater (check-only via GitHub Releases)
+  getUpdaterInfo: () => invoke<UpdaterInfo>("get_updater_info"),
+  checkAppUpdate: () => invoke<UpdateCheckResult>("check_app_update"),
 };

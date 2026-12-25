@@ -1,9 +1,15 @@
 import { listen } from "@tauri-apps/api/event";
 import {
+  AlertTriangle,
+  ArrowRight,
   Camera,
   CheckSquare,
+  ChevronDown,
   Copy,
   Crop,
+  Crosshair,
+  FileImage,
+  FileText,
   FolderOpen,
   History,
   Info,
@@ -20,8 +26,9 @@ import {
   Star,
   Trash2,
   X,
+  Zap,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatBytes } from "../../lib/mediaTools";
 import {
   FILENAME_TOKENS,
@@ -74,6 +81,10 @@ import type {
   ScreenshotMode,
   SubfolderPattern,
 } from "../../types";
+import {
+  ScreenshotCardContextMenu,
+  type ScreenshotCardMenuRequest,
+} from "./ScreenshotCardContextMenu";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
 
 type ScreenshotTab = "history" | "capture" | "destinations" | "hotkeys";
@@ -88,6 +99,81 @@ interface ScreenshotPageProps {
 
 const isMacOs =
   typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
+
+const SUBFOLDER_LABELS: Record<SubfolderPattern, string> = {
+  none: "Single folder (no subfolders)",
+  yearMonth: "By month",
+  yearSlashMonth: "By year & month",
+  yearMonthDay: "By day",
+};
+
+const FILENAME_PRESETS = [
+  { id: "datetime", label: "Date & time", pattern: "screenshot_%y-%mo-%d_%h-%mi-%s" },
+  { id: "size", label: "Date & size", pattern: "screenshot_%y-%mo-%d_%wx%hpx" },
+  { id: "compact", label: "Compact", pattern: "shot_%y%mo%d_%h%mi%s" },
+  { id: "short", label: "Short ID", pattern: "screenshot_%y-%mo-%d_%rand" },
+] as const;
+
+const CAPTURE_TOOLBAR_SHORTCUTS = [
+  { label: "Rectangle", keys: "R" },
+  { label: "Ellipse", keys: "E" },
+  { label: "Rect outline", keys: "O" },
+  { label: "Circle outline", keys: "C" },
+  { label: "Freehand", keys: "F" },
+  { label: "Pen", keys: "P" },
+  { label: "Highlighter", keys: "H" },
+  { label: "Line", keys: "L" },
+  { label: "Arrow", keys: "A" },
+  { label: "Step number", keys: "N" },
+  { label: "Pixelate mask", keys: "M" },
+  { label: "Solid mask", keys: "X" },
+  { label: "Undo", keys: "Ctrl+Z" },
+  { label: "Clear drawings", keys: "Del" },
+  { label: "Capture monitor", keys: "Enter" },
+  { label: "Cancel", keys: "Esc" },
+] as const;
+
+function ToggleSettingRow({
+  title,
+  description,
+  checked,
+  onChange,
+  badge,
+  note,
+}: {
+  title: string;
+  description: ReactNode;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  badge?: string;
+  note?: ReactNode;
+}) {
+  const id = useId();
+  const descId = `${id}-desc`;
+  return (
+    <div className="ss-setting-row">
+      <label className="ss-setting-label" htmlFor={id}>
+        <span className="ss-setting-title-row">
+          <span className="ss-setting-title">{title}</span>
+          {badge && <span className="ss-os-tag">{badge}</span>}
+        </span>
+        <span className="ss-setting-desc" id={descId}>
+          {description}
+        </span>
+        {note && <span className="ss-setting-note">{note}</span>}
+      </label>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-describedby={descId}
+        className={`aui-switch ${checked ? "is-on" : ""}`}
+        onClick={() => onChange(!checked)}
+      />
+    </div>
+  );
+}
 
 function folderTail(path: string | null): string {
   if (!path) return "Screenshots";
@@ -141,6 +227,12 @@ export function ScreenshotPage({
   const renameBusyRef = useRef(false);
   const favSeqRef = useRef<Map<string, number>>(new Map());
   const shiftSelectRef = useRef(false);
+
+  // Right-click context menu on History cards/rows
+  const [contextMenu, setContextMenu] = useState<ScreenshotCardMenuRequest | null>(null);
+  const contextMenuSeqRef = useRef(0);
+  const contextMenuOpenerRef = useRef<HTMLElement | null>(null);
+  const closeContextMenu = useCallback(() => setContextMenu(null), []);
 
   // Hotkey live recorder
   const [recordingAction, setRecordingAction] = useState<ScreenshotHotkeyActionId | null>(null);
@@ -274,6 +366,7 @@ export function ScreenshotPage({
       setClearConfirmOpen(false);
       setClearDeleteFiles(false);
       setRenamingId(null);
+      setContextMenu(null);
     }
   }, [tab]);
 
@@ -320,6 +413,33 @@ export function ScreenshotPage({
   const filteredHistory = useMemo(
     () => filterScreenshotHistory(history, query, filter),
     [history, query, filter],
+  );
+  const contextMenuItem = useMemo(
+    () => (contextMenu ? filteredHistory.find((item) => item.id === contextMenu.itemId) ?? null : null),
+    [contextMenu, filteredHistory],
+  );
+  useEffect(() => {
+    if (contextMenu && !contextMenuItem) {
+      setContextMenu(null);
+    }
+  }, [contextMenu, contextMenuItem]);
+  const openCardContextMenu = useCallback(
+    (e: React.MouseEvent<HTMLElement>, item: ScreenshotHistoryItem) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const viaKeyboard = e.button === 0 && e.clientX === 0 && e.clientY === 0;
+      const rect = viaKeyboard ? e.currentTarget.getBoundingClientRect() : null;
+      contextMenuOpenerRef.current = e.currentTarget;
+      setContextMenu({
+        itemId: item.id,
+        x: rect ? rect.left + 12 : e.clientX,
+        y: rect ? rect.top + 12 : e.clientY,
+        viaKeyboard,
+        seq: ++contextMenuSeqRef.current,
+      });
+    },
+    [],
   );
   const filteredIds = useMemo(() => filteredHistory.map((i) => i.id), [filteredHistory]);
   const previewIndex = previewId ? filteredHistory.findIndex((item) => item.id === previewId) : -1;
@@ -1143,12 +1263,14 @@ export function ScreenshotPage({
                   const formatSummary = formatHistoryFormatsSummary(item);
                   const isSelected = selectedIds.has(item.id);
                   const isRenaming = renamingId === item.id;
+                  const isContextTarget = contextMenuItem?.id === item.id;
                   return (
                     <article
                       key={item.id}
                       className={`aui-card ss-card ${isMissing ? "is-missing" : ""} ${
                         isSelected ? "is-selected" : ""
-                      }`}
+                      } ${isContextTarget ? "is-context-target" : ""}`}
+                      onContextMenu={(e) => openCardContextMenu(e, item)}
                     >
                       <button
                         type="button"
@@ -1357,15 +1479,18 @@ export function ScreenshotPage({
                       const formatSummary = formatHistoryFormatsSummary(item);
                       const isSelected = selectedIds.has(item.id);
                       const isRenaming = renamingId === item.id;
+                      const isContextTarget = contextMenuItem?.id === item.id;
                       return (
                         <tr
                           key={item.id}
                           className={[
                             isMissing ? "is-missing" : "",
                             isSelected ? "is-selected" : "",
+                            isContextTarget ? "is-context-target" : "",
                           ]
                             .filter(Boolean)
                             .join(" ") || undefined}
+                          onContextMenu={(e) => openCardContextMenu(e, item)}
                         >
                           {selectMode && (
                             <td>
@@ -1565,284 +1690,289 @@ export function ScreenshotPage({
         {/* ===================== CAPTURE & AFTER CAPTURE TAB ===================== */}
         {tab === "capture" && (
           <section
-            className="ss-panel ss-settings-grid"
+            className="ss-panel ss-settings-stack"
             role="tabpanel"
-            aria-label="Capture settings"
+            aria-label="Capture and after capture settings"
           >
-            <div className="aui-card ss-section-card">
-              <h2>After capture tasks</h2>
-              <p className="ss-section-desc">
-                Choose what Luremo does immediately after taking a screenshot (ShareX-style
-                workflow).
-              </p>
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Copy image to clipboard</div>
-                  <div className="settings-row-desc">
-                    Paste captured screenshots straight into chats, docs, or editors.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.copyImageToClipboard}
-                  onChange={(e) => void updateConfig({ copyImageToClipboard: e.target.checked })}
-                />
-              </label>
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Save image to file</div>
-                  <div className="settings-row-desc">
-                    Write the screenshot to your configured folder and format.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.saveToFile}
-                  onChange={(e) => void updateConfig({ saveToFile: e.target.checked })}
-                />
-              </label>
-
-              {!config.saveToFile && !config.copyImageToClipboard && (
-                <p className="ss-inline-warn">
-                  Both <b>Save image to file</b> and <b>Copy image to clipboard</b> are disabled —
-                  captures will only record a thumbnail in history.
-                </p>
-              )}
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Copy file path to clipboard</div>
-                  <div className="settings-row-desc">
-                    Useful for pasting local paths into terminals. If image copy is also enabled,
-                    image takes priority.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.copyFilePathToClipboard}
-                  onChange={(e) => void updateConfig({ copyFilePathToClipboard: e.target.checked })}
-                />
-              </label>
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Show floating preview popup</div>
-                  <div className="settings-row-desc">
-                    Non-focus-stealing thumbnail popup with 1-click Copy, Pin, Edit, QR, and Reveal.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.showPreviewPopup}
-                  onChange={(e) => void updateConfig({ showPreviewPopup: e.target.checked })}
-                />
-              </label>
-
-              {config.showPreviewPopup && (
-                <div className="settings-row">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">Preview popup duration</div>
-                    <div className="settings-row-desc">
-                      Hovering the popup pauses the countdown automatically.
-                    </div>
-                  </div>
-                  <select
-                    className="aui-select"
-                    value={config.previewPopupDurationSecs}
-                    onChange={(e) =>
-                      void updateConfig({ previewPopupDurationSecs: Number(e.target.value) })
-                    }
-                  >
-                    {PREVIEW_POPUP_DURATION_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+            {/* Live plain-English summary of what happens after a capture */}
+            <div className="ss-flow-summary" aria-label="Current after capture workflow">
+              <span className="ss-flow-label">After capture</span>
+              {!config.copyImageToClipboard &&
+              !config.saveToFile &&
+              !config.copyFilePathToClipboard &&
+              !config.showPreviewPopup &&
+              !config.openInEditorAfterCapture &&
+              !config.showNotification ? (
+                <span className="ss-flow-chip is-warn">History thumbnail only</span>
+              ) : (
+                <div className="ss-flow-steps">
+                  {config.copyImageToClipboard && (
+                    <span className="ss-flow-chip is-active">Copy image</span>
+                  )}
+                  {config.saveToFile && (
+                    <span className="ss-flow-chip is-active">
+                      Save {formatExt(config.format).toUpperCase()}
+                    </span>
+                  )}
+                  {config.copyFilePathToClipboard && !config.copyImageToClipboard && (
+                    <span className="ss-flow-chip is-active">Copy path</span>
+                  )}
+                  {config.showPreviewPopup && (
+                    <span className="ss-flow-chip is-active">Preview popup</span>
+                  )}
+                  {config.openInEditorAfterCapture && (
+                    <span className="ss-flow-chip is-active">Open editor</span>
+                  )}
+                  {config.showNotification && !config.showPreviewPopup && (
+                    <span className="ss-flow-chip is-active">Notification</span>
+                  )}
+                  {!config.copyImageToClipboard && !config.saveToFile && (
+                    <>
+                      <ArrowRight size={12} className="ss-flow-sep" aria-hidden="true" />
+                      <span className="ss-flow-chip is-warn">Not saved or copied</span>
+                    </>
+                  )}
                 </div>
               )}
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Auto-open in Fast Image Editor</div>
-                  <div className="settings-row-desc">
-                    Jump straight into cropping, redaction, framing, and annotations after capture.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.openInEditorAfterCapture}
-                  onChange={(e) =>
-                    void updateConfig({ openInEditorAfterCapture: e.target.checked })
-                  }
-                />
-              </label>
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Show OS notification</div>
-                  <div className="settings-row-desc">
-                    Display a native notification with resolution and saved filename (used when
-                    floating preview popup is off).
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.showNotification}
-                  onChange={(e) => void updateConfig({ showNotification: e.target.checked })}
-                />
-              </label>
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Hide Luremo while capturing</div>
-                  <div className="settings-row-desc">
-                    Temporarily hide the main window during capture, then restore it.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.hideMainWindow}
-                  onChange={(e) => void updateConfig({ hideMainWindow: e.target.checked })}
-                />
-              </label>
             </div>
 
-            <div className="aui-card ss-section-card">
-              <h2>Capture options</h2>
-              <p className="ss-section-desc">
-                Fine-tune cursor visibility, default timer delay, and the region selector overlay.
-              </p>
-
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Include mouse cursor</div>
-                  <div className="settings-row-desc">
-                    Render the system pointer onto captured screenshots.
-                  </div>
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <span className="ss-card-icon" aria-hidden="true">
+                  <Zap size={15} />
+                </span>
+                <div>
+                  <h2>After you take a screenshot</h2>
+                  <p>Choose what happens automatically once you finish selecting.</p>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={config.includeCursor}
-                  onChange={(e) => void updateConfig({ includeCursor: e.target.checked })}
-                />
-              </label>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Default capture delay</div>
-                  <div className="settings-row-desc">
-                    Seconds to wait before capturing (also used when triggered by global hotkeys).
-                  </div>
-                </div>
-                <select
-                  className="aui-select"
-                  value={config.delaySecs}
-                  onChange={(e) => {
-                    const next = Number(e.target.value);
-                    setQuickDelay(null);
-                    void updateConfig({ delaySecs: next });
-                  }}
-                >
-                  {SCREENSHOT_DELAY_OPTIONS.map((sec) => (
-                    <option key={sec} value={sec}>
-                      {sec === 0 ? "Instant (0s)" : `${sec} seconds`}
-                    </option>
-                  ))}
-                </select>
               </div>
 
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Region crosshair guides</div>
-                  <div className="settings-row-desc">
-                    Show horizontal and vertical alignment lines across the screen while selecting.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.regionShowCrosshair}
-                  onChange={(e) => void updateConfig({ regionShowCrosshair: e.target.checked })}
-                />
-              </label>
+              <div className="ss-subgroup">
+                <h3 className="ss-subgroup-title">Save &amp; copy</h3>
+                <div className="ss-setting-list">
+                  <ToggleSettingRow
+                    title="Copy image to clipboard"
+                    description="Paste right away into chats, docs, or design tools."
+                    checked={config.copyImageToClipboard}
+                    onChange={(checked) => void updateConfig({ copyImageToClipboard: checked })}
+                  />
 
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Region pixel magnifier</div>
-                  <div className="settings-row-desc">
-                    Show a 4× zoom loupe with pixel coordinates next to the cursor.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.regionShowMagnifier}
-                  onChange={(e) => void updateConfig({ regionShowMagnifier: e.target.checked })}
-                />
-              </label>
+                  <ToggleSettingRow
+                    title="Save image to disk"
+                    description="Keep a copy in your chosen folder and image format."
+                    checked={config.saveToFile}
+                    onChange={(checked) => void updateConfig({ saveToFile: checked })}
+                  />
 
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Dim unselected screen area</div>
-                  <div className="settings-row-desc">
-                    Shade the area outside your drag selection for sharper contrast.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.regionDimBackground}
-                  onChange={(e) => void updateConfig({ regionDimBackground: e.target.checked })}
-                />
-              </label>
+                  {!config.saveToFile && !config.copyImageToClipboard && (
+                    <div className="ss-callout is-warn" role="alert">
+                      <AlertTriangle size={14} aria-hidden="true" />
+                      <span>
+                        Neither <b>Copy image</b> nor <b>Save image</b> is turned on. Screenshots
+                        will only keep a thumbnail in History.
+                      </span>
+                    </div>
+                  )}
 
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Smart window hover-snap (Windows)</div>
-                  <div className="settings-row-desc">
-                    Highlight desktop windows under the cursor; single-click captures exact
-                    shadow-free bounds. Hold <code>Alt</code> to suppress.
-                  </div>
+                  <ToggleSettingRow
+                    title="Copy file path"
+                    description="Useful for pasting saved locations into terminals or scripts."
+                    checked={config.copyFilePathToClipboard}
+                    onChange={(checked) => void updateConfig({ copyFilePathToClipboard: checked })}
+                    note={
+                      config.copyImageToClipboard && config.copyFilePathToClipboard
+                        ? "Image copy takes priority on the clipboard when both are enabled."
+                        : undefined
+                    }
+                  />
                 </div>
-                <input
-                  type="checkbox"
-                  checked={config.regionWindowSnap}
-                  onChange={(e) => void updateConfig({ regionWindowSnap: e.target.checked })}
-                />
-              </label>
+              </div>
 
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">
-                    Adjust selection &amp; action bar before capture (Windows)
-                  </div>
-                  <div className="settings-row-desc">
-                    Resize handles, arrow-key nudging, post-select annotation, and Copy / Pin / Edit
-                    / QR bar after dragging. Turn off for instant release-to-capture.
-                  </div>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={config.regionConfirmSelection}
-                  onChange={(e) =>
-                    void updateConfig({ regionConfirmSelection: e.target.checked })
-                  }
-                />
-              </label>
+              <div className="ss-subgroup">
+                <h3 className="ss-subgroup-title">Preview &amp; alerts</h3>
+                <div className="ss-setting-list">
+                  <ToggleSettingRow
+                    title="Show preview popup"
+                    description="A small floating card with quick Copy, Pin, Edit, QR, and Reveal actions."
+                    checked={config.showPreviewPopup}
+                    onChange={(checked) => void updateConfig({ showPreviewPopup: checked })}
+                  />
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Capture toolbar tools (Windows)</div>
-                  <div className="settings-row-desc">
-                    Use the draggable toolbar directly on the frozen capture screen: Rect (
-                    <code>R</code>), Ellipse (<code>E</code>), Freehand (<code>F</code>), Pen (
-                    <code>P</code>), Highlighter (<code>H</code>), Line (<code>L</code>), Arrow (
-                    <code>A</code>), Rect/Ellipse Outline (<code>O</code>/<code>C</code>), Step # (
-                    <code>N</code>), Pixelate Mask (<code>M</code>), Solid Mask (<code>X</code>),
-                    Undo (<code>Ctrl+Z</code>), Clear (<code>Del</code>), Capture Monitor (
-                    <code>Enter</code>), Cancel (<code>Esc</code>).
-                  </div>
+                  {config.showPreviewPopup && (
+                    <div className="ss-setting-row ss-nested-row">
+                      <label className="ss-setting-label" htmlFor="ss-popup-duration">
+                        <span className="ss-setting-title">Popup duration</span>
+                        <span className="ss-setting-desc">
+                          Pauses automatically while your cursor hovers over it.
+                        </span>
+                      </label>
+                      <select
+                        id="ss-popup-duration"
+                        className="ss-select"
+                        value={config.previewPopupDurationSecs}
+                        onChange={(e) =>
+                          void updateConfig({ previewPopupDurationSecs: Number(e.target.value) })
+                        }
+                      >
+                        {PREVIEW_POPUP_DURATION_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <ToggleSettingRow
+                    title="Open in Fast Image Editor"
+                    description="Jump straight into cropping, redaction, framing, and annotations."
+                    checked={config.openInEditorAfterCapture}
+                    onChange={(checked) => void updateConfig({ openInEditorAfterCapture: checked })}
+                  />
+
+                  <ToggleSettingRow
+                    title="Show system notification"
+                    description="Native OS alert showing resolution and saved filename."
+                    checked={config.showNotification}
+                    onChange={(checked) => void updateConfig({ showNotification: checked })}
+                    note={
+                      config.showPreviewPopup && config.showNotification
+                        ? "Used only when the preview popup is turned off."
+                        : undefined
+                    }
+                  />
                 </div>
+              </div>
+
+              <div className="ss-subgroup">
+                <h3 className="ss-subgroup-title">Window behavior</h3>
+                <div className="ss-setting-list">
+                  <ToggleSettingRow
+                    title="Hide Luremo while capturing"
+                    description="Minimizes this window briefly so it never gets in your screenshot."
+                    checked={config.hideMainWindow}
+                    onChange={(checked) => void updateConfig({ hideMainWindow: checked })}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <span className="ss-card-icon" aria-hidden="true">
+                  <Crosshair size={15} />
+                </span>
+                <div>
+                  <h2>During capture</h2>
+                  <p>Set timing, cursor visibility, and how the selection overlay looks.</p>
+                </div>
+              </div>
+
+              <div className="ss-subgroup">
+                <h3 className="ss-subgroup-title">Timing &amp; cursor</h3>
+                <div className="ss-setting-list">
+                  <div className="ss-setting-row">
+                    <label className="ss-setting-label" htmlFor="ss-default-delay">
+                      <span className="ss-setting-title">Default delay</span>
+                      <span className="ss-setting-desc">
+                        Wait before capturing, including when triggered by a hotkey.
+                      </span>
+                    </label>
+                    <select
+                      id="ss-default-delay"
+                      className="ss-select"
+                      value={config.delaySecs}
+                      onChange={(e) => {
+                        const next = Number(e.target.value);
+                        setQuickDelay(null);
+                        void updateConfig({ delaySecs: next });
+                      }}
+                    >
+                      {SCREENSHOT_DELAY_OPTIONS.map((sec) => (
+                        <option key={sec} value={sec}>
+                          {sec === 0 ? "Instant (0s)" : `${sec} seconds`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <ToggleSettingRow
+                    title="Include mouse cursor"
+                    description="Show the pointer on top of captured screenshots."
+                    checked={config.includeCursor}
+                    onChange={(checked) => void updateConfig({ includeCursor: checked })}
+                  />
+                </div>
+              </div>
+
+              <div className="ss-subgroup">
+                <h3 className="ss-subgroup-title">Selection guides</h3>
+                <div className="ss-setting-list">
+                  <ToggleSettingRow
+                    title="Crosshair guides"
+                    description="Show thin horizontal and vertical lines to align your selection."
+                    checked={config.regionShowCrosshair}
+                    onChange={(checked) => void updateConfig({ regionShowCrosshair: checked })}
+                  />
+
+                  <ToggleSettingRow
+                    title="Pixel magnifier"
+                    description="Display a 4× zoom loupe with pixel coordinates next to the cursor."
+                    checked={config.regionShowMagnifier}
+                    onChange={(checked) => void updateConfig({ regionShowMagnifier: checked })}
+                  />
+
+                  <ToggleSettingRow
+                    title="Dim unselected area"
+                    description="Softly shade the screen outside your selection for clearer edges."
+                    checked={config.regionDimBackground}
+                    onChange={(checked) => void updateConfig({ regionDimBackground: checked })}
+                  />
+                </div>
+              </div>
+
+              <div className="ss-subgroup">
+                <h3 className="ss-subgroup-title">Smart helpers</h3>
+                <div className="ss-setting-list">
+                  <ToggleSettingRow
+                    title="Snap to windows"
+                    badge="Windows"
+                    description={
+                      <>
+                        Hover a window and single-click to capture it cleanly. Hold{" "}
+                        <kbd className="ss-inline-kbd">Alt</kbd> to drag freely.
+                      </>
+                    }
+                    checked={config.regionWindowSnap}
+                    onChange={(checked) => void updateConfig({ regionWindowSnap: checked })}
+                  />
+
+                  <ToggleSettingRow
+                    title="Review & annotate before saving"
+                    badge="Windows"
+                    description="Resize handles, arrow-key nudging, drawings, and quick actions after dragging. Turn off for instant capture on mouse release."
+                    checked={config.regionConfirmSelection}
+                    onChange={(checked) => void updateConfig({ regionConfirmSelection: checked })}
+                  />
+                </div>
+
+                <details className="ss-disclosure">
+                  <summary className="ss-disclosure-trigger">
+                    <span className="ss-disclosure-title">
+                      Annotation toolbar shortcuts
+                      <span className="ss-os-tag">Windows</span>
+                    </span>
+                    <ChevronDown size={14} className="ss-disclosure-chevron" aria-hidden="true" />
+                  </summary>
+                  <div className="ss-shortcut-grid">
+                    {CAPTURE_TOOLBAR_SHORTCUTS.map((sc) => (
+                      <div key={sc.label} className="ss-shortcut-item">
+                        <span>{sc.label}</span>
+                        <kbd className="ss-inline-kbd">{sc.keys}</kbd>
+                      </div>
+                    ))}
+                  </div>
+                </details>
               </div>
             </div>
           </section>
@@ -1851,22 +1981,34 @@ export function ScreenshotPage({
         {/* ===================== DESTINATIONS & NAMING TAB ===================== */}
         {tab === "destinations" && (
           <section
-            className="ss-panel ss-settings-grid"
+            className="ss-panel ss-settings-stack"
             role="tabpanel"
-            aria-label="Destination settings"
+            aria-label="Destination and naming settings"
           >
-            <div className="aui-card ss-section-card">
-              <h2>Save location</h2>
-              <p className="ss-section-desc">
-                Choose where screenshots are stored locally on this machine. Paths are never synced
-                to GitHub.
-              </p>
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <span className="ss-card-icon" aria-hidden="true">
+                  <FolderOpen size={15} />
+                </span>
+                <div>
+                  <h2>Save location</h2>
+                  <p>Stored locally on this device — folder paths are never synced to GitHub.</p>
+                </div>
+              </div>
 
-              <div className="ss-dest-row">
-                <code className="ss-dest-code" title={effectiveSaveDir}>
-                  {effectiveSaveDir || "Loading…"}
-                </code>
-                <div className="ss-dest-btns">
+              <div className="ss-folder-box">
+                <div className="ss-folder-meta">
+                  <div className="ss-folder-label-row">
+                    <span className="ss-folder-caption">Destination folder</span>
+                    <span className={`ss-status-tag ${config.saveDir ? "is-custom" : ""}`}>
+                      {config.saveDir ? "Custom" : "Default"}
+                    </span>
+                  </div>
+                  <code className="ss-folder-path" title={effectiveSaveDir}>
+                    {effectiveSaveDir || "Loading…"}
+                  </code>
+                </div>
+                <div className="ss-folder-actions">
                   <button
                     type="button"
                     className="aui-btn aui-btn-sm"
@@ -1889,108 +2031,164 @@ export function ScreenshotPage({
                       className="aui-btn aui-btn-sm"
                       onClick={() => void updateConfig({ saveDir: null })}
                     >
-                      Reset default
+                      Reset
                     </button>
                   )}
                 </div>
               </div>
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Date subfolder pattern</div>
-                  <div className="settings-row-desc">
-                    Automatically organize captures into subfolders by date.
-                  </div>
+              <div className="ss-setting-list">
+                <div className="ss-setting-row">
+                  <label className="ss-setting-label" htmlFor="ss-subfolder-pattern">
+                    <span className="ss-setting-title">Organize into subfolders</span>
+                    <span className="ss-setting-desc">
+                      Automatically sort screenshots into folders by date.
+                    </span>
+                  </label>
+                  <select
+                    id="ss-subfolder-pattern"
+                    className="ss-select"
+                    value={config.subfolderPattern}
+                    onChange={(e) =>
+                      void updateConfig({ subfolderPattern: e.target.value as SubfolderPattern })
+                    }
+                  >
+                    {SUBFOLDER_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {SUBFOLDER_LABELS[opt.id]}
+                        {opt.example ? ` (${opt.example})` : ""}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <select
-                  className="aui-select"
-                  value={config.subfolderPattern}
-                  onChange={(e) =>
-                    void updateConfig({ subfolderPattern: e.target.value as SubfolderPattern })
-                  }
-                >
-                  {SUBFOLDER_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                      {opt.example ? ` (${opt.example})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">When filename already exists</div>
-                  <div className="settings-row-desc">
-                    Prevent accidental overwrites by appending <code>_1</code>, <code>_2</code>,
-                    etc.
-                  </div>
+                <div className="ss-setting-row">
+                  <label className="ss-setting-label" htmlFor="ss-duplicate-action">
+                    <span className="ss-setting-title">If a filename already exists</span>
+                    <span className="ss-setting-desc">
+                      Avoid losing older shots by numbering duplicates like <code>_1</code>,{" "}
+                      <code>_2</code>.
+                    </span>
+                  </label>
+                  <select
+                    id="ss-duplicate-action"
+                    className="ss-select"
+                    value={config.duplicateAction}
+                    onChange={(e) =>
+                      void updateConfig({ duplicateAction: e.target.value as DuplicateAction })
+                    }
+                  >
+                    <option value="appendNumber">Keep both (add number)</option>
+                    <option value="overwrite">Replace existing file</option>
+                  </select>
                 </div>
-                <select
-                  className="aui-select"
-                  value={config.duplicateAction}
-                  onChange={(e) =>
-                    void updateConfig({ duplicateAction: e.target.value as DuplicateAction })
-                  }
-                >
-                  <option value="appendNumber">Append number</option>
-                  <option value="overwrite">Overwrite existing</option>
-                </select>
               </div>
             </div>
 
-            <div className="aui-card ss-section-card">
-              <h2>File naming &amp; format</h2>
-              <p className="ss-section-desc">
-                Click any ShareX-style token to insert it into your filename template.
-              </p>
-
-              <div className="ss-field">
-                <label htmlFor="ss-filename-pattern">Filename pattern</label>
-                <input
-                  id="ss-filename-pattern"
-                  className="aui-input term-mono-input"
-                  value={config.filenamePattern}
-                  onChange={(e) => updateConfig({ filenamePattern: e.target.value }, 250)}
-                  placeholder="screenshot_%y-%mo-%d_%h-%mi-%s"
-                />
-                <div className="ss-tokens">
-                  {FILENAME_TOKENS.map((t) => (
-                    <button
-                      key={t.token}
-                      type="button"
-                      className="ss-token-chip"
-                      title={`${t.label} (e.g. ${t.example})`}
-                      onClick={() =>
-                        void updateConfig({
-                          filenamePattern: `${config.filenamePattern}${t.token}`,
-                        })
-                      }
-                    >
-                      <code>{t.token}</code>
-                      <span>{t.label}</span>
-                    </button>
-                  ))}
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <span className="ss-card-icon" aria-hidden="true">
+                  <FileText size={15} />
+                </span>
+                <div>
+                  <h2>File naming</h2>
+                  <p>Pick a ready-made style or customize the filename pattern below.</p>
                 </div>
               </div>
 
-              <div className="ss-preview-path">
-                <span>{filenamePreviews.length > 1 ? "Previews" : "Preview"}</span>
-                <div className="ss-preview-list">
-                  {filenamePreviews.map((p) => (
-                    <code key={p} title={p}>
-                      {p}
-                    </code>
-                  ))}
-                </div>
-              </div>
-
-              <div className="settings-row settings-row-stacked">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Image format</div>
-                  <div className="settings-row-desc">
-                    {SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.hint}
+              <div className="ss-naming-body">
+                <div className="ss-presets-row" role="group" aria-label="Filename presets">
+                  <span className="ss-presets-label">Quick styles</span>
+                  <div className="ss-presets-list">
+                    {FILENAME_PRESETS.map((preset) => {
+                      const active = config.filenamePattern === preset.pattern;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={active}
+                          className={`ss-preset-pill ${active ? "is-active" : ""}`}
+                          onClick={() => void updateConfig({ filenamePattern: preset.pattern })}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
+                </div>
+
+                <div className="ss-field">
+                  <label htmlFor="ss-filename-pattern">Filename template</label>
+                  <input
+                    id="ss-filename-pattern"
+                    className="aui-input ss-mono-input"
+                    value={config.filenamePattern}
+                    onChange={(e) => updateConfig({ filenamePattern: e.target.value }, 250)}
+                    placeholder="screenshot_%y-%mo-%d_%h-%mi-%s"
+                  />
+                </div>
+
+                <div className="ss-preview-box" aria-live="polite">
+                  <span className="ss-preview-label">
+                    {filenamePreviews.length > 1 ? "Output previews" : "Output preview"}
+                  </span>
+                  <div className="ss-preview-list">
+                    {filenamePreviews.map((p) => (
+                      <code key={p} className="ss-preview-line" title={`${folderTail(effectiveSaveDir)}/${p}`}>
+                        <span className="ss-preview-dir">{folderTail(effectiveSaveDir)}/</span>
+                        {p}
+                      </code>
+                    ))}
+                  </div>
+                </div>
+
+                <details className="ss-disclosure">
+                  <summary className="ss-disclosure-trigger">
+                    <span className="ss-disclosure-title">
+                      Insert placeholders
+                      <span className="ss-disclosure-hint">Date, time, dimensions, or ID</span>
+                    </span>
+                    <ChevronDown size={14} className="ss-disclosure-chevron" aria-hidden="true" />
+                  </summary>
+                  <div className="ss-tokens">
+                    {FILENAME_TOKENS.map((t) => (
+                      <button
+                        key={t.token}
+                        type="button"
+                        className="ss-token-chip"
+                        title={`Insert ${t.label} (e.g. ${t.example})`}
+                        onClick={() =>
+                          void updateConfig({
+                            filenamePattern: `${config.filenamePattern}${t.token}`,
+                          })
+                        }
+                      >
+                        <span className="ss-token-name">{t.label}</span>
+                        <code>{t.token}</code>
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              </div>
+            </div>
+
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <span className="ss-card-icon" aria-hidden="true">
+                  <FileImage size={15} />
+                </span>
+                <div>
+                  <h2>Image format &amp; quality</h2>
+                  <p>Choose the file type and compression level for saved screenshots.</p>
+                </div>
+              </div>
+
+              <div className="ss-format-section">
+                <div className="ss-format-head">
+                  <span className="ss-setting-title">Primary format</span>
+                  <span className="ss-setting-desc">
+                    {SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.hint}
+                  </span>
                 </div>
                 <div
                   className="segmented ss-format-grid"
@@ -2011,18 +2209,64 @@ export function ScreenshotPage({
                 </div>
               </div>
 
-              <label className="settings-row ss-toggle-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Save multiple formats (optional)</div>
-                  <div className="settings-row-desc">
-                    Save the same capture in 2 or more image formats automatically.
+              <div className="ss-setting-list">
+                {effectiveFormats.includes("png") && (
+                  <div className="ss-setting-row">
+                    <div className="ss-setting-label">
+                      <span className="ss-setting-title">PNG compression</span>
+                      <span className="ss-setting-desc">
+                        {PNG_COMPRESSION_OPTIONS.find((o) => o.id === config.pngCompression)?.hint}
+                      </span>
+                    </div>
+                    <div className="segmented" role="group" aria-label="PNG compression preset">
+                      {PNG_COMPRESSION_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={config.pngCompression === opt.id}
+                          className={`segmented-btn ${config.pngCompression === opt.id ? "is-active" : ""}`}
+                          onClick={() =>
+                            void updateConfig({ pngCompression: opt.id as PngCompression })
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-                <input
-                  type="checkbox"
+                )}
+
+                {effectiveFormats.includes("jpeg") && (
+                  <div className="ss-setting-row">
+                    <label className="ss-setting-label" htmlFor="ss-jpeg-quality">
+                      <span className="ss-setting-title">JPEG quality</span>
+                      <span className="ss-setting-desc">
+                        Higher values keep UI text sharp but create larger files.
+                      </span>
+                    </label>
+                    <div className="ss-range-wrap">
+                      <input
+                        id="ss-jpeg-quality"
+                        type="range"
+                        className="ss-range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={config.jpegQuality}
+                        onChange={(e) =>
+                          void updateConfig({ jpegQuality: Number(e.target.value) }, 150)
+                        }
+                      />
+                      <span className="ss-range-value">{config.jpegQuality}%</span>
+                    </div>
+                  </div>
+                )}
+
+                <ToggleSettingRow
+                  title="Also save extra formats"
+                  description="Export the same capture in two or more file formats automatically."
                   checked={config.multiFormatEnabled}
-                  onChange={(e) => {
-                    const enabled = e.target.checked;
+                  onChange={(enabled) => {
                     const nextAdditional =
                       enabled && (config.additionalFormats ?? []).length === 0
                         ? [defaultAdditionalFormat(config.format)]
@@ -2033,107 +2277,67 @@ export function ScreenshotPage({
                     });
                   }}
                 />
-              </label>
 
-              {config.multiFormatEnabled && (
-                <div className="ss-multi-formats">
-                  <div className="ss-multi-formats-head">
-                    <span>Formats saved per capture ({effectiveFormats.length})</span>
-                    <span className="ss-multi-formats-hint">
-                      Primary format is always included
-                    </span>
-                  </div>
-                  <div
-                    className="ss-format-chips"
-                    role="group"
-                    aria-label="Additional screenshot image formats"
-                  >
-                    {SCREENSHOT_FORMAT_OPTIONS.map((fmt) => {
-                      const isPrimary = fmt.id === config.format;
-                      const isChecked =
-                        isPrimary || (config.additionalFormats ?? []).includes(fmt.id);
-                      return (
-                        <label
-                          key={fmt.id}
-                          className={`ss-format-chip ${isChecked ? "is-selected" : ""} ${
-                            isPrimary ? "is-primary" : ""
-                          }`}
-                          title={isPrimary ? `${fmt.label} is the primary format` : fmt.hint}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            disabled={isPrimary}
-                            onChange={() =>
-                              void updateConfig({
-                                additionalFormats: toggleAdditionalFormatPatch(config, fmt.id),
-                              })
-                            }
-                          />
-                          <span>{fmt.label}</span>
-                          {isPrimary && <em className="ss-primary-tag">Primary</em>}
-                        </label>
-                      );
-                    })}
-                  </div>
-                  {effectiveFormats.length < 2 && (
-                    <p className="ss-inline-warn">
-                      Select at least one additional format above to save multiple files per
-                      capture (currently saving only{" "}
-                      <b>{SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.label}</b>
-                      ).
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {effectiveFormats.includes("png") && (
-                <div className="settings-row">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">PNG compression</div>
-                    <div className="settings-row-desc">
-                      {PNG_COMPRESSION_OPTIONS.find((o) => o.id === config.pngCompression)?.hint}
+                {config.multiFormatEnabled && (
+                  <div className="ss-multi-formats">
+                    <div className="ss-multi-formats-head">
+                      <span>
+                        Saving {effectiveFormats.length}{" "}
+                        {effectiveFormats.length === 1 ? "format" : "formats"} per capture
+                      </span>
+                      <span className="ss-multi-formats-hint">
+                        Primary format is always included
+                      </span>
                     </div>
-                  </div>
-                  <div className="segmented" role="group" aria-label="PNG compression preset">
-                    {PNG_COMPRESSION_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        aria-pressed={config.pngCompression === opt.id}
-                        className={`segmented-btn ${config.pngCompression === opt.id ? "is-active" : ""}`}
-                        onClick={() =>
-                          void updateConfig({ pngCompression: opt.id as PngCompression })
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {effectiveFormats.includes("jpeg") && (
-                <div className="settings-row">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">JPEG quality ({config.jpegQuality}%)</div>
-                    <div className="settings-row-desc">
-                      Higher quality produces sharper UI text and larger files.
+                    <div
+                      className="ss-format-chips"
+                      role="group"
+                      aria-label="Additional screenshot image formats"
+                    >
+                      {SCREENSHOT_FORMAT_OPTIONS.map((fmt) => {
+                        const isPrimary = fmt.id === config.format;
+                        const isChecked =
+                          isPrimary || (config.additionalFormats ?? []).includes(fmt.id);
+                        return (
+                          <label
+                            key={fmt.id}
+                            className={`ss-format-chip ${isChecked ? "is-selected" : ""} ${
+                              isPrimary ? "is-primary" : ""
+                            }`}
+                            title={isPrimary ? `${fmt.label} is the primary format` : fmt.hint}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={isPrimary}
+                              onChange={() =>
+                                void updateConfig({
+                                  additionalFormats: toggleAdditionalFormatPatch(config, fmt.id),
+                                })
+                              }
+                            />
+                            <span>{fmt.label}</span>
+                            {isPrimary && <em className="ss-primary-tag">Primary</em>}
+                          </label>
+                        );
+                      })}
                     </div>
+                    {effectiveFormats.length < 2 && (
+                      <div className="ss-callout is-warn" role="alert">
+                        <AlertTriangle size={14} aria-hidden="true" />
+                        <span>
+                          Pick at least one additional format above to save multiple files per
+                          capture (currently only{" "}
+                          <b>
+                            {SCREENSHOT_FORMAT_OPTIONS.find((f) => f.id === config.format)?.label}
+                          </b>
+                          ).
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <input
-                    type="range"
-                    min={10}
-                    max={100}
-                    step={5}
-                    value={config.jpegQuality}
-                    aria-label="JPEG quality"
-                    onChange={(e) =>
-                      void updateConfig({ jpegQuality: Number(e.target.value) }, 150)
-                    }
-                  />
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </section>
         )}
@@ -2280,6 +2484,28 @@ export function ScreenshotPage({
             </div>
           </section>
         )}
+
+        <ScreenshotCardContextMenu
+          request={contextMenu}
+          item={contextMenuItem}
+          selectMode={selectMode}
+          isSelected={contextMenuItem ? selectedIds.has(contextMenuItem.id) : false}
+          openerRef={contextMenuOpenerRef}
+          onClose={closeContextMenu}
+          onPreview={(item) => setPreviewId(item.id)}
+          onToggleSelect={(item) => toggleSelectItem(item.id, false)}
+          onToggleFavorite={handleToggleFavorite}
+          onPinToScreen={handlePinToScreen}
+          onEditImage={onEditImage}
+          onCopyImage={handleCopyImage}
+          onCopyPath={handleCopyPath}
+          onReveal={handleReveal}
+          onRename={(item) => {
+            setRenamingId(item.id);
+            setRenameDraft(stripFileExtension(item.fileName));
+          }}
+          onDelete={(item, deleteFile) => void handleDelete(item, deleteFile)}
+        />
 
         {previewItem && (
           <ScreenshotLightbox

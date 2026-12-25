@@ -25,6 +25,7 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 mod history;
 pub mod pin;
+mod render;
 pub mod toast;
 mod win_snap;
 use history::{load_history_from_meta, load_history_raw_from_meta};
@@ -1501,6 +1502,130 @@ pub fn dim_bgra_rect_into(
     }
 }
 
+/// Dim tightly-packed 32-bit BGRA pixels in place by 50% using word-level bit masking.
+pub fn dim_bgra_rect_in_place(
+    buf: &mut [u8],
+    full_w: usize,
+    full_h: usize,
+    rect: (usize, usize, usize, usize),
+) {
+    let (rx, ry, rw, rh) = rect;
+    let x_end = (rx + rw).min(full_w);
+    let y_end = (ry + rh).min(full_h);
+    if rx >= x_end || ry >= y_end {
+        return;
+    }
+    let row_bytes = full_w * 4;
+    if buf.len() < y_end * row_bytes {
+        return;
+    }
+    for y in ry..y_end {
+        let start = y * row_bytes + rx * 4;
+        let end = y * row_bytes + x_end * 4;
+        let (pixels, _) = buf[start..end].as_chunks_mut::<4>();
+        for p in pixels.iter_mut() {
+            let px = u32::from_ne_bytes(*p);
+            let dimmed = ((px >> 1) & 0x007F_7F7F) | 0xFF00_0000;
+            *p = dimmed.to_ne_bytes();
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ConfirmExitBtn {
+    Stay,
+    Leave,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ConfirmExitLayout {
+    card: (i32, i32, i32, i32),
+    icon_box: (i32, i32, i32, i32),
+    stay_btn: (i32, i32, i32, i32),
+    leave_btn: (i32, i32, i32, i32),
+}
+
+fn should_prompt_exit_confirmation(annotation_count: usize) -> bool {
+    annotation_count > 0
+}
+
+fn confirm_exit_message(annotation_count: usize) -> String {
+    if annotation_count == 1 {
+        "You have 1 item in this capture region. Leaving now will discard it.".to_string()
+    } else {
+        format!(
+            "You have {annotation_count} items in this capture region. Leaving now will discard them."
+        )
+    }
+}
+
+fn compute_confirm_exit_layout(monitor: (i32, i32, i32, i32), scale: f32) -> ConfirmExitLayout {
+    let sc = |px: i32| (px as f32 * scale).round().max(1.0) as i32;
+    let (ml, mt, mr, mb) = monitor;
+    let mon_w = (mr - ml).max(1);
+    let mon_h = (mb - mt).max(1);
+
+    let card_w = sc(384).min((mon_w - sc(24)).max(1)).min(mon_w);
+    let card_h = sc(158).min((mon_h - sc(24)).max(1)).min(mon_h);
+    let left = ml + (mon_w - card_w) / 2;
+    let top = mt + (mon_h - card_h) / 2;
+    let right = left + card_w;
+    let bottom = top + card_h;
+
+    let pad_x = sc(20).min((card_w / 10).max(4));
+    let pad_top = sc(20).min((card_h / 8).max(4));
+    let pad_bottom = sc(18).min((card_h / 8).max(4));
+
+    let icon_sz = sc(34).min((card_h / 3).max(16));
+    let icon_box = (
+        left + pad_x,
+        top + pad_top,
+        left + pad_x + icon_sz,
+        top + pad_top + icon_sz,
+    );
+
+    let btn_h = sc(30).min((card_h / 3).max(20));
+    let gap = sc(8).min((card_w / 24).max(4));
+    let avail_btns_w = (card_w - pad_x * 2 - gap).max(2);
+    let raw_leave_w = sc(122);
+    let raw_stay_w = sc(102);
+    let (stay_w, leave_w) = if raw_stay_w + raw_leave_w <= avail_btns_w {
+        (raw_stay_w, raw_leave_w)
+    } else {
+        let leave_w = (avail_btns_w * 54 / 100).max(1);
+        let stay_w = (avail_btns_w - leave_w).max(1);
+        (stay_w, leave_w)
+    };
+
+    let btn_bottom = bottom - pad_bottom;
+    let btn_top = btn_bottom - btn_h;
+    let leave_right = right - pad_x;
+    let leave_left = leave_right - leave_w;
+    let stay_right = leave_left - gap;
+    let stay_left = stay_right - stay_w;
+
+    ConfirmExitLayout {
+        card: (left, top, right, bottom),
+        icon_box,
+        stay_btn: (stay_left, btn_top, stay_right, btn_bottom),
+        leave_btn: (leave_left, btn_top, leave_right, btn_bottom),
+    }
+}
+
+fn rect_contains(r: (i32, i32, i32, i32), px: i32, py: i32) -> bool {
+    px >= r.0 && px < r.2 && py >= r.1 && py < r.3
+}
+
+fn confirm_exit_hit_test(layout: &ConfirmExitLayout, px: i32, py: i32) -> Option<ConfirmExitBtn> {
+    if rect_contains(layout.stay_btn, px, py) {
+        Some(ConfirmExitBtn::Stay)
+    } else if rect_contains(layout.leave_btn, px, py) {
+        Some(ConfirmExitBtn::Leave)
+    } else {
+        None
+    }
+}
+
 /// Dim a full tightly-packed 32-bit BGRA buffer in parallel across up to 4 horizontal bands.
 #[cfg(any(target_os = "windows", test))]
 pub fn dim_bgra_full_parallel(src: &[u8], dst: &mut [u8], full_w: usize, full_h: usize) {
@@ -1534,6 +1659,7 @@ pub fn dim_bgra_full_parallel(src: &[u8], dst: &mut [u8], full_w: usize, full_h:
     });
 }
 
+#[cfg(test)]
 fn dist_to_segment_sq(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
     let dx = x1 - x0;
     let dy = y1 - y0;
@@ -1552,6 +1678,7 @@ fn dist_to_segment_sq(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f
 }
 
 /// Rasterize capsule coverage for a polyline into a 1-byte-per-pixel mask in O(sum segment bbox).
+#[cfg(test)]
 pub fn rasterize_highlighter_mask(
     origin_x: i32,
     origin_y: i32,
@@ -1621,11 +1748,13 @@ pub fn rasterize_highlighter_mask(
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use super::render::{self, BgraSurface, ShadowStyle};
     use super::win_snap::{enumerate_snap_windows, hit_test_snap_window, SnapWindow};
     use super::{
-        apply_ellipse_mask, apply_polygon_mask, dim_bgra_full_parallel, dim_bgra_rect_into,
-        pixelate_bgra_buffer, polygon_has_pixels, rasterize_highlighter_mask, OverlayAction,
-        SavedRegion, ScreenshotConfig,
+        apply_ellipse_mask, apply_polygon_mask, compute_confirm_exit_layout, confirm_exit_hit_test,
+        confirm_exit_message, dim_bgra_full_parallel, dim_bgra_rect_in_place, dim_bgra_rect_into,
+        polygon_has_pixels, rect_contains, should_prompt_exit_confirmation, ConfirmExitBtn,
+        ConfirmExitLayout, OverlayAction, SavedRegion, ScreenshotConfig,
     };
     use image::RgbaImage;
     use std::ffi::c_void;
@@ -1637,15 +1766,14 @@ mod platform {
     use windows::Win32::Graphics::Dwm::DwmFlush;
     use windows::Win32::Graphics::Gdi::{
         BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateEllipticRgn, CreateFontW,
-        CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse,
-        EndPaint, FillRect, GdiFlush, GetDC, GetDeviceCaps, GetMonitorInfoW, GetStockObject,
-        GetTextExtentPoint32W, IntersectClipRect, InvalidateRect, LineTo, MonitorFromPoint,
-        MoveToEx, Polygon, Polyline, ReleaseDC, RestoreDC, RoundRect, SaveDC, SelectClipRgn,
-        SelectObject, SetBkMode, SetTextColor, StretchBlt, ALTERNATE, BITMAPINFO, BITMAPINFOHEADER,
-        BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
-        DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HBITMAP,
-        HBRUSH, HDC, HFONT, HGDIOBJ, HOLLOW_BRUSH, HPEN, LOGPIXELSX, MONITORINFO,
-        MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+        CreatePolygonRgn, DeleteDC, DeleteObject, DrawTextW, EndPaint, GdiFlush, GetDC,
+        GetDeviceCaps, GetMonitorInfoW, GetTextExtentPoint32W, IntersectClipRect, InvalidateRect,
+        MonitorFromPoint, ReleaseDC, RestoreDC, SaveDC, SelectClipRgn, SelectObject, SetBkMode,
+        SetTextColor, StretchBlt, ALTERNATE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
+        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS,
+        DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_SWISS,
+        FW_BOLD, FW_SEMIBOLD, HBITMAP, HDC, HFONT, HGDIOBJ, LOGPIXELSX, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
@@ -1660,8 +1788,10 @@ mod platform {
         WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
+    const VK_TAB_CODE: u16 = 0x09;
     const VK_ESCAPE_CODE: u16 = 0x1B;
     const VK_RETURN_CODE: u16 = 0x0D;
+    const VK_SPACE_CODE: u16 = 0x20;
     const VK_DELETE_CODE: u16 = 0x2E;
     const VK_SHIFT_CODE: i32 = 0x10;
     const VK_CONTROL_CODE: i32 = 0x11;
@@ -1670,96 +1800,6 @@ mod platform {
     const VK_UP_CODE: u16 = 0x26;
     const VK_RIGHT_CODE: u16 = 0x27;
     const VK_DOWN_CODE: u16 = 0x28;
-
-    struct CachedGdi {
-        accent_pen_2: HPEN,
-        accent_pen_1: HPEN,
-        accent_brush: HBRUSH,
-        white_brush: HBRUSH,
-        dark_pill_bg: HBRUSH,
-        toolbar_bg: HBRUSH,
-        toolbar_border: HPEN,
-        hover_bg: HBRUSH,
-        hover_border: HPEN,
-        active_bg: HBRUSH,
-        active_border: HPEN,
-        sep_brush: HBRUSH,
-        grip_brush: HBRUSH,
-        loupe_bg: HBRUSH,
-        handle_border: HPEN,
-        green_pen: HPEN,
-        red_pen: HPEN,
-        save_bg: HBRUSH,
-        save_hover_bg: HBRUSH,
-        save_border: HPEN,
-    }
-
-    impl CachedGdi {
-        unsafe fn new(scale: f32) -> Self {
-            let s2 = scale_px(2, scale);
-            Self {
-                accent_pen_2: CreatePen(PS_SOLID, s2.max(2), rgb(96, 165, 250)),
-                accent_pen_1: CreatePen(PS_SOLID, 1, rgb(96, 165, 250)),
-                accent_brush: CreateSolidBrush(rgb(96, 165, 250)),
-                white_brush: CreateSolidBrush(rgb(255, 255, 255)),
-                dark_pill_bg: CreateSolidBrush(rgb(20, 20, 25)),
-                toolbar_bg: CreateSolidBrush(rgb(26, 26, 31)),
-                toolbar_border: CreatePen(PS_SOLID, 1, rgb(70, 70, 80)),
-                hover_bg: CreateSolidBrush(rgb(52, 52, 62)),
-                hover_border: CreatePen(PS_SOLID, 1, rgb(82, 82, 94)),
-                active_bg: CreateSolidBrush(rgb(37, 99, 235)),
-                active_border: CreatePen(PS_SOLID, 1, rgb(96, 165, 250)),
-                sep_brush: CreateSolidBrush(rgb(63, 63, 70)),
-                grip_brush: CreateSolidBrush(rgb(113, 113, 122)),
-                loupe_bg: CreateSolidBrush(rgb(16, 16, 20)),
-                handle_border: CreatePen(PS_SOLID, 1, rgb(37, 99, 235)),
-                green_pen: CreatePen(PS_SOLID, 2, rgb(74, 222, 128)),
-                red_pen: CreatePen(PS_SOLID, 2, rgb(248, 113, 113)),
-                save_bg: CreateSolidBrush(rgb(37, 99, 235)),
-                save_hover_bg: CreateSolidBrush(rgb(59, 130, 246)),
-                save_border: CreatePen(PS_SOLID, 1, rgb(96, 165, 250)),
-            }
-        }
-    }
-
-    impl Drop for CachedGdi {
-        fn drop(&mut self) {
-            unsafe {
-                for p in [
-                    self.accent_pen_2,
-                    self.accent_pen_1,
-                    self.toolbar_border,
-                    self.hover_border,
-                    self.active_border,
-                    self.handle_border,
-                    self.green_pen,
-                    self.red_pen,
-                    self.save_border,
-                ] {
-                    if !p.is_invalid() {
-                        let _ = DeleteObject(HGDIOBJ(p.0));
-                    }
-                }
-                for b in [
-                    self.accent_brush,
-                    self.white_brush,
-                    self.dark_pill_bg,
-                    self.toolbar_bg,
-                    self.hover_bg,
-                    self.active_bg,
-                    self.sep_brush,
-                    self.grip_brush,
-                    self.loupe_bg,
-                    self.save_bg,
-                    self.save_hover_bg,
-                ] {
-                    if !b.is_invalid() {
-                        let _ = DeleteObject(HGDIOBJ(b.0));
-                    }
-                }
-            }
-        }
-    }
 
     unsafe extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
@@ -1900,39 +1940,6 @@ mod platform {
             out[d0..d0 + dst_stride].copy_from_slice(&src[s0..s0 + dst_stride]);
         }
         Some(out)
-    }
-
-    unsafe fn blend_highlighter_into_dib(
-        bits: *mut u8,
-        full_w: usize,
-        full_h: usize,
-        bounds: (i32, i32, usize, usize),
-        color: (u8, u8, u8),
-        mask: &[u8],
-    ) {
-        let (bx, by, bw, bh) = bounds;
-        if bits.is_null() || bw == 0 || bh == 0 {
-            return;
-        }
-        let dst = std::slice::from_raw_parts_mut(bits, full_w * full_h * 4);
-        let alpha = 96u32;
-        let inv = 255 - alpha;
-        let stride = full_w * 4;
-        for y in 0..bh {
-            let row_mask = y * bw;
-            let row_dst = (by as usize + y) * stride + bx as usize * 4;
-            for x in 0..bw {
-                if mask[row_mask + x] != 0 {
-                    let i = row_dst + x * 4;
-                    dst[i] = ((dst[i] as u32 * inv + color.2 as u32 * alpha + 127) / 255) as u8;
-                    dst[i + 1] =
-                        ((dst[i + 1] as u32 * inv + color.1 as u32 * alpha + 127) / 255) as u8;
-                    dst[i + 2] =
-                        ((dst[i + 2] as u32 * inv + color.0 as u32 * alpha + 127) / 255) as u8;
-                    dst[i + 3] = 255;
-                }
-            }
-        }
     }
 
     fn draw_cursor_into_dc(mem_dc: HDC, origin_x: i32, origin_y: i32) {
@@ -2258,13 +2265,19 @@ mod platform {
         (lx, ly, (rx - lx).max(0), (ry - ly).max(0))
     }
 
-    fn annotation_bounds(ann: &Annotation, vw: i32, vh: i32) -> Option<(i32, i32, i32, i32)> {
+    fn annotation_bounds(
+        ann: &Annotation,
+        vw: i32,
+        vh: i32,
+        scale: f32,
+    ) -> Option<(i32, i32, i32, i32)> {
+        let sh_pad = scale_px(10, scale);
         let (mut min_x, mut min_y, mut max_x, mut max_y) = match ann {
             Annotation::Pen { points, width, .. } => {
                 if points.is_empty() {
                     return None;
                 }
-                let pad = (*width).max(2) + 4;
+                let pad = (*width).max(2) + sh_pad;
                 let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
                 for &(px, py) in points {
                     x0 = x0.min(px - pad);
@@ -2278,7 +2291,7 @@ mod platform {
                 if points.is_empty() {
                     return None;
                 }
-                let r = (*width * 2).max(8) + 2;
+                let r = (*width * 2).max(8) + scale_px(4, scale);
                 let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
                 for &(px, py) in points {
                     x0 = x0.min(px - r);
@@ -2312,7 +2325,7 @@ mod platform {
                 width,
                 ..
             } => {
-                let pad = (*width).max(2) + 4;
+                let pad = (*width).max(2) + sh_pad;
                 (
                     (*x0).min(*x1) - pad,
                     (*y0).min(*y1) - pad,
@@ -2328,7 +2341,7 @@ mod platform {
                 width,
                 ..
             } => {
-                let pad = ((*width as f64 * 3.5).max(14.0).ceil() as i32) + 4;
+                let pad = ((*width as f32 * 4.2).max(16.0 * scale).ceil() as i32) + sh_pad;
                 (
                     (*x0).min(*x1) - pad,
                     (*y0).min(*y1) - pad,
@@ -2338,14 +2351,16 @@ mod platform {
             }
             Annotation::SolidMask { x0, y0, x1, y1, .. }
             | Annotation::Pixelate { x0, y0, x1, y1, .. } => (
-                (*x0).min(*x1),
-                (*y0).min(*y1),
-                (*x0).max(*x1),
-                (*y0).max(*y1),
+                (*x0).min(*x1) - 2,
+                (*y0).min(*y1) - 2,
+                (*x0).max(*x1) + 2,
+                (*y0).max(*y1) + 2,
             ),
-            Annotation::Step { x, y, .. } => {
-                let pad = 28;
-                (x - pad, y - pad, x + pad, y + pad)
+            Annotation::Step { x, y, number, .. } => {
+                let (hx, hy) = render::step_badge_metrics(*number, scale);
+                let pad_x = hx.ceil() as i32 + sh_pad + 4;
+                let pad_y = hy.ceil() as i32 + sh_pad + 4;
+                (x - pad_x, y - pad_y, x + pad_x, y + pad_y)
             }
         };
         min_x = min_x.clamp(0, vw);
@@ -2361,103 +2376,12 @@ mod platform {
         }
     }
 
-    unsafe fn draw_highlighter_fast(
-        dst_bits: *mut u8,
-        vw: i32,
-        vh: i32,
-        color: (u8, u8, u8),
-        width: i32,
-        points: &[(i32, i32)],
-    ) {
-        if points.is_empty() {
-            return;
-        }
-        let r = (width * 2).max(8);
-        let mut min_x = i32::MAX;
-        let mut min_y = i32::MAX;
-        let mut max_x = i32::MIN;
-        let mut max_y = i32::MIN;
-        for &(px, py) in points {
-            min_x = min_x.min(px - r);
-            min_y = min_y.min(py - r);
-            max_x = max_x.max(px + r);
-            max_y = max_y.max(py + r);
-        }
-        let bx = min_x.clamp(0, vw);
-        let by = min_y.clamp(0, vh);
-        let bw = (max_x.clamp(0, vw) - bx).max(0) as usize;
-        let bh = (max_y.clamp(0, vh) - by).max(0) as usize;
-        if bw == 0 || bh == 0 {
-            return;
-        }
-        let mask = rasterize_highlighter_mask(bx, by, bw, bh, r, points);
-        let _ = GdiFlush();
-        blend_highlighter_into_dib(
-            dst_bits,
-            vw as usize,
-            vh as usize,
-            (bx, by, bw, bh),
-            color,
-            &mask,
-        );
-    }
-
-    unsafe fn draw_arrow_gdi(
-        dc: HDC,
-        color: (u8, u8, u8),
-        width: i32,
-        x0: i32,
-        y0: i32,
-        x1: i32,
-        y1: i32,
-    ) {
-        let cr = rgb(color.0, color.1, color.2);
-        let pen = CreatePen(PS_SOLID, width.max(1), cr);
-        let prev_pen = SelectObject(dc, HGDIOBJ(pen.0));
-        let _ = MoveToEx(dc, x0, y0, None);
-        let _ = LineTo(dc, x1, y1);
-        SelectObject(dc, prev_pen);
-        let _ = DeleteObject(HGDIOBJ(pen.0));
-
-        let dx = (x1 - x0) as f64;
-        let dy = (y1 - y0) as f64;
-        let len = (dx * dx + dy * dy).sqrt();
-        if len >= 6.0 {
-            let ux = dx / len;
-            let uy = dy / len;
-            let head_len = (width as f64 * 3.5).max(12.0).min(len * 0.8);
-            let head_w = head_len * 0.55;
-            let bx = x1 as f64 - ux * head_len;
-            let by = y1 as f64 - uy * head_len;
-            let pts = [
-                POINT { x: x1, y: y1 },
-                POINT {
-                    x: (bx - uy * head_w).round() as i32,
-                    y: (by + ux * head_w).round() as i32,
-                },
-                POINT {
-                    x: (bx + uy * head_w).round() as i32,
-                    y: (by - ux * head_w).round() as i32,
-                },
-            ];
-            let brush = CreateSolidBrush(cr);
-            let pen2 = CreatePen(PS_SOLID, 1, cr);
-            let pb = SelectObject(dc, HGDIOBJ(brush.0));
-            let pp = SelectObject(dc, HGDIOBJ(pen2.0));
-            let _ = Polygon(dc, &pts);
-            SelectObject(dc, pb);
-            SelectObject(dc, pp);
-            let _ = DeleteObject(HGDIOBJ(brush.0));
-            let _ = DeleteObject(HGDIOBJ(pen2.0));
-        }
-    }
-
     struct RenderCtx {
         dc: HDC,
         dst_bits: *mut u8,
         vw: i32,
         vh: i32,
-        font: HFONT,
+        step_font: HFONT,
         scale: f32,
     }
 
@@ -2467,9 +2391,18 @@ mod platform {
             dst_bits,
             vw,
             vh,
-            font,
+            step_font,
             scale,
         } = *ctx;
+        if dst_bits.is_null() || vw <= 0 || vh <= 0 {
+            return;
+        }
+        let _ = GdiFlush();
+        let byte_len = vw as usize * vh as usize * 4;
+        let slice = std::slice::from_raw_parts_mut(dst_bits, byte_len);
+        let mut surf = BgraSurface::new(slice, vw as usize, vh as usize);
+        let stroke_shadow = ShadowStyle::stroke(scale);
+
         match ann {
             Annotation::Pen {
                 color,
@@ -2479,27 +2412,37 @@ mod platform {
                 if points.is_empty() {
                     return;
                 }
-                let pen = CreatePen(PS_SOLID, (*width).max(1), rgb(color.0, color.1, color.2));
-                let prev = SelectObject(dc, HGDIOBJ(pen.0));
-                if points.len() == 1 {
-                    let (x, y) = points[0];
-                    let _ = MoveToEx(dc, x, y, None);
-                    let _ = LineTo(dc, x + 1, y);
-                } else {
-                    let _ = MoveToEx(dc, points[0].0, points[0].1, None);
-                    for &(x, y) in &points[1..] {
-                        let _ = LineTo(dc, x, y);
-                    }
-                }
-                SelectObject(dc, prev);
-                let _ = DeleteObject(HGDIOBJ(pen.0));
+                let smoothed = render::smooth_polyline(points, false);
+                let r = ((*width as f32) * 0.5 * scale.sqrt()).max(1.0);
+                render::draw_aa_polyline(
+                    &mut surf,
+                    &smoothed,
+                    r,
+                    *color,
+                    1.0,
+                    stroke_shadow,
+                    false,
+                );
             }
             Annotation::Highlighter {
                 color,
                 width,
                 points,
             } => {
-                draw_highlighter_fast(dst_bits, vw, vh, *color, *width, points);
+                if points.is_empty() {
+                    return;
+                }
+                let smoothed = render::smooth_polyline(points, false);
+                let r = ((*width * 2).max(8) as f32) * scale.sqrt();
+                render::draw_aa_polyline(
+                    &mut surf,
+                    &smoothed,
+                    r,
+                    *color,
+                    0.44,
+                    ShadowStyle::NONE,
+                    true,
+                );
             }
             Annotation::Line {
                 color,
@@ -2509,12 +2452,18 @@ mod platform {
                 x1,
                 y1,
             } => {
-                let pen = CreatePen(PS_SOLID, (*width).max(1), rgb(color.0, color.1, color.2));
-                let prev = SelectObject(dc, HGDIOBJ(pen.0));
-                let _ = MoveToEx(dc, *x0, *y0, None);
-                let _ = LineTo(dc, *x1, *y1);
-                SelectObject(dc, prev);
-                let _ = DeleteObject(HGDIOBJ(pen.0));
+                let r = ((*width as f32) * 0.5 * scale.sqrt()).max(1.0);
+                render::draw_aa_capsule(
+                    &mut surf,
+                    *x0 as f32,
+                    *y0 as f32,
+                    *x1 as f32,
+                    *y1 as f32,
+                    r,
+                    *color,
+                    1.0,
+                    stroke_shadow,
+                );
             }
             Annotation::Arrow {
                 color,
@@ -2524,7 +2473,19 @@ mod platform {
                 x1,
                 y1,
             } => {
-                draw_arrow_gdi(dc, *color, *width, *x0, *y0, *x1, *y1);
+                let w = (*width as f32 * scale.sqrt()).max(2.0);
+                render::draw_aa_arrow(
+                    &mut surf,
+                    *x0 as f32,
+                    *y0 as f32,
+                    *x1 as f32,
+                    *y1 as f32,
+                    w,
+                    scale,
+                    *color,
+                    1.0,
+                    stroke_shadow,
+                );
             }
             Annotation::RectOutline {
                 color,
@@ -2535,14 +2496,22 @@ mod platform {
                 y1,
             } => {
                 let (lx, ly, rw, rh) = norm_rect(*x0, *y0, *x1, *y1);
-                let pen = CreatePen(PS_SOLID, (*width).max(1), rgb(color.0, color.1, color.2));
-                let hollow = GetStockObject(HOLLOW_BRUSH);
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let pb = SelectObject(dc, hollow);
-                let _ = windows::Win32::Graphics::Gdi::Rectangle(dc, lx, ly, lx + rw, ly + rh);
-                SelectObject(dc, pp);
-                SelectObject(dc, pb);
-                let _ = DeleteObject(HGDIOBJ(pen.0));
+                if rw > 0 && rh > 0 {
+                    let radius = render::rect_outline_radius(rw as f32, rh as f32, scale);
+                    let sw = (*width as f32 * scale.sqrt()).max(1.5);
+                    render::draw_aa_rounded_rect_stroke(
+                        &mut surf,
+                        lx as f32,
+                        ly as f32,
+                        (lx + rw) as f32,
+                        (ly + rh) as f32,
+                        radius,
+                        sw,
+                        *color,
+                        1.0,
+                        stroke_shadow,
+                    );
+                }
             }
             Annotation::EllipseOutline {
                 color,
@@ -2553,14 +2522,20 @@ mod platform {
                 y1,
             } => {
                 let (lx, ly, rw, rh) = norm_rect(*x0, *y0, *x1, *y1);
-                let pen = CreatePen(PS_SOLID, (*width).max(1), rgb(color.0, color.1, color.2));
-                let hollow = GetStockObject(HOLLOW_BRUSH);
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let pb = SelectObject(dc, hollow);
-                let _ = Ellipse(dc, lx, ly, lx + rw, ly + rh);
-                SelectObject(dc, pp);
-                SelectObject(dc, pb);
-                let _ = DeleteObject(HGDIOBJ(pen.0));
+                if rw > 0 && rh > 0 {
+                    let sw = (*width as f32 * scale.sqrt()).max(1.5);
+                    render::draw_aa_ellipse_stroke(
+                        &mut surf,
+                        lx as f32,
+                        ly as f32,
+                        (lx + rw) as f32,
+                        (ly + rh) as f32,
+                        sw,
+                        *color,
+                        1.0,
+                        stroke_shadow,
+                    );
+                }
             }
             Annotation::SolidMask {
                 color,
@@ -2571,18 +2546,19 @@ mod platform {
             } => {
                 let (lx, ly, rw, rh) = norm_rect(*x0, *y0, *x1, *y1);
                 if rw > 0 && rh > 0 {
-                    let brush = CreateSolidBrush(rgb(color.0, color.1, color.2));
-                    let _ = FillRect(
-                        dc,
-                        &RECT {
-                            left: lx,
-                            top: ly,
-                            right: lx + rw,
-                            bottom: ly + rh,
-                        },
-                        brush,
+                    let radius = render::mask_corner_radius(rw as f32, rh as f32, scale);
+                    render::draw_aa_rounded_rect_card(
+                        &mut surf,
+                        lx as f32,
+                        ly as f32,
+                        (lx + rw) as f32,
+                        (ly + rh) as f32,
+                        radius,
+                        *color,
+                        1.0,
+                        None,
+                        ShadowStyle::NONE,
                     );
-                    let _ = DeleteObject(HGDIOBJ(brush.0));
                 }
             }
             Annotation::Pixelate {
@@ -2595,17 +2571,15 @@ mod platform {
                 let (lx, ly, rw, rh) = norm_rect(*x0, *y0, *x1, *y1);
                 let cx = lx.clamp(0, vw);
                 let cy = ly.clamp(0, vh);
-                let cw = ((lx + rw).clamp(0, vw) - cx).max(0) as u32;
-                let ch = ((ly + rh).clamp(0, vh) - cy).max(0) as u32;
+                let cw = ((lx + rw).clamp(0, vw) - cx).max(0) as usize;
+                let ch = ((ly + rh).clamp(0, vh) - cy).max(0) as usize;
                 if cw > 0 && ch > 0 {
-                    let _ = GdiFlush();
-                    let canvas =
-                        std::slice::from_raw_parts_mut(dst_bits, vw as usize * vh as usize * 4);
-                    pixelate_bgra_buffer(
-                        canvas,
-                        vw as usize,
-                        (cx as usize, cy as usize, cw as usize, ch as usize),
+                    let radius = render::mask_corner_radius(cw as f32, ch as f32, scale);
+                    render::pixelate_bgra_rounded(
+                        &mut surf,
+                        (cx as usize, cy as usize, cw, ch),
                         *block,
+                        radius,
                     );
                 }
             }
@@ -2615,16 +2589,9 @@ mod platform {
                 x,
                 y,
             } => {
-                let r = scale_px(14, scale);
-                let brush = CreateSolidBrush(rgb(color.0, color.1, color.2));
-                let pen = CreatePen(PS_SOLID, scale_px(2, scale), rgb(255, 255, 255));
-                let pb = SelectObject(dc, HGDIOBJ(brush.0));
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let _ = Ellipse(dc, x - r, y - r, x + r, y + r);
-                SelectObject(dc, pb);
-                SelectObject(dc, pp);
-                let _ = DeleteObject(HGDIOBJ(brush.0));
-                let _ = DeleteObject(HGDIOBJ(pen.0));
+                let (bl, bt, br, bb) = render::draw_aa_step_badge(
+                    &mut surf, *x as f32, *y as f32, *number, *color, scale,
+                );
 
                 let lum = color.0 as u32 * 299 + color.1 as u32 * 587 + color.2 as u32 * 114;
                 let text_color = if lum > 155_000 {
@@ -2632,21 +2599,21 @@ mod platform {
                 } else {
                     rgb(255, 255, 255)
                 };
-                let prev_font = SelectObject(dc, HGDIOBJ(font.0));
+                let prev_font = SelectObject(dc, HGDIOBJ(step_font.0));
                 SetBkMode(dc, TRANSPARENT);
                 SetTextColor(dc, text_color);
                 let mut wide: Vec<u16> = number.to_string().encode_utf16().collect();
                 let mut tr = RECT {
-                    left: x - r,
-                    top: y - r,
-                    right: x + r,
-                    bottom: y + r,
+                    left: bl,
+                    top: bt - scale_px(1, scale),
+                    right: br,
+                    bottom: bb,
                 };
                 let _ = DrawTextW(
                     dc,
                     &mut wide,
                     &mut tr,
-                    DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
                 );
                 SelectObject(dc, prev_font);
             }
@@ -2754,7 +2721,7 @@ mod platform {
         back_bits: *mut u8,
         font: HFONT,
         small_font: HFONT,
-        gdi: CachedGdi,
+        step_font: HFONT,
         cross_cursor: HCURSOR,
         arrow_cursor: HCURSOR,
         size_all_cursor: HCURSOR,
@@ -2782,6 +2749,7 @@ mod platform {
         tb_drag_off_y: i32,
         hover_item: Option<usize>,
         hover_action: Option<usize>,
+        hover_handle: Option<DragHandle>,
         // Tool & annotation state
         active_tool: Tool,
         color_idx: usize,
@@ -2799,6 +2767,11 @@ mod platform {
         handle_drag_origin: (i32, i32),
         handle_orig_rect: (i32, i32, i32, i32),
         right_click_cancel_exit: bool,
+        // Exit confirmation modal state (shown on Esc / right-click when annotations exist)
+        confirm_exit_open: bool,
+        confirm_exit_hover: Option<ConfirmExitBtn>,
+        confirm_exit_focus: ConfirmExitBtn,
+        confirm_exit_monitor: RECT,
         start_x: i32,
         start_y: i32,
         end_x: i32,
@@ -2980,9 +2953,20 @@ mod platform {
             }
             let (sx, sy, sw, sh) = self.locked_rect?;
             if self.locked_shape != CaptureShape::Freehand {
-                let tol = self.sc(7);
+                let corner_tol = self.sc(8);
+                let pill_long = self.sc(12);
+                let pill_short = self.sc(7);
                 for (handle, hx, hy) in Self::handle_centers(sx, sy, sw, sh) {
-                    if (px - hx).abs() <= tol && (py - hy).abs() <= tol {
+                    let hit = match handle {
+                        DragHandle::N | DragHandle::S => {
+                            (px - hx).abs() <= pill_long && (py - hy).abs() <= pill_short
+                        }
+                        DragHandle::E | DragHandle::W => {
+                            (px - hx).abs() <= pill_short && (py - hy).abs() <= pill_long
+                        }
+                        _ => (px - hx).abs() <= corner_tol && (py - hy).abs() <= corner_tol,
+                    };
+                    if hit {
                         return Some(handle);
                     }
                 }
@@ -2991,6 +2975,20 @@ mod platform {
                 return Some(DragHandle::Move);
             }
             None
+        }
+
+        fn handle_index(handle: DragHandle) -> Option<usize> {
+            match handle {
+                DragHandle::NW => Some(0),
+                DragHandle::N => Some(1),
+                DragHandle::NE => Some(2),
+                DragHandle::E => Some(3),
+                DragHandle::SE => Some(4),
+                DragHandle::S => Some(5),
+                DragHandle::SW => Some(6),
+                DragHandle::W => Some(7),
+                DragHandle::Move => None,
+            }
         }
 
         fn cursor_for_handle(&self, handle: DragHandle) -> HCURSOR {
@@ -3023,11 +3021,12 @@ mod platform {
             } else {
                 cy + offset
             };
+            let pad = self.sc(16);
             RECT {
-                left: (lx - 4).clamp(0, self.vw),
-                top: (ly - 4).clamp(0, self.vh),
-                right: (lx + loupe_size + 4).clamp(0, self.vw),
-                bottom: (ly + loupe_size + footer_h + 4).clamp(0, self.vh),
+                left: (lx - pad).clamp(0, self.vw),
+                top: (ly - pad).clamp(0, self.vh),
+                right: (lx + loupe_size + pad).clamp(0, self.vw),
+                bottom: (ly + loupe_size + footer_h + pad).clamp(0, self.vh),
             }
         }
 
@@ -3160,22 +3159,47 @@ mod platform {
         }
 
         fn update_drag(&mut self, x: i32, y: i32) {
-            self.end_x = x;
-            self.end_y = y;
+            let shift = unsafe { (GetKeyState(VK_SHIFT_CODE) as u16 & 0x8000) != 0 };
+            if shift && matches!(self.active_tool, Tool::RegionRect | Tool::RegionEllipse) {
+                let (cx, cy) = render::constrain_square(self.start_x, self.start_y, x, y);
+                self.end_x = cx.clamp(0, self.vw);
+                self.end_y = cy.clamp(0, self.vh);
+            } else {
+                self.end_x = x;
+                self.end_y = y;
+            }
             let (points, spacing) = match &mut self.active_annotation {
                 Some(Annotation::Pen { points, .. } | Annotation::Highlighter { points, .. }) => {
                     (points, 2)
                 }
                 Some(
-                    Annotation::Line { x1, y1, .. }
-                    | Annotation::Arrow { x1, y1, .. }
-                    | Annotation::RectOutline { x1, y1, .. }
-                    | Annotation::EllipseOutline { x1, y1, .. }
-                    | Annotation::SolidMask { x1, y1, .. }
-                    | Annotation::Pixelate { x1, y1, .. },
+                    Annotation::Line { x0, y0, x1, y1, .. }
+                    | Annotation::Arrow { x0, y0, x1, y1, .. },
                 ) => {
-                    *x1 = x;
-                    *y1 = y;
+                    if shift {
+                        let (sx, sy) = render::snap_angle_15(*x0, *y0, x, y);
+                        *x1 = sx.clamp(0, self.vw);
+                        *y1 = sy.clamp(0, self.vh);
+                    } else {
+                        *x1 = x;
+                        *y1 = y;
+                    }
+                    return;
+                }
+                Some(
+                    Annotation::RectOutline { x0, y0, x1, y1, .. }
+                    | Annotation::EllipseOutline { x0, y0, x1, y1, .. }
+                    | Annotation::SolidMask { x0, y0, x1, y1, .. }
+                    | Annotation::Pixelate { x0, y0, x1, y1, .. },
+                ) => {
+                    if shift {
+                        let (sx, sy) = render::constrain_square(*x0, *y0, x, y);
+                        *x1 = sx.clamp(0, self.vw);
+                        *y1 = sy.clamp(0, self.vh);
+                    } else {
+                        *x1 = x;
+                        *y1 = y;
+                    }
                     return;
                 }
                 None if self.active_tool == Tool::RegionFreehand => (&mut self.freehand_pts, 3),
@@ -3267,13 +3291,15 @@ mod platform {
                     dst_bits: self.work_bits,
                     vw: self.vw,
                     vh: self.vh,
-                    font: self.font,
+                    step_font: self.step_font,
                     scale: self.scale,
                 };
                 render_annotation(&ctx, &ann);
                 let _ = GdiFlush();
                 if self.dim_background {
-                    if let Some((bx, by, bw, bh)) = annotation_bounds(&ann, self.vw, self.vh) {
+                    if let Some((bx, by, bw, bh)) =
+                        annotation_bounds(&ann, self.vw, self.vh, self.scale)
+                    {
                         let full_w = self.vw as usize;
                         let full_h = self.vh as usize;
                         let byte_len = full_w * full_h * 4;
@@ -3310,7 +3336,7 @@ mod platform {
                     dst_bits: self.work_bits,
                     vw: self.vw,
                     vh: self.vh,
-                    font: self.font,
+                    step_font: self.step_font,
                     scale: self.scale,
                 };
                 for ann in &self.annotations {
@@ -3362,6 +3388,76 @@ mod platform {
                 })
         }
 
+        fn confirm_exit_layout(&self) -> ConfirmExitLayout {
+            let m = self.confirm_exit_monitor;
+            compute_confirm_exit_layout((m.left, m.top, m.right, m.bottom), self.scale)
+        }
+
+        unsafe fn invalidate_confirm_exit_card(&self, hwnd: HWND) {
+            let layout = self.confirm_exit_layout();
+            let pad = self.sc(18);
+            invalidate_rect_clamped(
+                hwnd,
+                RECT {
+                    left: layout.card.0 - pad,
+                    top: layout.card.1 - pad,
+                    right: layout.card.2 + pad,
+                    bottom: layout.card.3 + pad,
+                },
+                self.vw,
+                self.vh,
+            );
+        }
+
+        unsafe fn open_confirm_exit(&mut self, hwnd: HWND) {
+            let _ = ReleaseCapture();
+            self.dragging = false;
+            self.tb_dragging = false;
+            self.active_handle = None;
+            self.active_annotation = None;
+            self.freehand_pts.clear();
+            self.snap_on_down = None;
+            self.right_click_cancel_exit = false;
+            self.hover_item = None;
+            self.hover_action = None;
+            self.hovered_snap = None;
+            self.phase = if self.locked_rect.is_some() {
+                SelectionPhase::Adjusting
+            } else {
+                SelectionPhase::Idle
+            };
+            self.confirm_exit_open = true;
+            self.confirm_exit_hover = None;
+            self.confirm_exit_focus = ConfirmExitBtn::Stay;
+            self.confirm_exit_monitor = self.active_monitor_client_rect();
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+
+        unsafe fn close_confirm_exit(&mut self, hwnd: HWND) {
+            self.confirm_exit_open = false;
+            self.confirm_exit_hover = None;
+            self.confirm_exit_focus = ConfirmExitBtn::Stay;
+            self.right_click_cancel_exit = false;
+            self.hover_item = self.hit_test_toolbar(self.cursor_x, self.cursor_y);
+            self.hover_action = self.hit_test_action_bar(self.cursor_x, self.cursor_y);
+            self.update_hover_snap();
+            let _ = InvalidateRect(Some(hwnd), None, false);
+        }
+
+        unsafe fn discard_and_exit(&mut self, hwnd: HWND) {
+            let _ = ReleaseCapture();
+            self.result = None;
+            let _ = DestroyWindow(hwnd);
+        }
+
+        unsafe fn request_exit(&mut self, hwnd: HWND) {
+            if should_prompt_exit_confirmation(self.annotations.len()) {
+                self.open_confirm_exit(hwnd);
+            } else {
+                self.discard_and_exit(hwnd);
+            }
+        }
+
         unsafe fn capture_monitor(&mut self, hwnd: HWND, x: i32, y: i32) {
             let Some(mon) = self.monitor_client_rect(x, y) else {
                 return;
@@ -3387,18 +3483,28 @@ mod platform {
         ((lp.0 as usize >> 16) as i16) as i32
     }
 
-    unsafe fn draw_pill_text_cached(
-        dc: HDC,
-        mut rect: RECT,
-        text: &str,
-        font: HFONT,
-        gdi: &CachedGdi,
-    ) {
-        let prev_brush = SelectObject(dc, HGDIOBJ(gdi.dark_pill_bg.0));
-        let prev_pen = SelectObject(dc, HGDIOBJ(gdi.accent_pen_1.0));
-        let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, 8, 8);
-        SelectObject(dc, prev_brush);
-        SelectObject(dc, prev_pen);
+    unsafe fn back_surface(st: &SelectorState) -> BgraSurface<'static> {
+        let byte_len = st.vw as usize * st.vh as usize * 4;
+        let slice = std::slice::from_raw_parts_mut(st.back_bits, byte_len);
+        BgraSurface::new(slice, st.vw as usize, st.vh as usize)
+    }
+
+    unsafe fn draw_pill_text(st: &SelectorState, dc: HDC, mut rect: RECT, text: &str, font: HFONT) {
+        let _ = GdiFlush();
+        let mut surf = back_surface(st);
+        let radius = ((rect.bottom - rect.top) as f32 * 0.42).min(8.0 * st.scale);
+        render::draw_aa_rounded_rect_card(
+            &mut surf,
+            rect.left as f32,
+            rect.top as f32,
+            rect.right as f32,
+            rect.bottom as f32,
+            radius,
+            (22, 22, 28),
+            0.94,
+            Some(((82, 82, 96), 1.0, 0.9)),
+            ShadowStyle::pill(st.scale),
+        );
 
         let prev_font = SelectObject(dc, HGDIOBJ(font.0));
         SetBkMode(dc, TRANSPARENT);
@@ -3408,7 +3514,7 @@ mod platform {
             dc,
             &mut wide,
             &mut rect,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
         SelectObject(dc, prev_font);
     }
@@ -3455,6 +3561,7 @@ mod platform {
         old_hover: Option<usize>,
         old_snap: Option<(i32, i32, i32, i32)>,
         old_hover_action: Option<usize>,
+        old_hover_handle: Option<DragHandle>,
     ) {
         let vw = st.vw;
         let vh = st.vh;
@@ -3490,16 +3597,17 @@ mod platform {
         }
         if old_snap != st.hovered_snap {
             let min_pill_w = st.sc(260);
+            let pad = st.sc(14);
             if let Some(r) = old_snap {
-                invalidate_window_border(hwnd, r, vw, vh, 8, min_pill_w);
+                invalidate_window_border(hwnd, r, vw, vh, pad, min_pill_w);
             }
             if let Some(r) = st.hovered_snap {
-                invalidate_window_border(hwnd, r, vw, vh, 8, min_pill_w);
+                invalidate_window_border(hwnd, r, vw, vh, pad, min_pill_w);
             }
         }
         if old_hover != st.hover_item {
             let tr = st.toolbar_rect();
-            let tip_pad = st.sc(34);
+            let tip_pad = st.sc(38);
             invalidate_rect_clamped(
                 hwnd,
                 RECT {
@@ -3514,7 +3622,7 @@ mod platform {
         }
         if old_hover_action != st.hover_action {
             if let Some(ab) = st.action_bar_rect() {
-                let tip_pad = st.sc(30);
+                let tip_pad = st.sc(34);
                 invalidate_rect_clamped(
                     hwnd,
                     RECT {
@@ -3528,20 +3636,77 @@ mod platform {
                 );
             }
         }
+        if old_hover_handle != st.hover_handle {
+            if let Some((sx, sy, sw, sh)) = st.locked_rect {
+                let pad = st.sc(18);
+                invalidate_rect_clamped(
+                    hwnd,
+                    RECT {
+                        left: sx - pad,
+                        top: sy - pad,
+                        right: sx + sw + pad,
+                        bottom: sy + sh + pad,
+                    },
+                    vw,
+                    vh,
+                );
+            }
+        }
     }
 
     unsafe fn paint_action_bar(st: &SelectorState, target_dc: HDC) {
         let Some(ab) = st.action_bar_rect() else {
             return;
         };
-        let pb = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_bg.0));
-        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_border.0));
-        let radius = st.sc(8);
-        let _ = RoundRect(
-            target_dc, ab.left, ab.top, ab.right, ab.bottom, radius, radius,
-        );
-        SelectObject(target_dc, pb);
-        SelectObject(target_dc, pp);
+        let _ = GdiFlush();
+        {
+            let mut surf = back_surface(st);
+            render::draw_aa_rounded_rect_card(
+                &mut surf,
+                ab.left as f32,
+                ab.top as f32,
+                ab.right as f32,
+                ab.bottom as f32,
+                9.0 * st.scale,
+                (24, 24, 30),
+                0.96,
+                Some(((76, 76, 88), 1.0, 0.95)),
+                ShadowStyle::card(st.scale),
+            );
+
+            for (i, def) in ACTION_BAR_ITEMS.iter().enumerate() {
+                let Some(r) = st.action_bar_item_rect(i) else {
+                    continue;
+                };
+                let hovered = st.hover_action == Some(i);
+                if def.is_primary || hovered {
+                    let (fill, border) = if def.is_primary {
+                        (
+                            if hovered {
+                                (59, 130, 246)
+                            } else {
+                                (37, 99, 235)
+                            },
+                            Some(((96, 165, 250), 1.0, 0.9)),
+                        )
+                    } else {
+                        ((52, 52, 64), Some(((86, 86, 100), 1.0, 0.85)))
+                    };
+                    render::draw_aa_rounded_rect_card(
+                        &mut surf,
+                        r.left as f32,
+                        r.top as f32,
+                        r.right as f32,
+                        r.bottom as f32,
+                        6.0 * st.scale,
+                        fill,
+                        1.0,
+                        border,
+                        ShadowStyle::NONE,
+                    );
+                }
+            }
+        }
 
         let prev_font = SelectObject(target_dc, HGDIOBJ(st.small_font.0));
         SetBkMode(target_dc, TRANSPARENT);
@@ -3549,29 +3714,6 @@ mod platform {
             let Some(mut r) = st.action_bar_item_rect(i) else {
                 continue;
             };
-            let hovered = st.hover_action == Some(i);
-            if def.is_primary || hovered {
-                let fill = if def.is_primary {
-                    if hovered {
-                        st.gdi.save_hover_bg
-                    } else {
-                        st.gdi.save_bg
-                    }
-                } else {
-                    st.gdi.hover_bg
-                };
-                let border = if def.is_primary {
-                    st.gdi.save_border
-                } else {
-                    st.gdi.hover_border
-                };
-                let fb = SelectObject(target_dc, HGDIOBJ(fill.0));
-                let fp = SelectObject(target_dc, HGDIOBJ(border.0));
-                let br = st.sc(5);
-                let _ = RoundRect(target_dc, r.left, r.top, r.right, r.bottom, br, br);
-                SelectObject(target_dc, fb);
-                SelectObject(target_dc, fp);
-            }
             let txt_color = if def.is_primary {
                 rgb(255, 255, 255)
             } else if def.action.is_none() {
@@ -3585,7 +3727,7 @@ mod platform {
                 target_dc,
                 &mut wide,
                 &mut r,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
         }
         SelectObject(target_dc, prev_font);
@@ -3605,7 +3747,8 @@ mod platform {
                 } else {
                     (ab.top - tip_h - tip_gap).max(4)
                 };
-                draw_pill_text_cached(
+                draw_pill_text(
+                    st,
                     target_dc,
                     RECT {
                         left: tip_left,
@@ -3615,7 +3758,6 @@ mod platform {
                     },
                     tip,
                     st.small_font,
-                    &st.gdi,
                 );
             }
         }
@@ -3623,329 +3765,480 @@ mod platform {
 
     unsafe fn draw_toolbar_icon(
         dc: HDC,
+        surf: &mut BgraSurface<'_>,
         item: ToolbarItem,
         r: RECT,
         active: bool,
         st: &SelectorState,
     ) {
-        let cx = (r.left + r.right) / 2;
-        let cy = (r.top + r.bottom) / 2;
-        let s = |px: i32| st.sc(px);
-        let fg = if active {
-            rgb(255, 255, 255)
+        let cx = (r.left + r.right) as f32 * 0.5;
+        let cy = (r.top + r.bottom) as f32 * 0.5;
+        let sc = st.scale;
+        let fg: (u8, u8, u8) = if active {
+            (255, 255, 255)
         } else {
-            rgb(228, 228, 231)
+            (228, 228, 234)
         };
-        let pen = CreatePen(PS_SOLID, s(1), fg);
-        let hollow = GetStockObject(HOLLOW_BRUSH);
+        let accent: (u8, u8, u8) = if active {
+            (191, 219, 254)
+        } else {
+            (96, 165, 250)
+        };
+        let sw = (1.5 * sc).max(1.25);
+        let sr = sw * 0.5;
 
         match item {
             ToolbarItem::Grip => {
-                let dot = CreateSolidBrush(rgb(113, 113, 122));
-                let dot_sz = s(2);
-                for gy in [-6, 0, 6] {
-                    for gx in [-2, 2] {
-                        let ox = cx + (gx as f32 * st.scale).round() as i32;
-                        let oy = cy + (gy as f32 * st.scale).round() as i32;
-                        let _ = FillRect(
-                            dc,
-                            &RECT {
-                                left: ox,
-                                top: oy,
-                                right: ox + dot_sz,
-                                bottom: oy + dot_sz,
-                            },
-                            dot,
+                for gy in [-4.5f32, 0.0, 4.5] {
+                    for gx in [-2.0f32, 2.0] {
+                        render::draw_aa_circle(
+                            surf,
+                            cx + gx * sc,
+                            cy + gy * sc,
+                            1.1 * sc,
+                            (113, 113, 126),
+                            0.95,
+                            None,
+                            ShadowStyle::NONE,
                         );
                     }
                 }
-                let _ = DeleteObject(HGDIOBJ(dot.0));
             }
             ToolbarItem::Sep => {
-                let sep = CreateSolidBrush(rgb(63, 63, 70));
-                let pad = s(4);
-                let _ = FillRect(
-                    dc,
-                    &RECT {
-                        left: cx,
-                        top: r.top + pad,
-                        right: cx + s(1),
-                        bottom: r.bottom - pad,
-                    },
-                    sep,
+                let pad = 5.0 * sc;
+                render::draw_aa_capsule(
+                    surf,
+                    cx,
+                    r.top as f32 + pad,
+                    cx,
+                    r.bottom as f32 - pad,
+                    0.55 * sc,
+                    (72, 72, 84),
+                    0.9,
+                    ShadowStyle::NONE,
                 );
-                let _ = DeleteObject(HGDIOBJ(sep.0));
             }
             ToolbarItem::ColorSwatch(idx) => {
                 let c = COLOR_PALETTE[idx];
                 let selected = st.color_idx == idx;
                 if selected {
-                    let ring_r = s(8);
-                    let ring_pen = CreatePen(PS_SOLID, s(2), rgb(96, 165, 250));
-                    let pr = SelectObject(dc, HGDIOBJ(ring_pen.0));
-                    let pb = SelectObject(dc, hollow);
-                    let _ = Ellipse(dc, cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r);
-                    SelectObject(dc, pr);
-                    SelectObject(dc, pb);
-                    let _ = DeleteObject(HGDIOBJ(ring_pen.0));
+                    render::draw_aa_circle(
+                        surf,
+                        cx,
+                        cy,
+                        7.8 * sc,
+                        (0, 0, 0),
+                        0.0,
+                        Some(((96, 165, 250), 1.8 * sc, 1.0)),
+                        ShadowStyle::NONE,
+                    );
                 }
-                let sw_r = s(5);
-                let sw_brush = CreateSolidBrush(rgb(c.0, c.1, c.2));
-                let sw_pen = CreatePen(PS_SOLID, 1, rgb(82, 82, 91));
-                let pb = SelectObject(dc, HGDIOBJ(sw_brush.0));
-                let pp = SelectObject(dc, HGDIOBJ(sw_pen.0));
-                let _ = Ellipse(dc, cx - sw_r, cy - sw_r, cx + sw_r, cy + sw_r);
-                SelectObject(dc, pb);
-                SelectObject(dc, pp);
-                let _ = DeleteObject(HGDIOBJ(sw_brush.0));
-                let _ = DeleteObject(HGDIOBJ(sw_pen.0));
+                render::draw_aa_circle(
+                    surf,
+                    cx,
+                    cy,
+                    5.0 * sc,
+                    (c.0, c.1, c.2),
+                    1.0,
+                    Some(((255, 255, 255), 0.9 * sc, 0.25)),
+                    ShadowStyle::NONE,
+                );
             }
             ToolbarItem::StrokeCycle => {
-                let d = s((st.current_stroke() / 2 + 2).clamp(2, 7));
-                let br = CreateSolidBrush(fg);
-                let pb = SelectObject(dc, HGDIOBJ(br.0));
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let _ = Ellipse(dc, cx - d, cy - d, cx + d, cy + d);
-                SelectObject(dc, pb);
-                SelectObject(dc, pp);
-                let _ = DeleteObject(HGDIOBJ(br.0));
+                let d = ((st.current_stroke() as f32 * 0.45 + 2.0).clamp(2.2, 6.2)) * sc;
+                render::draw_aa_circle(surf, cx, cy, d, fg, 1.0, None, ShadowStyle::NONE);
             }
-            ToolbarItem::ToolBtn(tool, _) => {
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let pb = SelectObject(dc, hollow);
-                match tool {
-                    Tool::RegionRect => {
-                        let _ = windows::Win32::Graphics::Gdi::Rectangle(
-                            dc,
-                            cx - 7,
-                            cy - 5,
-                            cx + 7,
-                            cy + 5,
+            ToolbarItem::ToolBtn(tool, _) => match tool {
+                Tool::RegionRect => {
+                    render::draw_aa_rounded_rect_stroke(
+                        surf,
+                        cx - 6.5 * sc,
+                        cy - 4.8 * sc,
+                        cx + 6.5 * sc,
+                        cy + 4.8 * sc,
+                        1.8 * sc,
+                        sw,
+                        fg,
+                        0.95,
+                        ShadowStyle::NONE,
+                    );
+                    for (hx, hy) in [(-6.5, -4.8), (6.5, -4.8), (-6.5, 4.8), (6.5, 4.8)] {
+                        render::draw_aa_circle(
+                            surf,
+                            cx + hx * sc,
+                            cy + hy * sc,
+                            1.8 * sc,
+                            accent,
+                            1.0,
+                            None,
+                            ShadowStyle::NONE,
                         );
-                        let handle = CreateSolidBrush(rgb(96, 165, 250));
-                        for (hx, hy) in [(-7, -5), (7, -5), (-7, 5), (7, 5)] {
-                            let _ = FillRect(
-                                dc,
-                                &RECT {
-                                    left: cx + hx - 1,
-                                    top: cy + hy - 1,
-                                    right: cx + hx + 2,
-                                    bottom: cy + hy + 2,
-                                },
-                                handle,
-                            );
-                        }
-                        let _ = DeleteObject(HGDIOBJ(handle.0));
-                    }
-                    Tool::RegionEllipse => {
-                        let _ = Ellipse(dc, cx - 7, cy - 5, cx + 7, cy + 5);
-                        let handle = CreateSolidBrush(rgb(96, 165, 250));
-                        for (hx, hy) in [(0, -5), (0, 5), (-7, 0), (7, 0)] {
-                            let _ = FillRect(
-                                dc,
-                                &RECT {
-                                    left: cx + hx - 1,
-                                    top: cy + hy - 1,
-                                    right: cx + hx + 2,
-                                    bottom: cy + hy + 2,
-                                },
-                                handle,
-                            );
-                        }
-                        let _ = DeleteObject(HGDIOBJ(handle.0));
-                    }
-                    Tool::RegionFreehand => {
-                        let pts = [
-                            POINT {
-                                x: cx - 6,
-                                y: cy + 4,
-                            },
-                            POINT {
-                                x: cx - 7,
-                                y: cy - 3,
-                            },
-                            POINT {
-                                x: cx - 1,
-                                y: cy - 6,
-                            },
-                            POINT {
-                                x: cx + 6,
-                                y: cy - 2,
-                            },
-                            POINT {
-                                x: cx + 2,
-                                y: cy + 2,
-                            },
-                            POINT {
-                                x: cx + 6,
-                                y: cy + 5,
-                            },
-                        ];
-                        let _ = Polygon(dc, &pts);
-                    }
-                    Tool::Pen => {
-                        let _ = MoveToEx(dc, cx - 6, cy + 6, None);
-                        let _ = LineTo(dc, cx - 2, cy + 5);
-                        let _ = LineTo(dc, cx + 6, cy - 3);
-                        let _ = LineTo(dc, cx + 3, cy - 6);
-                        let _ = LineTo(dc, cx - 5, cy + 2);
-                        let _ = LineTo(dc, cx - 6, cy + 6);
-                    }
-                    Tool::Highlighter => {
-                        let hi = CreateSolidBrush(rgb(250, 204, 21));
-                        let _ = FillRect(
-                            dc,
-                            &RECT {
-                                left: cx - 6,
-                                top: cy + 3,
-                                right: cx + 6,
-                                bottom: cy + 6,
-                            },
-                            hi,
-                        );
-                        let _ = DeleteObject(HGDIOBJ(hi.0));
-                        let _ = MoveToEx(dc, cx - 4, cy + 2, None);
-                        let _ = LineTo(dc, cx + 3, cy - 5);
-                        let _ = LineTo(dc, cx + 6, cy - 2);
-                        let _ = LineTo(dc, cx - 1, cy + 3);
-                    }
-                    Tool::Line => {
-                        let _ = MoveToEx(dc, cx - 6, cy + 5, None);
-                        let _ = LineTo(dc, cx + 6, cy - 5);
-                    }
-                    Tool::Arrow => {
-                        let _ = MoveToEx(dc, cx - 6, cy + 5, None);
-                        let _ = LineTo(dc, cx + 5, cy - 5);
-                        let _ = MoveToEx(dc, cx, cy - 5, None);
-                        let _ = LineTo(dc, cx + 5, cy - 5);
-                        let _ = LineTo(dc, cx + 5, cy);
-                    }
-                    Tool::RectOutline => {
-                        let thick = CreatePen(PS_SOLID, 2, fg);
-                        let pt2 = SelectObject(dc, HGDIOBJ(thick.0));
-                        let _ = windows::Win32::Graphics::Gdi::Rectangle(
-                            dc,
-                            cx - 6,
-                            cy - 5,
-                            cx + 6,
-                            cy + 5,
-                        );
-                        SelectObject(dc, pt2);
-                        let _ = DeleteObject(HGDIOBJ(thick.0));
-                    }
-                    Tool::EllipseOutline => {
-                        let thick = CreatePen(PS_SOLID, 2, fg);
-                        let pt2 = SelectObject(dc, HGDIOBJ(thick.0));
-                        let _ = Ellipse(dc, cx - 6, cy - 5, cx + 6, cy + 5);
-                        SelectObject(dc, pt2);
-                        let _ = DeleteObject(HGDIOBJ(thick.0));
-                    }
-                    Tool::StepNumber => {
-                        let badge = CreateSolidBrush(rgb(59, 130, 246));
-                        let b2 = SelectObject(dc, HGDIOBJ(badge.0));
-                        let _ = Ellipse(dc, cx - 7, cy - 7, cx + 7, cy + 7);
-                        SelectObject(dc, b2);
-                        let _ = DeleteObject(HGDIOBJ(badge.0));
-                        let pf = SelectObject(dc, HGDIOBJ(st.small_font.0));
-                        SetBkMode(dc, TRANSPARENT);
-                        SetTextColor(dc, rgb(255, 255, 255));
-                        let mut wide: Vec<u16> = "1".encode_utf16().collect();
-                        let mut tr = RECT {
-                            left: cx - 7,
-                            top: cy - 7,
-                            right: cx + 7,
-                            bottom: cy + 7,
-                        };
-                        let _ = DrawTextW(
-                            dc,
-                            &mut wide,
-                            &mut tr,
-                            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
-                        );
-                        SelectObject(dc, pf);
-                    }
-                    Tool::PixelateMask => {
-                        let light = CreateSolidBrush(rgb(212, 212, 216));
-                        let dark = CreateSolidBrush(rgb(82, 82, 91));
-                        for gy in 0..3 {
-                            for gx in 0..3 {
-                                let br = if (gx + gy) % 2 == 0 { light } else { dark };
-                                let _ = FillRect(
-                                    dc,
-                                    &RECT {
-                                        left: cx - 6 + gx * 4,
-                                        top: cy - 6 + gy * 4,
-                                        right: cx - 2 + gx * 4,
-                                        bottom: cy - 2 + gy * 4,
-                                    },
-                                    br,
-                                );
-                            }
-                        }
-                        let _ = DeleteObject(HGDIOBJ(light.0));
-                        let _ = DeleteObject(HGDIOBJ(dark.0));
-                    }
-                    Tool::SolidMask => {
-                        let br = CreateSolidBrush(fg);
-                        let _ = FillRect(
-                            dc,
-                            &RECT {
-                                left: cx - 6,
-                                top: cy - 5,
-                                right: cx + 6,
-                                bottom: cy + 5,
-                            },
-                            br,
-                        );
-                        let _ = DeleteObject(HGDIOBJ(br.0));
                     }
                 }
-                SelectObject(dc, pp);
-                SelectObject(dc, pb);
-            }
+                Tool::RegionEllipse => {
+                    render::draw_aa_ellipse_stroke(
+                        surf,
+                        cx - 6.8 * sc,
+                        cy - 5.0 * sc,
+                        cx + 6.8 * sc,
+                        cy + 5.0 * sc,
+                        sw,
+                        fg,
+                        0.95,
+                        ShadowStyle::NONE,
+                    );
+                    for (hx, hy) in [(0.0, -5.0), (0.0, 5.0), (-6.8, 0.0), (6.8, 0.0)] {
+                        render::draw_aa_circle(
+                            surf,
+                            cx + hx * sc,
+                            cy + hy * sc,
+                            1.7 * sc,
+                            accent,
+                            1.0,
+                            None,
+                            ShadowStyle::NONE,
+                        );
+                    }
+                }
+                Tool::RegionFreehand => {
+                    let raw = [
+                        (cx - 5.5 * sc, cy + 4.2 * sc),
+                        (cx - 6.8 * sc, cy - 2.4 * sc),
+                        (cx - 0.8 * sc, cy - 5.8 * sc),
+                        (cx + 6.2 * sc, cy - 2.2 * sc),
+                        (cx + 2.8 * sc, cy + 1.8 * sc),
+                        (cx + 5.8 * sc, cy + 4.8 * sc),
+                    ];
+                    render::draw_aa_polygon_stroke(
+                        surf,
+                        &raw,
+                        true,
+                        sw,
+                        fg,
+                        0.95,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::Pen => {
+                    let wave = [
+                        (cx - 6.5 * sc, cy + 4.5 * sc),
+                        (cx - 3.0 * sc, cy + 1.5 * sc),
+                        (cx + 0.5 * sc, cy + 5.0 * sc),
+                        (cx + 4.5 * sc, cy + 2.0 * sc),
+                    ];
+                    render::draw_aa_polyline(
+                        surf,
+                        &wave,
+                        sr * 0.9,
+                        accent,
+                        0.95,
+                        ShadowStyle::NONE,
+                        false,
+                    );
+                    render::draw_aa_capsule(
+                        surf,
+                        cx - 2.0 * sc,
+                        cy + 1.0 * sc,
+                        cx + 5.5 * sc,
+                        cy - 6.0 * sc,
+                        1.4 * sc,
+                        fg,
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::Highlighter => {
+                    render::draw_aa_capsule(
+                        surf,
+                        cx - 5.5 * sc,
+                        cy + 4.5 * sc,
+                        cx + 5.5 * sc,
+                        cy + 4.5 * sc,
+                        2.1 * sc,
+                        (250, 204, 21),
+                        0.9,
+                        ShadowStyle::NONE,
+                    );
+                    render::draw_aa_capsule(
+                        surf,
+                        cx - 2.5 * sc,
+                        cy + 2.5 * sc,
+                        cx + 4.5 * sc,
+                        cy - 4.8 * sc,
+                        1.8 * sc,
+                        fg,
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::Line => {
+                    render::draw_aa_capsule(
+                        surf,
+                        cx - 5.5 * sc,
+                        cy + 4.8 * sc,
+                        cx + 5.5 * sc,
+                        cy - 4.8 * sc,
+                        sr * 1.1,
+                        fg,
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
+                    render::draw_aa_circle(
+                        surf,
+                        cx - 5.5 * sc,
+                        cy + 4.8 * sc,
+                        1.6 * sc,
+                        accent,
+                        1.0,
+                        None,
+                        ShadowStyle::NONE,
+                    );
+                    render::draw_aa_circle(
+                        surf,
+                        cx + 5.5 * sc,
+                        cy - 4.8 * sc,
+                        1.6 * sc,
+                        accent,
+                        1.0,
+                        None,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::Arrow => {
+                    render::draw_aa_arrow(
+                        surf,
+                        cx - 5.8 * sc,
+                        cy + 5.2 * sc,
+                        cx + 6.0 * sc,
+                        cy - 5.4 * sc,
+                        1.8 * sc,
+                        sc * 0.55,
+                        fg,
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::RectOutline => {
+                    render::draw_aa_rounded_rect_stroke(
+                        surf,
+                        cx - 6.2 * sc,
+                        cy - 4.8 * sc,
+                        cx + 6.2 * sc,
+                        cy + 4.8 * sc,
+                        2.5 * sc,
+                        1.8 * sc,
+                        fg,
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::EllipseOutline => {
+                    render::draw_aa_ellipse_stroke(
+                        surf,
+                        cx - 6.4 * sc,
+                        cy - 4.8 * sc,
+                        cx + 6.4 * sc,
+                        cy + 4.8 * sc,
+                        1.8 * sc,
+                        fg,
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
+                }
+                Tool::StepNumber => {
+                    let badge_fill = if active {
+                        (255, 255, 255)
+                    } else {
+                        (59, 130, 246)
+                    };
+                    let badge_ring = if active {
+                        (191, 219, 254)
+                    } else {
+                        (255, 255, 255)
+                    };
+                    render::draw_aa_circle(
+                        surf,
+                        cx,
+                        cy,
+                        7.0 * sc,
+                        badge_fill,
+                        1.0,
+                        Some((badge_ring, 1.3 * sc, 0.95)),
+                        ShadowStyle::NONE,
+                    );
+                    let pf = SelectObject(dc, HGDIOBJ(st.small_font.0));
+                    SetBkMode(dc, TRANSPARENT);
+                    SetTextColor(
+                        dc,
+                        if active {
+                            rgb(37, 99, 235)
+                        } else {
+                            rgb(255, 255, 255)
+                        },
+                    );
+                    let mut wide: Vec<u16> = "1".encode_utf16().collect();
+                    let ir = (7.0 * sc).ceil() as i32;
+                    let mut tr = RECT {
+                        left: cx as i32 - ir,
+                        top: cy as i32 - ir,
+                        right: cx as i32 + ir,
+                        bottom: cy as i32 + ir,
+                    };
+                    let _ = DrawTextW(
+                        dc,
+                        &mut wide,
+                        &mut tr,
+                        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                    );
+                    SelectObject(dc, pf);
+                }
+                Tool::PixelateMask => {
+                    let cell = 3.8 * sc;
+                    let ox = cx - cell * 1.5;
+                    let oy = cy - cell * 1.5;
+                    for gy in 0..3 {
+                        for gx in 0..3 {
+                            let c = if (gx + gy) % 2 == 0 {
+                                (224, 224, 232)
+                            } else {
+                                (92, 92, 104)
+                            };
+                            let l = ox + gx as f32 * cell + 0.4 * sc;
+                            let t = oy + gy as f32 * cell + 0.4 * sc;
+                            render::draw_aa_rounded_rect_card(
+                                surf,
+                                l,
+                                t,
+                                l + cell - 0.8 * sc,
+                                t + cell - 0.8 * sc,
+                                0.8 * sc,
+                                c,
+                                1.0,
+                                None,
+                                ShadowStyle::NONE,
+                            );
+                        }
+                    }
+                }
+                Tool::SolidMask => {
+                    render::draw_aa_rounded_rect_card(
+                        surf,
+                        cx - 6.2 * sc,
+                        cy - 4.8 * sc,
+                        cx + 6.2 * sc,
+                        cy + 4.8 * sc,
+                        2.2 * sc,
+                        fg,
+                        0.95,
+                        None,
+                        ShadowStyle::NONE,
+                    );
+                }
+            },
             ToolbarItem::Undo => {
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let _ = MoveToEx(dc, cx + 5, cy + 4, None);
-                let _ = LineTo(dc, cx + 5, cy - 2);
-                let _ = LineTo(dc, cx - 5, cy - 2);
-                let _ = MoveToEx(dc, cx - 1, cy - 6, None);
-                let _ = LineTo(dc, cx - 5, cy - 2);
-                let _ = LineTo(dc, cx - 1, cy + 2);
-                SelectObject(dc, pp);
+                let pts = [
+                    (cx + 4.2 * sc, cy + 4.2 * sc),
+                    (cx + 5.2 * sc, cy + 0.5 * sc),
+                    (cx + 2.5 * sc, cy - 2.2 * sc),
+                    (cx - 4.8 * sc, cy - 2.2 * sc),
+                ];
+                render::draw_aa_polyline(surf, &pts, sr, fg, 1.0, ShadowStyle::NONE, false);
+                render::draw_aa_capsule(
+                    surf,
+                    cx - 4.8 * sc,
+                    cy - 2.2 * sc,
+                    cx - 1.5 * sc,
+                    cy - 5.4 * sc,
+                    sr,
+                    fg,
+                    1.0,
+                    ShadowStyle::NONE,
+                );
+                render::draw_aa_capsule(
+                    surf,
+                    cx - 4.8 * sc,
+                    cy - 2.2 * sc,
+                    cx - 1.5 * sc,
+                    cy + 1.0 * sc,
+                    sr,
+                    fg,
+                    1.0,
+                    ShadowStyle::NONE,
+                );
             }
             ToolbarItem::Clear => {
-                let pp = SelectObject(dc, HGDIOBJ(pen.0));
-                let _ = MoveToEx(dc, cx - 6, cy - 4, None);
-                let _ = LineTo(dc, cx + 6, cy - 4);
-                let _ = MoveToEx(dc, cx - 4, cy - 4, None);
-                let _ = LineTo(dc, cx - 3, cy + 6);
-                let _ = LineTo(dc, cx + 3, cy + 6);
-                let _ = LineTo(dc, cx + 4, cy - 4);
-                let _ = MoveToEx(dc, cx - 2, cy - 6, None);
-                let _ = LineTo(dc, cx + 2, cy - 6);
-                SelectObject(dc, pp);
+                render::draw_aa_capsule(
+                    surf,
+                    cx - 5.8 * sc,
+                    cy - 3.6 * sc,
+                    cx + 5.8 * sc,
+                    cy - 3.6 * sc,
+                    sr,
+                    fg,
+                    1.0,
+                    ShadowStyle::NONE,
+                );
+                render::draw_aa_capsule(
+                    surf,
+                    cx - 2.2 * sc,
+                    cy - 5.8 * sc,
+                    cx + 2.2 * sc,
+                    cy - 5.8 * sc,
+                    sr,
+                    fg,
+                    1.0,
+                    ShadowStyle::NONE,
+                );
+                let body = [
+                    (cx - 4.0 * sc, cy - 3.2 * sc),
+                    (cx - 3.2 * sc, cy + 5.4 * sc),
+                    (cx + 3.2 * sc, cy + 5.4 * sc),
+                    (cx + 4.0 * sc, cy - 3.2 * sc),
+                ];
+                render::draw_aa_polyline(surf, &body, sr, fg, 1.0, ShadowStyle::NONE, false);
             }
             ToolbarItem::CaptureMonitor => {
-                let ok_pen = CreatePen(PS_SOLID, 2, rgb(74, 222, 128));
-                let pp = SelectObject(dc, HGDIOBJ(ok_pen.0));
-                let _ = MoveToEx(dc, cx - 6, cy, None);
-                let _ = LineTo(dc, cx - 2, cy + 4);
-                let _ = LineTo(dc, cx + 6, cy - 4);
-                SelectObject(dc, pp);
-                let _ = DeleteObject(HGDIOBJ(ok_pen.0));
+                let pts = [
+                    (cx - 5.5 * sc, cy + 0.2 * sc),
+                    (cx - 1.6 * sc, cy + 4.2 * sc),
+                    (cx + 5.8 * sc, cy - 4.2 * sc),
+                ];
+                render::draw_aa_polyline(
+                    surf,
+                    &pts,
+                    1.1 * sc,
+                    (74, 222, 128),
+                    1.0,
+                    ShadowStyle::NONE,
+                    false,
+                );
             }
             ToolbarItem::Cancel => {
-                let x_pen = CreatePen(PS_SOLID, 2, rgb(248, 113, 113));
-                let pp = SelectObject(dc, HGDIOBJ(x_pen.0));
-                let _ = MoveToEx(dc, cx - 5, cy - 5, None);
-                let _ = LineTo(dc, cx + 5, cy + 5);
-                let _ = MoveToEx(dc, cx + 5, cy - 5, None);
-                let _ = LineTo(dc, cx - 5, cy + 5);
-                SelectObject(dc, pp);
-                let _ = DeleteObject(HGDIOBJ(x_pen.0));
+                let c = (248, 113, 113);
+                render::draw_aa_capsule(
+                    surf,
+                    cx - 4.6 * sc,
+                    cy - 4.6 * sc,
+                    cx + 4.6 * sc,
+                    cy + 4.6 * sc,
+                    1.05 * sc,
+                    c,
+                    1.0,
+                    ShadowStyle::NONE,
+                );
+                render::draw_aa_capsule(
+                    surf,
+                    cx + 4.6 * sc,
+                    cy - 4.6 * sc,
+                    cx - 4.6 * sc,
+                    cy + 4.6 * sc,
+                    1.05 * sc,
+                    c,
+                    1.0,
+                    ShadowStyle::NONE,
+                );
             }
         }
-        let _ = DeleteObject(HGDIOBJ(pen.0));
     }
 
     unsafe fn measure_text_width(dc: HDC, text: &str, font: HFONT) -> i32 {
@@ -3979,41 +4272,50 @@ mod platform {
 
     unsafe fn paint_toolbar(st: &SelectorState, target_dc: HDC) {
         let tr = st.toolbar_rect();
-        let pb = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_bg.0));
-        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_border.0));
-        let radius = st.sc(10);
-        let _ = RoundRect(
-            target_dc, tr.left, tr.top, tr.right, tr.bottom, radius, radius,
-        );
-        SelectObject(target_dc, pb);
-        SelectObject(target_dc, pp);
+        let _ = GdiFlush();
+        {
+            let mut surf = back_surface(st);
+            render::draw_aa_rounded_rect_card(
+                &mut surf,
+                tr.left as f32,
+                tr.top as f32,
+                tr.right as f32,
+                tr.bottom as f32,
+                11.0 * st.scale,
+                (24, 24, 30),
+                0.96,
+                Some(((76, 76, 88), 1.0, 0.95)),
+                ShadowStyle::card(st.scale),
+            );
 
-        for (i, &item) in TOOLBAR_ITEMS.iter().enumerate() {
-            let r = st.toolbar_item_rect(i);
-            let active = matches!(item, ToolbarItem::ToolBtn(t, _) if t == st.active_tool);
-            let hovered =
-                st.hover_item == Some(i) && !matches!(item, ToolbarItem::Sep | ToolbarItem::Grip);
+            for (i, &item) in TOOLBAR_ITEMS.iter().enumerate() {
+                let r = st.toolbar_item_rect(i);
+                let active = matches!(item, ToolbarItem::ToolBtn(t, _) if t == st.active_tool);
+                let hovered = st.hover_item == Some(i)
+                    && !matches!(item, ToolbarItem::Sep | ToolbarItem::Grip);
 
-            if active || hovered {
-                let fill = if active {
-                    st.gdi.active_bg
-                } else {
-                    st.gdi.hover_bg
-                };
-                let bp = if active {
-                    st.gdi.active_border
-                } else {
-                    st.gdi.hover_border
-                };
-                let fb = SelectObject(target_dc, HGDIOBJ(fill.0));
-                let fp = SelectObject(target_dc, HGDIOBJ(bp.0));
-                let br = st.sc(6);
-                let _ = RoundRect(target_dc, r.left, r.top, r.right, r.bottom, br, br);
-                SelectObject(target_dc, fb);
-                SelectObject(target_dc, fp);
+                if active || hovered {
+                    let (fill, border) = if active {
+                        ((37, 99, 235), Some(((96, 165, 250), 1.0, 0.95)))
+                    } else {
+                        ((52, 52, 64), Some(((86, 86, 100), 1.0, 0.85)))
+                    };
+                    render::draw_aa_rounded_rect_card(
+                        &mut surf,
+                        r.left as f32,
+                        r.top as f32,
+                        r.right as f32,
+                        r.bottom as f32,
+                        7.0 * st.scale,
+                        fill,
+                        1.0,
+                        border,
+                        ShadowStyle::NONE,
+                    );
+                }
+
+                draw_toolbar_icon(target_dc, &mut surf, item, r, active, st);
             }
-
-            draw_toolbar_icon(target_dc, item, r, active, st);
         }
 
         if let Some(idx) = st.hover_item {
@@ -4030,7 +4332,8 @@ mod platform {
                 } else {
                     (tr.top - tip_h - tip_gap).max(4)
                 };
-                draw_pill_text_cached(
+                draw_pill_text(
+                    st,
                     target_dc,
                     RECT {
                         left: tip_left,
@@ -4040,7 +4343,6 @@ mod platform {
                     },
                     &tip,
                     st.small_font,
-                    &st.gdi,
                 );
             }
         }
@@ -4075,7 +4377,7 @@ mod platform {
                 dst_bits: st.back_bits,
                 vw: st.vw,
                 vh: st.vh,
-                font: st.font,
+                step_font: st.step_font,
                 scale: st.scale,
             };
             render_annotation(&ctx, active_ann);
@@ -4095,19 +4397,15 @@ mod platform {
                         let _ = RestoreDC(target_dc, saved_clip);
                         let _ = DeleteObject(HGDIOBJ(rgn.0));
                     }
-                    let hollow = GetStockObject(HOLLOW_BRUSH);
-                    let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
-                    let pb = SelectObject(target_dc, hollow);
-                    let _ = Ellipse(target_dc, sx, sy, sx + sw, sy + sh);
-                    SelectObject(target_dc, pp);
-                    SelectObject(target_dc, pb);
+                    let _ = GdiFlush();
+                    let mut surf = back_surface(st);
+                    render::draw_aa_selection_border_ellipse(&mut surf, sx, sy, sw, sh, st.scale);
                 }
                 CaptureShape::Freehand if poly_pts.len() >= 2 => {
                     let pts: Vec<POINT> = poly_pts
                         .iter()
                         .map(|&(px, py)| POINT { x: px, y: py })
                         .collect();
-                    let hollow = GetStockObject(HOLLOW_BRUSH);
                     if pts.len() >= 3 {
                         let rgn = CreatePolygonRgn(&pts, ALTERNATE);
                         if !rgn.is_invalid() {
@@ -4127,64 +4425,60 @@ mod platform {
                             let _ = RestoreDC(target_dc, saved_clip);
                             let _ = DeleteObject(HGDIOBJ(rgn.0));
                         }
-                        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
-                        let pb = SelectObject(target_dc, hollow);
-                        let _ = Polygon(target_dc, &pts);
-                        SelectObject(target_dc, pp);
-                        SelectObject(target_dc, pb);
-                    } else {
-                        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
-                        let _ = Polyline(target_dc, &pts);
-                        SelectObject(target_dc, pp);
                     }
+                    let _ = GdiFlush();
+                    let mut surf = back_surface(st);
+                    let closed = pts.len() >= 3;
+                    let smoothed = render::smooth_polyline(poly_pts, closed);
+                    let sw_inner = (2.0 * st.scale).max(2.0);
+                    render::draw_aa_polygon_stroke(
+                        &mut surf,
+                        &smoothed,
+                        closed,
+                        sw_inner + 2.0,
+                        (10, 12, 18),
+                        0.5,
+                        ShadowStyle::NONE,
+                    );
+                    render::draw_aa_polygon_stroke(
+                        &mut surf,
+                        &smoothed,
+                        closed,
+                        sw_inner,
+                        (96, 165, 250),
+                        1.0,
+                        ShadowStyle::NONE,
+                    );
                 }
                 _ => {
                     let _ = BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
-                    let hollow = GetStockObject(HOLLOW_BRUSH);
-                    let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
-                    let pb = SelectObject(target_dc, hollow);
-                    let _ = windows::Win32::Graphics::Gdi::Rectangle(
-                        target_dc,
-                        sx,
-                        sy,
-                        sx + sw,
-                        sy + sh,
-                    );
-                    SelectObject(target_dc, pp);
-                    SelectObject(target_dc, pb);
+                    let _ = GdiFlush();
+                    let mut surf = back_surface(st);
+                    render::draw_aa_selection_border_rect(&mut surf, sx, sy, sw, sh, 0.0, st.scale);
                 }
             }
 
-            // Draw 8 resize handles in Adjusting phase (Rect / Ellipse).
+            // Draw modern circular corner knobs + pill edge handles in Adjusting phase.
             if st.phase == SelectionPhase::Adjusting && shape != CaptureShape::Freehand {
-                let hs = st.sc(4);
-                let pb = SelectObject(target_dc, HGDIOBJ(st.gdi.white_brush.0));
-                let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.handle_border.0));
-                for (_, hx, hy) in SelectorState::handle_centers(sx, sy, sw, sh) {
-                    let _ = windows::Win32::Graphics::Gdi::Rectangle(
-                        target_dc,
-                        hx - hs,
-                        hy - hs,
-                        hx + hs,
-                        hy + hs,
-                    );
-                }
-                SelectObject(target_dc, pb);
-                SelectObject(target_dc, pp);
+                let _ = GdiFlush();
+                let mut surf = back_surface(st);
+                let hovered_idx = st.hover_handle.and_then(SelectorState::handle_index);
+                render::draw_aa_selection_handles(&mut surf, sx, sy, sw, sh, hovered_idx, st.scale);
             }
 
             let label = format!("{sw} × {sh}");
             let pill_w =
                 (measure_text_width(target_dc, &label, st.font) + st.sc(20)).max(st.sc(96));
             let pill_h = st.sc(24);
-            let pill_gap = st.sc(6);
+            let pill_gap = st.sc(8);
             let pill_top = if sy >= pill_h + pill_gap {
                 sy - pill_h - pill_gap
             } else {
                 sy + pill_gap
             };
             let pill_left = sx.clamp(4, (st.vw - pill_w - 4).max(4));
-            draw_pill_text_cached(
+            draw_pill_text(
+                st,
                 target_dc,
                 RECT {
                     left: pill_left,
@@ -4194,30 +4488,30 @@ mod platform {
                 },
                 &label,
                 st.font,
-                &st.gdi,
             );
         } else if let Some((sx, sy, sw, sh)) = st.hovered_snap {
-            // Smart window hover-snap preview: bright un-dimmed window + accent border + size pill.
+            // Smart window hover-snap preview: bright un-dimmed window + anti-aliased border + pill.
             let _ = BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
-            let hollow = GetStockObject(HOLLOW_BRUSH);
-            let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
-            let pb = SelectObject(target_dc, hollow);
-            let _ = windows::Win32::Graphics::Gdi::Rectangle(target_dc, sx, sy, sx + sw, sy + sh);
-            SelectObject(target_dc, pp);
-            SelectObject(target_dc, pb);
+            let _ = GdiFlush();
+            {
+                let mut surf = back_surface(st);
+                let r = (6.0 * st.scale).min(sw.min(sh) as f32 * 0.25);
+                render::draw_aa_selection_border_rect(&mut surf, sx, sy, sw, sh, r, st.scale);
+            }
 
             let label = format!("{sw} × {sh}  ·  Click to snap");
             let pill_w =
                 (measure_text_width(target_dc, &label, st.small_font) + st.sc(18)).max(st.sc(120));
             let pill_h = st.sc(22);
-            let pill_gap = st.sc(6);
+            let pill_gap = st.sc(8);
             let pill_top = if sy >= pill_h + pill_gap {
                 sy - pill_h - pill_gap
             } else {
                 sy + pill_gap
             };
             let pill_left = sx.clamp(4, (st.vw - pill_w - 4).max(4));
-            draw_pill_text_cached(
+            draw_pill_text(
+                st,
                 target_dc,
                 RECT {
                     left: pill_left,
@@ -4227,36 +4521,35 @@ mod platform {
                 },
                 &label,
                 st.small_font,
-                &st.gdi,
             );
-        } else if st.show_crosshair
+        } else if !st.confirm_exit_open
+            && st.show_crosshair
             && !st.is_over_toolbar(st.cursor_x, st.cursor_y)
             && !st.tb_dragging
         {
-            let _ = FillRect(
-                target_dc,
-                &RECT {
-                    left: 0,
-                    top: st.cursor_y,
-                    right: st.vw,
-                    bottom: st.cursor_y + 1,
-                },
-                st.gdi.accent_brush,
+            let _ = GdiFlush();
+            let mut surf = back_surface(st);
+            render::draw_aa_hairline_h(
+                &mut surf,
+                st.cursor_y,
+                clip.left,
+                clip.right,
+                (147, 197, 253),
+                0.62,
             );
-            let _ = FillRect(
-                target_dc,
-                &RECT {
-                    left: st.cursor_x,
-                    top: 0,
-                    right: st.cursor_x + 1,
-                    bottom: st.vh,
-                },
-                st.gdi.accent_brush,
+            render::draw_aa_hairline_v(
+                &mut surf,
+                st.cursor_x,
+                clip.top,
+                clip.bottom,
+                (147, 197, 253),
+                0.62,
             );
         }
 
         // Paint magnifier loupe when cursor isn't over the toolbar or action bar, and not in idle adjust hover.
-        let show_loupe_now = st.show_magnifier
+        let show_loupe_now = !st.confirm_exit_open
+            && st.show_magnifier
             && !st.is_over_toolbar(st.cursor_x, st.cursor_y)
             && !st.is_over_action_bar(st.cursor_x, st.cursor_y)
             && !st.tb_dragging
@@ -4266,7 +4559,7 @@ mod platform {
         if show_loupe_now {
             let mon = st.active_monitor_client_rect();
             let loupe_size = st.sc(120);
-            let footer_h = st.sc(22);
+            let footer_h = st.sc(24);
             let sample = 30; // 4x zoom
             let offset = st.sc(22);
             let lx = if st.cursor_x + offset + loupe_size + 6 > mon.right {
@@ -4280,16 +4573,22 @@ mod platform {
                 st.cursor_y + offset
             };
 
-            let _ = FillRect(
-                target_dc,
-                &RECT {
-                    left: lx - 1,
-                    top: ly - 1,
-                    right: lx + loupe_size + 1,
-                    bottom: ly + loupe_size + footer_h + 1,
-                },
-                st.gdi.loupe_bg,
-            );
+            let _ = GdiFlush();
+            {
+                let mut surf = back_surface(st);
+                render::draw_aa_rounded_rect_card(
+                    &mut surf,
+                    (lx - 2) as f32,
+                    (ly - 2) as f32,
+                    (lx + loupe_size + 2) as f32,
+                    (ly + loupe_size + footer_h + 2) as f32,
+                    8.0 * st.scale,
+                    (20, 20, 26),
+                    0.96,
+                    None,
+                    ShadowStyle::card(st.scale),
+                );
+            }
 
             let _ = StretchBlt(
                 target_dc,
@@ -4305,41 +4604,40 @@ mod platform {
                 SRCCOPY,
             );
 
-            let mid_x = lx + loupe_size / 2;
-            let mid_y = ly + loupe_size / 2;
-            let _ = FillRect(
-                target_dc,
-                &RECT {
-                    left: mid_x,
-                    top: ly,
-                    right: mid_x + 1,
-                    bottom: ly + loupe_size,
-                },
-                st.gdi.accent_brush,
-            );
-            let _ = FillRect(
-                target_dc,
-                &RECT {
-                    left: lx,
-                    top: mid_y,
-                    right: lx + loupe_size,
-                    bottom: mid_y + 1,
-                },
-                st.gdi.accent_brush,
-            );
-
-            let hollow = GetStockObject(HOLLOW_BRUSH);
-            let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_1.0));
-            let pb = SelectObject(target_dc, hollow);
-            let _ = windows::Win32::Graphics::Gdi::Rectangle(
-                target_dc,
-                lx - 1,
-                ly - 1,
-                lx + loupe_size + 1,
-                ly + loupe_size + footer_h + 1,
-            );
-            SelectObject(target_dc, pp);
-            SelectObject(target_dc, pb);
+            let _ = GdiFlush();
+            {
+                let mut surf = back_surface(st);
+                let mid_x = lx + loupe_size / 2;
+                let mid_y = ly + loupe_size / 2;
+                render::draw_aa_hairline_v(
+                    &mut surf,
+                    mid_x,
+                    ly,
+                    ly + loupe_size,
+                    (96, 165, 250),
+                    0.78,
+                );
+                render::draw_aa_hairline_h(
+                    &mut surf,
+                    mid_y,
+                    lx,
+                    lx + loupe_size,
+                    (96, 165, 250),
+                    0.78,
+                );
+                render::draw_aa_rounded_rect_stroke(
+                    &mut surf,
+                    (lx - 2) as f32,
+                    (ly - 2) as f32,
+                    (lx + loupe_size + 2) as f32,
+                    (ly + loupe_size + footer_h + 2) as f32,
+                    8.0 * st.scale,
+                    1.2 * st.scale,
+                    (86, 86, 100),
+                    0.95,
+                    ShadowStyle::NONE,
+                );
+            }
 
             let meta_text = if let Some((_, _, sw, sh)) = sel {
                 format!("{sw} × {sh}")
@@ -4360,7 +4658,7 @@ mod platform {
                 target_dc,
                 &mut wide,
                 &mut frect,
-                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
             );
             SelectObject(target_dc, prev_font);
         }
@@ -4368,6 +4666,240 @@ mod platform {
         // Floating action bar and top toolbar always painted on top (never written into work_dc).
         paint_action_bar(st, target_dc);
         paint_toolbar(st, target_dc);
+
+        if st.confirm_exit_open {
+            let _ = GdiFlush();
+            let cw = (clip.right - clip.left).max(0) as usize;
+            let ch = (clip.bottom - clip.top).max(0) as usize;
+            if cw > 0 && ch > 0 {
+                let byte_len = st.vw as usize * st.vh as usize * 4;
+                let back_slice = std::slice::from_raw_parts_mut(st.back_bits, byte_len);
+                dim_bgra_rect_in_place(
+                    back_slice,
+                    st.vw as usize,
+                    st.vh as usize,
+                    (clip.left as usize, clip.top as usize, cw, ch),
+                );
+            }
+            paint_confirm_exit_modal(st, target_dc);
+        }
+    }
+
+    unsafe fn paint_confirm_exit_modal(st: &SelectorState, target_dc: HDC) {
+        let layout = st.confirm_exit_layout();
+        let (cl, ct, cr, cb) = layout.card;
+        let (il, it, ir, ib) = layout.icon_box;
+        let sc = st.scale;
+
+        let _ = GdiFlush();
+        {
+            let mut surf = back_surface(st);
+
+            // Modal card container with soft shadow and crisp dark-glass border.
+            render::draw_aa_rounded_rect_card(
+                &mut surf,
+                cl as f32,
+                ct as f32,
+                cr as f32,
+                cb as f32,
+                12.0 * sc,
+                (26, 26, 33),
+                0.98,
+                Some(((76, 76, 88), 1.0, 0.95)),
+                ShadowStyle::card(sc),
+            );
+
+            // Warning icon badge.
+            render::draw_aa_rounded_rect_card(
+                &mut surf,
+                il as f32,
+                it as f32,
+                ir as f32,
+                ib as f32,
+                8.0 * sc,
+                (69, 44, 15),
+                1.0,
+                Some(((217, 119, 6), 1.0, 0.95)),
+                ShadowStyle::NONE,
+            );
+
+            // Anti-aliased amber alert triangle + exclamation mark.
+            let icx = (il + ir) as f32 * 0.5;
+            let icy = (it + ib) as f32 * 0.5;
+            let tri = [
+                (icx, icy - 7.5 * sc),
+                (icx + 7.5 * sc, icy + 6.5 * sc),
+                (icx - 7.5 * sc, icy + 6.5 * sc),
+            ];
+            let amber = (251, 191, 36);
+            render::draw_aa_polygon_stroke(
+                &mut surf,
+                &tri,
+                true,
+                1.8 * sc,
+                amber,
+                1.0,
+                ShadowStyle::NONE,
+            );
+            render::draw_aa_capsule(
+                &mut surf,
+                icx,
+                icy - 2.2 * sc,
+                icx,
+                icy + 1.6 * sc,
+                0.9 * sc,
+                amber,
+                1.0,
+                ShadowStyle::NONE,
+            );
+            render::draw_aa_circle(
+                &mut surf,
+                icx,
+                icy + 4.2 * sc,
+                1.1 * sc,
+                amber,
+                1.0,
+                None,
+                ShadowStyle::NONE,
+            );
+
+            // Buttons: "Keep editing" and "Discard & leave".
+            let btn_radius = 7.0 * sc;
+            for (btn, rect) in [
+                (ConfirmExitBtn::Stay, layout.stay_btn),
+                (ConfirmExitBtn::Leave, layout.leave_btn),
+            ] {
+                let hovered = st.confirm_exit_hover == Some(btn);
+                let focused = st.confirm_exit_focus == btn;
+                let (fill, border_col, border_w) = match btn {
+                    ConfirmExitBtn::Stay => (
+                        if hovered { (54, 54, 66) } else { (42, 42, 52) },
+                        if focused {
+                            (96, 165, 250)
+                        } else if hovered {
+                            (92, 92, 106)
+                        } else {
+                            (72, 72, 84)
+                        },
+                        if focused { 1.8 * sc } else { 1.0 },
+                    ),
+                    ConfirmExitBtn::Leave => (
+                        if hovered {
+                            (185, 28, 28)
+                        } else {
+                            (153, 27, 27)
+                        },
+                        if focused {
+                            (252, 165, 165)
+                        } else if hovered {
+                            (248, 113, 113)
+                        } else {
+                            (220, 38, 38)
+                        },
+                        if focused { 1.8 * sc } else { 1.0 },
+                    ),
+                };
+                render::draw_aa_rounded_rect_card(
+                    &mut surf,
+                    rect.0 as f32,
+                    rect.1 as f32,
+                    rect.2 as f32,
+                    rect.3 as f32,
+                    btn_radius,
+                    fill,
+                    1.0,
+                    Some((border_col, border_w, 1.0)),
+                    ShadowStyle::NONE,
+                );
+            }
+        }
+
+        // Title and subtitle text.
+        let text_left = ir + st.sc(14);
+        let text_right = cr - st.sc(20);
+        SetBkMode(target_dc, TRANSPARENT);
+
+        let prev_font = SelectObject(target_dc, HGDIOBJ(st.font.0));
+        SetTextColor(target_dc, rgb(244, 244, 245));
+        let mut title_w: Vec<u16> = "Leave capture region?".encode_utf16().collect();
+        let mut title_rect = RECT {
+            left: text_left,
+            top: it - st.sc(1),
+            right: text_right,
+            bottom: it + st.sc(22),
+        };
+        let _ = DrawTextW(
+            target_dc,
+            &mut title_w,
+            &mut title_rect,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+
+        SelectObject(target_dc, HGDIOBJ(st.small_font.0));
+        SetTextColor(target_dc, rgb(161, 161, 170));
+        let msg = confirm_exit_message(st.annotations.len());
+        let mut msg_w: Vec<u16> = msg.encode_utf16().collect();
+        let mut msg_rect = RECT {
+            left: text_left,
+            top: it + st.sc(24),
+            right: text_right,
+            bottom: layout.stay_btn.1 - st.sc(12),
+        };
+        let _ = DrawTextW(
+            target_dc,
+            &mut msg_w,
+            &mut msg_rect,
+            DT_LEFT | DT_WORDBREAK | DT_NOPREFIX,
+        );
+
+        // Subtle left-aligned keyboard hint aligned with buttons when space permits.
+        let hint_left = cl + st.sc(20);
+        let hint_right = layout.stay_btn.0 - st.sc(8);
+        if hint_right - hint_left >= st.sc(64) {
+            SetTextColor(target_dc, rgb(113, 113, 122));
+            let mut hint_w: Vec<u16> = "Esc to stay".encode_utf16().collect();
+            let mut hint_rect = RECT {
+                left: hint_left,
+                top: layout.stay_btn.1,
+                right: hint_right,
+                bottom: layout.stay_btn.3,
+            };
+            let _ = DrawTextW(
+                target_dc,
+                &mut hint_w,
+                &mut hint_rect,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+
+        // Button labels.
+        for (btn, rect, label) in [
+            (ConfirmExitBtn::Stay, layout.stay_btn, "Keep editing"),
+            (ConfirmExitBtn::Leave, layout.leave_btn, "Discard & leave"),
+        ] {
+            SetTextColor(
+                target_dc,
+                match btn {
+                    ConfirmExitBtn::Stay => rgb(244, 244, 245),
+                    ConfirmExitBtn::Leave => rgb(255, 255, 255),
+                },
+            );
+            let mut label_w: Vec<u16> = label.encode_utf16().collect();
+            let mut br = RECT {
+                left: rect.0,
+                top: rect.1,
+                right: rect.2,
+                bottom: rect.3,
+            };
+            let _ = DrawTextW(
+                target_dc,
+                &mut label_w,
+                &mut br,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+            );
+        }
+
+        SelectObject(target_dc, prev_font);
     }
 
     unsafe fn handle_toolbar_click(st: &mut SelectorState, hwnd: HWND, idx: usize) {
@@ -4442,7 +4974,8 @@ mod platform {
         match msg {
             WM_ERASEBKGND => LRESULT(1),
             WM_SETCURSOR => {
-                let cur = if st.is_over_toolbar(st.cursor_x, st.cursor_y)
+                let cur = if st.confirm_exit_open
+                    || st.is_over_toolbar(st.cursor_x, st.cursor_y)
                     || st.is_over_action_bar(st.cursor_x, st.cursor_y)
                     || st.tb_dragging
                 {
@@ -4508,16 +5041,39 @@ mod platform {
                 let old_hover = st.hover_item;
                 let old_snap = st.hovered_snap;
                 let old_hover_action = st.hover_action;
+                let old_hover_handle = st.hover_handle;
                 st.cursor_x = x;
                 st.cursor_y = y;
 
+                if st.confirm_exit_open {
+                    let layout = st.confirm_exit_layout();
+                    let next_hover = confirm_exit_hit_test(&layout, x, y);
+                    if next_hover != st.confirm_exit_hover {
+                        st.confirm_exit_hover = next_hover;
+                        st.invalidate_confirm_exit_card(hwnd);
+                    }
+                    return LRESULT(0);
+                }
+
                 if st.tb_dragging {
+                    let pad = st.sc(16);
                     let old_tr = st.toolbar_rect();
                     st.tb_x = (x - st.tb_drag_off_x).clamp(4, (st.vw - st.tb_w - 4).max(4));
                     st.tb_y = (y - st.tb_drag_off_y).clamp(4, (st.vh - st.tb_h - 4).max(4));
                     let new_tr = st.toolbar_rect();
-                    invalidate_rect_clamped(hwnd, old_tr, st.vw, st.vh);
-                    invalidate_rect_clamped(hwnd, new_tr, st.vw, st.vh);
+                    for r in [old_tr, new_tr] {
+                        invalidate_rect_clamped(
+                            hwnd,
+                            RECT {
+                                left: r.left - pad,
+                                top: r.top - pad,
+                                right: r.right + pad,
+                                bottom: r.bottom + pad,
+                            },
+                            st.vw,
+                            st.vh,
+                        );
+                    }
                     return LRESULT(0);
                 }
 
@@ -4530,6 +5086,13 @@ mod platform {
                 if !st.dragging {
                     st.hover_item = st.hit_test_toolbar(x, y);
                     st.hover_action = st.hit_test_action_bar(x, y);
+                    st.hover_handle =
+                        if st.phase == SelectionPhase::Adjusting && st.active_tool.is_region() {
+                            st.hit_test_adjust_handle(x, y)
+                                .filter(|&h| h != DragHandle::Move)
+                        } else {
+                            None
+                        };
                     st.update_hover_snap();
                     invalidate_motion_dirty(
                         hwnd,
@@ -4539,9 +5102,11 @@ mod platform {
                         old_hover,
                         old_snap,
                         old_hover_action,
+                        old_hover_handle,
                     );
                 } else {
                     st.hovered_snap = None;
+                    st.hover_handle = None;
                     st.update_drag(x, y);
                     let _ = InvalidateRect(Some(hwnd), None, false);
                 }
@@ -4553,6 +5118,19 @@ mod platform {
                 let y = high_word_i16(lparam).clamp(0, st.vh);
                 st.cursor_x = x;
                 st.cursor_y = y;
+
+                if st.confirm_exit_open {
+                    let layout = st.confirm_exit_layout();
+                    match confirm_exit_hit_test(&layout, x, y) {
+                        Some(ConfirmExitBtn::Stay) => st.close_confirm_exit(hwnd),
+                        Some(ConfirmExitBtn::Leave) => st.discard_and_exit(hwnd),
+                        None if !rect_contains(layout.card, x, y) => {
+                            st.close_confirm_exit(hwnd);
+                        }
+                        None => {}
+                    }
+                    return LRESULT(0);
+                }
 
                 if let Some(idx) = st.hit_test_toolbar(x, y) {
                     handle_toolbar_click(st, hwnd, idx);
@@ -4696,6 +5274,9 @@ mod platform {
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
+                if st.confirm_exit_open {
+                    return LRESULT(0);
+                }
                 if st.tb_dragging {
                     st.tb_dragging = false;
                     let _ = ReleaseCapture();
@@ -4804,6 +5385,9 @@ mod platform {
                 LRESULT(0)
             }
             WM_LBUTTONDBLCLK => {
+                if st.confirm_exit_open {
+                    return LRESULT(0);
+                }
                 let x = low_word_i16(lparam).clamp(0, st.vw);
                 let y = high_word_i16(lparam).clamp(0, st.vh);
                 if st.is_over_toolbar(x, y)
@@ -4824,6 +5408,16 @@ mod platform {
                 LRESULT(0)
             }
             WM_RBUTTONDOWN => {
+                if st.confirm_exit_open {
+                    let x = low_word_i16(lparam).clamp(0, st.vw);
+                    let y = high_word_i16(lparam).clamp(0, st.vh);
+                    let layout = st.confirm_exit_layout();
+                    if !rect_contains(layout.card, x, y) {
+                        st.close_confirm_exit(hwnd);
+                    }
+                    st.right_click_cancel_exit = false;
+                    return LRESULT(0);
+                }
                 if st.dragging || st.active_handle.is_some() {
                     let _ = ReleaseCapture();
                     st.dragging = false;
@@ -4857,12 +5451,14 @@ mod platform {
                 LRESULT(0)
             }
             WM_RBUTTONUP => {
+                if st.confirm_exit_open {
+                    st.right_click_cancel_exit = false;
+                    return LRESULT(0);
+                }
                 let should_exit = st.right_click_cancel_exit;
                 st.right_click_cancel_exit = false;
                 if should_exit {
-                    let _ = ReleaseCapture();
-                    st.result = None;
-                    let _ = DestroyWindow(hwnd);
+                    st.request_exit(hwnd);
                 }
                 LRESULT(0)
             }
@@ -4878,6 +5474,26 @@ mod platform {
             }
             WM_KEYDOWN => {
                 let vk = wparam.0 as u16;
+                if st.confirm_exit_open {
+                    match vk {
+                        VK_ESCAPE_CODE => {
+                            st.close_confirm_exit(hwnd);
+                        }
+                        VK_TAB_CODE | VK_LEFT_CODE | VK_RIGHT_CODE => {
+                            st.confirm_exit_focus = match st.confirm_exit_focus {
+                                ConfirmExitBtn::Stay => ConfirmExitBtn::Leave,
+                                ConfirmExitBtn::Leave => ConfirmExitBtn::Stay,
+                            };
+                            st.invalidate_confirm_exit_card(hwnd);
+                        }
+                        VK_RETURN_CODE | VK_SPACE_CODE => match st.confirm_exit_focus {
+                            ConfirmExitBtn::Stay => st.close_confirm_exit(hwnd),
+                            ConfirmExitBtn::Leave => st.discard_and_exit(hwnd),
+                        },
+                        _ => {}
+                    }
+                    return LRESULT(0);
+                }
                 let ctrl = (GetKeyState(VK_CONTROL_CODE) as u16 & 0x8000) != 0;
                 let shift = (GetKeyState(VK_SHIFT_CODE) as u16 & 0x8000) != 0;
                 if vk as i32 == VK_MENU_CODE {
@@ -4889,9 +5505,7 @@ mod platform {
                     return LRESULT(0);
                 }
                 if vk == VK_ESCAPE_CODE {
-                    let _ = ReleaseCapture();
-                    st.result = None;
-                    let _ = DestroyWindow(hwnd);
+                    st.request_exit(hwnd);
                     return LRESULT(0);
                 }
                 if st.dragging || st.tb_dragging || st.active_handle.is_some() {
@@ -5135,7 +5749,22 @@ mod platform {
                 (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
                 PCWSTR(font_name.as_ptr()),
             ));
-            let gdi = CachedGdi::new(scale);
+            let step_font = OwnedFont(CreateFontW(
+                scale_px(16, scale),
+                0,
+                0,
+                0,
+                FW_BOLD.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+                PCWSTR(font_name.as_ptr()),
+            ));
             let cross_cursor = LoadCursorW(None, IDC_CROSS).unwrap_or_default();
             let arrow_cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
             let size_all_cursor = LoadCursorW(None, IDC_SIZEALL).unwrap_or_default();
@@ -5177,7 +5806,7 @@ mod platform {
                 back_bits: back_dib.bits,
                 font: font.0,
                 small_font: small_font.0,
-                gdi,
+                step_font: step_font.0,
                 cross_cursor,
                 arrow_cursor,
                 size_all_cursor,
@@ -5204,6 +5833,7 @@ mod platform {
                 tb_drag_off_y: 0,
                 hover_item: None,
                 hover_action: None,
+                hover_handle: None,
                 active_tool: Tool::RegionRect,
                 color_idx: 0,
                 stroke_idx: 1, // 4px default
@@ -5219,6 +5849,10 @@ mod platform {
                 handle_drag_origin: (0, 0),
                 handle_orig_rect: (0, 0, 0, 0),
                 right_click_cancel_exit: false,
+                confirm_exit_open: false,
+                confirm_exit_hover: None,
+                confirm_exit_focus: ConfirmExitBtn::Stay,
+                confirm_exit_monitor: RECT::default(),
                 start_x: 0,
                 start_y: 0,
                 end_x: 0,
@@ -5449,6 +6083,16 @@ mod platform {
     ) -> Result<RgbaImage, String> {
         Err("Screen capture is currently supported on Windows and macOS.".to_string())
     }
+}
+
+pub(crate) fn capture_screen_rect(
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    include_cursor: bool,
+) -> Result<RgbaImage, String> {
+    platform::capture_rect(x, y, width, height, include_cursor)
 }
 
 pub fn trigger_capture_inner(
@@ -6511,5 +7155,78 @@ mod tests {
         dim_bgra_rect_into(&src, &mut seq_dst, w, h, (0, 0, w, h));
         dim_bgra_full_parallel(&src, &mut par_dst, w, h);
         assert_eq!(seq_dst, par_dst);
+    }
+
+    #[test]
+    fn dim_bgra_rect_in_place_matches_out_of_place_dim() {
+        let mut in_place: Vec<u8> = (0..(6 * 6 * 4)).map(|i| (i * 7 % 256) as u8).collect();
+        let mut out_of_place = in_place.clone();
+        dim_bgra_rect_into(&in_place, &mut out_of_place, 6, 6, (1, 1, 3, 4));
+        dim_bgra_rect_in_place(&mut in_place, 6, 6, (1, 1, 3, 4));
+        assert_eq!(in_place, out_of_place);
+    }
+
+    #[test]
+    fn confirm_exit_triggers_only_when_items_exist_and_formats_message() {
+        assert!(!should_prompt_exit_confirmation(0));
+        assert!(should_prompt_exit_confirmation(1));
+        assert!(should_prompt_exit_confirmation(4));
+        assert!(confirm_exit_message(1).contains("1 item"));
+        assert!(confirm_exit_message(1).contains("discard it"));
+        assert!(confirm_exit_message(3).contains("3 items"));
+        assert!(confirm_exit_message(3).contains("discard them"));
+    }
+
+    #[test]
+    fn confirm_exit_layout_centers_and_hit_tests_buttons() {
+        let layout = compute_confirm_exit_layout((100, 50, 1380, 770), 1.0);
+        // Card centered within monitor (100..1380, 50..770).
+        let cx = (layout.card.0 + layout.card.2) / 2;
+        let cy = (layout.card.1 + layout.card.3) / 2;
+        assert!((cx - 740).abs() <= 1);
+        assert!((cy - 410).abs() <= 1);
+        // Buttons sit inside card and do not overlap.
+        assert!(layout.stay_btn.2 < layout.leave_btn.0);
+        assert!(rect_contains(
+            layout.card,
+            layout.stay_btn.0,
+            layout.stay_btn.1
+        ));
+        assert!(rect_contains(
+            layout.card,
+            layout.leave_btn.2 - 1,
+            layout.leave_btn.3 - 1
+        ));
+        // Hit testing returns expected buttons and None outside.
+        assert_eq!(
+            confirm_exit_hit_test(
+                &layout,
+                (layout.stay_btn.0 + layout.stay_btn.2) / 2,
+                (layout.stay_btn.1 + layout.stay_btn.3) / 2
+            ),
+            Some(ConfirmExitBtn::Stay)
+        );
+        assert_eq!(
+            confirm_exit_hit_test(
+                &layout,
+                (layout.leave_btn.0 + layout.leave_btn.2) / 2,
+                (layout.leave_btn.1 + layout.leave_btn.3) / 2
+            ),
+            Some(ConfirmExitBtn::Leave)
+        );
+        assert_eq!(
+            confirm_exit_hit_test(&layout, layout.card.0, layout.card.1),
+            None
+        );
+        assert_eq!(confirm_exit_hit_test(&layout, 0, 0), None);
+    }
+
+    #[test]
+    fn confirm_exit_layout_clamps_on_small_monitor() {
+        let layout = compute_confirm_exit_layout((0, 0, 320, 200), 1.5);
+        assert!(layout.card.0 >= 0 && layout.card.1 >= 0);
+        assert!(layout.card.2 <= 320 && layout.card.3 <= 200);
+        assert!(layout.stay_btn.0 >= layout.card.0);
+        assert!(layout.leave_btn.2 <= layout.card.2);
     }
 }

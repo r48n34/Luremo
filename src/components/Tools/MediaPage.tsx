@@ -1,5 +1,6 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
+  Archive,
   ArrowLeft,
   ArrowRight,
   ChevronDown,
@@ -7,10 +8,13 @@ import {
   FileText,
   Image as ImageIcon,
   Mic,
+  Minimize2,
   Music,
   Pin,
+  Pipette,
   QrCode,
   Search,
+  Send,
   Wrench,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -22,9 +26,13 @@ import {
   type MediaToolId,
 } from "../../lib/mediaTools";
 import { useLocal } from "../../lib/workbench";
+import { ApiClientTool } from "./ApiClientTool";
+import { ArchiveStudioTool } from "./ArchiveStudioTool";
 import { AudioExtractorTool } from "./AudioExtractorTool";
+import { ColorStudioTool } from "./ColorStudioTool";
 import { ImageConverterTool } from "./ImageConverterTool";
 import { ImageEditorTool } from "./ImageEditorTool";
+import { ImageOptimizerTool } from "./ImageOptimizerTool";
 import { PdfStudioTool, type PdfTab } from "./PdfStudioTool";
 import { QrStudioTool } from "./QrStudioTool";
 import { SoundRecorderTool } from "./SoundRecorderTool";
@@ -138,8 +146,14 @@ export function MediaPage({
 
   const registerImageDrop = useMemo(() => registerDropFor("image-converter"), [registerDropFor]);
   const registerEditorDrop = useMemo(() => registerDropFor("image-editor"), [registerDropFor]);
+  const registerOptimizerDrop = useMemo(
+    () => registerDropFor("image-optimizer"),
+    [registerDropFor],
+  );
   const registerPdfDrop = useMemo(() => registerDropFor("pdf-studio"), [registerDropFor]);
   const registerQrDrop = useMemo(() => registerDropFor("qr-studio"), [registerDropFor]);
+  const registerColorDrop = useMemo(() => registerDropFor("color-studio"), [registerDropFor]);
+  const registerArchiveDrop = useMemo(() => registerDropFor("archive-studio"), [registerDropFor]);
   const registerAudioDrop = useMemo(() => registerDropFor("audio-extractor"), [registerDropFor]);
 
   const makeBusyHandler = useCallback(
@@ -150,9 +164,12 @@ export function MediaPage({
   );
 
   const handleImageBusy = useMemo(() => makeBusyHandler("image-converter"), [makeBusyHandler]);
+  const handleOptimizerBusy = useMemo(() => makeBusyHandler("image-optimizer"), [makeBusyHandler]);
   const handlePdfBusy = useMemo(() => makeBusyHandler("pdf-studio"), [makeBusyHandler]);
+  const handleArchiveBusy = useMemo(() => makeBusyHandler("archive-studio"), [makeBusyHandler]);
   const handleAudioBusy = useMemo(() => makeBusyHandler("audio-extractor"), [makeBusyHandler]);
   const handleRecorderBusy = useMemo(() => makeBusyHandler("sound-recorder"), [makeBusyHandler]);
+  const handleApiBusy = useMemo(() => makeBusyHandler("api-client"), [makeBusyHandler]);
 
   useEffect(() => {
     let active = true;
@@ -169,16 +186,28 @@ export function MediaPage({
             setIsDragOver(false);
             if (payload.paths.length === 0) return;
             const current = activeToolRef.current;
-            if (current && current !== "dev-utilities" && current !== "sound-recorder") {
+            if (
+              current &&
+              current !== "dev-utilities" &&
+              current !== "sound-recorder" &&
+              current !== "api-client"
+            ) {
               dropHandlersRef.current[current]?.(payload.paths);
               return;
             }
-            if (current === "dev-utilities" || current === "sound-recorder") {
+            if (
+              current === "dev-utilities" ||
+              current === "sound-recorder" ||
+              current === "api-client"
+            ) {
               return;
             }
             const inferred = detectDroppedTool(payload.paths);
             if (!inferred) {
-              onNotify("error", "No supported image, PDF, audio, or video files found in the drop.");
+              onNotify(
+                "error",
+                "No supported image, PDF, archive, audio, or video files found in the drop.",
+              );
               return;
             }
             const handler = dropHandlersRef.current[inferred];
@@ -238,14 +267,22 @@ export function MediaPage({
         return <ImageIcon size={size} strokeWidth={1.35} />;
       case "image-editor":
         return <Crop size={size} strokeWidth={1.35} />;
+      case "image-optimizer":
+        return <Minimize2 size={size} strokeWidth={1.35} />;
       case "pdf-studio":
         return <FileText size={size} strokeWidth={1.35} />;
       case "qr-studio":
         return <QrCode size={size} strokeWidth={1.35} />;
+      case "color-studio":
+        return <Pipette size={size} strokeWidth={1.35} />;
+      case "archive-studio":
+        return <Archive size={size} strokeWidth={1.35} />;
       case "audio-extractor":
         return <Music size={size} strokeWidth={1.35} />;
       case "sound-recorder":
         return <Mic size={size} strokeWidth={1.35} />;
+      case "api-client":
+        return <Send size={size} strokeWidth={1.35} />;
       default:
         return <Wrench size={size} strokeWidth={1.35} />;
     }
@@ -448,6 +485,17 @@ export function MediaPage({
           </div>
         )}
 
+        {visited["image-optimizer"] && (
+          <div hidden={activeTool !== "image-optimizer"}>
+            <ImageOptimizerTool
+              isDragOver={isDragOver && activeTool === "image-optimizer"}
+              registerDropHandler={registerOptimizerDrop}
+              onBusyChange={handleOptimizerBusy}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
         {visited["pdf-studio"] && (
           <div hidden={activeTool !== "pdf-studio"}>
             <PdfStudioTool
@@ -470,6 +518,27 @@ export function MediaPage({
           </div>
         )}
 
+        {visited["color-studio"] && (
+          <div hidden={activeTool !== "color-studio"}>
+            <ColorStudioTool
+              isDragOver={isDragOver && activeTool === "color-studio"}
+              registerDropHandler={registerColorDrop}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
+        {visited["archive-studio"] && (
+          <div hidden={activeTool !== "archive-studio"}>
+            <ArchiveStudioTool
+              isDragOver={isDragOver && activeTool === "archive-studio"}
+              registerDropHandler={registerArchiveDrop}
+              onBusyChange={handleArchiveBusy}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
         {visited["audio-extractor"] && (
           <div hidden={activeTool !== "audio-extractor"}>
             <AudioExtractorTool
@@ -484,6 +553,12 @@ export function MediaPage({
         {visited["sound-recorder"] && (
           <div hidden={activeTool !== "sound-recorder"}>
             <SoundRecorderTool onBusyChange={handleRecorderBusy} onNotify={onNotify} />
+          </div>
+        )}
+
+        {visited["api-client"] && (
+          <div hidden={activeTool !== "api-client"}>
+            <ApiClientTool onBusyChange={handleApiBusy} onNotify={onNotify} />
           </div>
         )}
 

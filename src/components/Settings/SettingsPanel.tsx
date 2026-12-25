@@ -12,6 +12,7 @@ import {
 import { BackgroundSection } from "./BackgroundSection";
 import { ThemeGallery } from "./ThemeGallery";
 import { ThemeSelect } from "./ThemeSelect";
+import { UpdatesCard } from "./UpdatesCard";
 import {
   DEFAULT_PILL_PANEL_SECTIONS,
   matchPillOrderPreset,
@@ -57,6 +58,7 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  ArrowUpCircle,
   Code2,
   FolderSearch,
   GripVertical,
@@ -194,7 +196,14 @@ const PILL_PREVIEW_LYRICS = {
 
 const PILL_ITEM_META = new Map(PILL_ITEMS.map((item) => [item.id, item]));
 
-type SettingsSectionId = "appearance" | "toolbar" | "menu" | "pill" | "workspace" | "sync";
+type SettingsSectionId =
+  | "appearance"
+  | "toolbar"
+  | "menu"
+  | "pill"
+  | "workspace"
+  | "sync"
+  | "updates";
 
 interface SettingsSectionMeta {
   id: SettingsSectionId;
@@ -258,6 +267,15 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     description: "Control automatic background syncing and conflict resolution with GitHub.",
     icon: RefreshCw,
     scope: "Synced with GitHub when connected.",
+  },
+  {
+    id: "updates",
+    label: "Updates",
+    title: "Version & Updates",
+    description:
+      "Check your installed Luremo version against the latest production release on GitHub.",
+    icon: ArrowUpCircle,
+    scope: "Checked directly from GitHub Releases.",
   },
 ] as const;
 
@@ -2710,6 +2728,8 @@ export function SettingsPanel({
               )}
             </div>
           )}
+
+          {activeSection === "updates" && <UpdatesCard />}
         </div>
       </div>
     </div>

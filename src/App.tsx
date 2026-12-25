@@ -20,6 +20,7 @@ import {
 import { useIdeEntries } from "./lib/ides";
 import {
   AppWindow,
+  Archive,
   FileCode2,
   Bookmark as BookmarkIcon,
   Camera,
@@ -30,8 +31,11 @@ import {
   Sparkles,
   Image as ImageIcon,
   Mic,
+  Minimize2,
   Music,
+  Pipette,
   QrCode,
+  Send,
   Wrench,
 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
@@ -611,6 +615,93 @@ export function App() {
           run: () => {
             setPdfTab("split");
             setMediaTool("pdf-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:pdf-export",
+          section: "Sync & App" as const,
+          title: "PDF Studio: Export to Images & Text",
+          subtitle: "Tools · Render pages at 72–300 DPI or extract plain text",
+          icon: <FileText size={15} />,
+          searchText: "tools pdf export png jpg webp dpi extract text txt",
+          run: () => {
+            setPdfTab("export");
+            setMediaTool("pdf-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:pdf-sign",
+          section: "Sync & App" as const,
+          title: "PDF Studio: Sign & Watermark",
+          subtitle: "Tools · Visual signature, text watermark, page numbers",
+          icon: <FileText size={15} />,
+          searchText: "tools pdf sign signature stamp watermark page numbers",
+          run: () => {
+            setPdfTab("sign");
+            setMediaTool("pdf-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:pdf-security",
+          section: "Sync & App" as const,
+          title: "PDF Studio: Lock / Unlock PDF",
+          subtitle: "Tools · AES-256 encryption and password removal",
+          icon: <FileText size={15} />,
+          searchText: "tools pdf lock unlock encrypt decrypt password aes",
+          run: () => {
+            setPdfTab("security");
+            setMediaTool("pdf-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:image-optimizer",
+          section: "Sync & App" as const,
+          title: "Image Optimizer & EXIF Scrubber",
+          subtitle: "Tools · TinyPNG-style PNG, target KB, lossless GPS/EXIF scrub",
+          icon: <Minimize2 size={15} />,
+          searchText: "tools image optimizer compress tinypng oxipng exif gps metadata scrub",
+          run: () => {
+            setMediaTool("image-optimizer");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:color-studio",
+          section: "Sync & App" as const,
+          title: "Color Studio (Eyedropper, WCAG, Palettes)",
+          subtitle: "Tools · HEX, RGB, HSL, OKLCH, Tailwind, contrast checker",
+          icon: <Pipette size={15} />,
+          searchText: "tools color picker eyedropper palette hex rgb hsl oklch tailwind wcag contrast",
+          run: () => {
+            setMediaTool("color-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:archive-studio",
+          section: "Sync & App" as const,
+          title: "Archive Studio & File Encryptor",
+          subtitle: "Tools · ZIP, TAR.GZ inspect/extract & AES-256-GCM .lenc",
+          icon: <Archive size={15} />,
+          searchText: "tools archive zip tar gz extract compress encrypt decrypt lenc vault",
+          run: () => {
+            setMediaTool("archive-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:api-client",
+          section: "Sync & App" as const,
+          title: "Local API Client (HTTP / REST / cURL)",
+          subtitle: "Tools · Collections, OS keyring secrets, zero CORS",
+          icon: <Send size={15} />,
+          searchText: "tools api client http rest postman insomnia curl json request env",
+          run: () => {
+            setMediaTool("api-client");
             setMainView("tools");
           },
         },

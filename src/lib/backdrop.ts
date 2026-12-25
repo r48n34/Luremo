@@ -10,7 +10,15 @@ export type BackgroundAnimationId =
   | "light-beams"
   | "starlight"
   | "mesh-wave"
-  | "spotlight";
+  | "spotlight"
+  | "horizon-pulse"
+  | "nebula-swirl"
+  | "water-caustics"
+  | "corner-wash"
+  | "grid-shimmer"
+  | "fireflies"
+  | "prism-arc"
+  | "sunset-curtain";
 export type BackgroundAnimationSpeed = "slow" | "normal" | "fast";
 
 export interface BackdropConfig {
@@ -37,6 +45,14 @@ export const BACKGROUND_ANIMATION_PRESETS: readonly BackgroundAnimationPreset[] 
   { id: "starlight", label: "Starlight", description: "Gentle twinkling constellations" },
   { id: "mesh-wave", label: "Silk Mesh", description: "Breathing multi-tone gradient" },
   { id: "spotlight", label: "Soft Halo", description: "Warm roving ambient glow" },
+  { id: "horizon-pulse", label: "Horizon Glow", description: "Warm rising dusk-line light" },
+  { id: "nebula-swirl", label: "Nebula Swirl", description: "Slow orbiting cosmic veil" },
+  { id: "water-caustics", label: "Caustic Ripples", description: "Luminous rippling light rings" },
+  { id: "corner-wash", label: "Corner Wash", description: "Balanced diagonal corner glow" },
+  { id: "grid-shimmer", label: "Grid Shimmer", description: "Glowing subtle dot lattice" },
+  { id: "fireflies", label: "Firefly Drift", description: "Warm wandering bokeh embers" },
+  { id: "prism-arc", label: "Prism Arc", description: "Sweeping iridescent canopy" },
+  { id: "sunset-curtain", label: "Light Curtain", description: "Vertical shimmering drapes" },
 ] as const;
 
 export const MIN_IMAGE_OPACITY = 0.1;

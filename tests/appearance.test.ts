@@ -29,9 +29,9 @@ import {
 import { parseImportedSettings } from "../src/lib/settingsSync";
 import { getXtermTheme } from "../src/lib/terminalTheme";
 
-test("all 22 themes have unique IDs, valid metadata, swatches, xterm themes, and import round-trip", () => {
-  expect(THEME_CATALOG.length).toBe(22);
-  expect(themes.length).toBe(22);
+test("all 36 themes have unique IDs, valid metadata, swatches, xterm themes, and import round-trip", () => {
+  expect(THEME_CATALOG.length).toBe(36);
+  expect(themes.length).toBe(36);
 
   const ids = new Set<string>();
   let darkCount = 0;
@@ -59,8 +59,8 @@ test("all 22 themes have unique IDs, valid metadata, swatches, xterm themes, and
     expect(parseImportedSettings(JSON.stringify({ theme: meta.id }))?.theme).toBe(meta.id);
   }
 
-  expect(darkCount).toBe(14);
-  expect(lightCount).toBe(8);
+  expect(darkCount).toBe(22);
+  expect(lightCount).toBe(14);
 });
 
 test("filterThemes matches all newly added themes by keyword", () => {
@@ -77,6 +77,20 @@ test("filterThemes matches all newly added themes by keyword", () => {
   expect(filterThemes("latte").map((t) => t.id)).toContain("latte");
   expect(filterThemes("sky").map((t) => t.id)).toContain("sky");
   expect(filterThemes("sand").map((t) => t.id)).toContain("sand");
+  expect(filterThemes("everforest").map((t) => t.id)).toContain("everforest");
+  expect(filterThemes("kanagawa").map((t) => t.id)).toContain("kanagawa");
+  expect(filterThemes("one dark").map((t) => t.id)).toContain("one-dark");
+  expect(filterThemes("ayu").map((t) => t.id)).toContain("ayu-mirage");
+  expect(filterThemes("synthwave").map((t) => t.id)).toContain("cyberpunk");
+  expect(filterThemes("espresso").map((t) => t.id)).toContain("espresso");
+  expect(filterThemes("graphite").map((t) => t.id)).toContain("graphite");
+  expect(filterThemes("crimson").map((t) => t.id)).toContain("crimson");
+  expect(filterThemes("matcha").map((t) => t.id)).toContain("matcha");
+  expect(filterThemes("lavender").map((t) => t.id)).toContain("lavender");
+  expect(filterThemes("peach").map((t) => t.id)).toContain("peach");
+  expect(filterThemes("mint").map((t) => t.id)).toContain("mint");
+  expect(filterThemes("alabaster").map((t) => t.id)).toContain("alabaster");
+  expect(filterThemes("rose dawn").map((t) => t.id)).toContain("rose-dawn");
 });
 
 test("opacity helpers clamp bounds, reject non-finite values, and format percentages", () => {
@@ -99,7 +113,33 @@ test("opacity helpers clamp bounds, reject non-finite values, and format percent
 test("backdrop config normalizes safely and clamps all numeric ranges", () => {
   expect(normalizeBackdropConfig(null)).toEqual(DEFAULT_BACKDROP_CONFIG);
   expect(normalizeBackdropConfig("bad")).toEqual(DEFAULT_BACKDROP_CONFIG);
-  expect(BACKGROUND_ANIMATION_PRESETS.length).toBe(7);
+  expect(BACKGROUND_ANIMATION_PRESETS.length).toBe(15);
+
+  const presetIds = new Set<string>();
+  for (const preset of BACKGROUND_ANIMATION_PRESETS) {
+    expect(presetIds.has(preset.id)).toBe(false);
+    presetIds.add(preset.id);
+    expect(normalizeBackdropConfig({ animation: preset.id }).animation).toBe(preset.id);
+  }
+  expect(presetIds).toEqual(
+    new Set([
+      "none",
+      "aurora",
+      "ambient-glow",
+      "light-beams",
+      "starlight",
+      "mesh-wave",
+      "spotlight",
+      "horizon-pulse",
+      "nebula-swirl",
+      "water-caustics",
+      "corner-wash",
+      "grid-shimmer",
+      "fireflies",
+      "prism-arc",
+      "sunset-curtain",
+    ]),
+  );
 
   const normalized = normalizeBackdropConfig({
     imageEnabled: false,

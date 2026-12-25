@@ -55,22 +55,31 @@ test("filterMediaTools matches by tool title, task, format, and category", () =>
   expect(filterMediaTools("extract").map((t) => t.id)).toContain("pdf-studio");
   expect(filterMediaTools("microphone").map((t) => t.id)).toEqual(["sound-recorder"]);
   expect(filterMediaTools("record").map((t) => t.id)).toEqual(["sound-recorder"]);
-  expect(filterMediaTools("json").map((t) => t.id)).toEqual(["dev-utilities"]);
+  expect(filterMediaTools("json").map((t) => t.id)).toContain("dev-utilities");
   expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("dev-utilities");
   expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("qr-studio");
   expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("image-editor");
   expect(filterMediaTools("jwt").map((t) => t.id)).toEqual(["dev-utilities"]);
+  expect(filterMediaTools("exif").map((t) => t.id)).toContain("image-optimizer");
+  expect(filterMediaTools("oklch").map((t) => t.id)).toEqual(["color-studio"]);
+  expect(filterMediaTools("lenc").map((t) => t.id)).toEqual(["archive-studio"]);
+  expect(filterMediaTools("postman").map((t) => t.id)).toEqual(["api-client"]);
   expect(filterMediaTools("", "image").map((t) => t.id)).toEqual([
     "image-converter",
     "image-editor",
+    "image-optimizer",
   ]);
   expect(filterMediaTools("", "pdf").map((t) => t.id)).toEqual(["pdf-studio"]);
-  expect(filterMediaTools("", "everyday").map((t) => t.id)).toEqual(["qr-studio"]);
+  expect(filterMediaTools("", "everyday").map((t) => t.id)).toEqual([
+    "color-studio",
+    "archive-studio",
+    "qr-studio",
+  ]);
   expect(filterMediaTools("", "audio").map((t) => t.id)).toEqual([
     "audio-extractor",
     "sound-recorder",
   ]);
-  expect(filterMediaTools("", "dev").map((t) => t.id)).toEqual(["dev-utilities"]);
+  expect(filterMediaTools("", "dev").map((t) => t.id)).toEqual(["api-client", "dev-utilities"]);
   expect(filterMediaTools("png", "audio")).toEqual([]);
 });
 
@@ -136,6 +145,8 @@ test("detectDroppedTool routes hub drops to matching tool", () => {
   expect(detectDroppedTool(["C:\\a\\photo.png", "C:\\a\\pic.webp"])).toBe("image-converter");
   expect(detectDroppedTool(["C:\\a\\clip.mp4", "C:\\a\\song.mp3"])).toBe("audio-extractor");
   expect(detectDroppedTool(["C:\\a\\notes.txt", "C:\\a\\doc.pdf"])).toBe("pdf-studio");
+  expect(detectDroppedTool(["C:\\a\\backup.zip"])).toBe("archive-studio");
+  expect(detectDroppedTool(["C:\\a\\secret.lenc"])).toBe("archive-studio");
   expect(detectDroppedTool(["C:\\a\\notes.txt", "C:\\a\\readme.md"])).toBeNull();
 });
 

@@ -1,15 +1,19 @@
+mod api_client;
 mod app_icons;
 mod appearance;
+mod archive_tools;
 mod audio_engine;
 mod auth;
 mod bookmarks;
 mod clipboard;
+mod color_tools;
 mod context_menu;
 mod desktop;
 mod editor;
 mod github_sync;
 mod hotkeys;
 mod image_editor;
+mod image_optimizer;
 mod media;
 mod models;
 mod now_playing;
@@ -22,6 +26,7 @@ mod scratchpad;
 mod screenshot;
 mod storage;
 mod terminal;
+mod updater;
 mod usage;
 mod weather;
 
@@ -270,6 +275,10 @@ fn continue_shutdown(app: &tauri::AppHandle, closed: Option<&str>) {
     app.state::<pill::PillRuntime>().stop_all();
     app.state::<media::MediaState>().stop_all();
     app.state::<pdf_tools::PdfState>().stop_all();
+    app.state::<image_optimizer::ImageOptimizerState>()
+        .stop_all();
+    app.state::<archive_tools::ArchiveState>().stop_all();
+    app.state::<api_client::ApiClientState>().stop_all();
     app.state::<terminal::Sessions>().close_all();
     screenshot::pin::close_all_pinned_windows(app);
     if let Some(toast_win) = app.get_webview_window(screenshot::toast::TOAST_LABEL) {
@@ -1051,6 +1060,9 @@ pub fn run() {
         .manage(weather::WeatherState::default())
         .manage(media::MediaState::default())
         .manage(pdf_tools::PdfState::default())
+        .manage(image_optimizer::ImageOptimizerState::default())
+        .manage(archive_tools::ArchiveState::default())
+        .manage(api_client::ApiClientState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init());
 
@@ -1358,12 +1370,38 @@ pub fn run() {
             pdf_tools::organize_pdf,
             pdf_tools::images_to_pdf,
             pdf_tools::update_pdf_metadata,
+            pdf_tools::save_pdf_exported_pages,
+            pdf_tools::save_pdf_extracted_text,
+            pdf_tools::stamp_pdf,
+            pdf_tools::compress_pdf_images,
+            pdf_tools::encrypt_pdf,
+            pdf_tools::decrypt_pdf,
             pdf_tools::cancel_pdf_job,
             qr_tools::generate_qr_code,
             qr_tools::save_qr_batch,
             qr_tools::decode_qr_from_file,
             qr_tools::decode_qr_from_bytes,
             qr_tools::decode_qr_from_clipboard,
+            color_tools::get_cursor_pixel,
+            color_tools::extract_image_palette,
+            image_optimizer::inspect_image_metadata,
+            image_optimizer::preview_optimized_image,
+            image_optimizer::optimize_images_batch,
+            image_optimizer::cancel_image_optimizer_job,
+            archive_tools::inspect_archive,
+            archive_tools::extract_archive,
+            archive_tools::create_archive,
+            archive_tools::inspect_vault_file,
+            archive_tools::encrypt_file_vault,
+            archive_tools::decrypt_file_vault,
+            archive_tools::cancel_archive_job,
+            api_client::api_client_load_workspace,
+            api_client::api_client_save_workspace,
+            api_client::api_client_set_env_secret,
+            api_client::api_client_list_env_secret_ids,
+            api_client::api_client_send,
+            api_client::api_client_cancel,
+            api_client::api_client_save_response,
             get_autostart,
             set_autostart,
             set_window_zoom,
@@ -1422,6 +1460,8 @@ pub fn run() {
             sync_now,
             resolve_sync_conflict,
             get_sync_status,
+            updater::get_updater_info,
+            updater::check_app_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Luremo");

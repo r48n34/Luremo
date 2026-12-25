@@ -12,6 +12,7 @@ import {
   mapDisplayRectToSourceCrop,
   pushHistory,
   redoHistory,
+  smoothNormalizedPoints,
   undoHistory,
 } from "../src/lib/imageEditor";
 
@@ -95,4 +96,32 @@ test("mapDisplayRectToSourceCrop accurately inverts rotate and flip", () => {
   );
   expect(cropFlip.x).toBeCloseTo(0.6, 4);
   expect(cropFlip.width).toBeCloseTo(0.4, 4);
+});
+
+test("smoothNormalizedPoints preserves endpoints and dampens jitter", () => {
+  expect(smoothNormalizedPoints([])).toEqual([]);
+  expect(smoothNormalizedPoints([{ x: 0.1, y: 0.2 }])).toEqual([{ x: 0.1, y: 0.2 }]);
+  expect(
+    smoothNormalizedPoints([
+      { x: 0.1, y: 0.2 },
+      { x: 0.9, y: 0.8 },
+    ]),
+  ).toEqual([
+    { x: 0.1, y: 0.2 },
+    { x: 0.9, y: 0.8 },
+  ]);
+
+  const jagged = [
+    { x: 0.0, y: 0.5 },
+    { x: 0.2, y: 0.6 },
+    { x: 0.4, y: 0.4 },
+    { x: 0.6, y: 0.6 },
+    { x: 0.8, y: 0.4 },
+    { x: 1.0, y: 0.5 },
+  ];
+  const smoothed = smoothNormalizedPoints(jagged);
+  expect(smoothed[0]).toEqual({ x: 0.0, y: 0.5 });
+  expect(smoothed[smoothed.length - 1]).toEqual({ x: 1.0, y: 0.5 });
+  const maxDev = Math.max(...smoothed.map((p) => Math.abs(p.y - 0.5)));
+  expect(maxDev).toBeLessThan(0.06);
 });

@@ -36,10 +36,14 @@ export function finalizeMediaQueue(queue: QueuedMediaItem[], results: MediaItemR
 export type MediaToolId =
   | "image-converter"
   | "image-editor"
+  | "image-optimizer"
   | "pdf-studio"
   | "qr-studio"
+  | "color-studio"
+  | "archive-studio"
   | "audio-extractor"
   | "sound-recorder"
+  | "api-client"
   | "dev-utilities";
 export type MediaCategory = "all" | "image" | "pdf" | "everyday" | "audio" | "dev";
 
@@ -69,6 +73,8 @@ export const IMAGE_ACCEPTED_EXTS = [
 ] as const;
 
 export const PDF_ACCEPTED_EXTS = ["pdf"] as const;
+
+export const ARCHIVE_ACCEPTED_EXTS = ["zip", "tar", "tgz", "gz", "lenc"] as const;
 
 export const AUDIO_VIDEO_ACCEPTED_EXTS = [
   "mp4",
@@ -239,18 +245,60 @@ export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
       "fast image editor crop rotate flip resize brightness contrast saturation grayscale sepia blur pixelate redact hide draw arrow rectangle ellipse text step badge frame shadow screenshot clipboard",
   },
   {
+    id: "image-optimizer",
+    name: "Image optimizer & EXIF scrubber",
+    shortName: "Image optimizer",
+    subtitle: "Compress PNG/JPEG/WebP, hit target KB limits, and scrub GPS/EXIF metadata.",
+    description:
+      "TinyPNG-style palette quantization + oxipng, target file-size binary search, before/after comparison slider, and lossless EXIF/GPS removal.",
+    category: "image",
+    acceptedExtensions: ["png", "jpeg", "webp", "bmp", "tiff", "gif"],
+    outputFormats: ["PNG", "JPEG", "WebP", "EXIF"],
+    maxSizeLabel: "Offline · pure Rust",
+    keywords:
+      "compress tinypng shrink optimize oxipng palette quantize target size kb exif gps metadata privacy scrub clean",
+  },
+  {
     id: "pdf-studio",
     name: "PDF Studio",
     shortName: "PDF Studio",
-    subtitle: "Merge, split, reorder, rotate, optimize, and turn images into PDFs.",
+    subtitle: "Merge, split, organize, export, sign, watermark, compress, and lock PDFs.",
     description:
-      "PDFsam-style local PDF toolkit powered by pure Rust: merge with ranges, split by pages or chunks, visually reorder/rotate/delete pages, convert images to PDF, and edit metadata.",
+      "Full offline PDF toolkit powered by pure Rust: merge/split/organize, export pages to images/text, visual signature & watermark, real image compression, and AES-256 lock/unlock.",
     category: "pdf",
     acceptedExtensions: ["pdf"],
-    outputFormats: ["PDF"],
+    outputFormats: ["PDF", "PNG", "JPG", "TXT"],
     maxSizeLabel: "No uploads · pure Rust",
     keywords:
-      "pdf studio pdfsam merge split extract reorder rotate delete blank page organize images to pdf compress optimize metadata title author bookmarks",
+      "pdf studio pdfsam merge split extract reorder rotate delete blank page organize images to pdf export text sign signature watermark page numbers compress optimize metadata title author bookmarks lock unlock encrypt decrypt aes password",
+  },
+  {
+    id: "color-studio",
+    name: "Color Studio",
+    shortName: "Color Studio",
+    subtitle: "Screen eyedropper, OKLCH/Tailwind converter, WCAG checker, and image palettes.",
+    description:
+      "Pick pixels from anywhere on screen, convert HEX/RGB/HSL/OKLCH/CMYK & nearest Tailwind token, check & auto-fix WCAG AA/AAA contrast, build shade ramps, and extract palettes from images.",
+    category: "everyday",
+    acceptedExtensions: ["png", "jpeg", "webp", "bmp", "gif"],
+    outputFormats: ["HEX", "OKLCH", "WCAG", "CSS"],
+    maxSizeLabel: "Offline · pure Rust",
+    keywords:
+      "color picker eyedropper loupe palette hex rgb hsl oklch cmyk tailwind wcag contrast aa aaa gradient shade ramp",
+  },
+  {
+    id: "archive-studio",
+    name: "Archive Studio & Encryptor",
+    shortName: "Archive & Vault",
+    subtitle: "Inspect & extract ZIP/TAR.GZ, create AES-256 ZIPs, or encrypt files (.lenc).",
+    description:
+      "Browse archives without extracting, selectively unzip with Zip-Slip protection, build compressed archives, and encrypt/decrypt files with streaming AES-256-GCM + Argon2id.",
+    category: "everyday",
+    acceptedExtensions: ["zip", "tar", "tgz", "gz", "lenc"],
+    outputFormats: ["ZIP", "TAR.GZ", ".LENC"],
+    maxSizeLabel: "Offline · pure Rust",
+    keywords:
+      "archive zip tar gz tgz extract unzip compress aes encrypt decrypt vault password lenc argon2",
   },
   {
     id: "qr-studio",
@@ -293,6 +341,20 @@ export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
     maxSizeLabel: "No file size limit",
     keywords:
       "sound recorder microphone mic voice memo record audio wav webm ogg m4a opus aac pcm capture",
+  },
+  {
+    id: "api-client",
+    name: "Local API Client",
+    shortName: "API Client",
+    subtitle: "HTTP/REST client with collections, OS keyring secrets, and cURL import/export.",
+    description:
+      "Send GET/POST/PUT/PATCH/DELETE requests via Rust reqwest (zero CORS), manage local collections & environments with secrets in OS Credential Manager, and import/export cURL.",
+    category: "dev",
+    acceptedExtensions: [],
+    outputFormats: ["HTTP", "REST", "JSON", "cURL"],
+    maxSizeLabel: "Local collections · no CORS",
+    keywords:
+      "api client http rest postman insomnia curl request json headers auth bearer env secret",
   },
   {
     id: "dev-utilities",
@@ -409,10 +471,19 @@ export function formatSavings(
  * Returns null if no dropped path matches a supported image/audio/video format.
  */
 export function detectDroppedTool(paths: readonly string[]): MediaToolId | null {
+  const archiveCount = filterSupportedPaths(paths, ARCHIVE_ACCEPTED_EXTS).valid.length;
   const pdfCount = filterSupportedPaths(paths, PDF_ACCEPTED_EXTS).valid.length;
   const imageCount = filterSupportedPaths(paths, IMAGE_ACCEPTED_EXTS).valid.length;
   const audioCount = filterSupportedPaths(paths, AUDIO_VIDEO_ACCEPTED_EXTS).valid.length;
-  if (pdfCount === 0 && imageCount === 0 && audioCount === 0) return null;
+  if (archiveCount === 0 && pdfCount === 0 && imageCount === 0 && audioCount === 0) return null;
+  if (
+    archiveCount > 0 &&
+    archiveCount >= pdfCount &&
+    archiveCount >= imageCount &&
+    archiveCount >= audioCount
+  ) {
+    return "archive-studio";
+  }
   if (pdfCount >= imageCount && pdfCount >= audioCount && pdfCount > 0) return "pdf-studio";
   return audioCount > imageCount ? "audio-extractor" : "image-converter";
 }

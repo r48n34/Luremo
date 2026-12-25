@@ -253,6 +253,66 @@ export function computePostTransformSize(
   return rot === 90 || rot === 270 ? { width: ch, height: cw } : { width: cw, height: ch };
 }
 
+/**
+ * Smooths raw pointer samples with two weighted moving-average passes while
+ * preserving exact start and end coordinates.
+ */
+export function smoothNormalizedPoints(
+  points: readonly { x: number; y: number }[],
+): { x: number; y: number }[] {
+  if (points.length <= 2) {
+    return points.map((p) => ({ x: p.x, y: p.y }));
+  }
+  let cur = points.map((p) => ({ x: p.x, y: p.y }));
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = new Array<{ x: number; y: number }>(cur.length);
+    next[0] = cur[0];
+    next[cur.length - 1] = cur[cur.length - 1];
+    for (let i = 1; i < cur.length - 1; i += 1) {
+      next[i] = {
+        x: 0.2 * cur[i - 1].x + 0.6 * cur[i].x + 0.2 * cur[i + 1].x,
+        y: 0.2 * cur[i - 1].y + 0.6 * cur[i].y + 0.2 * cur[i + 1].y,
+      };
+    }
+    cur = next;
+  }
+  return cur;
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = Number.parseInt(m[1], 16);
+  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
+}
+
+function shiftRgb(rgb: [number, number, number], delta: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v + delta)));
+  return `rgb(${clamp(rgb[0])}, ${clamp(rgb[1])}, ${clamp(rgb[2])})`;
+}
+
+function traceRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+) {
+  ctx.beginPath();
+  if (typeof ctx.roundRect === "function") {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
 export function drawAnnotationsToCanvas(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -269,20 +329,55 @@ export function drawAnnotationsToCanvas(
     const lw = Math.max(1.5, a.strokeWidth * scale);
     ctx.lineWidth = lw;
 
-    if (a.kind === "pen" && a.points && a.points.length > 1) {
+    if (a.kind === "pen" && a.points && a.points.length > 0) {
+      ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
+      ctx.shadowBlur = Math.max(3, 4.5 * scale);
+      ctx.shadowOffsetY = 1.6 * scale;
+      const smoothed = smoothNormalizedPoints(a.points);
       ctx.beginPath();
-      ctx.moveTo(a.points[0].x * width, a.points[0].y * height);
-      for (let i = 1; i < a.points.length; i += 1) {
-        ctx.lineTo(a.points[i].x * width, a.points[i].y * height);
+      if (smoothed.length === 1) {
+        ctx.arc(smoothed[0].x * width, smoothed[0].y * height, lw * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (smoothed.length === 2) {
+        ctx.moveTo(smoothed[0].x * width, smoothed[0].y * height);
+        ctx.lineTo(smoothed[1].x * width, smoothed[1].y * height);
+        ctx.stroke();
+      } else {
+        ctx.moveTo(smoothed[0].x * width, smoothed[0].y * height);
+        for (let i = 1; i < smoothed.length - 1; i += 1) {
+          const xc = ((smoothed[i].x + smoothed[i + 1].x) * 0.5) * width;
+          const yc = ((smoothed[i].y + smoothed[i + 1].y) * 0.5) * height;
+          ctx.quadraticCurveTo(smoothed[i].x * width, smoothed[i].y * height, xc, yc);
+        }
+        const last = smoothed[smoothed.length - 1];
+        ctx.lineTo(last.x * width, last.y * height);
+        ctx.stroke();
       }
-      ctx.stroke();
     } else if (a.kind === "rect" && a.x !== undefined && a.y !== undefined) {
-      ctx.strokeRect(a.x * width, a.y * height, (a.width ?? 0) * width, (a.height ?? 0) * height);
+      const rawW = (a.width ?? 0) * width;
+      const rawH = (a.height ?? 0) * height;
+      const rx = rawW >= 0 ? a.x * width : a.x * width + rawW;
+      const ry = rawH >= 0 ? a.y * height : a.y * height + rawH;
+      const rw = Math.abs(rawW);
+      const rh = Math.abs(rawH);
+      const minSide = Math.min(rw, rh);
+      const radius =
+        minSide >= 8 * scale
+          ? Math.min(Math.max(4 * scale, minSide * 0.14), 10 * scale, minSide * 0.45)
+          : 0;
+      ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
+      ctx.shadowBlur = Math.max(3, 5 * scale);
+      ctx.shadowOffsetY = 1.8 * scale;
+      traceRoundedRectPath(ctx, rx, ry, rw, rh, radius);
+      ctx.stroke();
     } else if (a.kind === "ellipse" && a.x !== undefined && a.y !== undefined) {
       const rx = Math.abs((a.width ?? 0) * width) / 2;
       const ry = Math.abs((a.height ?? 0) * height) / 2;
       const cx = a.x * width + ((a.width ?? 0) * width) / 2;
       const cy = a.y * height + ((a.height ?? 0) * height) / 2;
+      ctx.shadowColor = "rgba(0, 0, 0, 0.26)";
+      ctx.shadowBlur = Math.max(3, 5 * scale);
+      ctx.shadowOffsetY = 1.8 * scale;
       ctx.beginPath();
       ctx.ellipse(cx, cy, Math.max(1, rx), Math.max(1, ry), 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -291,39 +386,89 @@ export function drawAnnotationsToCanvas(
       const y1 = a.y * height;
       const x2 = (a.x + (a.width ?? 0)) * width;
       const y2 = (a.y + (a.height ?? 0)) * height;
-      const angle = Math.atan2(y2 - y1, x2 - x1);
-      const headLen = Math.max(10, lw * 4.2);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(x2, y2);
-      ctx.lineTo(
-        x2 - headLen * Math.cos(angle - Math.PI / 6),
-        y2 - headLen * Math.sin(angle - Math.PI / 6),
-      );
-      ctx.lineTo(
-        x2 - headLen * Math.cos(angle + Math.PI / 6),
-        y2 - headLen * Math.sin(angle + Math.PI / 6),
-      );
-      ctx.closePath();
-      ctx.fill();
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      ctx.shadowColor = "rgba(0, 0, 0, 0.28)";
+      ctx.shadowBlur = Math.max(3, 5 * scale);
+      ctx.shadowOffsetY = 1.8 * scale;
+      if (len < 4 * scale) {
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      } else {
+        const ux = dx / len;
+        const uy = dy / len;
+        const px = -uy;
+        const py = ux;
+        const headLen = Math.min(len * 0.72, Math.max(14 * scale, lw * 3.8));
+        const headHalfW = headLen * 0.44;
+        const notchDist = headLen * 0.74;
+
+        const shaftEndX = x2 - ux * (notchDist * 0.92);
+        const shaftEndY = y2 - uy * (notchDist * 0.92);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(shaftEndX, shaftEndY);
+        ctx.stroke();
+
+        // Stealth-notched arrowhead
+        const baseX = x2 - ux * headLen;
+        const baseY = y2 - uy * headLen;
+        ctx.beginPath();
+        ctx.moveTo(x2, y2);
+        ctx.lineTo(baseX + px * headHalfW, baseY + py * headHalfW);
+        ctx.lineTo(x2 - ux * notchDist, y2 - uy * notchDist);
+        ctx.lineTo(baseX - px * headHalfW, baseY - py * headHalfW);
+        ctx.closePath();
+        ctx.fill();
+      }
     } else if (a.kind === "step" && a.x !== undefined && a.y !== undefined) {
       const cx = a.x * width;
       const cy = a.y * height;
+      const num = a.stepNumber ?? 1;
       const r = Math.max(12, 14 * scale);
-      ctx.beginPath();
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      const extraHalfW = num >= 100 ? 7.5 * scale : num >= 10 ? 4.5 * scale : 0;
+      const hx = r + extraHalfW;
+      const hy = r;
+
+      // Soft drop shadow + subtle sheen fill
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.32)";
+      ctx.shadowBlur = Math.max(4, 6 * scale);
+      ctx.shadowOffsetY = 2.2 * scale;
+      const parsed = parseHexRgb(a.color);
+      if (parsed) {
+        const grad = ctx.createLinearGradient(cx, cy - hy, cx, cy + hy);
+        grad.addColorStop(0, shiftRgb(parsed, 18));
+        grad.addColorStop(1, shiftRgb(parsed, -14));
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = a.color;
+      }
+      traceRoundedRectPath(ctx, cx - hx, cy - hy, hx * 2, hy * 2, r);
       ctx.fill();
+      ctx.restore();
+
+      // Subtle outer dark contrast ring so white border pops on white backgrounds
+      ctx.lineWidth = Math.max(2.5, 3.2 * scale);
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.2)";
+      traceRoundedRectPath(ctx, cx - hx, cy - hy, hx * 2, hy * 2, r);
+      ctx.stroke();
+
+      // Crisp white outer ring
       ctx.lineWidth = Math.max(1.5, 2 * scale);
       ctx.strokeStyle = "#ffffff";
+      traceRoundedRectPath(ctx, cx - hx, cy - hy, hx * 2, hy * 2, r);
       ctx.stroke();
-      ctx.fillStyle = "#ffffff";
+
+      const lum = parsed ? parsed[0] * 299 + parsed[1] * 587 + parsed[2] * 114 : 0;
+      ctx.fillStyle = lum > 155_000 ? "#141418" : "#ffffff";
       ctx.font = `700 ${Math.round(r * 1.15)}px system-ui, -apple-system, sans-serif`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(String(a.stepNumber ?? 1), cx, cy + 0.5);
+      ctx.fillText(String(num), cx, cy + 0.5);
     } else if (a.kind === "text" && a.x !== undefined && a.y !== undefined && a.text) {
       const fontSize = Math.max(14, a.strokeWidth * 6.5 * scale);
       ctx.font = `600 ${Math.round(fontSize)}px system-ui, -apple-system, sans-serif`;

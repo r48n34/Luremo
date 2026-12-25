@@ -21,7 +21,21 @@ export type ThemeMode =
   | "solarized-light"
   | "latte"
   | "sky"
-  | "sand";
+  | "sand"
+  | "everforest"
+  | "kanagawa"
+  | "one-dark"
+  | "ayu-mirage"
+  | "cyberpunk"
+  | "espresso"
+  | "graphite"
+  | "crimson"
+  | "matcha"
+  | "lavender"
+  | "peach"
+  | "mint"
+  | "alabaster"
+  | "rose-dawn";
 
 export interface AppBackgroundImage {
   dataUrl: string;
@@ -870,6 +884,91 @@ export interface PdfOperationResult {
   cancelled: boolean;
 }
 
+export interface PdfExportPageImage {
+  pageNumber: number;
+  imageBase64: string;
+}
+
+export interface PdfExportPagesRequest {
+  jobId: string;
+  outputDir: string;
+  prefix: string;
+  format: "png" | "jpeg" | "webp";
+  pages: PdfExportPageImage[];
+  overwrite: boolean;
+}
+
+export interface PdfSaveTextRequest {
+  outputPath: string;
+  text: string;
+}
+
+export interface PdfImageStampSpec {
+  imageBase64: string;
+  pageNumber: number;
+  xRatio: number;
+  yRatio: number;
+  widthRatio: number;
+  heightRatio: number;
+  opacity: number;
+}
+
+export interface PdfTextWatermarkSpec {
+  text: string;
+  opacity: number;
+  angleDeg: number;
+  fontSize: number;
+  colorHex: string;
+  position: "diagonal" | "header" | "footer";
+}
+
+export interface PdfPageNumbersSpec {
+  format: string;
+  position: "bottom-right" | "bottom-center" | "top-right";
+  fontSize: number;
+  opacity: number;
+  colorHex: string;
+}
+
+export interface PdfStampRequest {
+  jobId: string;
+  path: string;
+  outputPath: string;
+  pageRange: string;
+  imageStamp?: PdfImageStampSpec | null;
+  textWatermark?: PdfTextWatermarkSpec | null;
+  pageNumbers?: PdfPageNumbersSpec | null;
+}
+
+export interface PdfCompressRequest {
+  jobId: string;
+  path: string;
+  outputPath: string;
+  preset: "stream" | "light" | "balanced" | "compact" | "custom";
+  maxImageEdge?: number | null;
+  jpegQuality?: number | null;
+  stripMetadata: boolean;
+}
+
+export interface PdfEncryptRequest {
+  jobId: string;
+  path: string;
+  outputPath: string;
+  userPassword: string;
+  ownerPassword?: string | null;
+  algorithm: "aes256" | "aes128";
+  allowPrint: boolean;
+  allowCopy: boolean;
+  allowModify: boolean;
+}
+
+export interface PdfDecryptRequest {
+  jobId: string;
+  path: string;
+  outputPath: string;
+  password: string;
+}
+
 // QR Studio
 export type QrEcLevel = "L" | "M" | "Q" | "H";
 
@@ -917,4 +1016,286 @@ export interface QrDecodedItem {
   text: string;
   version: number;
   ecLevel: number;
+}
+
+export interface UpdaterInfo {
+  currentVersion: string;
+  releasesUrl: string;
+}
+
+export type UpdateCheckState = "upToDate" | "available" | "noReleases";
+
+export interface UpdateCheckResult {
+  state: UpdateCheckState;
+  currentVersion: string;
+  latestVersion: string | null;
+  body: string | null;
+  publishedAt: string | null;
+  releaseUrl: string;
+  releasesUrl: string;
+  source: "manifest" | "api" | null;
+}
+
+// Color Studio
+export interface CursorPixelSample {
+  x: number;
+  y: number;
+  r: number;
+  g: number;
+  b: number;
+  hex: string;
+  patchSize: number;
+  patchRgba: number[];
+}
+
+export interface ExtractedSwatch {
+  hex: string;
+  r: number;
+  g: number;
+  b: number;
+  percent: number;
+}
+
+export interface ExtractPaletteRequest {
+  path?: string | null;
+  imageBase64?: string | null;
+  count?: number | null;
+}
+
+// Image Optimizer & EXIF Scrubber
+export interface ImageMetadataEntry {
+  key: string;
+  value: string;
+  source: string;
+  privacyRisk: "high" | "medium" | "low";
+}
+
+export interface ImageMetadataReport {
+  path: string;
+  fileName: string;
+  width: number;
+  height: number;
+  format: string;
+  sizeBytes: number;
+  hasGps: boolean;
+  hasExif: boolean;
+  metadataCount: number;
+  entries: ImageMetadataEntry[];
+}
+
+export interface ImageOptimizeOptions {
+  mode: "smart" | "target" | "scrub";
+  pngLossy: boolean;
+  pngColors: number;
+  oxipngLevel: number;
+  jpegQuality: number;
+  stripMetadata: boolean;
+  targetKb: number;
+  allowDownscale: boolean;
+}
+
+export interface ImageOptimizePreviewRequest {
+  path: string;
+  options: ImageOptimizeOptions;
+}
+
+export interface ImageOptimizePreviewResult {
+  originalSize: number;
+  optimizedSize: number;
+  savingsPct: number;
+  appliedSummary: string;
+  originalDataUrl: string;
+  optimizedDataUrl: string;
+  outputFormat: string;
+}
+
+export interface ImageOptimizeBatchRequest {
+  jobId: string;
+  paths: string[];
+  outputDir: string;
+  overwrite: boolean;
+  options: ImageOptimizeOptions;
+}
+
+export interface OptimizerItemResult {
+  path: string;
+  ok: boolean;
+  cancelled: boolean;
+  outputPath: string | null;
+  outputSize: number | null;
+  error: string | null;
+}
+
+export interface OptimizerBatchResult {
+  items: OptimizerItemResult[];
+}
+
+// Archive Studio & .lenc Encryptor
+export interface ArchiveEntryInfo {
+  path: string;
+  isDir: boolean;
+  sizeBytes: number;
+  compressedBytes: number;
+  encrypted: boolean;
+  modified: string | null;
+}
+
+export interface ArchiveInspectResult {
+  path: string;
+  name: string;
+  format: string;
+  totalFiles: number;
+  totalUncompressed: number;
+  totalCompressed: number;
+  hasEncryptedEntries: boolean;
+  entries: ArchiveEntryInfo[];
+}
+
+export interface ArchiveExtractRequest {
+  jobId: string;
+  path: string;
+  outputDir: string;
+  selectedEntries?: string[] | null;
+  password?: string | null;
+  overwrite: boolean;
+}
+
+export interface ArchiveCreateRequest {
+  jobId: string;
+  inputs: string[];
+  outputPath: string;
+  format: "zip" | "tar.gz";
+  compressionLevel: "store" | "fast" | "balanced" | "best";
+  password?: string | null;
+}
+
+export interface ArchiveOperationResult {
+  outputPath: string;
+  itemCount: number;
+  outputSizeBytes: number;
+  cancelled: boolean;
+}
+
+export interface VaultFileInfo {
+  path: string;
+  name: string;
+  fileSizeBytes: number;
+  validLenc: boolean;
+  version: number;
+  kdfMemKib: number;
+  kdfIterations: number;
+}
+
+export interface VaultEncryptRequest {
+  jobId: string;
+  path: string;
+  outputPath: string;
+  password: string;
+}
+
+export interface VaultDecryptRequest {
+  jobId: string;
+  path: string;
+  outputDir: string;
+  password: string;
+  overwrite: boolean;
+}
+
+// Local API Client
+export interface ApiKeyValue {
+  id: string;
+  key: string;
+  value: string;
+  enabled: boolean;
+  secret: boolean;
+}
+
+export interface ApiAuthConfig {
+  kind: "none" | "bearer" | "basic" | "apiKey";
+  token: string;
+  username: string;
+  password: string;
+  keyName: string;
+  keyValue: string;
+  addTo: "header" | "query";
+}
+
+export interface ApiBodyPart {
+  id: string;
+  key: string;
+  value: string;
+  kind: "text" | "file";
+  enabled: boolean;
+}
+
+export interface ApiBodyConfig {
+  mode: "none" | "json" | "text" | "form" | "multipart";
+  raw: string;
+  form: ApiKeyValue[];
+  multipart: ApiBodyPart[];
+}
+
+export interface ApiSavedRequest {
+  id: string;
+  name: string;
+  method: string;
+  url: string;
+  params: ApiKeyValue[];
+  headers: ApiKeyValue[];
+  auth: ApiAuthConfig;
+  body: ApiBodyConfig;
+  timeoutMs: number;
+  followRedirects: boolean;
+}
+
+export interface ApiCollection {
+  id: string;
+  name: string;
+  requests: ApiSavedRequest[];
+}
+
+export interface ApiEnvironment {
+  id: string;
+  name: string;
+  variables: ApiKeyValue[];
+}
+
+export interface ApiHistoryEntry {
+  id: string;
+  timestamp: number;
+  status: number | null;
+  durationMs: number | null;
+  request: ApiSavedRequest;
+}
+
+export interface ApiWorkspace {
+  collections: ApiCollection[];
+  environments: ApiEnvironment[];
+  activeEnvId: string | null;
+  history: ApiHistoryEntry[];
+}
+
+export interface ApiSendRequest {
+  requestId: string;
+  request: ApiSavedRequest;
+  envId?: string | null;
+  envVariables?: ApiKeyValue[];
+}
+
+export interface ApiResponseHeader {
+  key: string;
+  value: string;
+}
+
+export interface ApiSendResponse {
+  status: number;
+  statusText: string;
+  durationMs: number;
+  sizeBytes: number;
+  headers: ApiResponseHeader[];
+  contentType: string;
+  bodyText: string;
+  isBinary: boolean;
+  truncated: boolean;
+  resolvedUrl: string;
 }

@@ -293,6 +293,17 @@ export function NoteTree({
     setOpenMenu({ entry, top, left });
   };
 
+  const openContextMenu = (e: React.MouseEvent<HTMLDivElement>, entry: VaultEntry) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuWidth = 176;
+    const menuHeight = 156;
+    const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+    const openUp = e.clientY + menuHeight + 8 > window.innerHeight;
+    const top = openUp ? Math.max(8, e.clientY - menuHeight) : e.clientY;
+    setOpenMenu({ entry, top, left });
+  };
+
   const filteredEntries = useMemo(
     () => filterAndSortTree(entries, query, prefs.format, prefs.sort, customOrder),
     [entries, query, prefs.format, prefs.sort, customOrder],
@@ -694,6 +705,7 @@ export function NoteTree({
         style={isFlat ? undefined : { paddingLeft: 22 + depth * 14 }}
         title={isFlat ? "Drag to move out of folder" : "Drag to reorder or move into folders"}
         onPointerDown={(e) => startPointerDrag(e, entry)}
+        onContextMenu={(e) => openContextMenu(e, entry)}
         onClick={() => {
           if (suppressClickRef.current) {
             suppressClickRef.current = false;
@@ -793,6 +805,7 @@ export function NoteTree({
             style={{ paddingLeft: 8 + depth * 14 }}
             title="Drag to reorder or move folder"
             onPointerDown={(e) => startPointerDrag(e, entry)}
+            onContextMenu={(e) => openContextMenu(e, entry)}
             onClick={() => {
               if (suppressClickRef.current) {
                 suppressClickRef.current = false;
@@ -1214,6 +1227,7 @@ export function NoteTree({
               role="menu"
               aria-label={`Actions for ${openMenu.entry.name}`}
               style={{ top: openMenu.top, left: openMenu.left }}
+              onContextMenu={(e) => e.preventDefault()}
             >
               {openMenu.entry.isDir ? (
                 <>

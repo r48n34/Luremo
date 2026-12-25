@@ -2,14 +2,18 @@ import { listen } from "@tauri-apps/api/event";
 import {
   ArrowDown,
   ArrowUp,
+  Download,
   FileImage,
   FilePlus2,
   FolderOpen,
   Info,
   Layers,
+  Lock,
+  PenTool,
   Scissors,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
 } from "lucide-react";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
@@ -18,17 +22,28 @@ import {
   PDF_ACCEPTED_EXTS,
   filterSupportedPaths,
   formatBytes,
+  formatSavings,
 } from "../../lib/mediaTools";
 import { buildDefaultOutputPath, validateSplitRanges } from "../../lib/pdfTools";
 import { api } from "../../lib/tauri";
 import type { PdfFileInfo, PdfOperationResult, PdfProgressEvent } from "../../types";
+import { PdfExportPanel } from "./PdfExportPanel";
+import { PdfSignWatermarkPanel } from "./PdfSignWatermarkPanel";
 import type { OrganizedPageItem } from "./PdfThumbnailGrid";
 
 const PdfThumbnailGrid = lazy(() =>
   import("./PdfThumbnailGrid").then((m) => ({ default: m.PdfThumbnailGrid })),
 );
 
-export type PdfTab = "merge" | "split" | "organize" | "images" | "optimize";
+export type PdfTab =
+  | "merge"
+  | "split"
+  | "organize"
+  | "images"
+  | "export"
+  | "sign"
+  | "optimize"
+  | "security";
 
 interface MergeRow extends PdfFileInfo {
   pageRange: string;
@@ -47,7 +62,10 @@ const PDF_TABS: { id: PdfTab; label: string; icon: typeof Layers }[] = [
   { id: "split", label: "Split", icon: Scissors },
   { id: "organize", label: "Organize", icon: Sparkles },
   { id: "images", label: "Images → PDF", icon: FileImage },
-  { id: "optimize", label: "Info & Optimize", icon: Info },
+  { id: "export", label: "Export", icon: Download },
+  { id: "sign", label: "Sign & Mark", icon: PenTool },
+  { id: "optimize", label: "Compress", icon: Info },
+  { id: "security", label: "Security", icon: Lock },
 ];
 
 export function PdfStudioTool({
@@ -83,12 +101,27 @@ export function PdfStudioTool({
   const [imgOrientation, setImgOrientation] = useState<"auto" | "portrait" | "landscape">("auto");
   const [imgMargin, setImgMargin] = useState(24);
 
-  // Metadata / Optimize state
+  // Metadata / Optimize / Compress state
   const [metaTitle, setMetaTitle] = useState("");
   const [metaAuthor, setMetaAuthor] = useState("");
   const [metaSubject, setMetaSubject] = useState("");
   const [metaKeywords, setMetaKeywords] = useState("");
   const [compressStreams, setCompressStreams] = useState(true);
+  const [compressPreset, setCompressPreset] = useState<
+    "stream" | "light" | "balanced" | "compact" | "custom"
+  >("balanced");
+  const [compressMaxEdge, setCompressMaxEdge] = useState(1350);
+  const [compressQuality, setCompressQuality] = useState(72);
+  const [stripMeta, setStripMeta] = useState(false);
+
+  // Security state
+  const [lockPassword, setLockPassword] = useState("");
+  const [lockOwnerPassword, setLockOwnerPassword] = useState("");
+  const [lockAlgo, setLockAlgo] = useState<"aes256" | "aes128">("aes256");
+  const [allowPrint, setAllowPrint] = useState(true);
+  const [allowCopy, setAllowCopy] = useState(true);
+  const [allowModify, setAllowModify] = useState(false);
+  const [unlockPassword, setUnlockPassword] = useState("");
 
   const isBusy = Boolean(busyJobId);
 
@@ -130,6 +163,9 @@ export function PdfStudioTool({
           return;
         }
         setActivePdf(info);
+        if (info.encrypted) {
+          onNotify("info", `${info.name} is password-protected. Use the Security tab to unlock it.`);
+        }
         setMetaTitle(info.title ?? "");
         setMetaAuthor(info.author ?? "");
         setMetaSubject(info.subject ?? "");
@@ -354,6 +390,94 @@ export function PdfStudioTool({
     }
   };
 
+  const handleCompressPdf = async () => {
+    if (!activePdf || isBusy) return;
+    const defaultOut = buildDefaultOutputPath(activePdf.path, "compressed");
+    const outputPath = await api.pickSaveFile("Save Compressed PDF", defaultOut, [
+      { name: "PDF Document", extensions: ["pdf"] },
+    ]);
+    if (!outputPath) return;
+    const jobId = crypto.randomUUID();
+    setBusyJobId(jobId);
+    setProgressMsg("Compressing PDF images…");
+    try {
+      const res = await api.compressPdfImages({
+        jobId,
+        path: activePdf.path,
+        outputPath,
+        preset: compressPreset,
+        maxImageEdge: compressPreset === "custom" ? compressMaxEdge : null,
+        jpegQuality: compressPreset === "custom" ? compressQuality : null,
+        stripMetadata: stripMeta,
+      });
+      finishJob(res, "Compress");
+    } catch (err) {
+      setBusyJobId(null);
+      onNotify("error", String(err));
+    }
+  };
+
+  const handleEncryptPdf = async () => {
+    if (!activePdf || isBusy) return;
+    if (!lockPassword) {
+      onNotify("error", "Enter a user password to lock the PDF.");
+      return;
+    }
+    const defaultOut = buildDefaultOutputPath(activePdf.path, "locked");
+    const outputPath = await api.pickSaveFile("Save Locked PDF", defaultOut, [
+      { name: "PDF Document", extensions: ["pdf"] },
+    ]);
+    if (!outputPath) return;
+    const jobId = crypto.randomUUID();
+    setBusyJobId(jobId);
+    setProgressMsg("Encrypting PDF…");
+    try {
+      const res = await api.encryptPdf({
+        jobId,
+        path: activePdf.path,
+        outputPath,
+        userPassword: lockPassword,
+        ownerPassword: lockOwnerPassword || null,
+        algorithm: lockAlgo,
+        allowPrint,
+        allowCopy,
+        allowModify,
+      });
+      finishJob(res, "Lock PDF");
+    } catch (err) {
+      setBusyJobId(null);
+      onNotify("error", String(err));
+    }
+  };
+
+  const handleDecryptPdf = async () => {
+    if (!activePdf || isBusy) return;
+    if (!unlockPassword) {
+      onNotify("error", "Enter the password to unlock this PDF.");
+      return;
+    }
+    const defaultOut = buildDefaultOutputPath(activePdf.path, "unlocked");
+    const outputPath = await api.pickSaveFile("Save Unlocked PDF", defaultOut, [
+      { name: "PDF Document", extensions: ["pdf"] },
+    ]);
+    if (!outputPath) return;
+    const jobId = crypto.randomUUID();
+    setBusyJobId(jobId);
+    setProgressMsg("Unlocking PDF…");
+    try {
+      const res = await api.decryptPdf({
+        jobId,
+        path: activePdf.path,
+        outputPath,
+        password: unlockPassword,
+      });
+      finishJob(res, "Unlock PDF");
+    } catch (err) {
+      setBusyJobId(null);
+      onNotify("error", String(err));
+    }
+  };
+
   const moveItem = <T,>(arr: T[], idx: number, delta: -1 | 1): T[] => {
     const target = idx + delta;
     if (target < 0 || target >= arr.length) return arr;
@@ -368,7 +492,9 @@ export function PdfStudioTool({
       {activePdf ? (
         <>
           <div className="grow">
-            <strong title={activePdf.path}>{activePdf.name}</strong>
+            <strong title={activePdf.path}>
+              {activePdf.name} {activePdf.encrypted && <span className="pdf-lock-badge">Locked</span>}
+            </strong>
             <small>
               {activePdf.pageCount} page(s) · PDF {activePdf.pdfVersion} ·{" "}
               {formatBytes(activePdf.sizeBytes)}
@@ -457,8 +583,19 @@ export function PdfStudioTool({
       {lastResult && !lastResult.cancelled && lastResult.outputPaths.length > 0 && (
         <div className="pdf-result-banner">
           <span>
-            Saved {lastResult.outputPaths.length} file(s) · {lastResult.pageCount} page(s) ·{" "}
-            {formatBytes(lastResult.inputSizeBytes)} → {formatBytes(lastResult.outputSizeBytes)}
+            Saved {lastResult.outputPaths.length} file(s) · {lastResult.pageCount} page(s)
+            {lastResult.inputSizeBytes > 0 && (
+              <>
+                {" "}
+                · {formatBytes(lastResult.inputSizeBytes)} → {formatBytes(lastResult.outputSizeBytes)}
+                {formatSavings(lastResult.inputSizeBytes, lastResult.outputSizeBytes)
+                  ? ` (${formatSavings(lastResult.inputSizeBytes, lastResult.outputSizeBytes)})`
+                  : ""}
+              </>
+            )}
+            {lastResult.inputSizeBytes === 0 && (
+              <> · {formatBytes(lastResult.outputSizeBytes)}</>
+            )}
           </span>
           <button
             type="button"
@@ -863,11 +1000,125 @@ export function PdfStudioTool({
         </div>
       )}
 
+      {tab === "export" && (
+        <div className="pdf-panel">
+          {renderSinglePdfPicker()}
+          {activePdf && !activePdf.encrypted && (
+            <PdfExportPanel
+              activePdf={activePdf}
+              isBusy={isBusy}
+              onStartJob={(id, msg) => {
+                setBusyJobId(id);
+                setProgressMsg(msg);
+              }}
+              onFinishJob={finishJob}
+              onCancelBusy={() => setBusyJobId(null)}
+              onNotify={onNotify}
+            />
+          )}
+        </div>
+      )}
+
+      {tab === "sign" && (
+        <div className="pdf-panel">
+          {renderSinglePdfPicker()}
+          {activePdf && !activePdf.encrypted && (
+            <PdfSignWatermarkPanel
+              activePdf={activePdf}
+              isBusy={isBusy}
+              onStartJob={(id, msg) => {
+                setBusyJobId(id);
+                setProgressMsg(msg);
+              }}
+              onFinishJob={finishJob}
+              onCancelBusy={() => setBusyJobId(null)}
+              onNotify={onNotify}
+            />
+          )}
+        </div>
+      )}
+
       {tab === "optimize" && (
         <div className="pdf-panel">
           {renderSinglePdfPicker()}
           {activePdf && (
             <div className="pdf-options-card">
+              <div className="pdf-subhead">
+                <strong>Real Image-Downsampling Compression</strong>
+                <small>
+                  Re-encodes oversized embedded photos as compact JPEG only when strictly smaller.
+                </small>
+              </div>
+              <div className="segmented" role="radiogroup" aria-label="Compression preset">
+                {(
+                  [
+                    ["stream", "Stream only"],
+                    ["light", "Light"],
+                    ["balanced", "Balanced"],
+                    ["compact", "Compact"],
+                    ["custom", "Custom"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`segmented-btn ${compressPreset === id ? "is-active" : ""}`}
+                    onClick={() => setCompressPreset(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {compressPreset === "custom" && (
+                <div className="qr-grid-2">
+                  <label className="pdf-field">
+                    Max image edge (px)
+                    <input
+                      className="aui-input"
+                      type="number"
+                      min={320}
+                      max={4096}
+                      value={compressMaxEdge}
+                      onChange={(e) => setCompressMaxEdge(Number(e.target.value) || 1350)}
+                    />
+                  </label>
+                  <label className="pdf-field">
+                    JPEG quality ({compressQuality})
+                    <input
+                      type="range"
+                      min={30}
+                      max={95}
+                      value={compressQuality}
+                      onChange={(e) => setCompressQuality(Number(e.target.value))}
+                    />
+                  </label>
+                </div>
+              )}
+              <label className="media-check">
+                <input
+                  type="checkbox"
+                  checked={stripMeta}
+                  onChange={(e) => setStripMeta(e.target.checked)}
+                />
+                <span>Strip PDF metadata (Title, Author, XMP)</span>
+              </label>
+              <div>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-primary"
+                  disabled={isBusy || activePdf.encrypted}
+                  onClick={() => void handleCompressPdf()}
+                >
+                  Compress &amp; save PDF
+                </button>
+              </div>
+
+              <hr className="pdf-divider" />
+
+              <div className="pdf-subhead">
+                <strong>Document Metadata</strong>
+                <small>Edit Title, Author, Subject, and Keywords directly.</small>
+              </div>
               <div className="qr-grid-2">
                 <label className="pdf-field">
                   Title
@@ -913,11 +1164,130 @@ export function PdfStudioTool({
               <div>
                 <button
                   type="button"
-                  className="aui-btn aui-btn-primary"
-                  disabled={isBusy}
+                  className="aui-btn"
+                  disabled={isBusy || activePdf.encrypted}
                   onClick={() => void handleUpdateMetadata()}
                 >
-                  Save optimized PDF
+                  Save metadata
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "security" && (
+        <div className="pdf-panel">
+          {renderSinglePdfPicker()}
+          {activePdf && (
+            <div className="qr-grid-2">
+              <div className="pdf-options-card">
+                <div className="pdf-subhead">
+                  <strong>
+                    <Lock size={14} /> Lock PDF
+                  </strong>
+                  <small>Encrypt with AES-256 (PDF 2.0) or AES-128 for older viewers.</small>
+                </div>
+                <label className="pdf-field">
+                  Open password (required)
+                  <input
+                    className="aui-input"
+                    type="password"
+                    value={lockPassword}
+                    onChange={(e) => setLockPassword(e.target.value)}
+                    placeholder="Enter password"
+                  />
+                </label>
+                <label className="pdf-field">
+                  Owner password (optional)
+                  <input
+                    className="aui-input"
+                    type="password"
+                    value={lockOwnerPassword}
+                    onChange={(e) => setLockOwnerPassword(e.target.value)}
+                    placeholder="Defaults to open password"
+                  />
+                </label>
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={`segmented-btn ${lockAlgo === "aes256" ? "is-active" : ""}`}
+                    onClick={() => setLockAlgo("aes256")}
+                  >
+                    AES-256
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${lockAlgo === "aes128" ? "is-active" : ""}`}
+                    onClick={() => setLockAlgo("aes128")}
+                  >
+                    AES-128
+                  </button>
+                </div>
+                <div className="pdf-perm-list">
+                  <label className="media-check">
+                    <input
+                      type="checkbox"
+                      checked={allowPrint}
+                      onChange={(e) => setAllowPrint(e.target.checked)}
+                    />
+                    <span>Allow printing</span>
+                  </label>
+                  <label className="media-check">
+                    <input
+                      type="checkbox"
+                      checked={allowCopy}
+                      onChange={(e) => setAllowCopy(e.target.checked)}
+                    />
+                    <span>Allow copying text</span>
+                  </label>
+                  <label className="media-check">
+                    <input
+                      type="checkbox"
+                      checked={allowModify}
+                      onChange={(e) => setAllowModify(e.target.checked)}
+                    />
+                    <span>Allow editing &amp; annotations</span>
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-primary"
+                  disabled={isBusy || activePdf.encrypted || !lockPassword}
+                  onClick={() => void handleEncryptPdf()}
+                >
+                  <Lock size={13} /> Lock &amp; save PDF
+                </button>
+              </div>
+
+              <div className="pdf-options-card">
+                <div className="pdf-subhead">
+                  <strong>
+                    <Unlock size={14} /> Unlock PDF
+                  </strong>
+                  <small>
+                    {activePdf.encrypted
+                      ? "This PDF is encrypted. Enter its password to save an unlocked copy."
+                      : "Load a password-protected PDF to unlock it."}
+                  </small>
+                </div>
+                <label className="pdf-field">
+                  Current PDF password
+                  <input
+                    className="aui-input"
+                    type="password"
+                    value={unlockPassword}
+                    onChange={(e) => setUnlockPassword(e.target.value)}
+                    placeholder="Enter password to unlock"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-primary"
+                  disabled={isBusy || !activePdf.encrypted || !unlockPassword}
+                  onClick={() => void handleDecryptPdf()}
+                >
+                  <Unlock size={13} /> Unlock &amp; save PDF
                 </button>
               </div>
             </div>

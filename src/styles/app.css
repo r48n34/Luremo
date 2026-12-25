@@ -4601,6 +4601,297 @@ body.is-note-dragging * {
   opacity: 0;
 }
 
+/* Preset 7: Horizon Glow */
+[data-anim="horizon-pulse"] .app-backdrop-layer-1 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 95% 58% at 50% 106%,
+    var(--bg-glow-a),
+    transparent 68%
+  );
+  animation: bg-horizon-rise calc(16s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="horizon-pulse"] .app-backdrop-layer-2 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 64% 34% at 36% 96%,
+    var(--bg-glow-b),
+    transparent 70%
+  );
+  animation: bg-horizon-sweep calc(20s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="horizon-pulse"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-glow-c) 55%, transparent) 0%,
+    transparent 52%
+  );
+  animation: bg-halo-breathe calc(22s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 8: Nebula Swirl */
+[data-anim="nebula-swirl"] .app-backdrop-layer-1 {
+  inset: -45%;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    transparent 0deg,
+    var(--bg-glow-a) 72deg,
+    transparent 150deg,
+    var(--bg-glow-b) 230deg,
+    transparent 310deg,
+    var(--bg-glow-c) 355deg
+  );
+  border-radius: 50%;
+  animation: bg-nebula-spin calc(38s * var(--app-bg-anim-scale, 1)) linear infinite;
+}
+
+[data-anim="nebula-swirl"] .app-backdrop-layer-2 {
+  inset: -35%;
+  background: radial-gradient(
+    circle at 38% 42%,
+    var(--bg-glow-b) 0%,
+    transparent 48%
+  ),
+  radial-gradient(
+    circle at 66% 58%,
+    var(--bg-glow-c) 0%,
+    transparent 46%
+  );
+  animation: bg-nebula-spin-rev calc(28s * var(--app-bg-anim-scale, 1)) linear infinite;
+}
+
+[data-anim="nebula-swirl"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    circle at 50% 50%,
+    color-mix(in srgb, var(--aui-canvas) 45%, transparent) 0%,
+    transparent 65%
+  );
+  animation: bg-halo-breathe calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 9: Caustic Ripples */
+[data-anim="water-caustics"] .app-backdrop-layer-1 {
+  inset: auto;
+  top: 50%;
+  left: 34%;
+  width: 68vmax;
+  height: 68vmax;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: repeating-radial-gradient(
+    circle,
+    transparent 0%,
+    transparent 14%,
+    var(--bg-glow-a) 18%,
+    transparent 24%
+  );
+  animation: bg-ripple-a calc(14s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="water-caustics"] .app-backdrop-layer-2 {
+  inset: auto;
+  top: 52%;
+  left: 68%;
+  width: 62vmax;
+  height: 62vmax;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: repeating-radial-gradient(
+    circle,
+    transparent 0%,
+    transparent 16%,
+    var(--bg-glow-b) 20%,
+    transparent 26%
+  );
+  animation: bg-ripple-b calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="water-caustics"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 80% 55% at 50% 50%,
+    color-mix(in srgb, var(--bg-glow-c) 38%, transparent),
+    transparent 74%
+  );
+  animation: bg-halo-breathe calc(16s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 10: Corner Wash */
+[data-anim="corner-wash"] .app-backdrop-layer-1 {
+  inset: 0;
+  background: radial-gradient(
+    circle at 0% 0%,
+    var(--bg-glow-a) 0%,
+    transparent 56%
+  );
+  animation: bg-corner-tl calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="corner-wash"] .app-backdrop-layer-2 {
+  inset: 0;
+  background: radial-gradient(
+    circle at 100% 100%,
+    var(--bg-glow-b) 0%,
+    transparent 58%
+  );
+  animation: bg-corner-br calc(21s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="corner-wash"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    circle at 100% 0%,
+    color-mix(in srgb, var(--bg-glow-c) 65%, transparent) 0%,
+    transparent 48%
+  );
+  animation: bg-halo-breathe calc(24s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 11: Grid Shimmer */
+[data-anim="grid-shimmer"] .app-backdrop-layer-1 {
+  inset: 0;
+  background-image:
+    radial-gradient(
+      circle,
+      color-mix(in srgb, var(--aui-accent) 44%, transparent) 1.25px,
+      transparent 1.25px
+    );
+  background-size: 32px 32px;
+  opacity: 0.72;
+  animation: bg-grid-pulse calc(10s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="grid-shimmer"] .app-backdrop-layer-2 {
+  background: linear-gradient(
+    125deg,
+    transparent 28%,
+    color-mix(in srgb, var(--bg-glow-a) 78%, transparent) 48%,
+    transparent 68%
+  );
+  animation: bg-beam-a calc(14s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="grid-shimmer"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 62% 52% at 50% 50%,
+    color-mix(in srgb, var(--bg-glow-b) 42%, transparent),
+    transparent 74%
+  );
+  animation: bg-halo-breathe calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 12: Firefly Drift */
+[data-anim="fireflies"] .app-backdrop-layer-1 {
+  inset: 0;
+  background-image:
+    radial-gradient(circle 12px at 14% 72%, var(--bg-glow-a), transparent),
+    radial-gradient(circle 16px at 36% 32%, var(--bg-glow-b), transparent),
+    radial-gradient(circle 14px at 58% 66%, var(--bg-glow-a), transparent),
+    radial-gradient(circle 18px at 82% 28%, var(--bg-glow-b), transparent),
+    radial-gradient(circle 12px at 74% 78%, var(--bg-glow-c), transparent),
+    radial-gradient(circle 15px at 24% 18%, var(--bg-glow-c), transparent);
+  animation: bg-firefly-a calc(13s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="fireflies"] .app-backdrop-layer-2 {
+  inset: 0;
+  background-image:
+    radial-gradient(circle 10px at 8% 36%, var(--bg-glow-b), transparent),
+    radial-gradient(circle 14px at 46% 80%, var(--bg-glow-a), transparent),
+    radial-gradient(circle 12px at 66% 18%, var(--bg-glow-b), transparent),
+    radial-gradient(circle 16px at 90% 60%, var(--bg-glow-a), transparent),
+    radial-gradient(circle 10px at 28% 54%, var(--bg-glow-c), transparent);
+  animation: bg-firefly-b calc(16s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="fireflies"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 82% 38% at 50% 98%,
+    color-mix(in srgb, var(--bg-glow-a) 48%, transparent),
+    transparent 70%
+  );
+  animation: bg-halo-breathe calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 13: Prism Arc */
+[data-anim="prism-arc"] .app-backdrop-layer-1 {
+  inset: -15% -20% 20% -20%;
+  background: conic-gradient(
+    from 190deg at 50% 108%,
+    transparent 0deg,
+    var(--bg-glow-a) 38deg,
+    var(--bg-glow-b) 72deg,
+    var(--bg-glow-c) 108deg,
+    transparent 150deg
+  );
+  animation: bg-arc-sway calc(22s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="prism-arc"] .app-backdrop-layer-2 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 74% 38% at 50% 0%,
+    var(--bg-glow-b),
+    transparent 70%
+  );
+  animation: bg-halo-breathe calc(16s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="prism-arc"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 60% 34% at 50% 104%,
+    color-mix(in srgb, var(--bg-glow-a) 40%, transparent),
+    transparent 70%
+  );
+  animation: bg-horizon-sweep calc(24s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 14: Light Curtain */
+[data-anim="sunset-curtain"] .app-backdrop-layer-1 {
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--bg-glow-a) 10%,
+    transparent 20%,
+    var(--bg-glow-b) 32%,
+    transparent 44%
+  );
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, transparent 92%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.92) 0%, transparent 92%);
+  animation: bg-curtain-a calc(20s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="sunset-curtain"] .app-backdrop-layer-2 {
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 6%,
+    var(--bg-glow-c) 18%,
+    transparent 30%,
+    var(--bg-glow-a) 42%,
+    transparent 54%
+  );
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, transparent 82%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.78) 0%, transparent 82%);
+  animation: bg-curtain-b calc(25s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="sunset-curtain"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--bg-glow-b) 32%, transparent) 0%,
+    transparent 44%
+  );
+  animation: bg-halo-breathe calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
 @keyframes bg-aurora-a {
   0% {
     transform: translate(-8%, -4%) rotate(-4deg) scale(1);
@@ -4720,6 +5011,165 @@ body.is-note-dragging * {
   100% {
     transform: scale(1.08);
     opacity: 1;
+  }
+}
+
+@keyframes bg-horizon-rise {
+  0% {
+    transform: translateY(8%) scale(0.96);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateY(-6%) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-horizon-sweep {
+  0% {
+    transform: translateX(-16%) scaleX(0.95);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(28%) scaleX(1.1);
+    opacity: 0.95;
+  }
+}
+
+@keyframes bg-nebula-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@keyframes bg-nebula-spin-rev {
+  0% {
+    transform: rotate(360deg) scale(1.04);
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(0deg) scale(1.04);
+    opacity: 0.72;
+  }
+}
+
+@keyframes bg-ripple-a {
+  0% {
+    transform: translate(-50%, -50%) scale(0.84);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.18);
+    opacity: 0.92;
+  }
+}
+
+@keyframes bg-ripple-b {
+  0% {
+    transform: translate(-50%, -50%) scale(1.12);
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(0.8);
+    opacity: 0.42;
+  }
+}
+
+@keyframes bg-corner-tl {
+  0% {
+    transform: translate(-6%, -6%) scale(0.92);
+    opacity: 0.62;
+  }
+  100% {
+    transform: translate(6%, 6%) scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-corner-br {
+  0% {
+    transform: translate(6%, 6%) scale(1.1);
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate(-6%, -6%) scale(0.9);
+    opacity: 0.58;
+  }
+}
+
+@keyframes bg-grid-pulse {
+  0% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0.88;
+  }
+}
+
+@keyframes bg-firefly-a {
+  0% {
+    transform: translate(-2%, 5%) scale(0.98);
+    opacity: 0.5;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(3%, -6%) scale(1.03);
+    opacity: 0.72;
+  }
+}
+
+@keyframes bg-firefly-b {
+  0% {
+    transform: translate(3%, -4%) scale(1.02);
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.42;
+  }
+  100% {
+    transform: translate(-3%, 6%) scale(0.98);
+    opacity: 0.98;
+  }
+}
+
+@keyframes bg-arc-sway {
+  0% {
+    transform: rotate(-8deg) scale(0.96);
+    opacity: 0.68;
+  }
+  100% {
+    transform: rotate(8deg) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-curtain-a {
+  0% {
+    transform: translateX(-8%) scaleY(0.96);
+    opacity: 0.58;
+  }
+  100% {
+    transform: translateX(8%) scaleY(1.06);
+    opacity: 0.96;
+  }
+}
+
+@keyframes bg-curtain-b {
+  0% {
+    transform: translateX(9%) scaleY(1.05);
+    opacity: 0.88;
+  }
+  100% {
+    transform: translateX(-9%) scaleY(0.94);
+    opacity: 0.5;
   }
 }
 
