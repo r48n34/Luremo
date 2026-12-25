@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   AppWindow,
+  ArrowUpRight,
   Bookmark,
   ChevronLeft,
   ChevronRight,
   Clock3,
   FileText,
   Gauge,
+  Music2,
   RefreshCw,
   Settings,
   SquareTerminal,
@@ -30,14 +32,19 @@ import type { MachineStats } from "../../lib/preferences";
 import type {
   PillAiUsageSummary,
   PillConfig,
+  PillLyricsResult,
+  PillMediaControlAction,
+  PillMediaSnapshot,
   PillPanelSectionId,
   PillPanelSnapshot,
   PillWeatherSnapshot,
 } from "../../types";
+import { PillMediaCard } from "./PillMediaCard";
 import { WeatherGlyph } from "./PillSurface";
 
 const SECTION_ICON: Record<PillPanelSectionId, LucideIcon> = {
   monitor: Activity,
+  media: Music2,
   usage: Gauge,
   notes: FileText,
   bookmarks: Bookmark,
@@ -63,6 +70,14 @@ export interface PillHoverCarouselProps {
   weather: PillWeatherSnapshot | null;
   usage: PillAiUsageSummary | null;
   snapshot: PillPanelSnapshot | null;
+  media?: PillMediaSnapshot | null;
+  mediaPositionMs?: number;
+  lyrics?: PillLyricsResult | null;
+  lyricsLoading?: boolean;
+  onMediaControl?: (action: PillMediaControlAction) => void;
+  onMediaSeek?: (positionMs: number) => void;
+  onToggleMediaLyrics?: () => void;
+  onToggleIslandLyrics?: () => void;
   now: Date;
   onOpenView?: (view: string) => void;
   isPreview?: boolean;
@@ -74,6 +89,14 @@ export function PillHoverCarousel({
   weather,
   usage,
   snapshot,
+  media = null,
+  mediaPositionMs = 0,
+  lyrics = null,
+  lyricsLoading = false,
+  onMediaControl,
+  onMediaSeek,
+  onToggleMediaLyrics,
+  onToggleIslandLyrics,
   now,
   onOpenView,
   isPreview = false,
@@ -138,42 +161,52 @@ export function PillHoverCarousel({
 
   const openTarget = (view: string) => {
     if (isPreview) return;
-    onOpenView?.(view);
+    const mapped = view === "media" ? "settings" : view;
+    onOpenView?.(mapped);
   };
+
+  const cpuPct = stats ? Math.min(100, Math.max(0, stats.cpu)) : 0;
+  const gpuPct = stats && stats.gpu !== null ? Math.min(100, Math.max(0, stats.gpu)) : null;
 
   return (
     <aside
       ref={panelRef}
       className={`pill-hover-panel pill-carousel ${isPreview ? "is-preview" : ""}`}
-      aria-label="Desktop pill quick panel carousel"
+      aria-label="Desktop pill quick panel"
     >
-      <div className="pill-panel-head">
+      <header className="pill-panel-head">
         <div className="pill-panel-title-wrap">
-          <span className="pill-carousel-heading">
+          <div className="pill-carousel-heading">
             <ActiveIcon size={13} strokeWidth={2} aria-hidden="true" />
             <span className="pill-panel-title">{activeMeta.label}</span>
-            {sections.length > 1 && (
-              <span className="pill-carousel-counter">
-                {safeIndex + 1}/{sections.length}
-              </span>
-            )}
-          </span>
+          </div>
           <span className="pill-panel-sub">
             {activeId === "monitor"
-              ? `${formatPillTime(now, config.use24Hour)} · ${formatPillDate(now)}${stats ? ` · Up ${formatPillUptime(stats.uptime)}` : ""}`
-              : activeMeta.description}
+              ? `${formatPillTime(now, config.use24Hour)} · ${formatPillDate(now)}`
+              : activeId === "media" && media?.active
+                ? media.isPlaying
+                  ? "Playing now"
+                  : "Paused"
+                : activeMeta.description}
           </span>
         </div>
         <div className="pill-panel-head-actions">
-          <button
-            type="button"
-            className="pill-panel-icon-btn"
-            title={`Open ${activeMeta.label}`}
-            aria-label={`Open ${activeMeta.label}`}
-            onClick={() => openTarget(activeId)}
-          >
-            <ActiveIcon size={12} />
-          </button>
+          {sections.length > 1 && (
+            <span className="pill-carousel-index" aria-hidden="true">
+              {safeIndex + 1}/{sections.length}
+            </span>
+          )}
+          {activeId !== "media" && (
+            <button
+              type="button"
+              className="pill-panel-icon-btn"
+              title={`Open ${activeMeta.label}`}
+              aria-label={`Open ${activeMeta.label}`}
+              onClick={() => openTarget(activeId)}
+            >
+              <ArrowUpRight size={13} />
+            </button>
+          )}
           <button
             type="button"
             className="pill-panel-icon-btn"
@@ -184,125 +217,125 @@ export function PillHoverCarousel({
             <Settings size={12} />
           </button>
         </div>
-      </div>
+      </header>
 
       <div key={activeId} className={`pill-carousel-body is-${slideDir}`}>
         {activeId === "monitor" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-panel-meters">
-              <div className="pill-panel-meter-row">
-                <div className="pill-panel-meter-head">
-                  <span className="pill-panel-meter-label" style={{ color: "var(--pill-cpu)" }}>
-                    CPU
-                  </span>
-                  <span className="pill-panel-meter-val">
-                    {stats ? `${stats.cpu.toFixed(1)}%` : "—"}
-                  </span>
-                </div>
-                <div className="pill-panel-track">
+          <div className="pill-sq-monitor">
+            <div className="pill-sq-kpi-grid">
+              <div className="pill-sq-kpi">
+                <span className="pill-sq-label" style={{ color: "var(--pill-cpu)" }}>
+                  CPU
+                </span>
+                <strong className="pill-sq-value">
+                  {stats ? `${Math.round(stats.cpu)}%` : "—"}
+                </strong>
+                <div className="pill-sq-bar-track">
                   <div
-                    className="pill-panel-fill"
-                    style={{
-                      width: `${stats ? Math.min(100, Math.max(0, stats.cpu)) : 0}%`,
-                      background: "var(--pill-cpu)",
-                    }}
+                    className="pill-sq-bar-fill"
+                    style={{ width: `${cpuPct}%`, background: "var(--pill-cpu)" }}
                   />
                 </div>
               </div>
 
-              {stats && stats.gpu !== null && (
-                <div className="pill-panel-meter-row">
-                  <div className="pill-panel-meter-head">
-                    <span className="pill-panel-meter-label" style={{ color: "var(--pill-gpu)" }}>
-                      GPU
-                    </span>
-                    <span className="pill-panel-meter-val">{stats.gpu.toFixed(1)}%</span>
-                  </div>
-                  <div className="pill-panel-track">
-                    <div
-                      className="pill-panel-fill"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, stats.gpu))}%`,
-                        background: "var(--pill-gpu)",
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="pill-panel-meter-row">
-                <div className="pill-panel-meter-head">
-                  <span className="pill-panel-meter-label" style={{ color: "var(--pill-ram)" }}>
+              <div className="pill-sq-kpi">
+                <div className="pill-sq-kpi-head">
+                  <span className="pill-sq-label" style={{ color: "var(--pill-ram)" }}>
                     RAM
                   </span>
-                  <span className="pill-panel-meter-val">
-                    {ramPct !== null ? `${ramPct}%` : "—"}
-                    {stats && stats.total > 0 && (
-                      <small>
-                        {formatPillGiB(stats.used)} / {formatPillGiB(stats.total)}
-                      </small>
-                    )}
-                  </span>
+                  {stats && stats.total > 0 && (
+                    <span className="pill-sq-kpi-sub">
+                      {Math.round(stats.used / 1073741824)}/{Math.round(stats.total / 1073741824)}G
+                    </span>
+                  )}
                 </div>
-                <div className="pill-panel-track">
+                <strong className="pill-sq-value">{ramPct !== null ? `${ramPct}%` : "—"}</strong>
+                <div className="pill-sq-bar-track">
                   <div
-                    className="pill-panel-fill"
+                    className="pill-sq-bar-fill"
                     style={{ width: `${ramPct ?? 0}%`, background: "var(--pill-ram)" }}
                   />
                 </div>
               </div>
+
+              <div className="pill-sq-kpi">
+                <span className="pill-sq-label" style={{ color: "var(--pill-gpu)" }}>
+                  GPU
+                </span>
+                <strong className="pill-sq-value">
+                  {gpuPct !== null ? `${Math.round(gpuPct)}%` : "—"}
+                </strong>
+                <div className="pill-sq-bar-track">
+                  <div
+                    className="pill-sq-bar-fill"
+                    style={{ width: `${gpuPct ?? 0}%`, background: "var(--pill-gpu)" }}
+                  />
+                </div>
+              </div>
             </div>
 
-            <div className="pill-panel-net-grid">
-              <div className="pill-panel-stat-box">
-                <small style={{ color: "var(--pill-down)" }}>Download ↓</small>
-                <strong>{stats ? formatPillSpeed(stats.down) : "—"}</strong>
+            <div className="pill-sq-net-row">
+              <div className="pill-sq-net-cell">
+                <span className="pill-sq-label" style={{ color: "var(--pill-down)" }}>
+                  Download ↓
+                </span>
+                <strong className="pill-sq-net-val">
+                  {stats ? formatPillSpeed(stats.down) : "—"}
+                </strong>
               </div>
-              <div className="pill-panel-stat-box">
-                <small style={{ color: "var(--pill-up)" }}>Upload ↑</small>
-                <strong>{stats ? formatPillSpeed(stats.up) : "—"}</strong>
+              <div className="pill-sq-net-cell">
+                <span className="pill-sq-label" style={{ color: "var(--pill-up)" }}>
+                  Upload ↑
+                </span>
+                <strong className="pill-sq-net-val">
+                  {stats ? formatPillSpeed(stats.up) : "—"}
+                </strong>
               </div>
             </div>
 
-            {fixedDisks.length > 0 && (
-              <div className="pill-panel-disks">
-                {fixedDisks.map((d) => {
-                  const usedPct = Math.round((1 - d.free / d.total) * 100);
-                  return (
-                    <div key={d.name} className="pill-panel-disk-row">
-                      <div className="pill-panel-disk-head">
-                        <strong>{d.name}</strong>
-                        <span>
-                          {formatPillGiB(d.free)} free · {usedPct}%
-                        </span>
-                      </div>
-                      <div className="pill-panel-track">
-                        <div
-                          className="pill-panel-fill"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, usedPct))}%`,
-                            background: "var(--pill-disk)",
-                          }}
-                        />
-                      </div>
+            <div className="pill-sq-detail-list">
+              {fixedDisks.map((d) => {
+                const usedPct = Math.round((1 - d.free / d.total) * 100);
+                return (
+                  <div key={d.name} className="pill-sq-disk-row">
+                    <div className="pill-sq-kv-row">
+                      <span className="pill-sq-kv-key">{d.name}</span>
+                      <span className="pill-sq-kv-val">
+                        {formatPillGiB(d.free)} free · {usedPct}%
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <div className="pill-sq-bar-track">
+                      <div
+                        className="pill-sq-bar-fill"
+                        style={{
+                          width: `${Math.min(100, Math.max(0, usedPct))}%`,
+                          background: "var(--pill-disk)",
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+              {stats && (
+                <div className="pill-sq-kv-row">
+                  <span className="pill-sq-kv-key">System uptime</span>
+                  <span className="pill-sq-kv-val">{formatPillUptime(stats.uptime)}</span>
+                </div>
+              )}
+            </div>
 
             {weather && (
-              <div className="pill-panel-weather-row">
+              <div className="pill-sq-weather-strip">
                 <div className="pill-panel-weather-left">
                   <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
-                    <WeatherGlyph kind={weatherMeta.kind} size={16} />
+                    <WeatherGlyph kind={weatherMeta.kind} size={15} />
                   </span>
                   <div className="pill-panel-weather-meta">
                     <strong>{weather.location}</strong>
                     <small>{weather.error ?? weatherMeta.label}</small>
                   </div>
                 </div>
-                <strong>
+                <strong className="pill-sq-weather-temp">
                   {weather.weatherCode >= 0
                     ? `${formatPillTemp(weather.tempC, config.tempUnit)}${config.tempUnit}`
                     : "—"}
@@ -312,27 +345,44 @@ export function PillHoverCarousel({
           </div>
         )}
 
+        {activeId === "media" && (
+          <PillMediaCard
+            media={media}
+            positionMs={mediaPositionMs}
+            lyrics={lyrics}
+            lyricsLoading={lyricsLoading}
+            lyricsEnabled={config.mediaLyricsEnabled}
+            islandLyricsEnabled={config.islandLyricsEnabled}
+            onlineLookupEnabled={config.lyricsOnlineLookup}
+            onControl={onMediaControl}
+            onSeek={onMediaSeek}
+            onToggleLyrics={onToggleMediaLyrics}
+            onToggleIslandLyrics={onToggleIslandLyrics}
+            isPreview={isPreview}
+          />
+        )}
+
         {activeId === "usage" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-feature-card">
+          <div className="pill-sq-stack">
+            <div className="pill-sq-feature">
               <div className="pill-carousel-kpi-row">
-                <span className="pill-carousel-kpi-label" style={{ color: "var(--pill-ai)" }}>
+                <span className="pill-sq-label" style={{ color: "var(--pill-ai)" }}>
                   {usage?.providerLabel ?? "No active provider"}
                 </span>
                 {usage?.alertLevel && usage.alertLevel !== "none" && (
-                  <span className={`pill-carousel-badge is-${usage.alertLevel}`}>
+                  <span className={`pill-sq-status is-${usage.alertLevel}`}>
                     {usage.alertLevel}
                   </span>
                 )}
               </div>
-              <div className="pill-carousel-kpi-value">{usage?.text ?? "—"}</div>
+              <div className="pill-sq-hero-num">{usage?.text ?? "—"}</div>
               <div className="pill-panel-sub">
                 {usage?.title ?? "Refresh AI usage inside Luremo to display live quota details."}
               </div>
               {typeof usage?.peakPercent === "number" && Number.isFinite(usage.peakPercent) && (
-                <div className="pill-panel-track" style={{ marginTop: 6 }}>
+                <div className="pill-sq-bar-track" style={{ marginTop: 10 }}>
                   <div
-                    className="pill-panel-fill"
+                    className="pill-sq-bar-fill"
                     style={{
                       width: `${Math.min(100, Math.max(0, usage.peakPercent))}%`,
                       background:
@@ -347,28 +397,26 @@ export function PillHoverCarousel({
               )}
             </div>
             <button type="button" className="pill-carousel-cta" onClick={() => openTarget("usage")}>
-              Open AI usage dashboard →
+              Open AI usage dashboard
             </button>
           </div>
         )}
 
         {activeId === "notes" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-meta-row">
-              <strong>
-                {snapshot ? `${snapshot.noteCount} notes in vault` : "Loading vault…"}
-              </strong>
+          <div className="pill-sq-stack">
+            <div className="pill-sq-section-head">
+              <span>{snapshot ? `${snapshot.noteCount} notes in vault` : "Loading vault…"}</span>
               <button type="button" className="pill-panel-link" onClick={() => openTarget("notes")}>
-                Open Vault →
+                Open Vault
               </button>
             </div>
-            <div className="pill-carousel-list">
+            <div className="pill-sq-list">
               {snapshot && snapshot.recentNotes.length > 0 ? (
-                snapshot.recentNotes.map((note) => (
+                snapshot.recentNotes.slice(0, 5).map((note) => (
                   <button
                     key={note.path}
                     type="button"
-                    className="pill-carousel-list-item"
+                    className="pill-sq-list-row"
                     title={note.path}
                     onClick={() => openTarget("notes")}
                   >
@@ -380,7 +428,7 @@ export function PillHoverCarousel({
                 ))
               ) : (
                 <div className="pill-carousel-empty">
-                  No recent notes found yet. Click Open Vault to create one.
+                  No recent notes found yet. Open Vault to create one.
                 </div>
               )}
             </div>
@@ -388,26 +436,26 @@ export function PillHoverCarousel({
         )}
 
         {activeId === "bookmarks" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-meta-row">
-              <strong>
+          <div className="pill-sq-stack">
+            <div className="pill-sq-section-head">
+              <span>
                 {snapshot ? `${snapshot.bookmarkCount} saved bookmarks` : "Loading bookmarks…"}
-              </strong>
+              </span>
               <button
                 type="button"
                 className="pill-panel-link"
                 onClick={() => openTarget("bookmarks")}
               >
-                Open →
+                Open
               </button>
             </div>
-            <div className="pill-carousel-list">
+            <div className="pill-sq-list">
               {snapshot && snapshot.bookmarks.length > 0 ? (
-                snapshot.bookmarks.map((b) => (
+                snapshot.bookmarks.slice(0, 5).map((b) => (
                   <button
                     key={b.id}
                     type="button"
-                    className="pill-carousel-list-item"
+                    className="pill-sq-list-row"
                     title={b.url}
                     onClick={() => openTarget("bookmarks")}
                   >
@@ -428,32 +476,32 @@ export function PillHoverCarousel({
         )}
 
         {activeId === "terminal" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-meta-row">
-              <strong>
+          <div className="pill-sq-stack">
+            <div className="pill-sq-section-head">
+              <span>
                 {snapshot
                   ? `${snapshot.terminalProfileCount} saved profile${snapshot.terminalProfileCount === 1 ? "" : "s"}`
                   : "Terminals"}
-              </strong>
+              </span>
               <button
                 type="button"
                 className="pill-panel-link"
                 onClick={() => openTarget("terminal")}
               >
-                Open →
+                Open
               </button>
             </div>
-            <div className="pill-carousel-chip-list">
+            <div className="pill-sq-list">
               {snapshot && snapshot.terminalProfiles.length > 0 ? (
                 snapshot.terminalProfiles.map((name) => (
                   <button
                     key={name}
                     type="button"
-                    className="pill-carousel-chip"
+                    className="pill-sq-list-row"
                     onClick={() => openTarget("terminal")}
                   >
-                    <SquareTerminal size={11} />
-                    <span>{name}</span>
+                    <span className="pill-carousel-item-title">{name}</span>
+                    <span className="pill-carousel-item-meta">Launch</span>
                   </button>
                 ))
               ) : (
@@ -467,80 +515,80 @@ export function PillHoverCarousel({
               className="pill-carousel-cta"
               onClick={() => openTarget("terminal")}
             >
-              Open Terminals →
+              Open Terminals
             </button>
           </div>
         )}
 
         {activeId === "apps" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-feature-card">
-              <div className="pill-carousel-kpi-label" style={{ color: "var(--pill-cpu)" }}>
+          <div className="pill-sq-stack">
+            <div className="pill-sq-feature">
+              <span className="pill-sq-label" style={{ color: "var(--pill-cpu)" }}>
                 Applications
-              </div>
-              <div className="pill-panel-sub" style={{ marginTop: 4 }}>
-                Quick-launch your pinned desktop apps and shortcuts from Luremo. (POC summary card —
-                pinned shortcuts can be surfaced here next.)
-              </div>
+              </span>
+              <p className="pill-sq-copy">
+                Quick-launch your pinned desktop applications and shortcuts from Luremo.
+              </p>
             </div>
             <button type="button" className="pill-carousel-cta" onClick={() => openTarget("apps")}>
-              Open Applications →
+              Open Applications
             </button>
           </div>
         )}
 
         {activeId === "jobs" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-feature-card">
-              <div className="pill-carousel-kpi-label" style={{ color: "var(--pill-uptime)" }}>
+          <div className="pill-sq-stack">
+            <div className="pill-sq-feature">
+              <span className="pill-sq-label" style={{ color: "var(--pill-uptime)" }}>
                 Scheduled jobs
-              </div>
-              <div className="pill-panel-sub" style={{ marginTop: 4 }}>
-                View and manage recurring scripts and automation timers. (POC summary card — live
-                next-run countdowns can be surfaced here next.)
-              </div>
+              </span>
+              <p className="pill-sq-copy">
+                Review and manage recurring automation scripts and background timers.
+              </p>
             </div>
             <button type="button" className="pill-carousel-cta" onClick={() => openTarget("jobs")}>
-              Open Scheduled jobs →
+              Open Scheduled jobs
             </button>
           </div>
         )}
 
         {activeId === "tools" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-panel-sub">Jump directly to built-in utilities:</div>
-            <div className="pill-carousel-list">
-              {["Media Converter", "Audio Extractor", "Dev Utilities"].map((label) => (
-                <button
-                  key={label}
-                  type="button"
-                  className="pill-carousel-list-item"
-                  onClick={() => openTarget("tools")}
-                >
-                  <span className="pill-carousel-item-title">{label}</span>
-                  <span className="pill-carousel-item-meta">Open →</span>
-                </button>
-              ))}
+          <div className="pill-sq-stack">
+            <div className="pill-sq-section-head">
+              <span>Built-in utilities</span>
+            </div>
+            <div className="pill-sq-list">
+              {["Media Converter", "Audio Extractor", "PDF Studio", "Dev Utilities"].map(
+                (label) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="pill-sq-list-row"
+                    onClick={() => openTarget("tools")}
+                  >
+                    <span className="pill-carousel-item-title">{label}</span>
+                    <span className="pill-carousel-item-meta">Open</span>
+                  </button>
+                ),
+              )}
             </div>
           </div>
         )}
 
         {activeId === "sync" && (
-          <div className="pill-carousel-stack">
-            <div className="pill-carousel-feature-card">
+          <div className="pill-sq-stack">
+            <div className="pill-sq-feature">
               <div className="pill-carousel-kpi-row">
-                <span className="pill-carousel-kpi-label" style={{ color: "var(--pill-down)" }}>
+                <span className="pill-sq-label" style={{ color: "var(--pill-down)" }}>
                   GitHub Sync
                 </span>
                 <span
-                  className={`pill-carousel-badge ${snapshot?.syncConnected ? "is-ok" : "is-muted"}`}
+                  className={`pill-sq-status ${snapshot?.syncConnected ? "is-ok" : "is-muted"}`}
                 >
                   {snapshot?.syncConnected ? "Connected" : "Offline"}
                 </span>
               </div>
-              <div className="pill-carousel-kpi-value is-sm">
-                {snapshot?.syncRepo ?? "No repo linked"}
-              </div>
+              <div className="pill-sq-repo">{snapshot?.syncRepo ?? "No repo linked"}</div>
               <div className="pill-panel-sub">
                 {snapshot?.syncConnected
                   ? `Branch ${snapshot.syncBranch ?? "main"} · Last sync ${formatShortTimestamp(snapshot.lastSyncedAt)}`
@@ -548,13 +596,13 @@ export function PillHoverCarousel({
               </div>
             </div>
             <button type="button" className="pill-carousel-cta" onClick={() => openTarget("sync")}>
-              Open GitHub Sync →
+              Open GitHub Sync
             </button>
           </div>
         )}
       </div>
 
-      <div className="pill-carousel-nav">
+      <footer className="pill-carousel-nav">
         <button
           type="button"
           className="pill-carousel-arrow"
@@ -595,7 +643,7 @@ export function PillHoverCarousel({
         >
           <ChevronRight size={13} />
         </button>
-      </div>
+      </footer>
     </aside>
   );
 }

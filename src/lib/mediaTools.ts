@@ -1,12 +1,47 @@
 import { fuzzyFilter } from "./fuzzy";
-import type { AudioOutputFormat, ImageOutputFormat } from "../types";
+import type {
+  AudioOutputFormat,
+  ImageOutputFormat,
+  MediaFileInfo,
+  MediaItemResult,
+} from "../types";
+
+export interface QueuedMediaItem extends MediaFileInfo {
+  status: "ready" | "running" | "done" | "error" | "cancelled";
+  progress: number;
+  outputPath: string | null;
+  outputSize: number | null;
+  jobError: string | null;
+}
+
+// Progress events may arrive after the command returns, or be missed altogether.
+export function finalizeMediaQueue(queue: QueuedMediaItem[], results: MediaItemResult[]) {
+  const byPath = new Map(results.map((result) => [result.path, result]));
+  return queue.map((item): QueuedMediaItem => {
+    const result = byPath.get(item.path);
+    if (!result) {
+      return item.status === "running" ? { ...item, status: "ready", progress: 0 } : item;
+    }
+    return {
+      ...item,
+      status: result.cancelled ? "cancelled" : result.ok ? "done" : "error",
+      progress: result.ok ? 100 : 0,
+      outputPath: result.outputPath,
+      outputSize: result.outputSize,
+      jobError: result.error,
+    };
+  });
+}
 
 export type MediaToolId =
   | "image-converter"
+  | "image-editor"
+  | "pdf-studio"
+  | "qr-studio"
   | "audio-extractor"
   | "sound-recorder"
   | "dev-utilities";
-export type MediaCategory = "all" | "image" | "audio" | "dev";
+export type MediaCategory = "all" | "image" | "pdf" | "everyday" | "audio" | "dev";
 
 export interface MediaToolMeta {
   id: MediaToolId;
@@ -30,7 +65,10 @@ export const IMAGE_ACCEPTED_EXTS = [
   "tiff",
   "gif",
   "webp",
+  "ico",
 ] as const;
+
+export const PDF_ACCEPTED_EXTS = ["pdf"] as const;
 
 export const AUDIO_VIDEO_ACCEPTED_EXTS = [
   "mp4",
@@ -81,6 +119,30 @@ export const IMAGE_FORMAT_OPTIONS: readonly {
     shortLabel: "BMP",
     hint: "Uncompressed bitmap on a white background.",
     ext: "bmp",
+    lossless: true,
+  },
+  {
+    id: "gif",
+    label: "GIF — indexed color",
+    shortLabel: "GIF",
+    hint: "Classic web image format (single frame).",
+    ext: "gif",
+    lossless: true,
+  },
+  {
+    id: "tiff",
+    label: "TIFF — archival lossless",
+    shortLabel: "TIFF",
+    hint: "High-compatibility print and archival format.",
+    ext: "tiff",
+    lossless: true,
+  },
+  {
+    id: "ico",
+    label: "ICO — favicon pack (16–256px)",
+    shortLabel: "ICO",
+    hint: "Multi-size Windows/web favicon bundle.",
+    ext: "ico",
     lossless: true,
   },
 ];
@@ -151,16 +213,58 @@ export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
   {
     id: "image-converter",
     name: "Transfer file local",
-    shortName: "Image converter",
-    subtitle: "Convert images locally with no file size limit.",
+    shortName: "File converter",
+    subtitle: "Convert and resize images locally with no file size limit.",
     description:
-      "Batch-convert and resize PNG, JPEG, WebP, BMP, TIFF, and GIF files directly on your PC.",
+      "Batch-convert and resize PNG, JPEG, WebP, BMP, TIFF, GIF, and ICO files directly on your PC with SIMD speed.",
     category: "image",
-    acceptedExtensions: ["png", "jpeg", "bmp", "tiff", "gif", "webp"],
-    outputFormats: ["JPEG", "WebP", "PNG", "BMP"],
+    acceptedExtensions: ["png", "jpeg", "bmp", "tiff", "gif", "webp", "ico"],
+    outputFormats: ["JPEG", "WebP", "PNG", "BMP", "GIF", "TIFF", "ICO"],
     maxSizeLabel: "No file size limit",
     keywords:
-      "transfer file local image convert resize scale quality png jpg jpeg bmp tiff gif webp photo picture transparent",
+      "transfer file local image convert resize scale quality png jpg jpeg bmp tiff gif webp ico favicon photo picture transparent strip metadata exif",
+  },
+  {
+    id: "image-editor",
+    name: "Fast image editor",
+    shortName: "Image editor",
+    subtitle: "Crop, annotate, redact, frame, and adjust images in seconds.",
+    description:
+      "Edit photos or screenshots with crop, rotate, flip, adjustments, arrows, numbered steps, pixelate/blur redaction, and gradient frames — exported in Rust.",
+    category: "image",
+    acceptedExtensions: ["png", "jpeg", "bmp", "tiff", "gif", "webp", "ico"],
+    outputFormats: ["PNG", "JPEG", "WebP", "BMP", "GIF", "TIFF", "ICO"],
+    maxSizeLabel: "Rust full-res export",
+    keywords:
+      "fast image editor crop rotate flip resize brightness contrast saturation grayscale sepia blur pixelate redact hide draw arrow rectangle ellipse text step badge frame shadow screenshot clipboard",
+  },
+  {
+    id: "pdf-studio",
+    name: "PDF Studio",
+    shortName: "PDF Studio",
+    subtitle: "Merge, split, reorder, rotate, optimize, and turn images into PDFs.",
+    description:
+      "PDFsam-style local PDF toolkit powered by pure Rust: merge with ranges, split by pages or chunks, visually reorder/rotate/delete pages, convert images to PDF, and edit metadata.",
+    category: "pdf",
+    acceptedExtensions: ["pdf"],
+    outputFormats: ["PDF"],
+    maxSizeLabel: "No uploads · pure Rust",
+    keywords:
+      "pdf studio pdfsam merge split extract reorder rotate delete blank page organize images to pdf compress optimize metadata title author bookmarks",
+  },
+  {
+    id: "qr-studio",
+    name: "QR Studio",
+    shortName: "QR Studio",
+    subtitle: "Create custom QR codes and scan from files, clipboard, or screen.",
+    description:
+      "Generate URL, Wi-Fi, vCard, email, SMS, or text QR codes (SVG/PNG/logo/batch) and decode QR codes from images, clipboard paste, screen region capture, or webcam.",
+    category: "everyday",
+    acceptedExtensions: ["png", "jpeg", "webp", "bmp", "gif", "tiff"],
+    outputFormats: ["SVG", "PNG"],
+    maxSizeLabel: "Offline · pure Rust",
+    keywords:
+      "qr code studio make create generate scan decode reader wifi vcard url email sms batch logo svg png clipboard camera screen capture",
   },
   {
     id: "audio-extractor",
@@ -305,8 +409,10 @@ export function formatSavings(
  * Returns null if no dropped path matches a supported image/audio/video format.
  */
 export function detectDroppedTool(paths: readonly string[]): MediaToolId | null {
+  const pdfCount = filterSupportedPaths(paths, PDF_ACCEPTED_EXTS).valid.length;
   const imageCount = filterSupportedPaths(paths, IMAGE_ACCEPTED_EXTS).valid.length;
   const audioCount = filterSupportedPaths(paths, AUDIO_VIDEO_ACCEPTED_EXTS).valid.length;
-  if (imageCount === 0 && audioCount === 0) return null;
+  if (pdfCount === 0 && imageCount === 0 && audioCount === 0) return null;
+  if (pdfCount >= imageCount && pdfCount >= audioCount && pdfCount > 0) return "pdf-studio";
   return audioCount > imageCount ? "audio-extractor" : "image-converter";
 }

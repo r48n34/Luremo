@@ -7,11 +7,13 @@ use chrono::{DateTime, Local, Utc};
 use image::codecs::bmp::BmpEncoder;
 use image::codecs::gif::GifEncoder;
 use image::codecs::jpeg::JpegEncoder;
-use image::codecs::png::PngEncoder;
+use image::codecs::png::{
+    CompressionType as PngCompressionType, FilterType as PngFilterType, PngEncoder,
+};
 use image::codecs::tiff::TiffEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::imageops::FilterType;
-use image::{ExtendedColorType, Frame, ImageEncoder, Rgb, RgbImage, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, Frame, ImageEncoder, Rgb, RgbImage, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -22,6 +24,9 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 mod history;
+pub mod pin;
+pub mod toast;
+mod win_snap;
 use history::{load_history_from_meta, load_history_raw_from_meta};
 
 pub const CAPTURED_EVENT: &str = "screenshot-captured";
@@ -44,8 +49,30 @@ fn default_jpeg_quality() -> u8 {
     90
 }
 
+fn default_preview_popup_duration_secs() -> u32 {
+    5
+}
+
 fn default_filename_pattern() -> String {
     "screenshot_%y-%mo-%d_%h-%mi-%s".to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PngCompression {
+    #[default]
+    Fast,
+    Balanced,
+    Best,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayAction {
+    Default,
+    CopyOnly,
+    PinToScreen,
+    OpenInEditor,
+    ScanQr,
 }
 
 fn default_hotkey_region() -> HotkeyBinding {
@@ -227,6 +254,17 @@ pub struct ScreenshotConfig {
     pub region_show_magnifier: bool,
     #[serde(default = "default_true")]
     pub region_dim_background: bool,
+    #[serde(default = "default_true")]
+    pub region_window_snap: bool,
+    #[serde(default = "default_true")]
+    pub region_confirm_selection: bool,
+    // Post-capture UX
+    #[serde(default = "default_true")]
+    pub show_preview_popup: bool,
+    #[serde(default = "default_preview_popup_duration_secs")]
+    pub preview_popup_duration_secs: u32,
+    #[serde(default)]
+    pub open_in_editor_after_capture: bool,
     // Destinations & naming
     #[serde(default)]
     pub save_dir: Option<String>,
@@ -236,6 +274,8 @@ pub struct ScreenshotConfig {
     pub filename_pattern: String,
     #[serde(default)]
     pub format: ScreenshotFormat,
+    #[serde(default)]
+    pub png_compression: PngCompression,
     #[serde(default = "default_jpeg_quality")]
     pub jpeg_quality: u8,
     #[serde(default)]
@@ -265,10 +305,16 @@ impl Default for ScreenshotConfig {
             region_show_crosshair: true,
             region_show_magnifier: true,
             region_dim_background: true,
+            region_window_snap: true,
+            region_confirm_selection: true,
+            show_preview_popup: true,
+            preview_popup_duration_secs: default_preview_popup_duration_secs(),
+            open_in_editor_after_capture: false,
             save_dir: None,
             subfolder_pattern: SubfolderPattern::YearMonth,
             filename_pattern: default_filename_pattern(),
             format: ScreenshotFormat::Png,
+            png_compression: PngCompression::Fast,
             jpeg_quality: default_jpeg_quality(),
             multi_format_enabled: false,
             additional_formats: Vec::new(),
@@ -294,6 +340,7 @@ impl ScreenshotConfig {
 
     pub fn normalized(mut self) -> Self {
         self.delay_secs = self.delay_secs.min(30);
+        self.preview_popup_duration_secs = self.preview_popup_duration_secs.min(15);
         self.jpeg_quality = self.jpeg_quality.clamp(10, 100);
         self.additional_formats =
             normalized_additional_formats(self.format, self.additional_formats);
@@ -341,6 +388,8 @@ pub struct ScreenshotHistoryItem {
     pub has_thumbnail: bool,
     #[serde(default = "default_true")]
     pub file_exists: bool,
+    #[serde(default)]
+    pub pinned: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extra_files: Vec<ScreenshotSavedFile>,
 }
@@ -352,6 +401,10 @@ pub struct ScreenshotCaptureResult {
     pub warning: Option<String>,
     pub removed_ids: Vec<String>,
     pub last_region: Option<SavedRegion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qr_codes: Vec<crate::qr_tools::QrDecodedItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_data_url: Option<String>,
 }
 
 #[derive(Default)]
@@ -413,7 +466,12 @@ fn replace_file(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()
     tmp.persist(path).map(|_| ()).map_err(|e| e.error)
 }
 
-fn write_bytes_atomic(path: &Path, bytes: &[u8], create_only: bool) -> Result<(), String> {
+fn write_bytes_atomic_opts(
+    path: &Path,
+    bytes: &[u8],
+    create_only: bool,
+    sync_disk: bool,
+) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| format!("Invalid destination path: {}", path.display()))?;
@@ -422,9 +480,11 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8], create_only: bool) -> Result<()
         .map_err(|e| format!("Could not create temp file: {e}"))?;
     tmp.write_all(bytes)
         .map_err(|e| format!("Could not write file: {e}"))?;
-    tmp.as_file()
-        .sync_all()
-        .map_err(|e| format!("Could not flush file: {e}"))?;
+    if sync_disk {
+        tmp.as_file()
+            .sync_all()
+            .map_err(|e| format!("Could not flush file: {e}"))?;
+    }
     if create_only {
         tmp.persist_noclobber(path)
             .map_err(|e| format!("Could not save file: {}", e.error))?;
@@ -432,6 +492,10 @@ fn write_bytes_atomic(path: &Path, bytes: &[u8], create_only: bool) -> Result<()
         replace_file(tmp, path).map_err(|e| format!("Could not save file: {e}"))?;
     }
     Ok(())
+}
+
+fn write_bytes_atomic(path: &Path, bytes: &[u8], create_only: bool) -> Result<(), String> {
+    write_bytes_atomic_opts(path, bytes, create_only, true)
 }
 
 fn write_json_owner_only<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -751,12 +815,18 @@ fn encode_image(
     img: &RgbaImage,
     format: ScreenshotFormat,
     jpeg_quality: u8,
+    png_compression: PngCompression,
 ) -> Result<Vec<u8>, String> {
     let (w, h) = img.dimensions();
     let mut out = Vec::new();
     match format {
         ScreenshotFormat::Png => {
-            PngEncoder::new(&mut out)
+            let (comp, filter) = match png_compression {
+                PngCompression::Fast => (PngCompressionType::Fast, PngFilterType::Sub),
+                PngCompression::Balanced => (PngCompressionType::Default, PngFilterType::Adaptive),
+                PngCompression::Best => (PngCompressionType::Best, PngFilterType::Adaptive),
+            };
+            PngEncoder::new_with_quality(&mut out, comp, filter)
                 .write_image(img.as_raw(), w, h, ExtendedColorType::Rgba8)
                 .map_err(|e| format!("PNG encoding failed: {e}"))?;
         }
@@ -791,17 +861,39 @@ fn encode_image(
     Ok(out)
 }
 
-fn write_thumbnail(meta_dir: &Path, id: &str, img: &RgbaImage) -> Result<bool, String> {
+fn resize_thumbnail_rgba_simd(img: &RgbaImage, tw: u32, th: u32) -> RgbaImage {
+    use fast_image_resize::images::{Image as FirImage, ImageRef as FirImageRef};
+    use fast_image_resize::{
+        FilterType as FirFilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+    };
+    let (w, h) = img.dimensions();
+    if let Ok(src) = FirImageRef::new(w, h, img.as_raw(), PixelType::U8x4) {
+        let mut dst = FirImage::new(tw, th, PixelType::U8x4);
+        let mut resizer = Resizer::new();
+        let options = ResizeOptions::new()
+            .resize_alg(ResizeAlg::Convolution(FirFilterType::Bilinear))
+            .use_alpha(false);
+        if resizer.resize(&src, &mut dst, &options).is_ok() {
+            if let Some(out) = RgbaImage::from_raw(tw, th, dst.into_vec()) {
+                return out;
+            }
+        }
+    }
+    image::imageops::resize(img, tw, th, FilterType::Triangle)
+}
+
+fn write_thumbnail(
+    meta_dir: &Path,
+    id: &str,
+    img: &RgbaImage,
+) -> Result<(bool, Option<String>), String> {
     let (w, h) = img.dimensions();
     let resized;
     let thumb = if w > THUMB_MAX_WIDTH || h > THUMB_MAX_HEIGHT {
         let scale = (THUMB_MAX_WIDTH as f64 / w as f64).min(THUMB_MAX_HEIGHT as f64 / h as f64);
-        resized = image::imageops::resize(
-            img,
-            ((w as f64 * scale).round() as u32).max(1),
-            ((h as f64 * scale).round() as u32).max(1),
-            FilterType::Triangle,
-        );
+        let tw = ((w as f64 * scale).round() as u32).max(1);
+        let th = ((h as f64 * scale).round() as u32).max(1);
+        resized = resize_thumbnail_rgba_simd(img, tw, th);
         &resized
     } else {
         img
@@ -812,8 +904,10 @@ fn write_thumbnail(meta_dir: &Path, id: &str, img: &RgbaImage) -> Result<bool, S
     JpegEncoder::new_with_quality(&mut out, 80)
         .write_image(rgb.as_raw(), tw, th, ExtendedColorType::Rgb8)
         .map_err(|e| format!("Thumbnail encoding failed: {e}"))?;
-    write_bytes_atomic(&screenshot_thumb_path(meta_dir, id), &out, false)?;
-    Ok(true)
+    // Thumbnails are replaceable cache files; skip fsync for faster capture completion.
+    write_bytes_atomic_opts(&screenshot_thumb_path(meta_dir, id), &out, false, false)?;
+    let data_url = format!("data:image/jpeg;base64,{}", BASE64.encode(&out));
+    Ok((true, Some(data_url)))
 }
 
 fn copy_rgba_to_clipboard(img: &RgbaImage) -> Result<(), String> {
@@ -866,7 +960,15 @@ fn send_capture_notification(app: &AppHandle, result: &ScreenshotCaptureResult) 
         } else {
             None
         };
-        let body = if item.copied_to_clipboard && item.file_path.is_some() {
+        let body = if let Some(first_qr) = result.qr_codes.first() {
+            let preview: String = first_qr.text.chars().take(80).collect();
+            let suffix = if first_qr.text.chars().count() > 80 {
+                "…"
+            } else {
+                ""
+            };
+            format!("QR copied: {preview}{suffix}")
+        } else if item.copied_to_clipboard && item.file_path.is_some() {
             match format_summary {
                 Some(summary) => format!(
                     "{} ({}×{}) · {summary} · Saved & copied",
@@ -911,10 +1013,13 @@ fn finalize_capture(
     config: &ScreenshotConfig,
     img: RgbaImage,
     mode: ScreenshotMode,
+    action: OverlayAction,
+    screen_origin: Option<(i32, i32)>,
     mut warnings: Vec<String>,
 ) -> Result<ScreenshotCaptureResult, String> {
     let runtime = app.state::<ScreenshotRuntime>();
     let meta_dir = app.state::<AppState>().storage.meta_dir();
+    let app_data_dir = app.state::<AppState>().storage.app_data_dir().to_path_buf();
     let (width, height) = img.dimensions();
     let now_local = Local::now();
     let now_utc = Utc::now().to_rfc3339();
@@ -930,60 +1035,153 @@ fn finalize_capture(
         rand_hex,
     );
 
+    let effective_save_to_file = match action {
+        OverlayAction::CopyOnly => false,
+        _ => config.save_to_file,
+    };
+    let effective_copy_image = match action {
+        OverlayAction::CopyOnly => true,
+        OverlayAction::ScanQr => false,
+        _ => config.copy_image_to_clipboard,
+    };
     let target_formats = config.effective_formats();
-    let save = || -> Result<Vec<(ScreenshotFormat, String, String, u64)>, String> {
+    let jpeg_quality = config.jpeg_quality;
+    let png_compression = config.png_compression;
+    let scan_qr = action == OverlayAction::ScanQr;
+
+    // Parallel finalize: clipboard copy starts immediately alongside encoding, SIMD thumbnail, and optional QR decode.
+    let img_ref = &img;
+    let formats_ref = &target_formats;
+    let meta_ref = &meta_dir;
+    let id_ref = id.as_str();
+    let (clip_res, encoded_res, thumb_res, qr_codes) = std::thread::scope(|s| {
+        let clip_handle = if effective_copy_image {
+            Some(s.spawn(move || copy_rgba_to_clipboard(img_ref)))
+        } else {
+            None
+        };
+
+        let encode_handle = if effective_save_to_file {
+            Some(s.spawn(move || {
+                if formats_ref.len() > 1 {
+                    let per_fmt: Vec<_> = std::thread::scope(|inner| {
+                        let handles: Vec<_> = formats_ref
+                            .iter()
+                            .copied()
+                            .map(|fmt| {
+                                inner.spawn(move || {
+                                    (
+                                        fmt,
+                                        encode_image(img_ref, fmt, jpeg_quality, png_compression),
+                                    )
+                                })
+                            })
+                            .collect();
+                        handles.into_iter().map(|h| h.join().unwrap()).collect()
+                    });
+                    per_fmt
+                } else {
+                    formats_ref
+                        .iter()
+                        .copied()
+                        .map(|fmt| {
+                            (
+                                fmt,
+                                encode_image(img_ref, fmt, jpeg_quality, png_compression),
+                            )
+                        })
+                        .collect()
+                }
+            }))
+        } else {
+            None
+        };
+
+        let thumb_handle = s.spawn(move || write_thumbnail(meta_ref, id_ref, img_ref));
+
+        let qr_handle = if scan_qr {
+            Some(s.spawn(move || {
+                let dyn_img = DynamicImage::ImageRgba8(img_ref.clone());
+                crate::qr_tools::decode_qr_from_dynamic_image(&dyn_img)
+            }))
+        } else {
+            None
+        };
+
+        let clip_res = clip_handle.map(|h| {
+            h.join()
+                .unwrap_or_else(|_| Err("Clipboard task panicked.".into()))
+        });
+        let encoded_res = encode_handle.map(|h| h.join().unwrap_or_default());
+        let thumb_res = thumb_handle
+            .join()
+            .unwrap_or_else(|_| Err("Thumbnail task panicked.".into()));
+        let qr_codes = qr_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+
+        (clip_res, encoded_res, thumb_res, qr_codes)
+    });
+
+    let saved_files = if let Some(encoded_list) = encoded_res {
         let mut encoded_files: Vec<(ScreenshotFormat, Vec<u8>)> =
-            Vec::with_capacity(target_formats.len());
+            Vec::with_capacity(encoded_list.len());
         let mut encode_errors = Vec::new();
-        for &fmt in &target_formats {
-            match encode_image(&img, fmt, config.jpeg_quality) {
+        for (fmt, res) in encoded_list {
+            match res {
                 Ok(bytes) => encoded_files.push((fmt, bytes)),
                 Err(err) => encode_errors.push(format!("{}: {err}", fmt.label())),
             }
         }
         if encoded_files.is_empty() {
-            return Err(encode_errors.join("; "));
-        }
-        let mut dir = resolve_base_save_dir(app, config)?;
-        if let Some(sub) = subfolder_for_time(config.subfolder_pattern, &now_local) {
-            dir = dir.join(sub);
-        }
-        let file_refs: Vec<(ScreenshotFormat, &str, &[u8])> = encoded_files
-            .iter()
-            .map(|(fmt, bytes)| (*fmt, fmt.extension(), bytes.as_slice()))
-            .collect();
-        // Serialize replacement with deletion of a previous capture at these paths.
-        let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = save_multi_encoded_with_duplicate_policy(
-            &dir,
-            &stem,
-            &file_refs,
-            config.duplicate_action,
-        )?;
-        Ok(saved
-            .into_iter()
-            .map(|(fmt, path, name, size)| (fmt, path.to_string_lossy().to_string(), name, size))
-            .collect())
-    };
-    let saved_files = if config.save_to_file {
-        match save() {
-            Ok(result) => {
-                // Report if any individual format failed to encode while others succeeded.
-                for &fmt in &target_formats {
-                    if !result.iter().any(|(saved_fmt, _, _, _)| *saved_fmt == fmt) {
-                        warnings.push(format!("Could not save {} copy.", fmt.label()));
+            warnings.push(format!(
+                "Screenshot was not saved: {}",
+                encode_errors.join("; ")
+            ));
+            Vec::new()
+        } else {
+            let persist_result =
+                (|| -> Result<Vec<(ScreenshotFormat, String, String, u64)>, String> {
+                    let mut dir = resolve_base_save_dir(app, config)?;
+                    if let Some(sub) = subfolder_for_time(config.subfolder_pattern, &now_local) {
+                        dir = dir.join(sub);
                     }
+                    let file_refs: Vec<(ScreenshotFormat, &str, &[u8])> = encoded_files
+                        .iter()
+                        .map(|(fmt, bytes)| (*fmt, fmt.extension(), bytes.as_slice()))
+                        .collect();
+                    // Serialize replacement with deletion of a previous capture at these paths.
+                    let _guard = runtime.io_lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let saved = save_multi_encoded_with_duplicate_policy(
+                        &dir,
+                        &stem,
+                        &file_refs,
+                        config.duplicate_action,
+                    )?;
+                    Ok(saved
+                        .into_iter()
+                        .map(|(fmt, path, name, size)| {
+                            (fmt, path.to_string_lossy().to_string(), name, size)
+                        })
+                        .collect())
+                })();
+            match persist_result {
+                Ok(result) => {
+                    for &fmt in &target_formats {
+                        if !result.iter().any(|(saved_fmt, _, _, _)| *saved_fmt == fmt) {
+                            warnings.push(format!("Could not save {} copy.", fmt.label()));
+                        }
+                    }
+                    result
                 }
-                result
-            }
-            Err(err) => {
-                warnings.push(format!("Screenshot was not saved: {err}"));
-                Vec::new()
+                Err(err) => {
+                    warnings.push(format!("Screenshot was not saved: {err}"));
+                    Vec::new()
+                }
             }
         }
     } else {
         Vec::new()
     };
+
     let mut iter = saved_files.into_iter();
     let (primary_format, saved_path, file_name, size_bytes) = match iter.next() {
         Some((fmt, path, name, size)) => (fmt, Some(path), name, size),
@@ -1004,28 +1202,45 @@ fn finalize_capture(
         })
         .collect();
 
-    let has_thumbnail = match write_thumbnail(&meta_dir, &id, &img) {
-        Ok(ok) => ok,
+    let (has_thumbnail, thumb_data_url) = match thumb_res {
+        Ok(pair) => pair,
         Err(err) => {
             warnings.push(err);
-            false
+            (false, None)
         }
     };
 
     let mut copied_to_clipboard = false;
-    if config.copy_image_to_clipboard {
-        match copy_rgba_to_clipboard(&img) {
+    if scan_qr {
+        if let Some(first_qr) = qr_codes.first() {
+            match copy_text_to_clipboard(&first_qr.text) {
+                Ok(()) => copied_to_clipboard = true,
+                Err(err) => warnings.push(err),
+            }
+        } else {
+            warnings.push("No QR code found in the selected region.".to_string());
+        }
+    } else if let Some(res) = clip_res {
+        match res {
             Ok(()) => copied_to_clipboard = true,
             Err(err) => warnings.push(err),
         }
-        if copied_to_clipboard && config.copy_file_path_to_clipboard && saved_path.is_some() {
+        if copied_to_clipboard
+            && action != OverlayAction::CopyOnly
+            && config.copy_file_path_to_clipboard
+            && saved_path.is_some()
+        {
             warnings.push(
                 "Both image and file path copy were enabled; image was kept on the clipboard."
                     .to_string(),
             );
         }
     }
-    if !copied_to_clipboard && config.copy_file_path_to_clipboard {
+    if !scan_qr
+        && !copied_to_clipboard
+        && action != OverlayAction::CopyOnly
+        && config.copy_file_path_to_clipboard
+    {
         if let Some(ref p) = saved_path {
             match copy_text_to_clipboard(p) {
                 Ok(()) => copied_to_clipboard = true,
@@ -1038,10 +1253,10 @@ fn finalize_capture(
         return Err(warnings.join(" "));
     }
     let item = ScreenshotHistoryItem {
-        id,
+        id: id.clone(),
         file_exists: saved_path.is_some(),
-        file_path: saved_path,
-        file_name,
+        file_path: saved_path.clone(),
+        file_name: file_name.clone(),
         mode,
         width,
         height,
@@ -1050,6 +1265,7 @@ fn finalize_capture(
         created_at: now_utc,
         copied_to_clipboard,
         has_thumbnail,
+        pinned: false,
         extra_files,
     };
 
@@ -1057,10 +1273,48 @@ fn finalize_capture(
         let _ = fs::remove_file(screenshot_thumb_path(&meta_dir, &item.id));
         format!("Could not update screenshot history: {err}")
     })?;
+
+    let open_editor = action == OverlayAction::OpenInEditor
+        || (action == OverlayAction::Default && config.open_in_editor_after_capture);
+    if action == OverlayAction::PinToScreen {
+        if let Err(err) = pin::open_pinned_window_from_rgba(
+            app,
+            &img,
+            file_name,
+            Some(id),
+            saved_path.clone(),
+            screen_origin,
+        ) {
+            warnings.push(err);
+        }
+    } else if open_editor {
+        let editor_path = match saved_path {
+            Some(p) => Ok(p),
+            None => encode_image(&img, ScreenshotFormat::Png, 90, PngCompression::Fast).and_then(
+                |png| {
+                    let temp = app_data_dir
+                        .join("temp-editor")
+                        .join(format!("shot-{id}.png"));
+                    write_bytes_atomic(&temp, &png, false)?;
+                    Ok(temp.to_string_lossy().to_string())
+                },
+            ),
+        };
+        match editor_path {
+            Ok(path) => {
+                let _ = crate::pill::focus_main_window(app, None);
+                let _ = app.emit("screenshot-open-editor", &path);
+            }
+            Err(err) => warnings.push(format!("Could not open in editor: {err}")),
+        }
+    }
+
     let result = ScreenshotCaptureResult {
-        item,
+        item: item.clone(),
         removed_ids,
         last_region: config.last_region.clone(),
+        qr_codes: qr_codes.clone(),
+        thumbnail_data_url: thumb_data_url.clone(),
         warning: if warnings.is_empty() {
             None
         } else {
@@ -1068,8 +1322,22 @@ fn finalize_capture(
         },
     };
 
-    if config.show_notification {
-        send_capture_notification(app, &result);
+    if action != OverlayAction::PinToScreen && !open_editor {
+        if config.show_preview_popup {
+            toast::show_capture_toast(
+                app,
+                toast::ScreenshotToastPayload {
+                    seq: 0,
+                    item,
+                    thumbnail_data_url: thumb_data_url,
+                    qr_codes,
+                    warning: result.warning.clone(),
+                    duration_ms: config.preview_popup_duration_secs.saturating_mul(1000),
+                },
+            );
+        } else if config.show_notification {
+            send_capture_notification(app, &result);
+        }
     }
 
     let _ = app.emit(CAPTURED_EVENT, &result);
@@ -1233,6 +1501,39 @@ pub fn dim_bgra_rect_into(
     }
 }
 
+/// Dim a full tightly-packed 32-bit BGRA buffer in parallel across up to 4 horizontal bands.
+#[cfg(any(target_os = "windows", test))]
+pub fn dim_bgra_full_parallel(src: &[u8], dst: &mut [u8], full_w: usize, full_h: usize) {
+    let row_bytes = full_w * 4;
+    let total_bytes = row_bytes.saturating_mul(full_h);
+    if row_bytes == 0 || full_h == 0 || src.len() < total_bytes || dst.len() < total_bytes {
+        return;
+    }
+    if full_w.saturating_mul(full_h) <= 1_000_000 {
+        dim_bgra_rect_into(src, dst, full_w, full_h, (0, 0, full_w, full_h));
+        return;
+    }
+    let bands = 4.min(full_h);
+    let rows_per_band = full_h.div_ceil(bands);
+    let chunk_bytes = rows_per_band * row_bytes;
+    std::thread::scope(|s| {
+        for (src_band, dst_band) in src[..total_bytes]
+            .chunks(chunk_bytes)
+            .zip(dst[..total_bytes].chunks_mut(chunk_bytes))
+        {
+            s.spawn(move || {
+                let (src_px, _) = src_band.as_chunks::<4>();
+                let (dst_px, _) = dst_band.as_chunks_mut::<4>();
+                for (sp, dp) in src_px.iter().zip(dst_px.iter_mut()) {
+                    let px = u32::from_ne_bytes(*sp);
+                    let dimmed = ((px >> 1) & 0x007F_7F7F) | 0xFF00_0000;
+                    *dp = dimmed.to_ne_bytes();
+                }
+            });
+        }
+    });
+}
+
 fn dist_to_segment_sq(px: f64, py: f64, x0: f64, y0: f64, x1: f64, y1: f64) -> f64 {
     let dx = x1 - x0;
     let dy = y1 - y0;
@@ -1320,9 +1621,11 @@ pub fn rasterize_highlighter_mask(
 
 #[cfg(target_os = "windows")]
 mod platform {
+    use super::win_snap::{enumerate_snap_windows, hit_test_snap_window, SnapWindow};
     use super::{
-        apply_ellipse_mask, apply_polygon_mask, dim_bgra_rect_into, pixelate_bgra_buffer,
-        polygon_has_pixels, rasterize_highlighter_mask, SavedRegion, ScreenshotConfig,
+        apply_ellipse_mask, apply_polygon_mask, dim_bgra_full_parallel, dim_bgra_rect_into,
+        pixelate_bgra_buffer, polygon_has_pixels, rasterize_highlighter_mask, OverlayAction,
+        SavedRegion, ScreenshotConfig,
     };
     use image::RgbaImage;
     use std::ffi::c_void;
@@ -1336,30 +1639,127 @@ mod platform {
         BeginPaint, BitBlt, CreateCompatibleDC, CreateDIBSection, CreateEllipticRgn, CreateFontW,
         CreatePen, CreatePolygonRgn, CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, Ellipse,
         EndPaint, FillRect, GdiFlush, GetDC, GetDeviceCaps, GetMonitorInfoW, GetStockObject,
-        GetTextExtentPoint32W, InvalidateRect, LineTo, MonitorFromPoint, MoveToEx, Polygon,
-        Polyline, ReleaseDC, RoundRect, SelectClipRgn, SelectObject, SetBkMode, SetTextColor,
-        StretchBlt, ALTERNATE, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY,
-        CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_CENTER,
-        DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HBITMAP, HDC, HFONT, HGDIOBJ,
-        HOLLOW_BRUSH, LOGPIXELSX, MONITORINFO, MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS,
-        PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
+        GetTextExtentPoint32W, IntersectClipRect, InvalidateRect, LineTo, MonitorFromPoint,
+        MoveToEx, Polygon, Polyline, ReleaseDC, RestoreDC, RoundRect, SaveDC, SelectClipRgn,
+        SelectObject, SetBkMode, SetTextColor, StretchBlt, ALTERNATE, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, CAPTUREBLT, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH,
+        DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HBITMAP,
+        HBRUSH, HDC, HFONT, HGDIOBJ, HOLLOW_BRUSH, HPEN, LOGPIXELSX, MONITORINFO,
+        MONITOR_DEFAULTTONEAREST, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY, TRANSPARENT,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
         GetCursorInfo, GetCursorPos, GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
         LoadCursorW, PostQuitMessage, RegisterClassExW, SetCursor, SetForegroundWindow,
         SetWindowLongPtrW, ShowWindow, TranslateMessage, UnregisterClassW, CS_DBLCLKS, CURSORINFO,
-        CURSOR_SHOWING, DI_NORMAL, GWLP_USERDATA, HCURSOR, ICONINFO, IDC_ARROW, IDC_CROSS, MSG,
-        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW,
-        WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-        WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR,
-        WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        CURSOR_SHOWING, DI_NORMAL, GWLP_USERDATA, HCURSOR, ICONINFO, IDC_ARROW, IDC_CROSS,
+        IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, MSG, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, WM_CREATE, WM_DESTROY,
+        WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+        WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     const VK_ESCAPE_CODE: u16 = 0x1B;
     const VK_RETURN_CODE: u16 = 0x0D;
     const VK_DELETE_CODE: u16 = 0x2E;
+    const VK_SHIFT_CODE: i32 = 0x10;
     const VK_CONTROL_CODE: i32 = 0x11;
+    const VK_MENU_CODE: i32 = 0x12; // Alt
+    const VK_LEFT_CODE: u16 = 0x25;
+    const VK_UP_CODE: u16 = 0x26;
+    const VK_RIGHT_CODE: u16 = 0x27;
+    const VK_DOWN_CODE: u16 = 0x28;
+
+    struct CachedGdi {
+        accent_pen_2: HPEN,
+        accent_pen_1: HPEN,
+        accent_brush: HBRUSH,
+        white_brush: HBRUSH,
+        dark_pill_bg: HBRUSH,
+        toolbar_bg: HBRUSH,
+        toolbar_border: HPEN,
+        hover_bg: HBRUSH,
+        hover_border: HPEN,
+        active_bg: HBRUSH,
+        active_border: HPEN,
+        sep_brush: HBRUSH,
+        grip_brush: HBRUSH,
+        loupe_bg: HBRUSH,
+        handle_border: HPEN,
+        green_pen: HPEN,
+        red_pen: HPEN,
+        save_bg: HBRUSH,
+        save_hover_bg: HBRUSH,
+        save_border: HPEN,
+    }
+
+    impl CachedGdi {
+        unsafe fn new(scale: f32) -> Self {
+            let s2 = scale_px(2, scale);
+            Self {
+                accent_pen_2: CreatePen(PS_SOLID, s2.max(2), rgb(96, 165, 250)),
+                accent_pen_1: CreatePen(PS_SOLID, 1, rgb(96, 165, 250)),
+                accent_brush: CreateSolidBrush(rgb(96, 165, 250)),
+                white_brush: CreateSolidBrush(rgb(255, 255, 255)),
+                dark_pill_bg: CreateSolidBrush(rgb(20, 20, 25)),
+                toolbar_bg: CreateSolidBrush(rgb(26, 26, 31)),
+                toolbar_border: CreatePen(PS_SOLID, 1, rgb(70, 70, 80)),
+                hover_bg: CreateSolidBrush(rgb(52, 52, 62)),
+                hover_border: CreatePen(PS_SOLID, 1, rgb(82, 82, 94)),
+                active_bg: CreateSolidBrush(rgb(37, 99, 235)),
+                active_border: CreatePen(PS_SOLID, 1, rgb(96, 165, 250)),
+                sep_brush: CreateSolidBrush(rgb(63, 63, 70)),
+                grip_brush: CreateSolidBrush(rgb(113, 113, 122)),
+                loupe_bg: CreateSolidBrush(rgb(16, 16, 20)),
+                handle_border: CreatePen(PS_SOLID, 1, rgb(37, 99, 235)),
+                green_pen: CreatePen(PS_SOLID, 2, rgb(74, 222, 128)),
+                red_pen: CreatePen(PS_SOLID, 2, rgb(248, 113, 113)),
+                save_bg: CreateSolidBrush(rgb(37, 99, 235)),
+                save_hover_bg: CreateSolidBrush(rgb(59, 130, 246)),
+                save_border: CreatePen(PS_SOLID, 1, rgb(96, 165, 250)),
+            }
+        }
+    }
+
+    impl Drop for CachedGdi {
+        fn drop(&mut self) {
+            unsafe {
+                for p in [
+                    self.accent_pen_2,
+                    self.accent_pen_1,
+                    self.toolbar_border,
+                    self.hover_border,
+                    self.active_border,
+                    self.handle_border,
+                    self.green_pen,
+                    self.red_pen,
+                    self.save_border,
+                ] {
+                    if !p.is_invalid() {
+                        let _ = DeleteObject(HGDIOBJ(p.0));
+                    }
+                }
+                for b in [
+                    self.accent_brush,
+                    self.white_brush,
+                    self.dark_pill_bg,
+                    self.toolbar_bg,
+                    self.hover_bg,
+                    self.active_bg,
+                    self.sep_brush,
+                    self.grip_brush,
+                    self.loupe_bg,
+                    self.save_bg,
+                    self.save_hover_bg,
+                ] {
+                    if !b.is_invalid() {
+                        let _ = DeleteObject(HGDIOBJ(b.0));
+                    }
+                }
+            }
+        }
+    }
 
     unsafe extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> *mut c_void;
@@ -2257,7 +2657,87 @@ mod platform {
         rect: (i32, i32, u32, u32),
         shape: CaptureShape,
         polygon: Vec<(i32, i32)>,
+        action: OverlayAction,
     }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum SelectionPhase {
+        Idle,
+        Dragging,
+        Adjusting,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum DragHandle {
+        Move,
+        NW,
+        N,
+        NE,
+        E,
+        SE,
+        S,
+        SW,
+        W,
+    }
+
+    #[derive(Clone, Copy)]
+    struct ActionBtnDef {
+        action: Option<OverlayAction>, // None = Cancel
+        label: &'static str,
+        shortcut: &'static str,
+        width_px: i32,
+        is_primary: bool,
+    }
+
+    const ACTION_BAR_ITEMS: &[ActionBtnDef] = &[
+        ActionBtnDef {
+            action: Some(OverlayAction::Default),
+            label: "Save",
+            shortcut: "Save / Done (Enter)",
+            width_px: 54,
+            is_primary: true,
+        },
+        ActionBtnDef {
+            action: Some(OverlayAction::CopyOnly),
+            label: "Copy",
+            shortcut: "Copy image only (Ctrl+C)",
+            width_px: 52,
+            is_primary: false,
+        },
+        ActionBtnDef {
+            action: Some(OverlayAction::PinToScreen),
+            label: "Pin",
+            shortcut: "Pin to screen (Ctrl+P)",
+            width_px: 42,
+            is_primary: false,
+        },
+        ActionBtnDef {
+            action: Some(OverlayAction::OpenInEditor),
+            label: "Edit",
+            shortcut: "Open in Image Editor (Ctrl+E)",
+            width_px: 44,
+            is_primary: false,
+        },
+        ActionBtnDef {
+            action: Some(OverlayAction::ScanQr),
+            label: "QR",
+            shortcut: "Scan QR code (Q)",
+            width_px: 38,
+            is_primary: false,
+        },
+        ActionBtnDef {
+            action: None,
+            label: "Cancel",
+            shortcut: "Cancel (Esc)",
+            width_px: 56,
+            is_primary: false,
+        },
+    ];
+
+    const AB_HEIGHT: i32 = 32;
+    const AB_PAD_X: i32 = 5;
+    const AB_BTN_H: i32 = 24;
+    const AB_GAP: i32 = 3;
 
     struct SelectorState {
         vx: i32,
@@ -2274,11 +2754,22 @@ mod platform {
         back_bits: *mut u8,
         font: HFONT,
         small_font: HFONT,
+        gdi: CachedGdi,
         cross_cursor: HCURSOR,
         arrow_cursor: HCURSOR,
+        size_all_cursor: HCURSOR,
+        size_nwse_cursor: HCURSOR,
+        size_nesw_cursor: HCURSOR,
+        size_we_cursor: HCURSOR,
+        size_ns_cursor: HCURSOR,
         show_crosshair: bool,
         show_magnifier: bool,
         dim_background: bool,
+        window_snap: bool,
+        confirm_selection: bool,
+        snap_windows: Vec<SnapWindow>,
+        hovered_snap: Option<(i32, i32, i32, i32)>,
+        snap_on_down: Option<(i32, i32, i32, i32)>,
         cursor_x: i32,
         cursor_y: i32,
         // Toolbar state
@@ -2290,6 +2781,7 @@ mod platform {
         tb_drag_off_x: i32,
         tb_drag_off_y: i32,
         hover_item: Option<usize>,
+        hover_action: Option<usize>,
         // Tool & annotation state
         active_tool: Tool,
         color_idx: usize,
@@ -2297,8 +2789,15 @@ mod platform {
         step_counter: u32,
         annotations: Vec<Annotation>,
         active_annotation: Option<Annotation>,
-        // Region drag state
+        // Region drag / adjust state
+        phase: SelectionPhase,
         dragging: bool,
+        locked_rect: Option<(i32, i32, i32, i32)>,
+        locked_shape: CaptureShape,
+        locked_polygon: Vec<(i32, i32)>,
+        active_handle: Option<DragHandle>,
+        handle_drag_origin: (i32, i32),
+        handle_orig_rect: (i32, i32, i32, i32),
         right_click_cancel_exit: bool,
         start_x: i32,
         start_y: i32,
@@ -2371,6 +2870,295 @@ mod platform {
             px >= tr.left && px < tr.right && py >= tr.top && py < tr.bottom
         }
 
+        fn action_bar_total_width(&self) -> i32 {
+            let mut w = self.sc(AB_PAD_X) * 2;
+            let gap = self.sc(AB_GAP);
+            for (i, def) in ACTION_BAR_ITEMS.iter().enumerate() {
+                w += self.sc(def.width_px);
+                if i + 1 < ACTION_BAR_ITEMS.len() {
+                    w += gap;
+                }
+            }
+            w
+        }
+
+        fn action_bar_rect(&self) -> Option<RECT> {
+            if self.phase != SelectionPhase::Adjusting {
+                return None;
+            }
+            let (sx, sy, sw, sh) = self.locked_rect?;
+            let ab_w = self.action_bar_total_width();
+            let ab_h = self.sc(AB_HEIGHT);
+            let gap = self.sc(8);
+            let mon = self
+                .monitor_client_rect(sx + sw / 2, sy + sh / 2)
+                .unwrap_or(RECT {
+                    left: 0,
+                    top: 0,
+                    right: self.vw,
+                    bottom: self.vh,
+                });
+            let left =
+                (sx + sw - ab_w).clamp(mon.left + 4, (mon.right - ab_w - 4).max(mon.left + 4));
+            let top = if sy + sh + gap + ab_h <= mon.bottom - 4 {
+                sy + sh + gap
+            } else if sy - gap - ab_h >= mon.top + 4 {
+                sy - gap - ab_h
+            } else {
+                (sy + sh - ab_h - gap).clamp(mon.top + 4, (mon.bottom - ab_h - 4).max(mon.top + 4))
+            };
+            Some(RECT {
+                left,
+                top,
+                right: left + ab_w,
+                bottom: top + ab_h,
+            })
+        }
+
+        fn action_bar_item_rect(&self, index: usize) -> Option<RECT> {
+            let ab = self.action_bar_rect()?;
+            let pad_x = self.sc(AB_PAD_X);
+            let btn_h = self.sc(AB_BTN_H);
+            let gap = self.sc(AB_GAP);
+            let mut x = ab.left + pad_x;
+            let top = ab.top + ((ab.bottom - ab.top) - btn_h) / 2;
+            for (i, def) in ACTION_BAR_ITEMS.iter().enumerate() {
+                let bw = self.sc(def.width_px);
+                if i == index {
+                    return Some(RECT {
+                        left: x,
+                        top,
+                        right: x + bw,
+                        bottom: top + btn_h,
+                    });
+                }
+                x += bw + gap;
+            }
+            None
+        }
+
+        fn hit_test_action_bar(&self, px: i32, py: i32) -> Option<usize> {
+            let ab = self.action_bar_rect()?;
+            if px < ab.left || px >= ab.right || py < ab.top || py >= ab.bottom {
+                return None;
+            }
+            for i in 0..ACTION_BAR_ITEMS.len() {
+                if let Some(r) = self.action_bar_item_rect(i) {
+                    if px >= r.left && px < r.right && py >= r.top && py < r.bottom {
+                        return Some(i);
+                    }
+                }
+            }
+            None
+        }
+
+        fn is_over_action_bar(&self, px: i32, py: i32) -> bool {
+            self.action_bar_rect()
+                .is_some_and(|ab| px >= ab.left && px < ab.right && py >= ab.top && py < ab.bottom)
+        }
+
+        fn handle_centers(sx: i32, sy: i32, sw: i32, sh: i32) -> [(DragHandle, i32, i32); 8] {
+            let mx = sx + sw / 2;
+            let my = sy + sh / 2;
+            let rx = sx + sw;
+            let by = sy + sh;
+            [
+                (DragHandle::NW, sx, sy),
+                (DragHandle::N, mx, sy),
+                (DragHandle::NE, rx, sy),
+                (DragHandle::E, rx, my),
+                (DragHandle::SE, rx, by),
+                (DragHandle::S, mx, by),
+                (DragHandle::SW, sx, by),
+                (DragHandle::W, sx, my),
+            ]
+        }
+
+        fn hit_test_adjust_handle(&self, px: i32, py: i32) -> Option<DragHandle> {
+            if self.phase != SelectionPhase::Adjusting {
+                return None;
+            }
+            let (sx, sy, sw, sh) = self.locked_rect?;
+            if self.locked_shape != CaptureShape::Freehand {
+                let tol = self.sc(7);
+                for (handle, hx, hy) in Self::handle_centers(sx, sy, sw, sh) {
+                    if (px - hx).abs() <= tol && (py - hy).abs() <= tol {
+                        return Some(handle);
+                    }
+                }
+            }
+            if px >= sx && px < sx + sw && py >= sy && py < sy + sh {
+                return Some(DragHandle::Move);
+            }
+            None
+        }
+
+        fn cursor_for_handle(&self, handle: DragHandle) -> HCURSOR {
+            match handle {
+                DragHandle::Move => self.size_all_cursor,
+                DragHandle::NW | DragHandle::SE => self.size_nwse_cursor,
+                DragHandle::NE | DragHandle::SW => self.size_nesw_cursor,
+                DragHandle::E | DragHandle::W => self.size_we_cursor,
+                DragHandle::N | DragHandle::S => self.size_ns_cursor,
+            }
+        }
+
+        fn loupe_dirty_rect(&self, cx: i32, cy: i32) -> RECT {
+            let mon = self.monitor_client_rect(cx, cy).unwrap_or(RECT {
+                left: 0,
+                top: 0,
+                right: self.vw,
+                bottom: self.vh,
+            });
+            let loupe_size = self.sc(120);
+            let footer_h = self.sc(22);
+            let offset = self.sc(22);
+            let lx = if cx + offset + loupe_size + 6 > mon.right {
+                (cx - offset - loupe_size).max(mon.left + 6)
+            } else {
+                cx + offset
+            };
+            let ly = if cy + offset + loupe_size + footer_h + 6 > mon.bottom {
+                (cy - offset - loupe_size - footer_h).max(mon.top + 6)
+            } else {
+                cy + offset
+            };
+            RECT {
+                left: (lx - 4).clamp(0, self.vw),
+                top: (ly - 4).clamp(0, self.vh),
+                right: (lx + loupe_size + 4).clamp(0, self.vw),
+                bottom: (ly + loupe_size + footer_h + 4).clamp(0, self.vh),
+            }
+        }
+
+        fn apply_handle_drag(&mut self, x: i32, y: i32) {
+            let Some(handle) = self.active_handle else {
+                return;
+            };
+            let (ox, oy, ow, oh) = self.handle_orig_rect;
+            let dx = x - self.handle_drag_origin.0;
+            let dy = y - self.handle_drag_origin.1;
+            let min_sz = 4;
+
+            if handle == DragHandle::Move {
+                let nx = (ox + dx).clamp(0, (self.vw - ow).max(0));
+                let ny = (oy + dy).clamp(0, (self.vh - oh).max(0));
+                let move_dx = nx - ox;
+                let move_dy = ny - oy;
+                if self.locked_shape == CaptureShape::Freehand && !self.locked_polygon.is_empty() {
+                    if let Some((cur_x, cur_y, _, _)) = self.locked_rect {
+                        let sdx = nx - cur_x;
+                        let sdy = ny - cur_y;
+                        for pt in &mut self.locked_polygon {
+                            pt.0 += sdx;
+                            pt.1 += sdy;
+                        }
+                    }
+                }
+                let _ = (move_dx, move_dy);
+                self.locked_rect = Some((nx, ny, ow, oh));
+                return;
+            }
+
+            let mut left = ox;
+            let mut top = oy;
+            let mut right = ox + ow;
+            let mut bottom = oy + oh;
+
+            match handle {
+                DragHandle::NW => {
+                    left = (ox + dx).clamp(0, right - min_sz);
+                    top = (oy + dy).clamp(0, bottom - min_sz);
+                }
+                DragHandle::N => {
+                    top = (oy + dy).clamp(0, bottom - min_sz);
+                }
+                DragHandle::NE => {
+                    right = (ox + ow + dx).clamp(left + min_sz, self.vw);
+                    top = (oy + dy).clamp(0, bottom - min_sz);
+                }
+                DragHandle::E => {
+                    right = (ox + ow + dx).clamp(left + min_sz, self.vw);
+                }
+                DragHandle::SE => {
+                    right = (ox + ow + dx).clamp(left + min_sz, self.vw);
+                    bottom = (oy + oh + dy).clamp(top + min_sz, self.vh);
+                }
+                DragHandle::S => {
+                    bottom = (oy + oh + dy).clamp(top + min_sz, self.vh);
+                }
+                DragHandle::SW => {
+                    left = (ox + dx).clamp(0, right - min_sz);
+                    bottom = (oy + oh + dy).clamp(top + min_sz, self.vh);
+                }
+                DragHandle::W => {
+                    left = (ox + dx).clamp(0, right - min_sz);
+                }
+                DragHandle::Move => {}
+            }
+            self.locked_rect = Some((
+                left,
+                top,
+                (right - left).max(min_sz),
+                (bottom - top).max(min_sz),
+            ));
+        }
+
+        fn nudge_locked_rect(&mut self, dx: i32, dy: i32, resize: bool) {
+            if resize && self.locked_shape == CaptureShape::Freehand {
+                return;
+            }
+            let Some((sx, sy, sw, sh)) = self.locked_rect else {
+                return;
+            };
+            if resize {
+                let nw = (sw + dx).clamp(4, (self.vw - sx).max(4));
+                let nh = (sh + dy).clamp(4, (self.vh - sy).max(4));
+                self.locked_rect = Some((sx, sy, nw, nh));
+            } else {
+                let nx = (sx + dx).clamp(0, (self.vw - sw).max(0));
+                let ny = (sy + dy).clamp(0, (self.vh - sh).max(0));
+                let sdx = nx - sx;
+                let sdy = ny - sy;
+                if self.locked_shape == CaptureShape::Freehand && !self.locked_polygon.is_empty() {
+                    for pt in &mut self.locked_polygon {
+                        pt.0 += sdx;
+                        pt.1 += sdy;
+                    }
+                }
+                self.locked_rect = Some((nx, ny, sw, sh));
+            }
+        }
+
+        unsafe fn commit_locked_with_action(&mut self, hwnd: HWND, action: OverlayAction) {
+            let Some((rx, ry, rw, rh)) = self.locked_rect else {
+                return;
+            };
+            if rw < 4 || rh < 4 {
+                return;
+            }
+            let polygon = if self.locked_shape == CaptureShape::Freehand {
+                self.locked_polygon
+                    .iter()
+                    .map(|&(px, py)| (px - rx, py - ry))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if self.locked_shape == CaptureShape::Freehand
+                && !polygon_has_pixels(&polygon, rh as usize)
+            {
+                return;
+            }
+            self.result = Some(CaptureOutcome {
+                rect: (rx, ry, rw as u32, rh as u32),
+                shape: self.locked_shape,
+                polygon,
+                action,
+            });
+            let _ = DestroyWindow(hwnd);
+        }
+
         fn update_drag(&mut self, x: i32, y: i32) {
             self.end_x = x;
             self.end_y = y;
@@ -2402,8 +3190,11 @@ mod platform {
         }
 
         fn selection_rect(&self) -> Option<(i32, i32, i32, i32)> {
+            if self.phase == SelectionPhase::Adjusting {
+                return self.locked_rect;
+            }
             if !self.dragging || !self.active_tool.is_region() {
-                return None;
+                return self.locked_rect;
             }
             if self.active_tool == Tool::RegionFreehand {
                 if self.freehand_pts.len() < 3 {
@@ -2439,6 +3230,33 @@ mod platform {
                 Some((x0, y0, w, h))
             } else {
                 None
+            }
+        }
+
+        fn update_hover_snap(&mut self) {
+            let alt_down = unsafe { (GetKeyState(VK_MENU_CODE) as u16 & 0x8000) != 0 };
+            if self.window_snap
+                && self.phase == SelectionPhase::Idle
+                && self.active_tool == Tool::RegionRect
+                && !self.dragging
+                && !self.tb_dragging
+                && !self.is_over_toolbar(self.cursor_x, self.cursor_y)
+                && !alt_down
+            {
+                self.hovered_snap =
+                    hit_test_snap_window(&self.snap_windows, self.cursor_x, self.cursor_y);
+            } else {
+                self.hovered_snap = None;
+            }
+        }
+
+        fn active_shape_and_poly(&self) -> (CaptureShape, &[(i32, i32)]) {
+            if self.dragging && self.active_tool.is_region() {
+                (self.active_tool.capture_shape(), &self.freehand_pts)
+            } else if self.locked_rect.is_some() {
+                (self.locked_shape, &self.locked_polygon)
+            } else {
+                (CaptureShape::Rect, &[])
             }
         }
 
@@ -2505,7 +3323,7 @@ mod platform {
                     let byte_len = full_w * full_h * 4;
                     let src = std::slice::from_raw_parts(self.work_bits, byte_len);
                     let dst = std::slice::from_raw_parts_mut(self.dim_bits, byte_len);
-                    dim_bgra_rect_into(src, dst, full_w, full_h, (0, 0, full_w, full_h));
+                    dim_bgra_full_parallel(src, dst, full_w, full_h);
                 }
             }
         }
@@ -2554,6 +3372,7 @@ mod platform {
                     rect: (mon.left, mon.top, width as u32, height as u32),
                     shape: CaptureShape::Rect,
                     polygon: Vec::new(),
+                    action: OverlayAction::Default,
                 });
                 let _ = DestroyWindow(hwnd);
             }
@@ -2568,16 +3387,18 @@ mod platform {
         ((lp.0 as usize >> 16) as i16) as i32
     }
 
-    unsafe fn draw_pill_text(dc: HDC, mut rect: RECT, text: &str, font: HFONT) {
-        let bg = CreateSolidBrush(rgb(20, 20, 25));
-        let border = CreatePen(PS_SOLID, 1, rgb(96, 165, 250));
-        let prev_brush = SelectObject(dc, HGDIOBJ(bg.0));
-        let prev_pen = SelectObject(dc, HGDIOBJ(border.0));
+    unsafe fn draw_pill_text_cached(
+        dc: HDC,
+        mut rect: RECT,
+        text: &str,
+        font: HFONT,
+        gdi: &CachedGdi,
+    ) {
+        let prev_brush = SelectObject(dc, HGDIOBJ(gdi.dark_pill_bg.0));
+        let prev_pen = SelectObject(dc, HGDIOBJ(gdi.accent_pen_1.0));
         let _ = RoundRect(dc, rect.left, rect.top, rect.right, rect.bottom, 8, 8);
         SelectObject(dc, prev_brush);
         SelectObject(dc, prev_pen);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
-        let _ = DeleteObject(HGDIOBJ(border.0));
 
         let prev_font = SelectObject(dc, HGDIOBJ(font.0));
         SetBkMode(dc, TRANSPARENT);
@@ -2590,6 +3411,214 @@ mod platform {
             DT_CENTER | DT_VCENTER | DT_SINGLELINE,
         );
         SelectObject(dc, prev_font);
+    }
+
+    unsafe fn invalidate_rect_clamped(hwnd: HWND, r: RECT, vw: i32, vh: i32) {
+        let clamped = RECT {
+            left: r.left.clamp(0, vw),
+            top: r.top.clamp(0, vh),
+            right: r.right.clamp(0, vw),
+            bottom: r.bottom.clamp(0, vh),
+        };
+        if clamped.right > clamped.left && clamped.bottom > clamped.top {
+            let _ = InvalidateRect(Some(hwnd), Some(&clamped), false);
+        }
+    }
+
+    unsafe fn invalidate_window_border(
+        hwnd: HWND,
+        rect: (i32, i32, i32, i32),
+        vw: i32,
+        vh: i32,
+        pad: i32,
+        min_pill_w: i32,
+    ) {
+        let (rx, ry, rw, rh) = rect;
+        invalidate_rect_clamped(
+            hwnd,
+            RECT {
+                left: rx - pad,
+                top: ry - pad - 36,
+                right: rx + rw.max(min_pill_w) + pad,
+                bottom: ry + rh + pad + 36,
+            },
+            vw,
+            vh,
+        );
+    }
+
+    unsafe fn invalidate_motion_dirty(
+        hwnd: HWND,
+        st: &SelectorState,
+        old_x: i32,
+        old_y: i32,
+        old_hover: Option<usize>,
+        old_snap: Option<(i32, i32, i32, i32)>,
+        old_hover_action: Option<usize>,
+    ) {
+        let vw = st.vw;
+        let vh = st.vh;
+        if st.show_crosshair {
+            for (cx, cy) in [(old_x, old_y), (st.cursor_x, st.cursor_y)] {
+                invalidate_rect_clamped(
+                    hwnd,
+                    RECT {
+                        left: 0,
+                        top: cy - 1,
+                        right: vw,
+                        bottom: cy + 2,
+                    },
+                    vw,
+                    vh,
+                );
+                invalidate_rect_clamped(
+                    hwnd,
+                    RECT {
+                        left: cx - 1,
+                        top: 0,
+                        right: cx + 2,
+                        bottom: vh,
+                    },
+                    vw,
+                    vh,
+                );
+            }
+        }
+        if st.show_magnifier {
+            invalidate_rect_clamped(hwnd, st.loupe_dirty_rect(old_x, old_y), vw, vh);
+            invalidate_rect_clamped(hwnd, st.loupe_dirty_rect(st.cursor_x, st.cursor_y), vw, vh);
+        }
+        if old_snap != st.hovered_snap {
+            let min_pill_w = st.sc(260);
+            if let Some(r) = old_snap {
+                invalidate_window_border(hwnd, r, vw, vh, 8, min_pill_w);
+            }
+            if let Some(r) = st.hovered_snap {
+                invalidate_window_border(hwnd, r, vw, vh, 8, min_pill_w);
+            }
+        }
+        if old_hover != st.hover_item {
+            let tr = st.toolbar_rect();
+            let tip_pad = st.sc(34);
+            invalidate_rect_clamped(
+                hwnd,
+                RECT {
+                    left: tr.left - 80,
+                    top: tr.top - tip_pad,
+                    right: tr.right + 80,
+                    bottom: tr.bottom + tip_pad,
+                },
+                vw,
+                vh,
+            );
+        }
+        if old_hover_action != st.hover_action {
+            if let Some(ab) = st.action_bar_rect() {
+                let tip_pad = st.sc(30);
+                invalidate_rect_clamped(
+                    hwnd,
+                    RECT {
+                        left: ab.left - 80,
+                        top: ab.top - tip_pad,
+                        right: ab.right + 80,
+                        bottom: ab.bottom + tip_pad,
+                    },
+                    vw,
+                    vh,
+                );
+            }
+        }
+    }
+
+    unsafe fn paint_action_bar(st: &SelectorState, target_dc: HDC) {
+        let Some(ab) = st.action_bar_rect() else {
+            return;
+        };
+        let pb = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_bg.0));
+        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_border.0));
+        let radius = st.sc(8);
+        let _ = RoundRect(
+            target_dc, ab.left, ab.top, ab.right, ab.bottom, radius, radius,
+        );
+        SelectObject(target_dc, pb);
+        SelectObject(target_dc, pp);
+
+        let prev_font = SelectObject(target_dc, HGDIOBJ(st.small_font.0));
+        SetBkMode(target_dc, TRANSPARENT);
+        for (i, def) in ACTION_BAR_ITEMS.iter().enumerate() {
+            let Some(mut r) = st.action_bar_item_rect(i) else {
+                continue;
+            };
+            let hovered = st.hover_action == Some(i);
+            if def.is_primary || hovered {
+                let fill = if def.is_primary {
+                    if hovered {
+                        st.gdi.save_hover_bg
+                    } else {
+                        st.gdi.save_bg
+                    }
+                } else {
+                    st.gdi.hover_bg
+                };
+                let border = if def.is_primary {
+                    st.gdi.save_border
+                } else {
+                    st.gdi.hover_border
+                };
+                let fb = SelectObject(target_dc, HGDIOBJ(fill.0));
+                let fp = SelectObject(target_dc, HGDIOBJ(border.0));
+                let br = st.sc(5);
+                let _ = RoundRect(target_dc, r.left, r.top, r.right, r.bottom, br, br);
+                SelectObject(target_dc, fb);
+                SelectObject(target_dc, fp);
+            }
+            let txt_color = if def.is_primary {
+                rgb(255, 255, 255)
+            } else if def.action.is_none() {
+                rgb(248, 113, 113)
+            } else {
+                rgb(244, 244, 245)
+            };
+            SetTextColor(target_dc, txt_color);
+            let mut wide: Vec<u16> = def.label.encode_utf16().collect();
+            let _ = DrawTextW(
+                target_dc,
+                &mut wide,
+                &mut r,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+        SelectObject(target_dc, prev_font);
+
+        if let Some(idx) = st.hover_action {
+            let def = ACTION_BAR_ITEMS[idx];
+            if let Some(ir) = st.action_bar_item_rect(idx) {
+                let tip = def.shortcut;
+                let tip_w = (measure_text_width(target_dc, tip, st.small_font) + st.sc(16))
+                    .clamp(st.sc(80), st.sc(240));
+                let tip_h = st.sc(20);
+                let tip_gap = st.sc(5);
+                let tip_cx = (ir.left + ir.right) / 2;
+                let tip_left = (tip_cx - tip_w / 2).clamp(4, (st.vw - tip_w - 4).max(4));
+                let tip_top = if ab.bottom + tip_h + tip_gap + 2 < st.vh {
+                    ab.bottom + tip_gap
+                } else {
+                    (ab.top - tip_h - tip_gap).max(4)
+                };
+                draw_pill_text_cached(
+                    target_dc,
+                    RECT {
+                        left: tip_left,
+                        top: tip_top,
+                        right: tip_left + tip_w,
+                        bottom: tip_top + tip_h,
+                    },
+                    tip,
+                    st.small_font,
+                    &st.gdi,
+                );
+            }
+        }
     }
 
     unsafe fn draw_toolbar_icon(
@@ -2937,25 +3966,27 @@ mod platform {
             ToolbarItem::StrokeCycle => Some(format!("Stroke width: {} px", st.current_stroke())),
             ToolbarItem::Undo => Some("Undo (Ctrl+Z)".to_string()),
             ToolbarItem::Clear => Some("Clear annotations (Del)".to_string()),
-            ToolbarItem::CaptureMonitor => Some("Capture full monitor (Enter)".to_string()),
+            ToolbarItem::CaptureMonitor => {
+                if st.phase == SelectionPhase::Adjusting {
+                    Some("Confirm selection (Enter)".to_string())
+                } else {
+                    Some("Capture full monitor (Enter)".to_string())
+                }
+            }
             ToolbarItem::Cancel => Some("Cancel (Esc)".to_string()),
         }
     }
 
     unsafe fn paint_toolbar(st: &SelectorState, target_dc: HDC) {
         let tr = st.toolbar_rect();
-        let bg = CreateSolidBrush(rgb(26, 26, 31));
-        let border = CreatePen(PS_SOLID, 1, rgb(70, 70, 80));
-        let pb = SelectObject(target_dc, HGDIOBJ(bg.0));
-        let pp = SelectObject(target_dc, HGDIOBJ(border.0));
+        let pb = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_bg.0));
+        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.toolbar_border.0));
         let radius = st.sc(10);
         let _ = RoundRect(
             target_dc, tr.left, tr.top, tr.right, tr.bottom, radius, radius,
         );
         SelectObject(target_dc, pb);
         SelectObject(target_dc, pp);
-        let _ = DeleteObject(HGDIOBJ(bg.0));
-        let _ = DeleteObject(HGDIOBJ(border.0));
 
         for (i, &item) in TOOLBAR_ITEMS.iter().enumerate() {
             let r = st.toolbar_item_rect(i);
@@ -2965,14 +3996,14 @@ mod platform {
 
             if active || hovered {
                 let fill = if active {
-                    CreateSolidBrush(rgb(37, 99, 235))
+                    st.gdi.active_bg
                 } else {
-                    CreateSolidBrush(rgb(52, 52, 62))
+                    st.gdi.hover_bg
                 };
                 let bp = if active {
-                    CreatePen(PS_SOLID, 1, rgb(96, 165, 250))
+                    st.gdi.active_border
                 } else {
-                    CreatePen(PS_SOLID, 1, rgb(82, 82, 94))
+                    st.gdi.hover_border
                 };
                 let fb = SelectObject(target_dc, HGDIOBJ(fill.0));
                 let fp = SelectObject(target_dc, HGDIOBJ(bp.0));
@@ -2980,8 +4011,6 @@ mod platform {
                 let _ = RoundRect(target_dc, r.left, r.top, r.right, r.bottom, br, br);
                 SelectObject(target_dc, fb);
                 SelectObject(target_dc, fp);
-                let _ = DeleteObject(HGDIOBJ(fill.0));
-                let _ = DeleteObject(HGDIOBJ(bp.0));
             }
 
             draw_toolbar_icon(target_dc, item, r, active, st);
@@ -3001,7 +4030,7 @@ mod platform {
                 } else {
                     (tr.top - tip_h - tip_gap).max(4)
                 };
-                draw_pill_text(
+                draw_pill_text_cached(
                     target_dc,
                     RECT {
                         left: tip_left,
@@ -3011,18 +4040,33 @@ mod platform {
                     },
                     &tip,
                     st.small_font,
+                    &st.gdi,
                 );
             }
         }
     }
 
-    unsafe fn paint_selector(st: &SelectorState, target_dc: HDC) {
+    unsafe fn paint_selector(st: &SelectorState, target_dc: HDC, clip: RECT) {
         let base_dc = if st.dim_background {
             st.dim_dc
         } else {
             st.work_dc
         };
-        let _ = BitBlt(target_dc, 0, 0, st.vw, st.vh, Some(base_dc), 0, 0, SRCCOPY);
+        let cw = (clip.right - clip.left).max(0);
+        let ch = (clip.bottom - clip.top).max(0);
+        if cw > 0 && ch > 0 {
+            let _ = BitBlt(
+                target_dc,
+                clip.left,
+                clip.top,
+                cw,
+                ch,
+                Some(base_dc),
+                clip.left,
+                clip.top,
+                SRCCOPY,
+            );
+        }
 
         // Live preview of an in-progress annotation/mask before mouse release.
         if let Some(ref active_ann) = st.active_annotation {
@@ -3039,36 +4083,35 @@ mod platform {
 
         let sel = st.selection_rect();
         if let Some((sx, sy, sw, sh)) = sel {
-            match st.active_tool {
-                Tool::RegionEllipse => {
+            let (shape, poly_pts) = st.active_shape_and_poly();
+            match shape {
+                CaptureShape::Ellipse => {
                     let rgn = CreateEllipticRgn(sx, sy, sx + sw, sy + sh);
                     if !rgn.is_invalid() {
+                        let saved_clip = SaveDC(target_dc);
                         SelectClipRgn(target_dc, Some(rgn));
                         let _ =
                             BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
-                        SelectClipRgn(target_dc, None);
+                        let _ = RestoreDC(target_dc, saved_clip);
                         let _ = DeleteObject(HGDIOBJ(rgn.0));
                     }
-                    let pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
                     let hollow = GetStockObject(HOLLOW_BRUSH);
-                    let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
+                    let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
                     let pb = SelectObject(target_dc, hollow);
                     let _ = Ellipse(target_dc, sx, sy, sx + sw, sy + sh);
                     SelectObject(target_dc, pp);
                     SelectObject(target_dc, pb);
-                    let _ = DeleteObject(HGDIOBJ(pen.0));
                 }
-                Tool::RegionFreehand if st.freehand_pts.len() >= 2 => {
-                    let pts: Vec<POINT> = st
-                        .freehand_pts
+                CaptureShape::Freehand if poly_pts.len() >= 2 => {
+                    let pts: Vec<POINT> = poly_pts
                         .iter()
                         .map(|&(px, py)| POINT { x: px, y: py })
                         .collect();
-                    let pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
                     let hollow = GetStockObject(HOLLOW_BRUSH);
                     if pts.len() >= 3 {
                         let rgn = CreatePolygonRgn(&pts, ALTERNATE);
                         if !rgn.is_invalid() {
+                            let saved_clip = SaveDC(target_dc);
                             SelectClipRgn(target_dc, Some(rgn));
                             let _ = BitBlt(
                                 target_dc,
@@ -3081,26 +4124,24 @@ mod platform {
                                 sy,
                                 SRCCOPY,
                             );
-                            SelectClipRgn(target_dc, None);
+                            let _ = RestoreDC(target_dc, saved_clip);
                             let _ = DeleteObject(HGDIOBJ(rgn.0));
                         }
-                        let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
+                        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
                         let pb = SelectObject(target_dc, hollow);
                         let _ = Polygon(target_dc, &pts);
                         SelectObject(target_dc, pp);
                         SelectObject(target_dc, pb);
                     } else {
-                        let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
+                        let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
                         let _ = Polyline(target_dc, &pts);
                         SelectObject(target_dc, pp);
                     }
-                    let _ = DeleteObject(HGDIOBJ(pen.0));
                 }
                 _ => {
                     let _ = BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
-                    let pen = CreatePen(PS_SOLID, 2, rgb(96, 165, 250));
                     let hollow = GetStockObject(HOLLOW_BRUSH);
-                    let pp = SelectObject(target_dc, HGDIOBJ(pen.0));
+                    let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
                     let pb = SelectObject(target_dc, hollow);
                     let _ = windows::Win32::Graphics::Gdi::Rectangle(
                         target_dc,
@@ -3111,8 +4152,25 @@ mod platform {
                     );
                     SelectObject(target_dc, pp);
                     SelectObject(target_dc, pb);
-                    let _ = DeleteObject(HGDIOBJ(pen.0));
                 }
+            }
+
+            // Draw 8 resize handles in Adjusting phase (Rect / Ellipse).
+            if st.phase == SelectionPhase::Adjusting && shape != CaptureShape::Freehand {
+                let hs = st.sc(4);
+                let pb = SelectObject(target_dc, HGDIOBJ(st.gdi.white_brush.0));
+                let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.handle_border.0));
+                for (_, hx, hy) in SelectorState::handle_centers(sx, sy, sw, sh) {
+                    let _ = windows::Win32::Graphics::Gdi::Rectangle(
+                        target_dc,
+                        hx - hs,
+                        hy - hs,
+                        hx + hs,
+                        hy + hs,
+                    );
+                }
+                SelectObject(target_dc, pb);
+                SelectObject(target_dc, pp);
             }
 
             let label = format!("{sw} × {sh}");
@@ -3126,7 +4184,7 @@ mod platform {
                 sy + pill_gap
             };
             let pill_left = sx.clamp(4, (st.vw - pill_w - 4).max(4));
-            draw_pill_text(
+            draw_pill_text_cached(
                 target_dc,
                 RECT {
                     left: pill_left,
@@ -3136,12 +4194,45 @@ mod platform {
                 },
                 &label,
                 st.font,
+                &st.gdi,
+            );
+        } else if let Some((sx, sy, sw, sh)) = st.hovered_snap {
+            // Smart window hover-snap preview: bright un-dimmed window + accent border + size pill.
+            let _ = BitBlt(target_dc, sx, sy, sw, sh, Some(st.work_dc), sx, sy, SRCCOPY);
+            let hollow = GetStockObject(HOLLOW_BRUSH);
+            let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_2.0));
+            let pb = SelectObject(target_dc, hollow);
+            let _ = windows::Win32::Graphics::Gdi::Rectangle(target_dc, sx, sy, sx + sw, sy + sh);
+            SelectObject(target_dc, pp);
+            SelectObject(target_dc, pb);
+
+            let label = format!("{sw} × {sh}  ·  Click to snap");
+            let pill_w =
+                (measure_text_width(target_dc, &label, st.small_font) + st.sc(18)).max(st.sc(120));
+            let pill_h = st.sc(22);
+            let pill_gap = st.sc(6);
+            let pill_top = if sy >= pill_h + pill_gap {
+                sy - pill_h - pill_gap
+            } else {
+                sy + pill_gap
+            };
+            let pill_left = sx.clamp(4, (st.vw - pill_w - 4).max(4));
+            draw_pill_text_cached(
+                target_dc,
+                RECT {
+                    left: pill_left,
+                    top: pill_top,
+                    right: pill_left + pill_w,
+                    bottom: pill_top + pill_h,
+                },
+                &label,
+                st.small_font,
+                &st.gdi,
             );
         } else if st.show_crosshair
             && !st.is_over_toolbar(st.cursor_x, st.cursor_y)
             && !st.tb_dragging
         {
-            let guide_brush = CreateSolidBrush(rgb(96, 165, 250));
             let _ = FillRect(
                 target_dc,
                 &RECT {
@@ -3150,7 +4241,7 @@ mod platform {
                     right: st.vw,
                     bottom: st.cursor_y + 1,
                 },
-                guide_brush,
+                st.gdi.accent_brush,
             );
             let _ = FillRect(
                 target_dc,
@@ -3160,13 +4251,19 @@ mod platform {
                     right: st.cursor_x + 1,
                     bottom: st.vh,
                 },
-                guide_brush,
+                st.gdi.accent_brush,
             );
-            let _ = DeleteObject(HGDIOBJ(guide_brush.0));
         }
 
-        // Paint magnifier loupe when cursor isn't over the toolbar.
-        if st.show_magnifier && !st.is_over_toolbar(st.cursor_x, st.cursor_y) && !st.tb_dragging {
+        // Paint magnifier loupe when cursor isn't over the toolbar or action bar, and not in idle adjust hover.
+        let show_loupe_now = st.show_magnifier
+            && !st.is_over_toolbar(st.cursor_x, st.cursor_y)
+            && !st.is_over_action_bar(st.cursor_x, st.cursor_y)
+            && !st.tb_dragging
+            && (st.phase != SelectionPhase::Adjusting
+                || st.active_handle.is_some()
+                || !st.active_tool.is_region());
+        if show_loupe_now {
             let mon = st.active_monitor_client_rect();
             let loupe_size = st.sc(120);
             let footer_h = st.sc(22);
@@ -3183,7 +4280,6 @@ mod platform {
                 st.cursor_y + offset
             };
 
-            let dark_bg = CreateSolidBrush(rgb(16, 16, 20));
             let _ = FillRect(
                 target_dc,
                 &RECT {
@@ -3192,9 +4288,8 @@ mod platform {
                     right: lx + loupe_size + 1,
                     bottom: ly + loupe_size + footer_h + 1,
                 },
-                dark_bg,
+                st.gdi.loupe_bg,
             );
-            let _ = DeleteObject(HGDIOBJ(dark_bg.0));
 
             let _ = StretchBlt(
                 target_dc,
@@ -3210,7 +4305,6 @@ mod platform {
                 SRCCOPY,
             );
 
-            let ret_brush = CreateSolidBrush(rgb(96, 165, 250));
             let mid_x = lx + loupe_size / 2;
             let mid_y = ly + loupe_size / 2;
             let _ = FillRect(
@@ -3221,7 +4315,7 @@ mod platform {
                     right: mid_x + 1,
                     bottom: ly + loupe_size,
                 },
-                ret_brush,
+                st.gdi.accent_brush,
             );
             let _ = FillRect(
                 target_dc,
@@ -3231,13 +4325,11 @@ mod platform {
                     right: lx + loupe_size,
                     bottom: mid_y + 1,
                 },
-                ret_brush,
+                st.gdi.accent_brush,
             );
-            let _ = DeleteObject(HGDIOBJ(ret_brush.0));
 
-            let border = CreatePen(PS_SOLID, 1, rgb(96, 165, 250));
             let hollow = GetStockObject(HOLLOW_BRUSH);
-            let pp = SelectObject(target_dc, HGDIOBJ(border.0));
+            let pp = SelectObject(target_dc, HGDIOBJ(st.gdi.accent_pen_1.0));
             let pb = SelectObject(target_dc, hollow);
             let _ = windows::Win32::Graphics::Gdi::Rectangle(
                 target_dc,
@@ -3248,7 +4340,6 @@ mod platform {
             );
             SelectObject(target_dc, pp);
             SelectObject(target_dc, pb);
-            let _ = DeleteObject(HGDIOBJ(border.0));
 
             let meta_text = if let Some((_, _, sw, sh)) = sel {
                 format!("{sw} × {sh}")
@@ -3274,7 +4365,8 @@ mod platform {
             SelectObject(target_dc, prev_font);
         }
 
-        // Toolbar always painted on top (and NEVER written into work_dc!).
+        // Floating action bar and top toolbar always painted on top (never written into work_dc).
+        paint_action_bar(st, target_dc);
         paint_toolbar(st, target_dc);
     }
 
@@ -3315,7 +4407,11 @@ mod platform {
                 st.rebuild_work_layers();
             }
             ToolbarItem::CaptureMonitor => {
-                st.capture_monitor(hwnd, st.cursor_x, st.cursor_y);
+                if st.phase == SelectionPhase::Adjusting {
+                    st.commit_locked_with_action(hwnd, OverlayAction::Default);
+                } else {
+                    st.capture_monitor(hwnd, st.cursor_x, st.cursor_y);
+                }
             }
             ToolbarItem::Cancel => {
                 st.result = None;
@@ -3346,8 +4442,19 @@ mod platform {
         match msg {
             WM_ERASEBKGND => LRESULT(1),
             WM_SETCURSOR => {
-                let cur = if st.is_over_toolbar(st.cursor_x, st.cursor_y) || st.tb_dragging {
+                let cur = if st.is_over_toolbar(st.cursor_x, st.cursor_y)
+                    || st.is_over_action_bar(st.cursor_x, st.cursor_y)
+                    || st.tb_dragging
+                {
                     st.arrow_cursor
+                } else if let Some(handle) = st.active_handle {
+                    st.cursor_for_handle(handle)
+                } else if st.phase == SelectionPhase::Adjusting && st.active_tool.is_region() {
+                    if let Some(handle) = st.hit_test_adjust_handle(st.cursor_x, st.cursor_y) {
+                        st.cursor_for_handle(handle)
+                    } else {
+                        st.cross_cursor
+                    }
                 } else {
                     st.cross_cursor
                 };
@@ -3358,8 +4465,37 @@ mod platform {
                 let mut ps = PAINTSTRUCT::default();
                 let hdc = BeginPaint(hwnd, &mut ps);
                 if !hdc.is_invalid() {
-                    paint_selector(st, st.back_dc);
-                    let _ = BitBlt(hdc, 0, 0, st.vw, st.vh, Some(st.back_dc), 0, 0, SRCCOPY);
+                    let clip = RECT {
+                        left: ps.rcPaint.left.clamp(0, st.vw),
+                        top: ps.rcPaint.top.clamp(0, st.vh),
+                        right: ps.rcPaint.right.clamp(0, st.vw),
+                        bottom: ps.rcPaint.bottom.clamp(0, st.vh),
+                    };
+                    let pw = clip.right - clip.left;
+                    let ph = clip.bottom - clip.top;
+                    if pw > 0 && ph > 0 {
+                        let saved = SaveDC(st.back_dc);
+                        let _ = IntersectClipRect(
+                            st.back_dc,
+                            clip.left,
+                            clip.top,
+                            clip.right,
+                            clip.bottom,
+                        );
+                        paint_selector(st, st.back_dc, clip);
+                        let _ = RestoreDC(st.back_dc, saved);
+                        let _ = BitBlt(
+                            hdc,
+                            clip.left,
+                            clip.top,
+                            pw,
+                            ph,
+                            Some(st.back_dc),
+                            clip.left,
+                            clip.top,
+                            SRCCOPY,
+                        );
+                    }
                 }
                 let _ = EndPaint(hwnd, &ps);
                 LRESULT(0)
@@ -3367,23 +4503,49 @@ mod platform {
             WM_MOUSEMOVE => {
                 let x = low_word_i16(lparam).clamp(0, st.vw);
                 let y = high_word_i16(lparam).clamp(0, st.vh);
+                let old_x = st.cursor_x;
+                let old_y = st.cursor_y;
+                let old_hover = st.hover_item;
+                let old_snap = st.hovered_snap;
+                let old_hover_action = st.hover_action;
                 st.cursor_x = x;
                 st.cursor_y = y;
 
                 if st.tb_dragging {
+                    let old_tr = st.toolbar_rect();
                     st.tb_x = (x - st.tb_drag_off_x).clamp(4, (st.vw - st.tb_w - 4).max(4));
                     st.tb_y = (y - st.tb_drag_off_y).clamp(4, (st.vh - st.tb_h - 4).max(4));
+                    let new_tr = st.toolbar_rect();
+                    invalidate_rect_clamped(hwnd, old_tr, st.vw, st.vh);
+                    invalidate_rect_clamped(hwnd, new_tr, st.vw, st.vh);
+                    return LRESULT(0);
+                }
+
+                if st.active_handle.is_some() {
+                    st.apply_handle_drag(x, y);
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
 
                 if !st.dragging {
                     st.hover_item = st.hit_test_toolbar(x, y);
+                    st.hover_action = st.hit_test_action_bar(x, y);
+                    st.update_hover_snap();
+                    invalidate_motion_dirty(
+                        hwnd,
+                        st,
+                        old_x,
+                        old_y,
+                        old_hover,
+                        old_snap,
+                        old_hover_action,
+                    );
                 } else {
+                    st.hovered_snap = None;
                     st.update_drag(x, y);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
                 }
 
-                let _ = InvalidateRect(Some(hwnd), None, false);
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
@@ -3395,6 +4557,17 @@ mod platform {
                 if let Some(idx) = st.hit_test_toolbar(x, y) {
                     handle_toolbar_click(st, hwnd, idx);
                     let _ = InvalidateRect(Some(hwnd), None, false);
+                    return LRESULT(0);
+                }
+
+                if let Some(idx) = st.hit_test_action_bar(x, y) {
+                    match ACTION_BAR_ITEMS[idx].action {
+                        Some(action) => st.commit_locked_with_action(hwnd, action),
+                        None => {
+                            st.result = None;
+                            let _ = DestroyWindow(hwnd);
+                        }
+                    }
                     return LRESULT(0);
                 }
 
@@ -3411,7 +4584,28 @@ mod platform {
                     return LRESULT(0);
                 }
 
+                // In Adjusting phase with a region tool: check resize handles / interior move first.
+                if st.phase == SelectionPhase::Adjusting && st.active_tool.is_region() {
+                    if let Some(handle) = st.hit_test_adjust_handle(x, y) {
+                        st.active_handle = Some(handle);
+                        st.handle_drag_origin = (x, y);
+                        st.handle_orig_rect = st.locked_rect.unwrap_or((0, 0, 0, 0));
+                        SetCapture(hwnd.0);
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                        return LRESULT(0);
+                    }
+                    // Clicking outside the locked region starts a brand-new selection drag.
+                    st.phase = SelectionPhase::Idle;
+                    st.locked_rect = None;
+                    st.locked_polygon.clear();
+                    st.hover_action = None;
+                }
+
+                st.snap_on_down = st.hovered_snap;
                 st.dragging = true;
+                if st.active_tool.is_region() {
+                    st.phase = SelectionPhase::Dragging;
+                }
                 st.start_x = x;
                 st.start_y = y;
                 st.end_x = x;
@@ -3508,6 +4702,12 @@ mod platform {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
+                if st.active_handle.is_some() {
+                    st.active_handle = None;
+                    let _ = ReleaseCapture();
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    return LRESULT(0);
+                }
                 if !st.dragging {
                     return LRESULT(0);
                 }
@@ -3519,9 +4719,44 @@ mod platform {
 
                 if st.active_tool.is_region() {
                     let shape = st.active_tool.capture_shape();
-                    if let Some((rx, ry, rw, rh)) = st.selection_rect() {
-                        st.dragging = false;
+                    let drag_dist = (x - st.start_x).abs().max((y - st.start_y).abs());
+                    let snap_click = if st.active_tool == Tool::RegionRect && drag_dist < 4 {
+                        st.snap_on_down.take()
+                    } else {
+                        st.snap_on_down = None;
+                        None
+                    };
+                    let chosen_rect = snap_click.or_else(|| st.selection_rect());
+                    st.dragging = false;
+                    if let Some((rx, ry, rw, rh)) = chosen_rect {
                         if rw >= 4 && rh >= 4 {
+                            if shape == CaptureShape::Freehand {
+                                let rel_poly: Vec<(i32, i32)> = st
+                                    .freehand_pts
+                                    .iter()
+                                    .map(|&(px, py)| (px - rx, py - ry))
+                                    .collect();
+                                if !polygon_has_pixels(&rel_poly, rh as usize) {
+                                    st.phase = SelectionPhase::Idle;
+                                    st.freehand_pts.clear();
+                                    let _ = InvalidateRect(Some(hwnd), None, false);
+                                    return LRESULT(0);
+                                }
+                            }
+                            if st.confirm_selection {
+                                st.phase = SelectionPhase::Adjusting;
+                                st.locked_rect = Some((rx, ry, rw, rh));
+                                st.locked_shape = shape;
+                                st.locked_polygon = if shape == CaptureShape::Freehand {
+                                    st.freehand_pts.clone()
+                                } else {
+                                    Vec::new()
+                                };
+                                st.freehand_pts.clear();
+                                st.hovered_snap = None;
+                                let _ = InvalidateRect(Some(hwnd), None, false);
+                                return LRESULT(0);
+                            }
                             let polygon = if shape == CaptureShape::Freehand {
                                 st.freehand_pts
                                     .iter()
@@ -3530,27 +4765,21 @@ mod platform {
                             } else {
                                 Vec::new()
                             };
-                            if shape == CaptureShape::Freehand
-                                && !polygon_has_pixels(&polygon, rh as usize)
-                            {
-                                st.freehand_pts.clear();
-                                let _ = InvalidateRect(Some(hwnd), None, false);
-                                return LRESULT(0);
-                            }
                             st.result = Some(CaptureOutcome {
                                 rect: (rx, ry, rw as u32, rh as u32),
                                 shape,
                                 polygon,
+                                action: OverlayAction::Default,
                             });
                             let _ = DestroyWindow(hwnd);
                             return LRESULT(0);
                         }
-                    } else {
-                        st.dragging = false;
                     }
+                    st.phase = SelectionPhase::Idle;
                     st.freehand_pts.clear();
                 } else {
                     st.dragging = false;
+                    st.snap_on_down = None;
                     if let Some(ann) = st.active_annotation.take() {
                         let meaningful = match &ann {
                             Annotation::Pen { points, .. }
@@ -3577,18 +4806,33 @@ mod platform {
             WM_LBUTTONDBLCLK => {
                 let x = low_word_i16(lparam).clamp(0, st.vw);
                 let y = high_word_i16(lparam).clamp(0, st.vh);
-                if st.is_over_toolbar(x, y) || !st.active_tool.is_region() {
+                if st.is_over_toolbar(x, y)
+                    || st.is_over_action_bar(x, y)
+                    || !st.active_tool.is_region()
+                {
                     return LRESULT(0);
+                }
+                if st.phase == SelectionPhase::Adjusting {
+                    if let Some((sx, sy, sw, sh)) = st.locked_rect {
+                        if x >= sx && x < sx + sw && y >= sy && y < sy + sh {
+                            st.commit_locked_with_action(hwnd, OverlayAction::Default);
+                            return LRESULT(0);
+                        }
+                    }
                 }
                 st.capture_monitor(hwnd, x, y);
                 LRESULT(0)
             }
             WM_RBUTTONDOWN => {
-                if st.dragging {
+                if st.dragging || st.active_handle.is_some() {
                     let _ = ReleaseCapture();
                     st.dragging = false;
+                    st.active_handle = None;
                     st.active_annotation = None;
                     st.freehand_pts.clear();
+                    if st.locked_rect.is_none() {
+                        st.phase = SelectionPhase::Idle;
+                    }
                     st.right_click_cancel_exit = false;
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
@@ -3596,6 +4840,16 @@ mod platform {
                 if !st.active_tool.is_region() {
                     st.active_tool = Tool::RegionRect;
                     st.right_click_cancel_exit = false;
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    return LRESULT(0);
+                }
+                if st.phase == SelectionPhase::Adjusting {
+                    st.phase = SelectionPhase::Idle;
+                    st.locked_rect = None;
+                    st.locked_polygon.clear();
+                    st.hover_action = None;
+                    st.right_click_cancel_exit = false;
+                    st.update_hover_snap();
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
@@ -3612,19 +4866,83 @@ mod platform {
                 }
                 LRESULT(0)
             }
+            WM_KEYUP => {
+                if wparam.0 as i32 == VK_MENU_CODE {
+                    let old_snap = st.hovered_snap;
+                    st.update_hover_snap();
+                    if old_snap != st.hovered_snap {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                }
+                LRESULT(0)
+            }
             WM_KEYDOWN => {
                 let vk = wparam.0 as u16;
                 let ctrl = (GetKeyState(VK_CONTROL_CODE) as u16 & 0x8000) != 0;
+                let shift = (GetKeyState(VK_SHIFT_CODE) as u16 & 0x8000) != 0;
+                if vk as i32 == VK_MENU_CODE {
+                    let old_snap = st.hovered_snap;
+                    st.update_hover_snap();
+                    if old_snap != st.hovered_snap {
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
+                    return LRESULT(0);
+                }
                 if vk == VK_ESCAPE_CODE {
                     let _ = ReleaseCapture();
                     st.result = None;
                     let _ = DestroyWindow(hwnd);
                     return LRESULT(0);
                 }
-                if st.dragging || st.tb_dragging {
+                if st.dragging || st.tb_dragging || st.active_handle.is_some() {
                     return LRESULT(0);
                 }
-                if vk == VK_RETURN_CODE {
+                if st.phase == SelectionPhase::Adjusting {
+                    let step = if shift { 10 } else { 1 };
+                    match vk {
+                        VK_RETURN_CODE => {
+                            st.commit_locked_with_action(hwnd, OverlayAction::Default);
+                            return LRESULT(0);
+                        }
+                        VK_LEFT_CODE => {
+                            st.nudge_locked_rect(-step, 0, ctrl);
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            return LRESULT(0);
+                        }
+                        VK_RIGHT_CODE => {
+                            st.nudge_locked_rect(step, 0, ctrl);
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            return LRESULT(0);
+                        }
+                        VK_UP_CODE => {
+                            st.nudge_locked_rect(0, -step, ctrl);
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            return LRESULT(0);
+                        }
+                        VK_DOWN_CODE => {
+                            st.nudge_locked_rect(0, step, ctrl);
+                            let _ = InvalidateRect(Some(hwnd), None, false);
+                            return LRESULT(0);
+                        }
+                        k if ctrl && k == b'C' as u16 => {
+                            st.commit_locked_with_action(hwnd, OverlayAction::CopyOnly);
+                            return LRESULT(0);
+                        }
+                        k if ctrl && k == b'P' as u16 => {
+                            st.commit_locked_with_action(hwnd, OverlayAction::PinToScreen);
+                            return LRESULT(0);
+                        }
+                        k if ctrl && k == b'E' as u16 => {
+                            st.commit_locked_with_action(hwnd, OverlayAction::OpenInEditor);
+                            return LRESULT(0);
+                        }
+                        k if !ctrl && k == b'Q' as u16 => {
+                            st.commit_locked_with_action(hwnd, OverlayAction::ScanQr);
+                            return LRESULT(0);
+                        }
+                        _ => {}
+                    }
+                } else if vk == VK_RETURN_CODE {
                     st.capture_monitor(hwnd, st.cursor_x, st.cursor_y);
                     return LRESULT(0);
                 }
@@ -3649,27 +4967,31 @@ mod platform {
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
-                let mapped = match vk {
-                    k if k == b'R' as u16 => Some(Tool::RegionRect),
-                    k if k == b'E' as u16 => Some(Tool::RegionEllipse),
-                    k if k == b'F' as u16 => Some(Tool::RegionFreehand),
-                    k if k == b'P' as u16 => Some(Tool::Pen),
-                    k if k == b'H' as u16 => Some(Tool::Highlighter),
-                    k if k == b'L' as u16 => Some(Tool::Line),
-                    k if k == b'A' as u16 => Some(Tool::Arrow),
-                    k if k == b'O' as u16 => Some(Tool::RectOutline),
-                    k if k == b'C' as u16 => Some(Tool::EllipseOutline),
-                    k if k == b'N' as u16 => Some(Tool::StepNumber),
-                    k if k == b'M' as u16 => Some(Tool::PixelateMask),
-                    k if k == b'X' as u16 => Some(Tool::SolidMask),
-                    _ => None,
-                };
-                if let Some(tool) = mapped {
-                    st.active_tool = tool;
-                    st.dragging = false;
-                    st.active_annotation = None;
-                    st.freehand_pts.clear();
-                    let _ = InvalidateRect(Some(hwnd), None, false);
+                let alt = (GetKeyState(VK_MENU_CODE) as u16 & 0x8000) != 0;
+                if !ctrl && !alt {
+                    let mapped = match vk {
+                        k if k == b'R' as u16 => Some(Tool::RegionRect),
+                        k if k == b'E' as u16 => Some(Tool::RegionEllipse),
+                        k if k == b'F' as u16 => Some(Tool::RegionFreehand),
+                        k if k == b'P' as u16 => Some(Tool::Pen),
+                        k if k == b'H' as u16 => Some(Tool::Highlighter),
+                        k if k == b'L' as u16 => Some(Tool::Line),
+                        k if k == b'A' as u16 => Some(Tool::Arrow),
+                        k if k == b'O' as u16 => Some(Tool::RectOutline),
+                        k if k == b'C' as u16 => Some(Tool::EllipseOutline),
+                        k if k == b'N' as u16 => Some(Tool::StepNumber),
+                        k if k == b'M' as u16 => Some(Tool::PixelateMask),
+                        k if k == b'X' as u16 => Some(Tool::SolidMask),
+                        _ => None,
+                    };
+                    if let Some(tool) = mapped {
+                        st.active_tool = tool;
+                        st.dragging = false;
+                        st.active_annotation = None;
+                        st.freehand_pts.clear();
+                        st.update_hover_snap();
+                        let _ = InvalidateRect(Some(hwnd), None, false);
+                    }
                 }
                 LRESULT(0)
             }
@@ -3681,12 +5003,11 @@ mod platform {
         }
     }
 
-    /// ShareX-style instant native Win32 region selector with floating toolbar:
-    /// Rect/Ellipse/Freehand shapes, Pen, Highlighter, Line, Arrow, Rect/Ellipse outlines,
-    /// Step Numbers, Pixelate/Solid Masks, Color Swatches, Stroke Width, Undo, Clear, Capture, Cancel.
+    /// ShareX-style instant native Win32 region selector with floating toolbar,
+    /// DWM hover-snap, post-select adjust handles & action bar, and dirty-rect repaint.
     pub fn select_region_native(
         config: &ScreenshotConfig,
-    ) -> Result<Option<(RgbaImage, SavedRegion)>, String> {
+    ) -> Result<Option<(RgbaImage, SavedRegion, OverlayAction)>, String> {
         unsafe {
             let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
             let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -3703,7 +5024,16 @@ mod platform {
             let dpi = GetDeviceCaps(Some(screen_dc.0), LOGPIXELSX);
             let scale = (dpi as f32 / 96.0).clamp(1.0, 3.0);
 
-            // 1. Freeze desktop instantly in a DIB section (direct CPU read for Pixelate/Highlighter).
+            // 1. Freeze desktop instantly in a DIB section, overlapping window enumeration on a worker thread.
+            let snap_thread = if config.region_window_snap {
+                let my_pid = std::process::id();
+                Some(std::thread::spawn(move || {
+                    enumerate_snap_windows(vx, vy, vw, vh, Some(my_pid))
+                }))
+            } else {
+                None
+            };
+
             let bg_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
             let bg_dib = OwnedDibSection::create(bg_dc.0, vw, vh)
                 .ok_or_else(|| "Could not allocate screen snapshot buffer.".to_string())?;
@@ -3746,7 +5076,7 @@ mod platform {
             };
             work_dib.as_slice_mut().copy_from_slice(bg_dib.as_slice());
 
-            // 3. Dimmed working DIB section (~50% brightness via word-level bit shift).
+            // 3. Dimmed working DIB section (~50% brightness via parallel word-level bit shift).
             let dim_dc = MemDc(CreateCompatibleDC(Some(screen_dc.0)));
             let mut dim_dib = OwnedDibSection::create(dim_dc.0, vw, vh)
                 .ok_or_else(|| "Could not allocate dim overlay buffer.".to_string())?;
@@ -3805,13 +5135,30 @@ mod platform {
                 (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
                 PCWSTR(font_name.as_ptr()),
             ));
+            let gdi = CachedGdi::new(scale);
             let cross_cursor = LoadCursorW(None, IDC_CROSS).unwrap_or_default();
             let arrow_cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+            let size_all_cursor = LoadCursorW(None, IDC_SIZEALL).unwrap_or_default();
+            let size_nwse_cursor = LoadCursorW(None, IDC_SIZENWSE).unwrap_or_default();
+            let size_nesw_cursor = LoadCursorW(None, IDC_SIZENESW).unwrap_or_default();
+            let size_we_cursor = LoadCursorW(None, IDC_SIZEWE).unwrap_or_default();
+            let size_ns_cursor = LoadCursorW(None, IDC_SIZENS).unwrap_or_default();
 
             let mut cur_pt = POINT::default();
             let _ = GetCursorPos(&mut cur_pt);
             let cx = (cur_pt.x - vx).clamp(0, vw);
             let cy = (cur_pt.y - vy).clamp(0, vh);
+
+            if config.region_dim_background {
+                dim_bgra_full_parallel(
+                    work_dib.as_slice(),
+                    dim_dib.as_slice_mut(),
+                    vw as usize,
+                    vh as usize,
+                );
+            }
+
+            let snap_windows = snap_thread.and_then(|h| h.join().ok()).unwrap_or_default();
 
             let tb_w = toolbar_total_width(scale);
             let tb_h = scale_px(TB_HEIGHT, scale);
@@ -3830,11 +5177,22 @@ mod platform {
                 back_bits: back_dib.bits,
                 font: font.0,
                 small_font: small_font.0,
+                gdi,
                 cross_cursor,
                 arrow_cursor,
+                size_all_cursor,
+                size_nwse_cursor,
+                size_nesw_cursor,
+                size_we_cursor,
+                size_ns_cursor,
                 show_crosshair: config.region_show_crosshair,
                 show_magnifier: config.region_show_magnifier,
                 dim_background: config.region_dim_background,
+                window_snap: config.region_window_snap,
+                confirm_selection: config.region_confirm_selection,
+                snap_windows,
+                hovered_snap: None,
+                snap_on_down: None,
                 cursor_x: cx,
                 cursor_y: cy,
                 tb_x: 0,
@@ -3845,13 +5203,21 @@ mod platform {
                 tb_drag_off_x: 0,
                 tb_drag_off_y: 0,
                 hover_item: None,
+                hover_action: None,
                 active_tool: Tool::RegionRect,
                 color_idx: 0,
                 stroke_idx: 1, // 4px default
                 step_counter: 1,
                 annotations: Vec::new(),
                 active_annotation: None,
+                phase: SelectionPhase::Idle,
                 dragging: false,
+                locked_rect: None,
+                locked_shape: CaptureShape::Rect,
+                locked_polygon: Vec::new(),
+                active_handle: None,
+                handle_drag_origin: (0, 0),
+                handle_orig_rect: (0, 0, 0, 0),
                 right_click_cancel_exit: false,
                 start_x: 0,
                 start_y: 0,
@@ -3866,15 +5232,7 @@ mod platform {
             state.tb_x =
                 (mon.left + ((mon.right - mon.left) - tb_w) / 2).clamp(4, (vw - tb_w - 4).max(4));
             state.tb_y = (mon.top + scale_px(14, scale)).clamp(4, (vh - tb_h - 4).max(4));
-            if state.dim_background {
-                dim_bgra_rect_into(
-                    work_dib.as_slice(),
-                    dim_dib.as_slice_mut(),
-                    vw as usize,
-                    vh as usize,
-                    (0, 0, vw as usize, vh as usize),
-                );
-            }
+            state.update_hover_snap();
 
             let hinst = HINSTANCE(GetModuleHandleW(null_mut()));
             let cls_name: Vec<u16> = format!(
@@ -3960,7 +5318,7 @@ mod platform {
                     width: rw,
                     height: rh,
                 };
-                Ok(Some((img, saved)))
+                Ok(Some((img, saved, outcome.action)))
             } else {
                 Ok(None)
             }
@@ -3970,7 +5328,7 @@ mod platform {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{SavedRegion, ScreenshotConfig};
+    use super::{OverlayAction, SavedRegion, ScreenshotConfig};
     use image::RgbaImage;
     use std::process::Command;
 
@@ -3986,7 +5344,7 @@ mod platform {
 
     pub fn select_region_native(
         config: &ScreenshotConfig,
-    ) -> Result<Option<(RgbaImage, SavedRegion)>, String> {
+    ) -> Result<Option<(RgbaImage, SavedRegion, OverlayAction)>, String> {
         let tmp = tempfile::Builder::new()
             .suffix(".png")
             .tempfile()
@@ -4026,7 +5384,7 @@ mod platform {
             width: img.width(),
             height: img.height(),
         };
-        Ok(Some((img, saved)))
+        Ok(Some((img, saved, OverlayAction::Default)))
     }
 
     pub fn capture_rect(
@@ -4071,14 +5429,14 @@ mod platform {
 
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
 mod platform {
-    use super::{SavedRegion, ScreenshotConfig};
+    use super::{OverlayAction, SavedRegion, ScreenshotConfig};
     use image::RgbaImage;
 
     pub fn wait_for_compositor() {}
 
     pub fn select_region_native(
         _config: &ScreenshotConfig,
-    ) -> Result<Option<(RgbaImage, SavedRegion)>, String> {
+    ) -> Result<Option<(RgbaImage, SavedRegion, OverlayAction)>, String> {
         Err("Screen capture is currently supported on Windows and macOS.".to_string())
     }
 
@@ -4159,7 +5517,7 @@ pub fn trigger_capture_inner(
             region.height,
             config.include_cursor,
         )
-        .map(|img| Some((img, region.clone()))),
+        .map(|img| Some((img, region.clone(), OverlayAction::Default))),
         None => platform::select_region_native(&config),
     };
     if let Some(win) = hidden {
@@ -4168,8 +5526,13 @@ pub fn trigger_capture_inner(
             let _ = win.set_focus();
         }
     }
-    let Some((img, region)) = captured? else {
+    let Some((img, region, action)) = captured? else {
         return Ok(None);
+    };
+    let screen_origin = if cfg!(target_os = "windows") {
+        Some((region.x, region.y))
+    } else {
+        None
     };
     let mut warnings = Vec::new();
     if mode == ScreenshotMode::Region && config.last_region.as_ref() != Some(&region) {
@@ -4181,7 +5544,7 @@ pub fn trigger_capture_inner(
             Err(err) => warnings.push(format!("Could not remember region: {err}")),
         }
     }
-    finalize_capture(app, &config, img, mode, warnings).map(Some)
+    finalize_capture(app, &config, img, mode, action, screen_origin, warnings).map(Some)
 }
 
 fn spawn_hotkey_capture(app: &AppHandle, mode: ScreenshotMode) {
@@ -4287,14 +5650,18 @@ pub async fn get_screenshot_thumbnail(
         return Err("Invalid screenshot ID.".to_string());
     }
     let path = screenshot_thumb_path(&state.storage.meta_dir(), &id);
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let bytes = fs::read(&path).map_err(|e| format!("Failed reading thumbnail: {e}"))?;
-    Ok(Some(format!(
-        "data:image/jpeg;base64,{}",
-        BASE64.encode(bytes)
-    )))
+    tauri::async_runtime::spawn_blocking(move || {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("Failed reading thumbnail: {e}"))?;
+        Ok(Some(format!(
+            "data:image/jpeg;base64,{}",
+            BASE64.encode(bytes)
+        )))
+    })
+    .await
+    .map_err(|_| "Thumbnail task failed.".to_string())?
 }
 
 fn saved_screenshot(meta: &Path, id: &str) -> Result<(String, ScreenshotFormat), String> {
@@ -4372,7 +5739,7 @@ pub async fn get_screenshot_preview(
             let decoded = image::load_from_memory(&bytes)
                 .map_err(|e| format!("Could not decode TIFF preview: {e}"))?
                 .into_rgba8();
-            let png = encode_image(&decoded, ScreenshotFormat::Png, 90)?;
+            let png = encode_image(&decoded, ScreenshotFormat::Png, 90, PngCompression::Fast)?;
             return Ok(format!("data:image/png;base64,{}", BASE64.encode(png)));
         }
         Ok(format!(
@@ -4388,29 +5755,154 @@ pub async fn get_screenshot_preview(
 #[tauri::command]
 pub async fn delete_screenshot_entry(
     window: WebviewWindow,
+    app: AppHandle,
     state: State<'_, AppState>,
-    runtime: State<'_, ScreenshotRuntime>,
     id: String,
     delete_file: bool,
+) -> Result<(), String> {
+    crate::require_main_or_screenshot_aux_window(&window)?;
+    if !is_valid_entry_id(&id) {
+        return Err("Invalid screenshot ID.".to_string());
+    }
+    let meta_dir = state.storage.meta_dir();
+    let app_clone = app.clone();
+    let id_clone = id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app_clone.state::<ScreenshotRuntime>();
+        history::remove_entries(
+            &runtime,
+            &meta_dir,
+            Some(vec![id_clone]),
+            delete_file,
+            false,
+        )
+    })
+    .await
+    .map_err(|_| "Delete screenshot task failed.".to_string())??;
+    let _ = app.emit("screenshot-deleted", &id);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_screenshot_history(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    delete_files: bool,
+    ids: Option<Vec<String>>,
+    keep_pinned: Option<bool>,
+) -> Result<Vec<String>, String> {
+    crate::require_main_window(&window)?;
+    let meta_dir = state.storage.meta_dir();
+    let keep = keep_pinned.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<ScreenshotRuntime>();
+        history::remove_entries(&runtime, &meta_dir, ids, delete_files, keep)
+    })
+    .await
+    .map_err(|_| "Clear history task failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn toggle_screenshot_pin(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    pinned: bool,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
     if !is_valid_entry_id(&id) {
         return Err("Invalid screenshot ID.".to_string());
     }
     let meta_dir = state.storage.meta_dir();
-    history::remove_entries(&runtime, &meta_dir, Some(vec![id]), delete_file)
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<ScreenshotRuntime>();
+        history::set_entries_pinned(&runtime, &meta_dir, &[id], pinned).map(|_| ())
+    })
+    .await
+    .map_err(|_| "Toggle pin task failed.".to_string())?
 }
 
 #[tauri::command]
-pub async fn clear_screenshot_history(
+pub async fn set_screenshots_pinned(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+    pinned: bool,
+) -> Result<Vec<String>, String> {
+    crate::require_main_window(&window)?;
+    if ids.iter().any(|id| !is_valid_entry_id(id)) {
+        return Err("Invalid screenshot ID.".to_string());
+    }
+    let meta_dir = state.storage.meta_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<ScreenshotRuntime>();
+        history::set_entries_pinned(&runtime, &meta_dir, &ids, pinned)
+    })
+    .await
+    .map_err(|_| "Batch pin task failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn rename_screenshot_entry(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    new_stem: String,
+) -> Result<ScreenshotHistoryItem, String> {
+    crate::require_main_window(&window)?;
+    if !is_valid_entry_id(&id) {
+        return Err("Invalid screenshot ID.".to_string());
+    }
+    let meta_dir = state.storage.meta_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<ScreenshotRuntime>();
+        history::rename_entry(&runtime, &meta_dir, &id, &new_stem)
+    })
+    .await
+    .map_err(|_| "Rename screenshot task failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn copy_screenshot_text(window: WebviewWindow, text: String) -> Result<(), String> {
+    crate::require_main_or_screenshot_aux_window(&window)?;
+    if text.len() > 64 * 1024 {
+        return Err("Text is too large to copy.".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || copy_text_to_clipboard(&text))
+        .await
+        .map_err(|_| "Copy text task failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn scan_screenshot_qr(
     window: WebviewWindow,
     state: State<'_, AppState>,
-    runtime: State<'_, ScreenshotRuntime>,
-    delete_files: bool,
-    ids: Option<Vec<String>>,
-) -> Result<(), String> {
-    crate::require_main_window(&window)?;
-    history::remove_entries(&runtime, &state.storage.meta_dir(), ids, delete_files)
+    id: String,
+) -> Result<Vec<crate::qr_tools::QrDecodedItem>, String> {
+    crate::require_main_or_screenshot_aux_window(&window)?;
+    if !is_valid_entry_id(&id) {
+        return Err("Invalid screenshot ID.".to_string());
+    }
+    let meta_dir = state.storage.meta_dir();
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = match read_screenshot(&meta_dir, &id) {
+            Ok((b, _)) => b,
+            Err(_) => {
+                let thumb_path = screenshot_thumb_path(&meta_dir, &id);
+                fs::read(&thumb_path)
+                    .map_err(|_| "Screenshot image is no longer available.".to_string())?
+            }
+        };
+        let dyn_img = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Could not decode screenshot image: {e}"))?;
+        Ok(crate::qr_tools::decode_qr_from_dynamic_image(&dyn_img))
+    })
+    .await
+    .map_err(|_| "QR scan task failed.".to_string())?
 }
 
 #[tauri::command]
@@ -4419,7 +5911,7 @@ pub async fn copy_screenshot_image(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_screenshot_aux_window(&window)?;
     if !is_valid_entry_id(&id) {
         return Err("Invalid screenshot ID.".to_string());
     }
@@ -4442,7 +5934,7 @@ pub fn copy_screenshot_path(
     id: String,
     format: Option<ScreenshotFormat>,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_screenshot_aux_window(&window)?;
     if !is_valid_entry_id(&id) {
         return Err("Invalid screenshot ID.".to_string());
     }
@@ -4458,7 +5950,7 @@ pub fn reveal_screenshot_in_os(
     id: String,
     format: Option<ScreenshotFormat>,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_screenshot_aux_window(&window)?;
     if !is_valid_entry_id(&id) {
         return Err("Invalid screenshot ID.".to_string());
     }
@@ -4662,18 +6154,68 @@ mod tests {
     #[test]
     fn encodes_all_supported_formats() {
         let img = RgbaImage::from_pixel(16, 12, image::Rgba([20, 120, 220, 128]));
-        let png = encode_image(&img, ScreenshotFormat::Png, 90).unwrap();
+        let png = encode_image(&img, ScreenshotFormat::Png, 90, PngCompression::Fast).unwrap();
         assert!(png.starts_with(&[137, 80, 78, 71]));
-        let jpg = encode_image(&img, ScreenshotFormat::Jpeg, 85).unwrap();
+        let jpg = encode_image(&img, ScreenshotFormat::Jpeg, 85, PngCompression::Fast).unwrap();
         assert!(jpg.starts_with(&[0xFF, 0xD8]));
-        let webp = encode_image(&img, ScreenshotFormat::Webp, 90).unwrap();
+        let webp = encode_image(&img, ScreenshotFormat::Webp, 90, PngCompression::Fast).unwrap();
         assert!(webp.starts_with(b"RIFF"));
-        let bmp = encode_image(&img, ScreenshotFormat::Bmp, 90).unwrap();
+        let bmp = encode_image(&img, ScreenshotFormat::Bmp, 90, PngCompression::Fast).unwrap();
         assert!(bmp.starts_with(b"BM"));
-        let gif = encode_image(&img, ScreenshotFormat::Gif, 90).unwrap();
+        let gif = encode_image(&img, ScreenshotFormat::Gif, 90, PngCompression::Fast).unwrap();
         assert!(gif.starts_with(b"GIF8"));
-        let tiff = encode_image(&img, ScreenshotFormat::Tiff, 90).unwrap();
+        let tiff = encode_image(&img, ScreenshotFormat::Tiff, 90, PngCompression::Fast).unwrap();
         assert!(tiff.starts_with(b"II*\0") || tiff.starts_with(b"MM\0*"));
+    }
+
+    #[test]
+    fn fast_png_encoding_and_simd_thumbnail_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = RgbaImage::from_fn(960, 640, |x, y| {
+            image::Rgba([(x % 255) as u8, (y % 255) as u8, ((x + y) % 255) as u8, 255])
+        });
+        let fast = encode_image(&img, ScreenshotFormat::Png, 90, PngCompression::Fast).unwrap();
+        let bal = encode_image(&img, ScreenshotFormat::Png, 90, PngCompression::Balanced).unwrap();
+        let best = encode_image(&img, ScreenshotFormat::Png, 90, PngCompression::Best).unwrap();
+        assert!(fast.starts_with(&[137, 80, 78, 71]));
+        assert!(bal.starts_with(&[137, 80, 78, 71]));
+        assert!(best.starts_with(&[137, 80, 78, 71]));
+
+        let (ok, data_url) = write_thumbnail(dir.path(), "simd-shot", &img).unwrap();
+        assert!(ok);
+        let url = data_url.expect("data URL returned");
+        assert!(url.starts_with("data:image/jpeg;base64,"));
+        let thumb_bytes = fs::read(screenshot_thumb_path(dir.path(), "simd-shot")).unwrap();
+        let decoded = image::load_from_memory(&thumb_bytes).unwrap();
+        assert!(decoded.width() <= THUMB_MAX_WIDTH);
+        assert!(decoded.height() <= THUMB_MAX_HEIGHT);
+    }
+
+    #[test]
+    fn scan_qr_from_captured_rgba() {
+        let code = qrcode::QrCode::new("https://luremo.dev/qr-test").unwrap();
+        let w = code.width();
+        let scale = 6usize;
+        let margin = 4usize;
+        let side = (w + margin * 2) * scale;
+        let mut img =
+            RgbaImage::from_pixel(side as u32, side as u32, image::Rgba([255, 255, 255, 255]));
+        for my in 0..w {
+            for mx in 0..w {
+                if code[(mx, my)] == qrcode::Color::Dark {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let px = ((mx + margin) * scale + dx) as u32;
+                            let py = ((my + margin) * scale + dy) as u32;
+                            img.put_pixel(px, py, image::Rgba([0, 0, 0, 255]));
+                        }
+                    }
+                }
+            }
+        }
+        let decoded = crate::qr_tools::decode_qr_from_dynamic_image(&DynamicImage::ImageRgba8(img));
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].text, "https://luremo.dev/qr-test");
     }
 
     #[test]
@@ -4957,5 +6499,17 @@ mod tests {
         assert_eq!(mask[10 * 20 + 17], 1);
         assert_eq!(mask[0], 0);
         assert_eq!(mask[19 * 20 + 19], 0);
+    }
+
+    #[test]
+    fn dim_bgra_full_parallel_matches_single_threaded_dim() {
+        let w = 1200usize;
+        let h = 900usize; // > 1M pixels to exercise parallel band path
+        let src: Vec<u8> = (0..(w * h * 4)).map(|i| (i % 256) as u8).collect();
+        let mut seq_dst = vec![0u8; w * h * 4];
+        let mut par_dst = vec![0u8; w * h * 4];
+        dim_bgra_rect_into(&src, &mut seq_dst, w, h, (0, 0, w, h));
+        dim_bgra_full_parallel(&src, &mut par_dst, w, h);
+        assert_eq!(seq_dst, par_dst);
     }
 }

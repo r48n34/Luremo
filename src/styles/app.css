@@ -60,11 +60,20 @@ select:focus-visible {
 
 /* ---- Main App Shell (Obsidian 3-zone + Status Bar) ---- */
 .app-shell {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   height: 100vh;
   width: 100vw;
   background: var(--aui-canvas);
+}
+
+.app-shell > .top-bar,
+.app-shell > .app-body,
+.app-shell > .status-bar {
+  position: relative;
+  z-index: 1;
 }
 
 .app-body {
@@ -3440,17 +3449,10 @@ body.is-note-dragging * {
 }
 
 .pill-carousel-settings-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  padding: 12px 18px 16px;
-  align-items: start;
-}
-
-@media (max-width: 980px) {
-  .pill-carousel-settings-grid {
-    grid-template-columns: 1fr;
-  }
+  padding: 4px 0 6px;
 }
 
 .pill-carousel-settings-col,
@@ -3459,6 +3461,32 @@ body.is-note-dragging * {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+.pill-carousel-preview-col {
+  align-items: center;
+  padding: 14px;
+  border-radius: var(--aui-radius-md);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-canvas);
+}
+
+.pill-item-order-row {
+  padding: 6px 10px;
+}
+
+.pill-item-order-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.pill-item-order-info .settings-row-desc {
+  margin-top: 0;
+  font-size: 11.5px;
 }
 
 .pill-carousel-settings-label {
@@ -4331,5 +4359,409 @@ body.is-note-dragging * {
   .editor-ctx-vsep,
   .editor-ctx-hsep {
     border-color: ButtonText;
+  }
+}
+
+/* ==========================================================================
+   App Backdrop Layer (Uploaded Image + Preset GPU-Composited Light Animations)
+   ========================================================================== */
+
+.app-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--aui-canvas);
+}
+
+.app-backdrop-image {
+  position: absolute;
+  inset: 0;
+  opacity: var(--app-bg-image-opacity, 0.45);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  filter: blur(var(--app-bg-blur, 0px));
+  transition:
+    opacity 180ms var(--aui-ease),
+    filter 180ms var(--aui-ease);
+}
+
+.app-backdrop-image[data-fit="contain"] {
+  background-size: contain;
+}
+
+.app-backdrop-image[data-fit="tile"] {
+  background-size: auto;
+  background-repeat: repeat;
+}
+
+.app-backdrop-image[data-blurred="true"] {
+  transform: scale(1.06);
+  transform-origin: center;
+}
+
+.app-backdrop-anim {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  opacity: var(--app-bg-anim-opacity, 0.65);
+  --bg-glow-a: color-mix(in srgb, var(--aui-accent) 44%, transparent);
+  --bg-glow-b: color-mix(in srgb, var(--aui-focus) 36%, transparent);
+  --bg-glow-c: rgba(168, 85, 247, 0.24);
+  transition: opacity 200ms var(--aui-ease);
+}
+
+[data-theme="light"] .app-backdrop-anim {
+  --bg-glow-a: color-mix(in srgb, var(--aui-accent) 26%, transparent);
+  --bg-glow-b: color-mix(in srgb, var(--aui-focus) 22%, transparent);
+  --bg-glow-c: rgba(236, 72, 153, 0.14);
+}
+
+.app-backdrop-layer {
+  position: absolute;
+  inset: -25%;
+  display: block;
+  pointer-events: none;
+}
+
+.app-backdrop .app-backdrop-layer {
+  will-change: transform, opacity;
+}
+
+/* Preset 1: Aurora Drift */
+[data-anim="aurora"] .app-backdrop-layer-1 {
+  background: radial-gradient(
+    ellipse 62% 38% at 24% 28%,
+    var(--bg-glow-a),
+    transparent 70%
+  );
+  animation: bg-aurora-a calc(18s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="aurora"] .app-backdrop-layer-2 {
+  background: radial-gradient(
+    ellipse 58% 36% at 76% 62%,
+    var(--bg-glow-b),
+    transparent 70%
+  );
+  animation: bg-aurora-b calc(22s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="aurora"] .app-backdrop-layer-3 {
+  background: radial-gradient(
+    ellipse 50% 34% at 52% 18%,
+    rgba(45, 212, 191, 0.24),
+    transparent 72%
+  );
+  animation: bg-aurora-c calc(26s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 2: Ambient Orbs */
+[data-anim="ambient-glow"] .app-backdrop-layer-1 {
+  inset: auto;
+  top: -12%;
+  left: -8%;
+  width: 56vmax;
+  height: 56vmax;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--bg-glow-a) 0%, transparent 66%);
+  animation: bg-orb-a calc(20s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="ambient-glow"] .app-backdrop-layer-2 {
+  inset: auto;
+  right: -10%;
+  bottom: -16%;
+  width: 60vmax;
+  height: 60vmax;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--bg-glow-b) 0%, transparent 66%);
+  animation: bg-orb-b calc(24s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="ambient-glow"] .app-backdrop-layer-3 {
+  inset: auto;
+  top: 28%;
+  left: 38%;
+  width: 40vmax;
+  height: 40vmax;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--bg-glow-c) 0%, transparent 68%);
+  animation: bg-orb-c calc(17s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 3: Prism Beams */
+[data-anim="light-beams"] .app-backdrop-layer-1 {
+  background: linear-gradient(
+    118deg,
+    transparent 24%,
+    var(--bg-glow-a) 44%,
+    transparent 62%
+  );
+  animation: bg-beam-a calc(16s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="light-beams"] .app-backdrop-layer-2 {
+  background: linear-gradient(
+    132deg,
+    transparent 32%,
+    var(--bg-glow-b) 50%,
+    transparent 68%
+  );
+  animation: bg-beam-b calc(21s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="light-beams"] .app-backdrop-layer-3 {
+  background: linear-gradient(
+    102deg,
+    transparent 40%,
+    var(--bg-glow-c) 54%,
+    transparent 70%
+  );
+  animation: bg-beam-a calc(25s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate-reverse;
+}
+
+/* Preset 4: Starlight */
+[data-anim="starlight"] .app-backdrop-layer-1 {
+  inset: 0;
+  background-image:
+    radial-gradient(2.5px 2.5px at 14% 22%, var(--aui-focus), transparent),
+    radial-gradient(2px 2px at 32% 68%, var(--aui-accent), transparent),
+    radial-gradient(2.5px 2.5px at 54% 16%, var(--aui-focus), transparent),
+    radial-gradient(2px 2px at 78% 42%, var(--aui-accent), transparent),
+    radial-gradient(2.5px 2.5px at 88% 76%, var(--aui-focus), transparent),
+    radial-gradient(2px 2px at 22% 84%, var(--aui-accent), transparent);
+  animation: bg-twinkle calc(7s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="starlight"] .app-backdrop-layer-2 {
+  inset: 0;
+  background-image:
+    radial-gradient(2px 2px at 8% 54%, var(--aui-accent), transparent),
+    radial-gradient(2.5px 2.5px at 42% 36%, var(--aui-focus), transparent),
+    radial-gradient(2px 2px at 66% 72%, var(--aui-accent), transparent),
+    radial-gradient(2.5px 2.5px at 92% 20%, var(--aui-focus), transparent),
+    radial-gradient(2px 2px at 28% 12%, var(--aui-accent), transparent),
+    radial-gradient(2.5px 2.5px at 62% 88%, var(--aui-focus), transparent);
+  animation: bg-twinkle calc(9s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate-reverse;
+}
+
+[data-anim="starlight"] .app-backdrop-layer-3 {
+  inset: 0;
+  background: radial-gradient(
+    ellipse 70% 55% at 50% 45%,
+    color-mix(in srgb, var(--aui-accent) 16%, transparent),
+    transparent 72%
+  );
+  animation: bg-halo-breathe calc(14s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 5: Silk Mesh */
+[data-anim="mesh-wave"] .app-backdrop-layer-1 {
+  background:
+    radial-gradient(circle at 18% 22%, var(--bg-glow-a) 0%, transparent 52%),
+    radial-gradient(circle at 82% 78%, var(--bg-glow-b) 0%, transparent 52%);
+  animation: bg-mesh-drift calc(20s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="mesh-wave"] .app-backdrop-layer-2 {
+  background:
+    radial-gradient(circle at 82% 18%, var(--bg-glow-c) 0%, transparent 50%),
+    radial-gradient(circle at 22% 82%, var(--bg-glow-a) 0%, transparent 52%);
+  animation: bg-mesh-drift calc(24s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate-reverse;
+}
+
+[data-anim="mesh-wave"] .app-backdrop-layer-3 {
+  background: radial-gradient(circle at 50% 50%, var(--bg-glow-b) 0%, transparent 58%);
+  animation: bg-halo-breathe calc(16s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+/* Preset 6: Soft Halo */
+[data-anim="spotlight"] .app-backdrop-layer-1 {
+  background: radial-gradient(
+    ellipse 52% 48% at 50% 42%,
+    var(--bg-glow-a),
+    transparent 68%
+  );
+  animation: bg-spotlight calc(19s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="spotlight"] .app-backdrop-layer-2 {
+  background: radial-gradient(
+    ellipse 40% 34% at 48% 58%,
+    var(--bg-glow-b),
+    transparent 70%
+  );
+  animation: bg-halo-breathe calc(15s * var(--app-bg-anim-scale, 1)) ease-in-out infinite alternate;
+}
+
+[data-anim="spotlight"] .app-backdrop-layer-3 {
+  opacity: 0;
+}
+
+@keyframes bg-aurora-a {
+  0% {
+    transform: translate(-8%, -4%) rotate(-4deg) scale(1);
+  }
+  100% {
+    transform: translate(10%, 6%) rotate(5deg) scale(1.12);
+  }
+}
+
+@keyframes bg-aurora-b {
+  0% {
+    transform: translate(7%, 5%) rotate(3deg) scale(1.06);
+  }
+  100% {
+    transform: translate(-9%, -6%) rotate(-5deg) scale(0.96);
+  }
+}
+
+@keyframes bg-aurora-c {
+  0% {
+    transform: translate(-6%, 8%) scale(0.95);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate(8%, -4%) scale(1.14);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-orb-a {
+  0% {
+    transform: translate(0, 0) scale(1);
+  }
+  100% {
+    transform: translate(22%, 18%) scale(1.1);
+  }
+}
+
+@keyframes bg-orb-b {
+  0% {
+    transform: translate(0, 0) scale(1.05);
+  }
+  100% {
+    transform: translate(-20%, -14%) scale(0.94);
+  }
+}
+
+@keyframes bg-orb-c {
+  0% {
+    transform: translate(-10%, 6%) scale(0.9);
+    opacity: 0.6;
+  }
+  100% {
+    transform: translate(12%, -10%) scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-beam-a {
+  0% {
+    transform: translateX(-18%) translateY(-6%);
+    opacity: 0.6;
+  }
+  100% {
+    transform: translateX(18%) translateY(6%);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-beam-b {
+  0% {
+    transform: translateX(16%) translateY(4%);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(-16%) translateY(-4%);
+    opacity: 0.95;
+  }
+}
+
+@keyframes bg-twinkle {
+  0% {
+    opacity: 0.3;
+    transform: scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+}
+
+@keyframes bg-mesh-drift {
+  0% {
+    transform: translate(-5%, -4%) rotate(0deg) scale(1);
+  }
+  100% {
+    transform: translate(5%, 5%) rotate(8deg) scale(1.08);
+  }
+}
+
+@keyframes bg-spotlight {
+  0% {
+    transform: translate(-12%, -6%) scale(0.96);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translate(12%, 6%) scale(1.1);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-halo-breathe {
+  0% {
+    transform: scale(0.94);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+/* Glass/translucent surface layering when a backdrop is active */
+html[data-has-backdrop="true"] .app-shell,
+html[data-has-backdrop="true"] .main-pane,
+html[data-has-backdrop="true"] .settings-shell,
+html[data-has-backdrop="true"] .panel-scroll,
+html[data-has-backdrop="true"] .editor-highlight,
+html[data-has-backdrop="true"] .editor-textarea:not(.has-highlight) {
+  background: transparent;
+}
+
+html[data-has-backdrop="true"] .editor-write-pane,
+html[data-has-backdrop="true"] .editor-preview-pane {
+  background: color-mix(in srgb, var(--aui-canvas) 62%, transparent);
+}
+
+html[data-has-backdrop="true"] .top-bar,
+html[data-has-backdrop="true"] .ribbon,
+html[data-has-backdrop="true"] .sidebar,
+html[data-has-backdrop="true"] .status-bar,
+html[data-has-backdrop="true"] .tab-bar,
+html[data-has-backdrop="true"] .editor-toolbar,
+html[data-has-backdrop="true"] .settings-nav,
+html[data-has-backdrop="true"] .editor-panes.is-split .editor-preview-pane {
+  background: color-mix(in srgb, var(--aui-surface) 74%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+html[data-has-backdrop="true"] .aui-card {
+  background: color-mix(in srgb, var(--aui-surface) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+html[data-has-backdrop="true"] .tab-item.is-active {
+  background: color-mix(in srgb, var(--aui-canvas) 66%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-backdrop-layer,
+  .bg-anim-preview .app-backdrop-layer {
+    animation: none !important;
   }
 }

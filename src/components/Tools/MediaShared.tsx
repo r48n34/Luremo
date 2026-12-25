@@ -1,18 +1,15 @@
 import { listen } from "@tauri-apps/api/event";
 import { FolderOpen, Plus, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { filterSupportedPaths, formatBytes } from "../../lib/mediaTools";
+import {
+  filterSupportedPaths,
+  finalizeMediaQueue,
+  formatBytes,
+  type QueuedMediaItem,
+} from "../../lib/mediaTools";
 import { api } from "../../lib/tauri";
 import { useLocal } from "../../lib/workbench";
-import type { MediaFileInfo, MediaJobProgressEvent, MediaKind } from "../../types";
-
-export interface QueuedMediaItem extends MediaFileInfo {
-  status: "ready" | "running" | "done" | "error" | "cancelled";
-  progress: number;
-  outputPath: string | null;
-  outputSize: number | null;
-  jobError: string | null;
-}
+import type { MediaBatchResult, MediaJobProgressEvent, MediaKind } from "../../types";
 
 interface UseMediaQueueOptions {
   kind: MediaKind;
@@ -133,7 +130,8 @@ export function useMediaQueue({
     );
   }, []);
 
-  const finishRun = useCallback(() => {
+  const finishRun = useCallback((result?: MediaBatchResult) => {
+    setQueue((prev) => finalizeMediaQueue(prev, result?.items ?? []));
     activeJobIdRef.current = null;
     setRunningJobId(null);
   }, []);

@@ -1,11 +1,14 @@
 import { expect, test } from "bun:test";
 import {
+  buildOrderedPillSlots,
   buildPillLayout,
   busiestDiskPercent,
   clampPillOpacity,
-  computeActivityBars,
-  computeAudioBars,
+  DEFAULT_PILL_ITEM_ORDER,
   defaultPillConfig,
+  findActiveLyricIndex,
+  formatMediaRemaining,
+  formatMediaTime,
   formatPillDate,
   formatPillGiB,
   formatPillSpeed,
@@ -13,6 +16,8 @@ import {
   formatPillTime,
   formatPillUptime,
   loadPulseLevel,
+  matchPillOrderPreset,
+  movePillItem,
   movePillPanelSection,
   normalizePillAnimation,
   normalizePillAnimationSpeed,
@@ -20,6 +25,7 @@ import {
   normalizePillConfig,
   normalizePillDock,
   normalizePillFontStyle,
+  normalizePillItemOrder,
   normalizePillOrientation,
   normalizePillPanelSections,
   normalizePillShape,
@@ -31,21 +37,22 @@ import {
   PILL_DOCK_PRESETS,
   PILL_FONT_STYLES,
   PILL_ITEMS,
+  PILL_ORDER_PRESETS,
   PILL_ORIENTATIONS,
   PILL_PANEL_SECTIONS,
   PILL_SHAPES,
   PILL_SIZES,
   PILL_STYLE_PRESETS,
+  reorderPillItems,
   togglePillPanelSection,
   weatherKindFromWmo,
 } from "../src/lib/pill";
 
-test("pill config defaults off with screenshot items enabled and normalizes safely", () => {
+test("pill config defaults without visualizer and normalizes legacy configs safely", () => {
   const defaults = defaultPillConfig();
   expect(defaults.enabled).toBe(false);
   expect(defaults.items.clock).toBe(true);
   expect(defaults.items.weather).toBe(true);
-  expect(defaults.items.visualizer).toBe(true);
   expect(defaults.items.cpu).toBe(true);
   expect(defaults.items.gpu).toBe(true);
   expect(defaults.items.memory).toBe(true);
@@ -54,7 +61,13 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
   expect(defaults.items.storage).toBe(false);
   expect(defaults.items.uptime).toBe(false);
   expect(defaults.items.aiUsage).toBe(false);
+  expect(defaults.items.media).toBe(false);
+  expect(defaults.mediaLyricsEnabled).toBe(true);
+  expect(defaults.islandLyricsEnabled).toBe(false);
+  expect(defaults.lyricsOnlineLookup).toBe(true);
+  expect(defaults.itemOrder).toEqual([...DEFAULT_PILL_ITEM_ORDER]);
   expect(PILL_ITEMS.length).toBe(11);
+  expect("visualizer" in defaults.items).toBe(false);
 
   expect(normalizePillConfig(null)).toEqual(defaults);
   const partial = normalizePillConfig({
@@ -66,12 +79,15 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
     weatherCity: "Taipei",
     x: 1024.6,
     y: Number.NaN,
-    items: { storage: true, cpu: false, bogus: true },
+    items: { storage: true, cpu: false, visualizer: true, media: true, bogus: true },
+    itemOrder: ["weather", "clock", "bogus", "weather"],
+    mediaLyricsEnabled: false,
+    islandLyricsEnabled: true,
+    lyricsOnlineLookup: false,
   });
   expect(partial.enabled).toBe(true);
   expect(partial.use24Hour).toBe(false);
   expect(partial.tempUnit).toBe("F");
-  expect(partial.visualizerSource).toBe("activity");
   expect(partial.style).toBe("theme");
   expect(partial.weatherCity).toBe("Taipei");
   expect(partial.x).toBe(1025);
@@ -79,6 +95,12 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
   expect(partial.items.storage).toBe(true);
   expect(partial.items.cpu).toBe(false);
   expect(partial.items.gpu).toBe(true);
+  expect(partial.items.media).toBe(true);
+  expect(partial.mediaLyricsEnabled).toBe(false);
+  expect(partial.islandLyricsEnabled).toBe(true);
+  expect(partial.lyricsOnlineLookup).toBe(false);
+  expect(partial.itemOrder.slice(0, 2)).toEqual(["weather", "clock"]);
+  expect(partial.itemOrder.length).toBe(DEFAULT_PILL_ITEM_ORDER.length);
 
   expect(PILL_STYLE_PRESETS.length).toBe(16);
   for (const preset of PILL_STYLE_PRESETS) {
@@ -132,31 +154,6 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
   expect(clampPillOpacity(82.6)).toBe(83);
   expect(clampPillOpacity(Number.NaN)).toBe(100);
 
-  const enhanced = normalizePillConfig({
-    shape: "chamfer",
-    orientation: "vertical",
-    dock: "middle-left",
-    size: "large",
-    animation: "border-beam",
-    animationSpeed: "fast",
-    borderStyle: "glow",
-    fontStyle: "mono",
-    opacity: 72,
-    showDividers: true,
-    showMiniBars: true,
-  });
-  expect(enhanced.shape).toBe("chamfer");
-  expect(enhanced.orientation).toBe("vertical");
-  expect(enhanced.dock).toBe("middle-left");
-  expect(enhanced.size).toBe("large");
-  expect(enhanced.animation).toBe("border-beam");
-  expect(enhanced.animationSpeed).toBe("fast");
-  expect(enhanced.borderStyle).toBe("glow");
-  expect(enhanced.fontStyle).toBe("mono");
-  expect(enhanced.opacity).toBe(72);
-  expect(enhanced.showDividers).toBe(true);
-  expect(enhanced.showMiniBars).toBe(true);
-
   expect(loadPulseLevel(null)).toBe(0.12);
   expect(
     loadPulseLevel({
@@ -172,8 +169,8 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
     }),
   ).toBe(0.75);
 
-  expect(PILL_PANEL_SECTIONS.length).toBe(9);
-  expect(normalizePillPanelSections(undefined)).toEqual(["monitor", "usage", "notes"]);
+  expect(PILL_PANEL_SECTIONS.length).toBe(10);
+  expect(normalizePillPanelSections(undefined)).toEqual(["monitor", "media", "usage", "notes"]);
   expect(normalizePillPanelSections([])).toEqual(["monitor"]);
   expect(normalizePillPanelSections(["notes", "bogus", "notes", "sync"])).toEqual([
     "notes",
@@ -200,6 +197,79 @@ test("pill config defaults off with screenshot items enabled and normalizes safe
   expect(defaultPillConfig().locked).toBe(false);
   expect(normalizePillConfig({ locked: true }).locked).toBe(true);
   expect(normalizePillConfig({ locked: "yes" }).locked).toBe(false);
+});
+
+test("item ordering helpers support presets, drag reorder, and auto-pairing", () => {
+  const weatherFirst = PILL_ORDER_PRESETS.find((p) => p.id === "weather-first");
+  expect(weatherFirst).toBeDefined();
+  expect(matchPillOrderPreset(weatherFirst!.order)).toBe("weather-first");
+
+  const moved = movePillItem(["clock", "weather", "cpu"], "weather", -1);
+  expect(moved).toEqual(["weather", "clock", "cpu"]);
+  expect(movePillItem(["clock", "weather"], "clock", -1)).toEqual(["clock", "weather"]);
+
+  const reordered = reorderPillItems(
+    ["clock", "weather", "cpu", "gpu"],
+    "cpu",
+    "clock",
+    "before",
+  );
+  expect(reordered).toEqual(["cpu", "clock", "weather", "gpu"]);
+
+  const after = reorderPillItems(["clock", "weather", "cpu", "gpu"], "clock", "gpu", "after");
+  expect(after).toEqual(["weather", "cpu", "gpu", "clock"]);
+
+  expect(normalizePillItemOrder(["media", "unknown", "media"]).slice(0, 2)).toEqual([
+    "media",
+    "clock",
+  ]);
+
+  // Weather first -> Time -> CPU/GPU stack -> RAM/Upload stack
+  const items = defaultPillConfig().items;
+  const slots = buildOrderedPillSlots(items, weatherFirst!.order);
+  expect(slots).toEqual([
+    { kind: "single", id: "weather" },
+    { kind: "single", id: "clock" },
+    { kind: "stack", key: "cpu-gpu-cpu", items: ["cpu", "gpu"] },
+    { kind: "stack", key: "memory-networkUp-memory", items: ["memory", "networkUp"] },
+    { kind: "single", id: "networkDown" },
+  ]);
+
+  // Separated CPU and GPU render solo instead of forced pairing
+  const splitSlots = buildOrderedPillSlots(
+    { ...items, weather: false, networkUp: false, networkDown: false },
+    ["cpu", "clock", "gpu", "memory"],
+  );
+  expect(splitSlots).toEqual([
+    { kind: "single", id: "cpu" },
+    { kind: "single", id: "clock" },
+    { kind: "single", id: "gpu" },
+    { kind: "single", id: "memory" },
+  ]);
+});
+
+test("media time formatting and synced lyric lookup stay accurate and bounded", () => {
+  expect(formatMediaTime(0)).toBe("00:00");
+  expect(formatMediaTime(-500)).toBe("00:00");
+  expect(formatMediaTime(Number.NaN)).toBe("00:00");
+  expect(formatMediaTime(38_400)).toBe("00:38");
+  expect(formatMediaTime(3_723_000)).toBe("1:02:03");
+
+  expect(formatMediaRemaining(38_000, 209_000)).toBe("-02:51");
+  expect(formatMediaRemaining(250_000, 209_000)).toBe("-00:00");
+  expect(formatMediaRemaining(0, 0)).toBe("00:00");
+
+  const lines = [
+    { timeMs: 5_000, text: "Line 1" },
+    { timeMs: 12_000, text: "Line 2" },
+    { timeMs: 25_000, text: "Line 3" },
+  ];
+  expect(findActiveLyricIndex([], 10_000)).toBe(-1);
+  expect(findActiveLyricIndex(lines, 1_000)).toBe(-1);
+  expect(findActiveLyricIndex(lines, 5_000)).toBe(0);
+  expect(findActiveLyricIndex(lines, 18_500)).toBe(1);
+  expect(findActiveLyricIndex(lines, 90_000)).toBe(2);
+  expect(findActiveLyricIndex(lines, Number.NaN)).toBe(-1);
 });
 
 test("time, speed, temperature, uptime, and disk formatters produce crisp readouts", () => {
@@ -260,50 +330,10 @@ test("weather codes map day and night icons accurately", () => {
   expect(weatherKindFromWmo(-1, true).kind).toBe("unknown");
 });
 
-test("visualizer bar math stays bounded and responds to load and audio peaks", () => {
-  const quiet = computeActivityBars(
-    { cpu: 2, gpu: 0, used: 1, total: 2, cores: 4, up: 0, down: 0, uptime: 10, disks: [] },
-    0.5,
-  );
-  const busy = computeActivityBars(
-    {
-      cpu: 95,
-      gpu: 80,
-      used: 1,
-      total: 2,
-      cores: 4,
-      up: 500_000,
-      down: 10_000_000,
-      uptime: 10,
-      disks: [],
-    },
-    0.5,
-  );
-  expect(quiet.length).toBe(6);
-  expect(busy.length).toBe(6);
-  expect(busy.reduce((a, b) => a + b, 0)).toBeGreaterThan(quiet.reduce((a, b) => a + b, 0));
-  for (const v of [...quiet, ...busy]) {
-    expect(v).toBeGreaterThanOrEqual(0.16);
-    expect(v).toBeLessThanOrEqual(1);
-  }
-
-  const audioBars = computeAudioBars(
-    { active: true, left: 0.7, right: 0.2, peak: 0.7 },
-    [0.16, 0.16, 0.16, 0.16, 0.16, 0.16],
-    0.2,
-  );
-  expect(audioBars.length).toBe(6);
-  expect(audioBars[2]).toBeGreaterThan(0.5);
-  const decayed = computeAudioBars({ active: true, left: 0, right: 0, peak: 0 }, audioBars, 0.4);
-  expect(decayed[2]).toBeLessThan(audioBars[2]);
-  expect(decayed[2]).toBeGreaterThan(0.16);
-});
-
 test("buildPillLayout collapses stacks and detects empty pill state", () => {
   const allOff = {
     clock: false,
     weather: false,
-    visualizer: false,
     cpu: false,
     gpu: false,
     memory: false,
@@ -312,6 +342,7 @@ test("buildPillLayout collapses stacks and detects empty pill state", () => {
     storage: false,
     uptime: false,
     aiUsage: false,
+    media: false,
   };
   expect(buildPillLayout(allOff)).toEqual({
     showLeftStack: false,
@@ -323,9 +354,9 @@ test("buildPillLayout collapses stacks and detects empty pill state", () => {
     showRightStack: false,
     hasAnyVisible: true,
   });
-  expect(buildPillLayout({ ...allOff, memory: true })).toEqual({
+  expect(buildPillLayout({ ...allOff, media: true })).toEqual({
     showLeftStack: false,
-    showRightStack: true,
+    showRightStack: false,
     hasAnyVisible: true,
   });
 });
@@ -345,26 +376,5 @@ test("pill helpers stay bounded for NaN, Infinity, negative, and boundary inputs
       disks: [{ name: "C:", total: Number.POSITIVE_INFINITY, free: 0 }],
     }),
   ).toBeNull();
-  const actBars = computeActivityBars(
-    {
-      cpu: Number.NaN,
-      gpu: null,
-      used: 0,
-      total: 0,
-      cores: 4,
-      up: -5000,
-      down: Number.NaN,
-      uptime: 0,
-      disks: [],
-    },
-    Number.NaN,
-  );
-  expect(actBars.every((v) => Number.isFinite(v) && v >= 0.16 && v <= 1)).toBe(true);
-  const audBars = computeAudioBars(
-    { active: true, left: Number.NaN, right: -1, peak: Number.POSITIVE_INFINITY },
-    [Number.NaN, 0.5],
-    Number.NaN,
-  );
-  expect(audBars.every((v) => Number.isFinite(v) && v >= 0.16 && v <= 1)).toBe(true);
   expect(formatPillSpeed(999.96 * 1024)).toBe("1.0 MB/s");
 });

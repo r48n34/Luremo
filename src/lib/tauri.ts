@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
 import type {
+  AppBackgroundImage,
   AppSettings,
   AudioExtractRequest,
   AudioRuntimeStatus,
@@ -16,6 +17,9 @@ import type {
   GitHubRepo,
   GitHubUser,
   ImageConvertRequest,
+  ImageEditorExportRequest,
+  ImageEditorExportResult,
+  ImageEditorSource,
   MediaBatchResult,
   MediaFileInfo,
   MediaKind,
@@ -23,6 +27,13 @@ import type {
   NoteDocument,
   NoteSearchRequest,
   NoteSearchResult,
+  PdfFileInfo,
+  PdfImagesRequest,
+  PdfMergeRequest,
+  PdfMetadataRequest,
+  PdfOperationResult,
+  PdfOrganizeRequest,
+  PdfSplitRequest,
   PillAiUsageSummary,
   PillConfig,
   PillNoticeEvent,
@@ -34,15 +45,22 @@ import type {
   ProjectGlobalSearchResult,
   ProjectMediaPreview,
   ProjectTextMatch,
+  QrBatchRequest,
+  QrBatchResult,
+  QrDecodedItem,
+  QrGenerateRequest,
+  QrGenerateResult,
   RecordingFileResult,
   RecordingStartRequest,
   RecordingStartResponse,
   HotkeyStatus,
+  PinnedScreenshotPayload,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotFormat,
   ScreenshotHistoryItem,
   ScreenshotMode,
+  ScreenshotToastPayload,
   SyncRepoTarget,
   SyncReport,
   SyncStatusSummary,
@@ -131,6 +149,25 @@ export const api = {
     }),
   getPillWeather: () => invoke<PillWeatherSnapshot>("get_pill_weather"),
   refreshPillWeather: () => invoke<PillWeatherSnapshot>("refresh_pill_weather"),
+  getPillMedia: () => invoke<import("../types").PillMediaSnapshot>("get_pill_media"),
+  pillMediaControl: (action: import("../types").PillMediaControlAction) =>
+    invoke<import("../types").PillMediaSnapshot>("pill_media_control", { action }),
+  pillMediaSeek: (positionMs: number) =>
+    invoke<import("../types").PillMediaSnapshot>("pill_media_seek", { positionMs }),
+  getPillLyrics: (title: string, artist: string, durationMs: number) =>
+    invoke<import("../types").PillLyricsResult>("get_pill_lyrics", {
+      title,
+      artist,
+      durationMs,
+    }),
+  setPillMediaPrefs: (prefs: {
+    mediaLyricsEnabled?: boolean;
+    islandLyricsEnabled?: boolean;
+  }) =>
+    invoke<PillConfig>("set_pill_media_prefs", {
+      mediaLyricsEnabled: prefs.mediaLyricsEnabled ?? null,
+      islandLyricsEnabled: prefs.islandLyricsEnabled ?? null,
+    }),
   publishAiUsageSummary: (summary: PillAiUsageSummary | null) =>
     invoke<void>("publish_ai_usage_summary", { summary }),
   getAiUsageSummary: () => invoke<PillAiUsageSummary | null>("get_ai_usage_summary"),
@@ -142,6 +179,13 @@ export const api = {
   openMainWindow: (view?: string) => invoke<void>("open_main_window", { view: view ?? null }),
   showPillContextMenu: () => invoke<void>("show_pill_context_menu"),
   setWindowZoom: (scaleFactor: number) => invoke<void>("set_window_zoom", { scaleFactor }),
+  getAppBackgroundImage: () => invoke<AppBackgroundImage | null>("get_app_background_image"),
+  saveAppBackgroundImageFromPath: (path: string) =>
+    invoke<AppBackgroundImage>("save_app_background_image_from_path", { path }),
+  saveAppBackgroundImageBytes: (fileName: string, dataBase64: string) =>
+    invoke<AppBackgroundImage>("save_app_background_image_bytes", { fileName, dataBase64 }),
+  clearAppBackgroundImage: () => invoke<void>("clear_app_background_image"),
+  setWindowOpacity: (opacity: number) => invoke<number>("set_window_opacity", { opacity }),
 
   // Read-only Project File Browser & .env Diff
   listProjectDir: (root: string, relDir: string, includeIgnored = false) =>
@@ -214,6 +258,36 @@ export const api = {
   discardRecordingFile: (id: string) => invoke<void>("discard_recording_file", { id }),
   revealMediaInOs: (path: string) => invoke<void>("reveal_media_in_os", { path }),
 
+  // Fast Image Editor (Rust runtime)
+  loadImageEditorSource: (path: string) =>
+    invoke<ImageEditorSource>("load_image_editor_source", { path }),
+  loadImageEditorClipboard: () => invoke<ImageEditorSource>("load_image_editor_clipboard"),
+  cleanupImageEditorTemp: (path: string) => invoke<void>("cleanup_image_editor_temp", { path }),
+  exportEditedImage: (request: ImageEditorExportRequest) =>
+    invoke<ImageEditorExportResult>("export_edited_image", { request }),
+
+  // PDF Studio (Rust lopdf runtime)
+  probePdfFiles: (paths: string[]) => invoke<PdfFileInfo[]>("probe_pdf_files", { paths }),
+  readPdfForPreview: (path: string) => invoke<string>("read_pdf_for_preview", { path }),
+  mergePdfs: (request: PdfMergeRequest) => invoke<PdfOperationResult>("merge_pdfs", { request }),
+  splitPdf: (request: PdfSplitRequest) => invoke<PdfOperationResult>("split_pdf", { request }),
+  organizePdf: (request: PdfOrganizeRequest) =>
+    invoke<PdfOperationResult>("organize_pdf", { request }),
+  imagesToPdf: (request: PdfImagesRequest) =>
+    invoke<PdfOperationResult>("images_to_pdf", { request }),
+  updatePdfMetadata: (request: PdfMetadataRequest) =>
+    invoke<PdfOperationResult>("update_pdf_metadata", { request }),
+  cancelPdfJob: (jobId: string) => invoke<boolean>("cancel_pdf_job", { jobId }),
+
+  // QR Studio (Rust qrcode + rqrr runtime)
+  generateQrCode: (request: QrGenerateRequest) =>
+    invoke<QrGenerateResult>("generate_qr_code", { request }),
+  saveQrBatch: (request: QrBatchRequest) => invoke<QrBatchResult>("save_qr_batch", { request }),
+  decodeQrFromFile: (path: string) => invoke<QrDecodedItem[]>("decode_qr_from_file", { path }),
+  decodeQrFromBytes: (imageBase64: string) =>
+    invoke<QrDecodedItem[]>("decode_qr_from_bytes", { imageBase64 }),
+  decodeQrFromClipboard: () => invoke<QrDecodedItem[]>("decode_qr_from_clipboard"),
+
   // Screenshots (ShareX-style local capture)
   getScreenshotConfig: () => invoke<ScreenshotConfig>("get_screenshot_config"),
   saveScreenshotConfig: (config: ScreenshotConfig) =>
@@ -224,8 +298,16 @@ export const api = {
   getScreenshotPreview: (id: string) => invoke<string>("get_screenshot_preview", { id }),
   deleteScreenshotEntry: (id: string, deleteFile = false) =>
     invoke<void>("delete_screenshot_entry", { id, deleteFile }),
-  clearScreenshotHistory: (deleteFiles = false, ids?: string[]) =>
-    invoke<void>("clear_screenshot_history", { deleteFiles, ids }),
+  clearScreenshotHistory: (deleteFiles = false, ids?: string[], keepPinned = false) =>
+    invoke<string[]>("clear_screenshot_history", { deleteFiles, ids, keepPinned }),
+  toggleScreenshotPin: (id: string, pinned: boolean) =>
+    invoke<void>("toggle_screenshot_pin", { id, pinned }),
+  setScreenshotsPinned: (ids: string[], pinned: boolean) =>
+    invoke<string[]>("set_screenshots_pinned", { ids, pinned }),
+  renameScreenshotEntry: (id: string, newStem: string) =>
+    invoke<ScreenshotHistoryItem>("rename_screenshot_entry", { id, newStem }),
+  scanScreenshotQr: (id: string) => invoke<QrDecodedItem[]>("scan_screenshot_qr", { id }),
+  copyScreenshotText: (text: string) => invoke<void>("copy_screenshot_text", { text }),
   copyScreenshotImage: (id: string) => invoke<void>("copy_screenshot_image", { id }),
   copyScreenshotPath: (id: string, format?: ScreenshotFormat) =>
     invoke<void>("copy_screenshot_path", { id, format: format ?? null }),
@@ -245,6 +327,20 @@ export const api = {
   getScreenshotHotkeyStatuses: () => invoke<HotkeyStatus[]>("get_screenshot_hotkey_statuses"),
   setScreenshotHotkey: (actionId: string, enabled: boolean, shortcut: string) =>
     invoke<HotkeyStatus>("set_screenshot_hotkey", { actionId, enabled, shortcut }),
+  pinScreenshotEntry: (id: string) => invoke<string>("pin_screenshot_entry", { id }),
+  getPinnedScreenshot: (pinId: string) =>
+    invoke<PinnedScreenshotPayload>("get_pinned_screenshot", { pinId }),
+  copyPinnedScreenshot: (pinId: string) => invoke<void>("copy_pinned_screenshot", { pinId }),
+  savePinnedScreenshotAs: (pinId: string, destPath: string) =>
+    invoke<void>("save_pinned_screenshot_as", { pinId, destPath }),
+  resizePinnedWindow: (width: number, height: number) =>
+    invoke<void>("resize_pinned_window", { width, height }),
+  editPinnedScreenshot: (pinId: string) => invoke<void>("edit_pinned_screenshot", { pinId }),
+  getLatestScreenshotToast: () =>
+    invoke<ScreenshotToastPayload | null>("get_latest_screenshot_toast"),
+  hideScreenshotToast: () => invoke<void>("hide_screenshot_toast"),
+  openScreenshotInEditor: (id: string) => invoke<void>("open_screenshot_in_editor", { id }),
+  openScreenshotInHistory: (id: string) => invoke<void>("open_screenshot_in_history", { id }),
 
   // File Manager & Code IDEs
   openFolderInExplorer: (path: string) => invoke<void>("open_folder_in_explorer", { path }),
@@ -290,12 +386,48 @@ export const api = {
       filters: [
         {
           name: "Images",
-          extensions: ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp"],
+          extensions: ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "ico"],
         },
       ],
     });
     if (Array.isArray(selected)) return selected;
     return typeof selected === "string" ? [selected] : [];
+  },
+  pickSingleImage: async (title = "Select Image"): Promise<string | null> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: false,
+      title,
+      filters: [
+        {
+          name: "Images",
+          extensions: ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "ico"],
+        },
+      ],
+    });
+    return typeof selected === "string" ? selected : null;
+  },
+  pickPdfFiles: async (multiple = true, title = "Select PDF Files"): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple,
+      title,
+      filters: [{ name: "PDF Documents", extensions: ["pdf"] }],
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
+  pickSaveFile: async (
+    title: string,
+    defaultPath?: string,
+    filters?: { name: string; extensions: string[] }[],
+  ): Promise<string | null> => {
+    const selected = await saveDialog({
+      title,
+      defaultPath,
+      filters,
+    });
+    return typeof selected === "string" ? selected : null;
   },
   pickMediaAudioVideo: async (): Promise<string[]> => {
     const selected = await openDialog({

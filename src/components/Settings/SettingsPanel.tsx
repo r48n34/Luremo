@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { type Look } from "../../lib/appearance";
+import type { BackdropConfig } from "../../lib/backdrop";
+import {
+  DEFAULT_OPACITY,
+  formatOpacityPercent,
+  MAX_OPACITY,
+  MIN_OPACITY,
+  OPACITY_PRESETS,
+  OPACITY_STEP,
+} from "../../lib/opacity";
+import { BackgroundSection } from "./BackgroundSection";
+import { ThemeGallery } from "./ThemeGallery";
 import { ThemeSelect } from "./ThemeSelect";
 import {
-  computeActivityBars,
   DEFAULT_PILL_PANEL_SECTIONS,
+  matchPillOrderPreset,
+  movePillItem,
   movePillPanelSection,
+  normalizePillItemOrder,
   normalizePillPanelSections,
   PILL_ANIMATION_SPEEDS,
   PILL_ANIMATIONS,
@@ -14,11 +27,13 @@ import {
   PILL_ITEMS,
   PILL_MAX_OPACITY,
   PILL_MIN_OPACITY,
+  PILL_ORDER_PRESETS,
   PILL_ORIENTATIONS,
   PILL_PANEL_SECTIONS,
   PILL_SHAPES,
   PILL_SIZES,
   PILL_STYLE_PRESETS,
+  reorderPillItems,
   togglePillPanelSection,
 } from "../../lib/pill";
 import { PillHoverCarousel } from "../Pill/PillHoverCarousel";
@@ -43,8 +58,6 @@ import {
   ArrowDown,
   ArrowUp,
   Code2,
-  Eye,
-  EyeOff,
   FolderSearch,
   GripVertical,
   Laptop,
@@ -78,6 +91,7 @@ import {
   type SyncIntervalUnit,
 } from "../../lib/settingsSync";
 import type {
+  AppBackgroundImage,
   AppSettings,
   ContextMenuStatus,
   EditorMode,
@@ -151,6 +165,35 @@ const PILL_PREVIEW_WEATHER = {
   error: null,
 };
 
+const PILL_PREVIEW_MEDIA = {
+  active: true,
+  title: "Sunday Morning",
+  artist: "Yunomi",
+  album: "Preview",
+  sourceApp: "Spotify",
+  isPlaying: true,
+  positionMs: 38_000,
+  durationMs: 209_000,
+  lastUpdatedMs: 0,
+  thumbnailDataUrl: null,
+  canSeek: true,
+  canSkipNext: true,
+  canSkipPrev: true,
+};
+
+const PILL_PREVIEW_LYRICS = {
+  trackKey: "preview",
+  synced: [
+    { timeMs: 24_000, text: "Walking through the quiet morning light" },
+    { timeMs: 35_000, text: "Soft rain fades along the avenue" },
+    { timeMs: 46_000, text: "Coffee warming up the window pane" },
+  ],
+  plain: null,
+  error: null,
+};
+
+const PILL_ITEM_META = new Map(PILL_ITEMS.map((item) => [item.id, item]));
+
 type SettingsSectionId = "appearance" | "toolbar" | "menu" | "pill" | "workspace" | "sync";
 
 interface SettingsSectionMeta {
@@ -167,9 +210,10 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: "appearance",
     label: "Appearance & Editor",
     title: "Appearance & Editor",
-    description: "Theme, editor layout, typography, font size, and VS Code-style interface zoom.",
+    description:
+      "Themes, background image, ambient light animations, app opacity, typography, and interface zoom.",
     icon: Palette,
-    scope: "Theme, view & font size sync with GitHub; typography & zoom stay local.",
+    scope: "Theme, view & font size sync with GitHub; backdrop, opacity & zoom stay local.",
   },
   {
     id: "toolbar",
@@ -223,6 +267,21 @@ interface SettingsPanelProps {
   look: Look;
   setLook: (look: Look) => void;
   settings: AppSettings;
+  appOpacity: number;
+  onSetAppOpacity: (opacity: number) => void;
+  onResetAppOpacity: () => void;
+  backdrop: {
+    config: BackdropConfig;
+    image: AppBackgroundImage | null;
+    uploading: boolean;
+    error: string | null;
+    updateConfig: (patch: Partial<BackdropConfig>) => void;
+    uploadFromPicker: () => Promise<void>;
+    uploadFromPath: (path: string) => Promise<void>;
+    uploadFromFile: (file: File) => Promise<void>;
+    removeImage: () => Promise<void>;
+    resetBackdrop: () => Promise<void>;
+  };
   zoom: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -265,6 +324,10 @@ export function SettingsPanel({
   settings,
   look,
   setLook,
+  appOpacity,
+  onSetAppOpacity,
+  onResetAppOpacity,
+  backdrop,
   zoom,
   onZoomIn,
   onZoomOut,
@@ -315,17 +378,11 @@ export function SettingsPanel({
   } | null>(null);
   const [cityDraft, setCityDraft] = useState(pillConfig.weatherCity);
   const [weatherRefreshing, setWeatherRefreshing] = useState(false);
-  const [previewBars, setPreviewBars] = useState(() => [0.35, 0.72, 0.92, 0.64, 0.48, 0.3]);
-  const previewPhaseRef = useRef(0);
-  useEffect(() => {
-    if (activeSection !== "pill") return;
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
-      previewPhaseRef.current += 0.22;
-      setPreviewBars(computeActivityBars(PILL_PREVIEW_STATS, previewPhaseRef.current));
-    }, 110);
-    return () => window.clearInterval(id);
-  }, [activeSection]);
+  const [draggingPillItemId, setDraggingPillItemId] = useState<PillItemId | null>(null);
+  const [pillItemDropTarget, setPillItemDropTarget] = useState<{
+    id: PillItemId;
+    position: "before" | "after";
+  } | null>(null);
   const [ideDetecting, setIdeDetecting] = useState(false);
   const [ideNotice, setIdeNotice] = useState<string | null>(null);
   const [shortcutDraft, setShortcutDraft] = useState(scratchpadShortcut);
@@ -554,156 +611,233 @@ export function SettingsPanel({
           </header>
 
           {activeSection === "appearance" && (
-            <div className="aui-card">
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Theme</div>
-                  <div className="settings-row-desc">
-                    Search and choose a workspace theme, or switch themes from Ctrl+K.
+            <>
+              <div className="aui-card">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Theme</div>
+                    <div className="settings-row-desc">
+                      Search and choose a workspace theme, or switch themes from Ctrl+K.
+                    </div>
                   </div>
+                  <ThemeSelect
+                    value={settings.theme}
+                    onChange={(t) => void onUpdateSettings({ theme: t })}
+                  />
                 </div>
-                <ThemeSelect
+
+                <ThemeGallery
                   value={settings.theme}
                   onChange={(t) => void onUpdateSettings({ theme: t })}
                 />
-              </div>
 
-              <div className="preset">
-                <label>
-                  Editor font
-                  <select
-                    value={look.font}
-                    onChange={(e) => setLook({ ...look, font: e.target.value as Look["font"] })}
-                  >
-                    {["Default", "Mono", "Book", "System", "Modern"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Line height
-                  <select
-                    value={look.leading}
-                    onChange={(e) => setLook({ ...look, leading: +e.target.value })}
-                  >
-                    {[1.3, 1.45, 1.65, 1.72, 1.9, 2].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Reading width
-                  <select
-                    value={look.width}
-                    onChange={(e) => setLook({ ...look, width: +e.target.value })}
-                  >
-                    {[55, 64, 72, 74, 96, 120].map((v) => (
-                      <option key={v} value={v}>
-                        {v} ch
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Density
-                  <select
-                    value={look.density}
-                    onChange={(e) =>
-                      setLook({ ...look, density: e.target.value as Look["density"] })
-                    }
-                  >
-                    <option value="normal">Normal</option>
-                    <option value="compact">Compact</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Default Editor View</div>
-                  <div className="settings-row-desc">
-                    Choose between raw Markdown, side-by-side Split, or Reading preview.
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">
+                      App Opacity ({formatOpacityPercent(appOpacity)})
+                    </div>
+                    <div className="settings-row-desc">
+                      Make the app window translucent so your desktop shows faintly behind it.
+                    </div>
                   </div>
-                </div>
-                <div className="segmented">
-                  {(["edit", "split", "preview"] as EditorMode[]).map((m) => (
+                  <div className="opacity-controls">
+                    <div className="opacity-presets" role="group" aria-label="Opacity presets">
+                      {OPACITY_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          className={`opacity-preset-btn ${Math.abs(appOpacity - preset) < 0.005 ? "is-active" : ""}`}
+                          aria-pressed={Math.abs(appOpacity - preset) < 0.005}
+                          onClick={() => onSetAppOpacity(preset)}
+                        >
+                          {formatOpacityPercent(preset)}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="App window opacity"
+                      aria-valuetext={formatOpacityPercent(appOpacity)}
+                      min={MIN_OPACITY}
+                      max={MAX_OPACITY}
+                      step={OPACITY_STEP}
+                      value={appOpacity}
+                      onChange={(e) => onSetAppOpacity(Number(e.target.value))}
+                    />
                     <button
-                      key={m}
                       type="button"
-                      className={`segmented-btn ${settings.editorMode === m ? "is-active" : ""}`}
-                      onClick={() => void onUpdateSettings({ editorMode: m })}
+                      className="aui-btn aui-btn-sm"
+                      disabled={appOpacity === DEFAULT_OPACITY}
+                      onClick={onResetAppOpacity}
                     >
-                      {m === "edit" ? "Edit" : m === "split" ? "Split" : "Read"}
+                      Reset
                     </button>
-                  ))}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">
+                      Interface Zoom ({formatZoomPercent(zoom)})
+                    </div>
+                    <div className="settings-row-desc">
+                      Scale the whole app like VS Code using <code>Ctrl++</code> /{" "}
+                      <code>Ctrl+-</code> to zoom and <code>Ctrl+0</code> to reset.
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      aria-label="Zoom out"
+                      disabled={zoom <= MIN_ZOOM}
+                      onClick={onZoomOut}
+                    >
+                      −
+                    </button>
+                    <input
+                      type="range"
+                      aria-label="Interface zoom level"
+                      min={MIN_ZOOM}
+                      max={MAX_ZOOM}
+                      step={ZOOM_STEP}
+                      value={zoom}
+                      onChange={(e) => onSetZoom(Number(e.target.value))}
+                    />
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      aria-label="Zoom in"
+                      disabled={zoom >= MAX_ZOOM}
+                      onClick={onZoomIn}
+                    >
+                      +
+                    </button>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      disabled={zoom === 1}
+                      onClick={onResetZoom}
+                    >
+                      Reset
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Editor Font Size ({settings.fontSize}px)</div>
-                  <div className="settings-row-desc">
-                    Controls both Markdown writing and Reading preview text scale.
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  min={12}
-                  max={20}
-                  value={settings.fontSize}
-                  onChange={(e) => void onUpdateSettings({ fontSize: Number(e.target.value) })}
-                />
-              </div>
+              <BackgroundSection
+                config={backdrop.config}
+                image={backdrop.image}
+                uploading={backdrop.uploading}
+                error={backdrop.error}
+                onUpdateConfig={backdrop.updateConfig}
+                onPickImage={backdrop.uploadFromPicker}
+                onDropPath={backdrop.uploadFromPath}
+                onDropFile={backdrop.uploadFromFile}
+                onRemoveImage={backdrop.removeImage}
+                onResetBackdrop={backdrop.resetBackdrop}
+              />
 
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">
-                    Interface Zoom ({formatZoomPercent(zoom)})
-                  </div>
-                  <div className="settings-row-desc">
-                    Scale the whole app like VS Code using <code>Ctrl++</code> / <code>Ctrl+-</code>{" "}
-                    to zoom and <code>Ctrl+0</code> to reset.
+              <div className="aui-card">
+                <div className="aui-card-header">
+                  <div>
+                    <h3 className="aui-card-title">Editor &amp; Typography</h3>
+                    <p className="aui-card-desc">
+                      Fine-tune reading width, font family, spacing, and default Markdown layout.
+                    </p>
                   </div>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    aria-label="Zoom out"
-                    disabled={zoom <= MIN_ZOOM}
-                    onClick={onZoomOut}
-                  >
-                    −
-                  </button>
+
+                <div className="preset">
+                  <label>
+                    Editor font
+                    <select
+                      value={look.font}
+                      onChange={(e) => setLook({ ...look, font: e.target.value as Look["font"] })}
+                    >
+                      {["Default", "Mono", "Book", "System", "Modern"].map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Line height
+                    <select
+                      value={look.leading}
+                      onChange={(e) => setLook({ ...look, leading: +e.target.value })}
+                    >
+                      {[1.3, 1.45, 1.65, 1.72, 1.9, 2].map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Reading width
+                    <select
+                      value={look.width}
+                      onChange={(e) => setLook({ ...look, width: +e.target.value })}
+                    >
+                      {[55, 64, 72, 74, 96, 120].map((v) => (
+                        <option key={v} value={v}>
+                          {v} ch
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Density
+                    <select
+                      value={look.density}
+                      onChange={(e) =>
+                        setLook({ ...look, density: e.target.value as Look["density"] })
+                      }
+                    >
+                      <option value="normal">Normal</option>
+                      <option value="compact">Compact</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Default Editor View</div>
+                    <div className="settings-row-desc">
+                      Choose between raw Markdown, side-by-side Split, or Reading preview.
+                    </div>
+                  </div>
+                  <div className="segmented">
+                    {(["edit", "split", "preview"] as EditorMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`segmented-btn ${settings.editorMode === m ? "is-active" : ""}`}
+                        onClick={() => void onUpdateSettings({ editorMode: m })}
+                      >
+                        {m === "edit" ? "Edit" : m === "split" ? "Split" : "Read"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">
+                      Editor Font Size ({settings.fontSize}px)
+                    </div>
+                    <div className="settings-row-desc">
+                      Controls both Markdown writing and Reading preview text scale.
+                    </div>
+                  </div>
                   <input
                     type="range"
-                    aria-label="Interface zoom level"
-                    min={MIN_ZOOM}
-                    max={MAX_ZOOM}
-                    step={ZOOM_STEP}
-                    value={zoom}
-                    onChange={(e) => onSetZoom(Number(e.target.value))}
+                    min={12}
+                    max={20}
+                    value={settings.fontSize}
+                    onChange={(e) => void onUpdateSettings({ fontSize: Number(e.target.value) })}
                   />
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    aria-label="Zoom in"
-                    disabled={zoom >= MAX_ZOOM}
-                    onClick={onZoomIn}
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    disabled={zoom === 1}
-                    onClick={onResetZoom}
-                  >
-                    Reset
-                  </button>
                 </div>
               </div>
-            </div>
+            </>
           )}
 
           {activeSection === "toolbar" && (
@@ -992,8 +1126,9 @@ export function SettingsPanel({
                           title: "Preview quota",
                           hasError: false,
                         }}
+                        media={PILL_PREVIEW_MEDIA}
+                        activeLyric={PILL_PREVIEW_LYRICS.synced[1].text}
                         now={PILL_PREVIEW_DATE}
-                        bars={previewBars}
                       />
                     </div>
                   </div>
@@ -1608,6 +1743,19 @@ export function SettingsPanel({
                             }}
                             usage={PILL_PREVIEW_USAGE}
                             snapshot={PILL_PREVIEW_SNAPSHOT}
+                            media={PILL_PREVIEW_MEDIA}
+                            mediaPositionMs={PILL_PREVIEW_MEDIA.positionMs}
+                            lyrics={PILL_PREVIEW_LYRICS}
+                            onToggleMediaLyrics={() =>
+                              void onUpdatePillConfig({
+                                mediaLyricsEnabled: !pillConfig.mediaLyricsEnabled,
+                              })
+                            }
+                            onToggleIslandLyrics={() =>
+                              void onUpdatePillConfig({
+                                islandLyricsEnabled: !pillConfig.islandLyricsEnabled,
+                              })
+                            }
                             now={PILL_PREVIEW_DATE}
                           />
                         </div>
@@ -1620,70 +1768,235 @@ export function SettingsPanel({
               <div className="aui-card">
                 <div className="aui-card-header">
                   <div>
-                    <h3 className="aui-card-title">Display Items & Data</h3>
+                    <h3 className="aui-card-title">Display Items, Order & Data</h3>
                     <p className="aui-card-desc">
-                      Choose which PC metrics, visualizer source, weather details, and clock format
-                      appear inside the pill.
+                      Choose a preset order or drag items to arrange weather, time, PC metrics, and
+                      now playing exactly how you prefer.
                     </p>
                   </div>
                 </div>
 
                 <div className="settings-row settings-row-stacked">
                   <div className="settings-row-info">
-                    <div className="settings-row-title">Pill Display Items</div>
-                    <div className="settings-row-desc">Toggle individual metrics on or off.</div>
+                    <div className="settings-row-title">Order Presets</div>
+                    <div className="settings-row-desc">
+                      Quickly apply a layout order. You can fine-tune individual positions below.
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="Pill item order presets">
+                    {(() => {
+                      const activePresetId = matchPillOrderPreset(pillConfig.itemOrder);
+                      return PILL_ORDER_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`segmented-btn ${activePresetId === preset.id ? "is-active" : ""}`}
+                          aria-pressed={activePresetId === preset.id}
+                          title={preset.description}
+                          onClick={() => void onUpdatePillConfig({ itemOrder: [...preset.order] })}
+                        >
+                          {preset.label}
+                        </button>
+                      ));
+                    })()}
+                  </div>
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Item Order & Visibility</div>
+                    <div className="settings-row-desc">
+                      Drag rows or use arrow buttons to reorder. Adjacent CPU/GPU and RAM/Upload
+                      items automatically stack into compact two-row pairs.
+                    </div>
+                  </div>
+                  {(() => {
+                    const orderedItems = normalizePillItemOrder(pillConfig.itemOrder);
+                    return (
+                      <div
+                        className="ribbon-config-list"
+                        role="list"
+                        aria-label="Desktop pill display items"
+                      >
+                        {orderedItems.map((id, idx) => {
+                          const meta = PILL_ITEM_META.get(id);
+                          if (!meta) return null;
+                          const on = pillConfig.items[id];
+                          const isDragging = draggingPillItemId === id;
+                          const dropPos =
+                            pillItemDropTarget?.id === id && draggingPillItemId !== id
+                              ? pillItemDropTarget.position
+                              : null;
+                          return (
+                            <div
+                              key={id}
+                              role="listitem"
+                              draggable
+                              className={`ribbon-config-row pill-item-order-row ${isDragging ? "is-dragging" : ""} ${on ? "" : "is-hidden"} ${dropPos ? `is-drop-${dropPos}` : ""}`}
+                              onDragStart={(e) => {
+                                setDraggingPillItemId(id);
+                                e.dataTransfer.effectAllowed = "move";
+                                e.dataTransfer.setData("text/plain", id);
+                              }}
+                              onDragOver={(e) => {
+                                e.preventDefault();
+                                e.dataTransfer.dropEffect = "move";
+                                if (!draggingPillItemId || draggingPillItemId === id) return;
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                const position =
+                                  e.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                                if (
+                                  pillItemDropTarget?.id !== id ||
+                                  pillItemDropTarget.position !== position
+                                ) {
+                                  setPillItemDropTarget({ id, position });
+                                }
+                              }}
+                              onDragLeave={(e) => {
+                                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                                  setPillItemDropTarget((prev) => (prev?.id === id ? null : prev));
+                                }
+                              }}
+                              onDrop={(e) => {
+                                e.preventDefault();
+                                const rawId =
+                                  draggingPillItemId ??
+                                  (e.dataTransfer.getData("text/plain") as PillItemId);
+                                const position =
+                                  pillItemDropTarget?.id === id
+                                    ? pillItemDropTarget.position
+                                    : "before";
+                                if (rawId && PILL_ITEM_META.has(rawId)) {
+                                  void onUpdatePillConfig({
+                                    itemOrder: reorderPillItems(
+                                      orderedItems,
+                                      rawId,
+                                      id,
+                                      position,
+                                    ),
+                                  });
+                                }
+                                setDraggingPillItemId(null);
+                                setPillItemDropTarget(null);
+                              }}
+                              onDragEnd={() => {
+                                setDraggingPillItemId(null);
+                                setPillItemDropTarget(null);
+                              }}
+                            >
+                              <span
+                                className="drag-handle"
+                                title="Drag to reorder"
+                                aria-hidden="true"
+                              >
+                                <GripVertical size={15} />
+                              </span>
+                              <span className="pill-carousel-order-num" aria-hidden="true">
+                                {idx + 1}
+                              </span>
+                              <div className="pill-item-order-info">
+                                <span className="settings-row-title">{meta.label}</span>
+                                <span className="settings-row-desc">{meta.description}</span>
+                              </div>
+                              <div className="ribbon-config-actions">
+                                <button
+                                  type="button"
+                                  className="aui-icon-btn"
+                                  title={`Move ${meta.label} earlier`}
+                                  aria-label={`Move ${meta.label} earlier`}
+                                  disabled={idx === 0}
+                                  onClick={() =>
+                                    void onUpdatePillConfig({
+                                      itemOrder: movePillItem(orderedItems, id, -1),
+                                    })
+                                  }
+                                >
+                                  <ArrowUp size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="aui-icon-btn"
+                                  title={`Move ${meta.label} later`}
+                                  aria-label={`Move ${meta.label} later`}
+                                  disabled={idx === orderedItems.length - 1}
+                                  onClick={() =>
+                                    void onUpdatePillConfig({
+                                      itemOrder: movePillItem(orderedItems, id, 1),
+                                    })
+                                  }
+                                >
+                                  <ArrowDown size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={on}
+                                  aria-label={`Show ${meta.label} in desktop pill`}
+                                  className={`aui-switch ${on ? "is-on" : ""}`}
+                                  onClick={() => togglePillItem(id)}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Media & Synced Lyrics</div>
+                    <div className="settings-row-desc">
+                      Control synced lyrics inside the Media hover card and active line display on
+                      the compact desktop pill.
+                    </div>
                   </div>
                   <div
                     className="pill-settings-chips"
                     role="group"
-                    aria-label="Desktop pill display items"
+                    aria-label="Media and lyrics options"
                   >
-                    {PILL_ITEMS.map((item) => {
-                      const on = pillConfig.items[item.id];
-                      return (
-                        <button
-                          key={item.id}
-                          type="button"
-                          role="switch"
-                          aria-checked={on}
-                          title={item.description}
-                          className={`monitor-toggle-chip ${on ? "is-on" : ""}`}
-                          onClick={() => togglePillItem(item.id)}
-                        >
-                          {on ? <Eye size={12} /> : <EyeOff size={12} />}
-                          <span>{item.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="settings-row">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">Visualizer Source</div>
-                    <div className="settings-row-desc">
-                      Drive the equalizer bars from live Windows system audio peaks (auto-falls back
-                      to activity pulse when unavailable) or CPU/network activity.
-                    </div>
-                  </div>
-                  <div className="segmented" role="group" aria-label="Pill visualizer source">
-                    {(
-                      [
-                        { id: "audio", label: "System audio" },
-                        { id: "activity", label: "Activity pulse" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        disabled={!pillConfig.items.visualizer}
-                        className={`segmented-btn ${pillConfig.visualizerSource === opt.id ? "is-active" : ""}`}
-                        aria-pressed={pillConfig.visualizerSource === opt.id}
-                        onClick={() => void onUpdatePillConfig({ visualizerSource: opt.id })}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pillConfig.mediaLyricsEnabled}
+                      className={`monitor-toggle-chip ${pillConfig.mediaLyricsEnabled ? "is-on" : ""}`}
+                      onClick={() =>
+                        void onUpdatePillConfig({
+                          mediaLyricsEnabled: !pillConfig.mediaLyricsEnabled,
+                        })
+                      }
+                    >
+                      <span>Panel lyrics</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pillConfig.islandLyricsEnabled}
+                      className={`monitor-toggle-chip ${pillConfig.islandLyricsEnabled ? "is-on" : ""}`}
+                      onClick={() =>
+                        void onUpdatePillConfig({
+                          islandLyricsEnabled: !pillConfig.islandLyricsEnabled,
+                        })
+                      }
+                    >
+                      <span>Island lyrics</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pillConfig.lyricsOnlineLookup}
+                      title="Look up synced .lrc lyrics from lrclib.net using track title, artist, and duration"
+                      className={`monitor-toggle-chip ${pillConfig.lyricsOnlineLookup ? "is-on" : ""}`}
+                      onClick={() =>
+                        void onUpdatePillConfig({
+                          lyricsOnlineLookup: !pillConfig.lyricsOnlineLookup,
+                        })
+                      }
+                    >
+                      <span>Online lookup</span>
+                    </button>
                   </div>
                 </div>
 

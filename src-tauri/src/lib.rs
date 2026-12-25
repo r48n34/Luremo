@@ -1,18 +1,23 @@
 mod app_icons;
-mod audio;
+mod appearance;
 mod audio_engine;
 mod auth;
 mod bookmarks;
 mod clipboard;
 mod context_menu;
 mod desktop;
+mod editor;
 mod github_sync;
 mod hotkeys;
+mod image_editor;
 mod media;
 mod models;
+mod now_playing;
 mod os_nav;
+mod pdf_tools;
 mod pill;
 mod project_fs;
+mod qr_tools;
 mod scratchpad;
 mod screenshot;
 mod storage;
@@ -40,8 +45,8 @@ pub(crate) fn mark_main_shown() {
     MAIN_EVER_SHOWN.store(true, Ordering::SeqCst);
 }
 
-struct AppState {
-    storage: StorageManager,
+pub(crate) struct AppState {
+    pub(crate) storage: StorageManager,
     cached_user: Mutex<Option<GitHubUser>>,
     auth_gen: AtomicU64,
     sync_lock: tokio::sync::Mutex<()>,
@@ -102,11 +107,27 @@ pub(crate) fn require_main_or_editor_window(window: &tauri::WebviewWindow) -> Re
     }
 }
 
+pub(crate) fn require_main_or_screenshot_aux_window(
+    window: &tauri::WebviewWindow,
+) -> Result<(), String> {
+    let label = window.label();
+    if label == "main"
+        || label == screenshot::toast::TOAST_LABEL
+        || label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX)
+    {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
 fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
     if label == "main"
         || label == pill::PILL_LABEL
         || label == scratchpad::SCRATCHPAD_LABEL
+        || label == screenshot::toast::TOAST_LABEL
+        || label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX)
         || label.starts_with("note-")
         || label.starts_with("editor-")
     {
@@ -237,11 +258,23 @@ fn note_window_label(rel_path: &str) -> String {
 }
 
 fn shutdown_app(app: &tauri::AppHandle) {
+    continue_shutdown(app, None);
+}
+
+fn continue_shutdown(app: &tauri::AppHandle, closed: Option<&str>) {
+    if editor::request_quit(app, closed) {
+        return;
+    }
     EXIT_CONFIRMED.store(true, Ordering::SeqCst);
     app.state::<clipboard::ClipboardState>().stop();
     app.state::<pill::PillRuntime>().stop_all();
     app.state::<media::MediaState>().stop_all();
+    app.state::<pdf_tools::PdfState>().stop_all();
     app.state::<terminal::Sessions>().close_all();
+    screenshot::pin::close_all_pinned_windows(app);
+    if let Some(toast_win) = app.get_webview_window(screenshot::toast::TOAST_LABEL) {
+        let _ = toast_win.close();
+    }
     app.exit(0);
 }
 
@@ -329,6 +362,9 @@ async fn open_note_window(
 }
 
 fn editor_window_label(root: &str) -> String {
+    if root.is_empty() {
+        return "editor-standalone".to_owned();
+    }
     let normalized = root
         .trim()
         .replace('\\', "/")
@@ -434,7 +470,11 @@ pub(crate) fn build_main_window(
 }
 
 pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> Result<(), String> {
-    let (display_root, folder_name) = resolve_editor_root(root)?;
+    let (display_root, folder_name) = if root.is_empty() {
+        (String::new(), "Code".to_owned())
+    } else {
+        resolve_editor_root(root)?
+    };
     let label = editor_window_label(&display_root);
     if let Some(existing) = app.get_webview_window(&label) {
         let _ = existing.unminimize();
@@ -476,10 +516,7 @@ pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> R
     Ok(())
 }
 
-fn ensure_main_window_and_focus_terminal(
-    app: &tauri::AppHandle,
-    root: &str,
-) -> Result<(), String> {
+fn ensure_main_window_and_focus_terminal(app: &tauri::AppHandle, root: &str) -> Result<(), String> {
     let (display_root, _) = resolve_editor_root(root)?;
     let state = app.state::<AppState>();
     if let Ok(mut guard) = state.pending_terminal_focus.lock() {
@@ -979,7 +1016,7 @@ fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mut builder = tauri::Builder::default();
+    let mut builder = tauri::Builder::default().manage(editor::Editors::default());
 
     #[cfg(desktop)]
     {
@@ -1004,12 +1041,16 @@ pub fn run() {
         .manage(terminal::Sessions::default())
         .manage(desktop::Monitor::default())
         .manage(pill::PillRuntime::default())
+        .manage(now_playing::NowPlayingState::default())
         .manage(clipboard::ClipboardState::default())
         .manage(hotkeys::HotkeyRegistry::default())
         .manage(scratchpad::ScratchpadRuntime)
         .manage(screenshot::ScreenshotRuntime::default())
+        .manage(screenshot::pin::PinnedShots::default())
+        .manage(screenshot::toast::ToastState::default())
         .manage(weather::WeatherState::default())
         .manage(media::MediaState::default())
+        .manage(pdf_tools::PdfState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init());
 
@@ -1104,6 +1145,23 @@ pub fn run() {
                 return;
             }
 
+            if label == screenshot::toast::TOAST_LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                return;
+            }
+
+            if label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX) {
+                if let WindowEvent::Destroyed = event {
+                    screenshot::pin::cleanup_pinned_shot_by_label(window.app_handle(), label);
+                }
+                return;
+            }
+
             if label == pill::PILL_LABEL {
                 match event {
                     WindowEvent::Moved(pos) => {
@@ -1120,11 +1178,18 @@ pub fn run() {
             }
 
             if label.starts_with("editor-") {
+                if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                    editor::accept_drop(window, paths);
+                }
                 if let WindowEvent::Destroyed = event {
                     let sessions = window.state::<terminal::Sessions>().inner().clone();
                     let owner = label.to_string();
                     std::thread::spawn(move || sessions.close_for_window(&owner));
 
+                    if editor::closed(window.app_handle(), label) {
+                        continue_shutdown(window.app_handle(), Some(label));
+                        return;
+                    }
                     if !MAIN_EVER_SHOWN.load(Ordering::SeqCst) {
                         let app_handle = window.app_handle();
                         let other_editors_open = app_handle
@@ -1144,7 +1209,7 @@ pub fn run() {
                                 .map(|s| s.effective_close_behavior().to_string())
                                 .unwrap_or_else(|_| "saveAndClose".to_string());
                             if !pill_enabled && close_behavior != "tray" {
-                                shutdown_app(app_handle);
+                                continue_shutdown(app_handle, Some(label));
                             }
                         }
                     }
@@ -1204,6 +1269,11 @@ pub fn run() {
             pill::end_pill_drag,
             pill::get_pill_weather,
             pill::refresh_pill_weather,
+            pill::get_pill_media,
+            pill::pill_media_control,
+            pill::pill_media_seek,
+            pill::get_pill_lyrics,
+            pill::set_pill_media_prefs,
             pill::publish_ai_usage_summary,
             pill::get_ai_usage_summary,
             pill::get_pill_panel_snapshot,
@@ -1244,6 +1314,11 @@ pub fn run() {
             screenshot::get_screenshot_preview,
             screenshot::delete_screenshot_entry,
             screenshot::clear_screenshot_history,
+            screenshot::toggle_screenshot_pin,
+            screenshot::set_screenshots_pinned,
+            screenshot::rename_screenshot_entry,
+            screenshot::scan_screenshot_qr,
+            screenshot::copy_screenshot_text,
             screenshot::copy_screenshot_image,
             screenshot::copy_screenshot_path,
             screenshot::reveal_screenshot_in_os,
@@ -1251,6 +1326,16 @@ pub fn run() {
             screenshot::trigger_screenshot_capture,
             screenshot::get_screenshot_hotkey_statuses,
             screenshot::set_screenshot_hotkey,
+            screenshot::pin::pin_screenshot_entry,
+            screenshot::pin::get_pinned_screenshot,
+            screenshot::pin::copy_pinned_screenshot,
+            screenshot::pin::save_pinned_screenshot_as,
+            screenshot::pin::resize_pinned_window,
+            screenshot::pin::edit_pinned_screenshot,
+            screenshot::toast::get_latest_screenshot_toast,
+            screenshot::toast::hide_screenshot_toast,
+            screenshot::toast::open_screenshot_in_editor,
+            screenshot::toast::open_screenshot_in_history,
             media::probe_media_files,
             media::get_default_media_output_dir,
             media::check_audio_runtime,
@@ -1262,9 +1347,31 @@ pub fn run() {
             media::finish_recording_file,
             media::discard_recording_file,
             media::reveal_media_in_os,
+            image_editor::load_image_editor_source,
+            image_editor::load_image_editor_clipboard,
+            image_editor::cleanup_image_editor_temp,
+            image_editor::export_edited_image,
+            pdf_tools::probe_pdf_files,
+            pdf_tools::read_pdf_for_preview,
+            pdf_tools::merge_pdfs,
+            pdf_tools::split_pdf,
+            pdf_tools::organize_pdf,
+            pdf_tools::images_to_pdf,
+            pdf_tools::update_pdf_metadata,
+            pdf_tools::cancel_pdf_job,
+            qr_tools::generate_qr_code,
+            qr_tools::save_qr_batch,
+            qr_tools::decode_qr_from_file,
+            qr_tools::decode_qr_from_bytes,
+            qr_tools::decode_qr_from_clipboard,
             get_autostart,
             set_autostart,
             set_window_zoom,
+            appearance::get_app_background_image,
+            appearance::save_app_background_image_from_path,
+            appearance::save_app_background_image_bytes,
+            appearance::clear_app_background_image,
+            appearance::set_window_opacity,
             get_vault_tree,
             read_note,
             save_note,
@@ -1276,6 +1383,13 @@ pub fn run() {
             reveal_note_in_os,
             open_note_window,
             open_code_editor_window,
+            editor::editor_pick_files,
+            editor::editor_pick_save,
+            editor::read_editor_file,
+            editor::save_editor_file,
+            editor::editor_cancel_quit,
+            editor::editor_recent_files,
+            editor::editor_set_dirty,
             open_main_terminal_for_root,
             consume_pending_terminal_focus,
             context_menu::get_context_menu_status,

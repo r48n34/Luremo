@@ -254,10 +254,7 @@ mod imp {
         let classic_registered = key_has_default_value(&format!("{BG_KEY}\\command"))
             && key_has_default_value(&format!("{DIR_KEY}\\command"));
         let modern_registered = is_modern_registered();
-        let modern_package_available = exe_path
-            .as_deref()
-            .and_then(modern_artifacts)
-            .is_some();
+        let modern_package_available = exe_path.as_deref().and_then(modern_artifacts).is_some();
 
         ContextMenuStatus {
             supported: true,

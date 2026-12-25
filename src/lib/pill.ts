@@ -2,13 +2,13 @@ import type { MachineStats } from "./preferences";
 import type {
   PillAnimation,
   PillAnimationSpeed,
-  PillAudioSample,
   PillBorderStyle,
   PillConfig,
   PillDockPreset,
   PillFontStyle,
   PillItemId,
   PillItems,
+  PillLyricLine,
   PillOrientation,
   PillPanelSectionId,
   PillShape,
@@ -258,6 +258,7 @@ export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] 
     label: "System monitor",
     description: "CPU, GPU, RAM, network, disks & weather",
   },
+  { id: "media", label: "Media", description: "Now playing controls & synced lyrics" },
   { id: "usage", label: "AI usage", description: "Active provider quota & alert status" },
   { id: "notes", label: "Notes Vault", description: "Recent notes & vault count" },
   { id: "bookmarks", label: "Bookmarks", description: "Pinned & saved websites" },
@@ -270,6 +271,7 @@ export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] 
 
 export const DEFAULT_PILL_PANEL_SECTIONS: readonly PillPanelSectionId[] = [
   "monitor",
+  "media",
   "usage",
   "notes",
 ] as const;
@@ -390,7 +392,6 @@ export interface PillItemMeta {
 export const PILL_ITEMS: readonly PillItemMeta[] = [
   { id: "clock", label: "Clock", description: "Local time readout" },
   { id: "weather", label: "Weather", description: "Condition icon & temperature" },
-  { id: "visualizer", label: "Visualizer", description: "Audio or activity bars" },
   { id: "cpu", label: "CPU", description: "Processor utilization %" },
   { id: "gpu", label: "GPU", description: "Busiest GPU engine %" },
   { id: "memory", label: "RAM", description: "Memory usage %" },
@@ -399,13 +400,164 @@ export const PILL_ITEMS: readonly PillItemMeta[] = [
   { id: "storage", label: "Storage", description: "Busiest fixed drive %" },
   { id: "uptime", label: "Uptime", description: "Time since system boot" },
   { id: "aiUsage", label: "AI Usage", description: "Active provider badge" },
+  { id: "media", label: "Media", description: "Currently playing track" },
 ] as const;
+
+const PILL_ITEM_IDS = new Set<string>(PILL_ITEMS.map((item) => item.id));
+
+export const DEFAULT_PILL_ITEM_ORDER: readonly PillItemId[] = [
+  "clock",
+  "weather",
+  "cpu",
+  "gpu",
+  "memory",
+  "networkUp",
+  "networkDown",
+  "storage",
+  "uptime",
+  "aiUsage",
+  "media",
+] as const;
+
+export interface PillOrderPresetMeta {
+  id: string;
+  label: string;
+  description: string;
+  order: readonly PillItemId[];
+}
+
+export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
+  {
+    id: "time-first",
+    label: "Time first",
+    description: "Clock, weather, then PC performance",
+    order: DEFAULT_PILL_ITEM_ORDER,
+  },
+  {
+    id: "weather-first",
+    label: "Weather first",
+    description: "Weather, clock, then PC performance",
+    order: [
+      "weather",
+      "clock",
+      "cpu",
+      "gpu",
+      "memory",
+      "networkUp",
+      "networkDown",
+      "storage",
+      "uptime",
+      "aiUsage",
+      "media",
+    ],
+  },
+  {
+    id: "perf-first",
+    label: "Performance first",
+    description: "PC metrics first, then weather and clock",
+    order: [
+      "cpu",
+      "gpu",
+      "memory",
+      "networkUp",
+      "networkDown",
+      "storage",
+      "uptime",
+      "weather",
+      "clock",
+      "aiUsage",
+      "media",
+    ],
+  },
+  {
+    id: "media-first",
+    label: "Media first",
+    description: "Now playing first, then weather, clock, and stats",
+    order: [
+      "media",
+      "weather",
+      "clock",
+      "cpu",
+      "gpu",
+      "memory",
+      "networkUp",
+      "networkDown",
+      "storage",
+      "uptime",
+      "aiUsage",
+    ],
+  },
+] as const;
+
+export function normalizePillItemOrder(raw: unknown): PillItemId[] {
+  const seen = new Set<PillItemId>();
+  const out: PillItemId[] = [];
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item !== "string" || !PILL_ITEM_IDS.has(item)) continue;
+      const id = item as PillItemId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  for (const id of DEFAULT_PILL_ITEM_ORDER) {
+    if (!seen.has(id)) {
+      out.push(id);
+    }
+  }
+  return out;
+}
+
+export function movePillItem(
+  current: readonly PillItemId[],
+  id: PillItemId,
+  delta: -1 | 1,
+): PillItemId[] {
+  const idx = current.indexOf(id);
+  if (idx === -1) return [...current];
+  const target = idx + delta;
+  if (target < 0 || target >= current.length) return [...current];
+  const next = [...current];
+  const [moved] = next.splice(idx, 1);
+  next.splice(target, 0, moved);
+  return next;
+}
+
+export function reorderPillItems(
+  current: readonly PillItemId[],
+  dragId: PillItemId,
+  targetId: PillItemId,
+  position: "before" | "after",
+): PillItemId[] {
+  if (dragId === targetId) return [...current];
+  const fromIdx = current.indexOf(dragId);
+  const toIdx = current.indexOf(targetId);
+  if (fromIdx === -1 || toIdx === -1) return [...current];
+  const next = [...current];
+  const [moved] = next.splice(fromIdx, 1);
+  const adjustedIdx = next.indexOf(targetId);
+  next.splice(position === "after" ? adjustedIdx + 1 : adjustedIdx, 0, moved);
+  return next;
+}
+
+export function matchPillOrderPreset(order: readonly PillItemId[]): string | null {
+  const normalized = normalizePillItemOrder(order);
+  for (const preset of PILL_ORDER_PRESETS) {
+    if (
+      preset.order.length === normalized.length &&
+      preset.order.every((id, idx) => normalized[idx] === id)
+    ) {
+      return preset.id;
+    }
+  }
+  return null;
+}
 
 export function defaultPillItems(): PillItems {
   return {
     clock: true,
     weather: true,
-    visualizer: true,
     cpu: true,
     gpu: true,
     memory: true,
@@ -414,6 +566,7 @@ export function defaultPillItems(): PillItems {
     storage: false,
     uptime: false,
     aiUsage: false,
+    media: false,
   };
 }
 
@@ -421,10 +574,10 @@ export function defaultPillConfig(): PillConfig {
   return {
     enabled: false,
     items: defaultPillItems(),
+    itemOrder: [...DEFAULT_PILL_ITEM_ORDER],
     use24Hour: true,
     weatherCity: "",
     tempUnit: "C",
-    visualizerSource: "audio",
     style: "cosmic",
     shape: "capsule",
     orientation: "horizontal",
@@ -438,6 +591,9 @@ export function defaultPillConfig(): PillConfig {
     showDividers: false,
     showMiniBars: false,
     panelSections: [...DEFAULT_PILL_PANEL_SECTIONS],
+    mediaLyricsEnabled: true,
+    islandLyricsEnabled: false,
+    lyricsOnlineLookup: true,
     locked: false,
     x: null,
     y: null,
@@ -452,9 +608,7 @@ export function normalizePillConfig(raw: unknown): PillConfig {
   if (typeof r.use24Hour === "boolean") base.use24Hour = r.use24Hour;
   if (typeof r.weatherCity === "string") base.weatherCity = r.weatherCity;
   if (r.tempUnit === "C" || r.tempUnit === "F") base.tempUnit = r.tempUnit;
-  if (r.visualizerSource === "audio" || r.visualizerSource === "activity") {
-    base.visualizerSource = r.visualizerSource;
-  }
+  base.itemOrder = normalizePillItemOrder(r.itemOrder);
   base.style = normalizePillStyle(r.style);
   base.shape = normalizePillShape(r.shape);
   base.orientation = normalizePillOrientation(r.orientation);
@@ -468,6 +622,15 @@ export function normalizePillConfig(raw: unknown): PillConfig {
   if (typeof r.showDividers === "boolean") base.showDividers = r.showDividers;
   if (typeof r.showMiniBars === "boolean") base.showMiniBars = r.showMiniBars;
   base.panelSections = normalizePillPanelSections(r.panelSections);
+  if (typeof r.mediaLyricsEnabled === "boolean") {
+    base.mediaLyricsEnabled = r.mediaLyricsEnabled;
+  }
+  if (typeof r.islandLyricsEnabled === "boolean") {
+    base.islandLyricsEnabled = r.islandLyricsEnabled;
+  }
+  if (typeof r.lyricsOnlineLookup === "boolean") {
+    base.lyricsOnlineLookup = r.lyricsOnlineLookup;
+  }
   if (typeof r.locked === "boolean") base.locked = r.locked;
   if (typeof r.x === "number" && Number.isFinite(r.x)) base.x = Math.round(r.x);
   if (typeof r.y === "number" && Number.isFinite(r.y)) base.y = Math.round(r.y);
@@ -585,47 +748,82 @@ export function weatherKindFromWmo(
   return { kind: "cloudy", label: "Cloudy" };
 }
 
-const BAR_WEIGHTS = [0.62, 0.88, 1.0, 0.92, 0.78, 0.56] as const;
-
-export function computeActivityBars(stats: MachineStats | null, phase: number): number[] {
-  const safePhase = Number.isFinite(phase) ? phase : 0;
-  const cpuRaw = stats && Number.isFinite(stats.cpu) ? stats.cpu : 8;
-  const cpuLoad = Math.max(0, Math.min(1, cpuRaw / 100));
-  const rawNet =
-    stats && Number.isFinite(stats.down) && Number.isFinite(stats.up)
-      ? Math.max(0, stats.down) + Math.max(0, stats.up)
-      : 0;
-  const netLoad = Math.min(1, Math.log10(1 + rawNet / 1024) / 4);
-  const energy = Math.min(1, Math.max(0.08, cpuLoad * 0.7 + netLoad * 0.45));
-
-  return BAR_WEIGHTS.map((weight, i) => {
-    const wave = 0.55 + 0.45 * Math.sin(safePhase * 2.2 + i * 1.15);
-    const val = 0.16 + energy * weight * wave * 0.84;
-    return Math.max(0.16, Math.min(1, val));
-  });
+export function formatMediaTime(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "00:00";
+  const totalSecs = Math.floor(ms / 1000);
+  const hours = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-export function computeAudioBars(
-  audio: PillAudioSample,
-  prev: readonly number[],
-  phase: number,
-): number[] {
-  const decay = 0.76;
-  const safePhase = Number.isFinite(phase) ? phase : 0;
-  const left = Number.isFinite(audio.left) ? Math.max(0, audio.left) : 0;
-  const right = Number.isFinite(audio.right) ? Math.max(0, audio.right) : 0;
-  const peak = Number.isFinite(audio.peak) ? Math.max(0, audio.peak) : 0;
-  return BAR_WEIGHTS.map((weight, i) => {
-    const channel = i < 3 ? left : right;
-    const mixed = Math.max(channel, peak * 0.82);
-    const ripple = 0.72 + 0.28 * Math.abs(Math.sin(safePhase * 3.1 + i * 0.9));
-    // Boost gentle listening volumes slightly so bars respond cleanly
-    const lifted = Math.min(1, Math.pow(Math.max(0, mixed), 0.72) * 1.25);
-    const target = Math.max(0.16, Math.min(1, 0.16 + lifted * weight * ripple * 0.84));
-    const oldRaw = prev[i];
-    const old = typeof oldRaw === "number" && Number.isFinite(oldRaw) ? oldRaw : 0.16;
-    return target >= old ? target : Math.max(0.16, old * decay + target * (1 - decay));
-  });
+export function formatMediaRemaining(positionMs: number, durationMs: number): string {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return "00:00";
+  const safePos = Number.isFinite(positionMs) ? Math.max(0, positionMs) : 0;
+  const remaining = Math.max(0, durationMs - safePos);
+  return `-${formatMediaTime(remaining)}`;
+}
+
+export function findActiveLyricIndex(lines: readonly PillLyricLine[], positionMs: number): number {
+  if (lines.length === 0 || !Number.isFinite(positionMs) || positionMs < 0) return -1;
+  let lo = 0;
+  let hi = lines.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid].timeMs <= positionMs) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans;
+}
+
+export type PillRenderSlot =
+  | { kind: "single"; id: PillItemId }
+  | { kind: "stack"; key: string; items: PillItemId[] };
+
+const STACK_PAIR_GROUPS: readonly (readonly [PillItemId, PillItemId])[] = [
+  ["cpu", "gpu"],
+  ["memory", "networkUp"],
+];
+
+function pairKeyFor(a: PillItemId, b: PillItemId): string | null {
+  for (const [x, y] of STACK_PAIR_GROUPS) {
+    if ((a === x && b === y) || (a === y && b === x)) {
+      return `${x}-${y}`;
+    }
+  }
+  return null;
+}
+
+export function buildOrderedPillSlots(
+  items: PillItems,
+  itemOrder: readonly PillItemId[],
+): PillRenderSlot[] {
+  const ordered = normalizePillItemOrder(itemOrder).filter((id) => items[id]);
+  const slots: PillRenderSlot[] = [];
+  let i = 0;
+  while (i < ordered.length) {
+    const current = ordered[i];
+    const next = ordered[i + 1];
+    if (next) {
+      const pairKey = pairKeyFor(current, next);
+      if (pairKey) {
+        slots.push({ kind: "stack", key: `${pairKey}-${current}`, items: [current, next] });
+        i += 2;
+        continue;
+      }
+    }
+    slots.push({ kind: "single", id: current });
+    i += 1;
+  }
+  return slots;
 }
 
 export interface PillStackLayout {
@@ -640,12 +838,12 @@ export function buildPillLayout(items: PillItems): PillStackLayout {
   const hasAnyVisible =
     items.clock ||
     items.weather ||
-    items.visualizer ||
     showLeftStack ||
     showRightStack ||
     items.networkDown ||
     items.storage ||
     items.uptime ||
-    items.aiUsage;
+    items.aiUsage ||
+    items.media;
   return { showLeftStack, showRightStack, hasAnyVisible };
 }

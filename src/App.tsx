@@ -20,14 +20,18 @@ import {
 import { useIdeEntries } from "./lib/ides";
 import {
   AppWindow,
+  FileCode2,
   Bookmark as BookmarkIcon,
   Camera,
   SquareTerminal,
   Clock3,
+  Crop,
+  FileText,
   Sparkles,
   Image as ImageIcon,
   Mic,
   Music,
+  QrCode,
   Wrench,
 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
@@ -36,10 +40,14 @@ import { evaluateQuotaAlerts, resolveHighestPercent, useAiQuotaAlertConfig } fro
 import { useAiLaunchers, type AiCliLauncher } from "./lib/aiLaunchers";
 import { dispatchNotice } from "./lib/notify";
 import type { ProjectFileViewRequest } from "./components/Tools/ProjectFileViewer";
+import type { PdfTab } from "./components/Tools/PdfStudioTool";
 import type { UtilitiesTab, UtilityToolId } from "./components/Tools/UtilitiesPage";
 import type { MediaToolId } from "./lib/mediaTools";
 import { ActivityRibbon } from "./components/Layout/ActivityRibbon";
+import { AppBackdrop } from "./components/Layout/AppBackdrop";
 import { StatusBar } from "./components/Layout/StatusBar";
+import { useAppBackdrop } from "./lib/backdrop";
+import { useAppOpacity } from "./lib/opacity";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { TopBar } from "./components/Layout/TopBar";
@@ -204,6 +212,9 @@ export function App() {
     tool: "json",
   });
   const [mediaTool, setMediaTool] = useState<MediaToolId | null>(null);
+  const [editorImagePath, setEditorImagePath] = useState<string | null>(null);
+  const [pendingScreenshotPreviewId, setPendingScreenshotPreviewId] = useState<string | null>(null);
+  const [pdfTab, setPdfTab] = useState<PdfTab>("merge");
   const alertedQuotaKeysRef = useRef<Set<string>>(new Set());
   const usageSnapshotsRef = useRef<Partial<Record<AiProviderId, UsageMetric[]>>>({});
   const [sidebarWidth, setSidebarWidth] = useState(264);
@@ -279,6 +290,9 @@ export function App() {
   useEffect(() => () => window.clearTimeout(zoomToastTimerRef.current), []);
 
   const appearance = useLook(settings.theme);
+  const { opacity: appOpacity, setOpacity: setAppOpacity, resetOpacity: resetAppOpacity } =
+    useAppOpacity();
+  const backdrop = useAppBackdrop();
   const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
   const { homeTarget, setHomeTarget } = useHomeTarget();
   const { config: topBarConfig, updateConfig: updateTopBarConfig } = useTopBarConfig();
@@ -551,12 +565,65 @@ export function App() {
           id: "media:image-converter",
           section: "Sync & App" as const,
           title: "Transfer file local (Image Converter)",
-          subtitle: "Tools · PNG, JPEG, WebP, BMP, TIFF, GIF",
+          subtitle: "Tools · PNG, JPEG, WebP, BMP, TIFF, GIF, ICO",
           icon: <ImageIcon size={15} />,
           searchText:
-            "tools multimedia transfer file local convert image png jpeg jpg webp bmp tiff gif resize",
+            "tools multimedia transfer file local convert image png jpeg jpg webp bmp tiff gif ico favicon resize strip exif",
           run: () => {
             setMediaTool("image-converter");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "media:image-editor",
+          section: "Sync & App" as const,
+          title: "Fast image editor",
+          subtitle: "Tools · Crop, annotate, redact, adjust, frame",
+          icon: <Crop size={15} />,
+          searchText:
+            "tools image editor crop rotate flip blur pixelate redact arrow text step badge frame shadow screenshot",
+          run: () => {
+            setMediaTool("image-editor");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:pdf-studio",
+          section: "Sync & App" as const,
+          title: "PDF Studio (Merge, Split, Organize)",
+          subtitle: "Tools · PDFsam-style local PDF toolkit",
+          icon: <FileText size={15} />,
+          searchText:
+            "tools pdf studio pdfsam merge split extract reorder rotate blank page images to pdf compress metadata",
+          run: () => {
+            setPdfTab("merge");
+            setMediaTool("pdf-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:pdf-split",
+          section: "Sync & App" as const,
+          title: "PDF Studio: Split PDF",
+          subtitle: "Tools · Split by page, chunk, or custom ranges",
+          icon: <FileText size={15} />,
+          searchText: "tools pdf split extract pages ranges",
+          run: () => {
+            setPdfTab("split");
+            setMediaTool("pdf-studio");
+            setMainView("tools");
+          },
+        },
+        {
+          id: "tools:qr-studio",
+          section: "Sync & App" as const,
+          title: "QR Studio (Create & Scan)",
+          subtitle: "Tools · URL, Wi-Fi, vCard, batch, screen/clipboard scan",
+          icon: <QrCode size={15} />,
+          searchText:
+            "tools qr code studio create generate scan decode wifi vcard url svg png logo camera clipboard screen",
+          run: () => {
+            setMediaTool("qr-studio");
             setMainView("tools");
           },
         },
@@ -598,6 +665,15 @@ export function App() {
             setMediaTool("dev-utilities");
             setMainView("tools");
           },
+        },
+        {
+          id: "util:editor",
+          section: "Sync & App" as const,
+          title: "Open Code Editor",
+          subtitle: "Edit a file or start a scratch tab",
+          icon: <FileCode2 size={15} />,
+          searchText: "standalone code editor file scratch tab",
+          run: () => void api.openCodeEditorWindow("").catch((err) => notify("error", String(err))),
         },
         {
           id: "util:scratchpad",
@@ -769,32 +845,56 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen<ScreenshotCaptureResult>("screenshot-captured", (event) => {
-      if (!active) return;
-      const { item, warning } = event.payload;
-      if (warning) {
-        notify("info", warning);
-      } else {
-        notify(
-          "success",
-          item.filePath
-            ? `Screenshot saved: ${item.fileName}`
-            : item.copiedToClipboard
-              ? `Screenshot copied (${item.width}×${item.height})`
-              : `Screenshot captured (${item.width}×${item.height})`,
-        );
-      }
-    }).then((fn) => {
-      if (!active) {
-        fn();
-        return;
-      }
-      unlisten = fn;
-    });
+    const unlisteners: (() => void)[] = [];
+    const register = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (!active) {
+          fn();
+          return;
+        }
+        unlisteners.push(fn);
+      });
+    };
+
+    register(
+      listen<ScreenshotCaptureResult>("screenshot-captured", (event) => {
+        if (!active) return;
+        const { item, warning } = event.payload;
+        if (warning) {
+          notify("info", warning);
+        } else {
+          notify(
+            "success",
+            item.filePath
+              ? `Screenshot saved: ${item.fileName}`
+              : item.copiedToClipboard
+                ? `Screenshot copied (${item.width}×${item.height})`
+                : `Screenshot captured (${item.width}×${item.height})`,
+          );
+        }
+      }),
+    );
+
+    register(
+      listen<string>("screenshot-open-editor", (event) => {
+        if (!active || !event.payload) return;
+        setEditorImagePath(event.payload);
+        setMediaTool("image-editor");
+        setMainView("tools");
+      }),
+    );
+
+    register(
+      listen<string>("screenshot-open-history", (event) => {
+        if (!active || !event.payload) return;
+        setPendingScreenshotPreviewId(event.payload);
+        setMainView("screenshot");
+      }),
+    );
+
     return () => {
       active = false;
-      unlisten?.();
+      for (const fn of unlisteners) fn();
     };
   }, [notify]);
 
@@ -1695,6 +1795,7 @@ export function App() {
 
   return (
     <div className="app-shell" aria-busy={busy}>
+      <AppBackdrop config={backdrop.config} image={backdrop.image} />
       <TopBar
         busy={busy}
         config={topBarConfig}
@@ -1869,10 +1970,24 @@ export function App() {
                 onShowAll={showAllMonitorItems}
               />
             )}
-            {mainView === "screenshot" && <ScreenshotPage onNotify={notify} />}
+            {mainView === "screenshot" && (
+              <ScreenshotPage
+                onNotify={notify}
+                initialPreviewId={pendingScreenshotPreviewId}
+                onConsumedPreviewId={() => setPendingScreenshotPreviewId(null)}
+                onEditImage={(filePath) => {
+                  setEditorImagePath(filePath);
+                  setMediaTool("image-editor");
+                  setMainView("tools");
+                }}
+              />
+            )}
             {mainView === "tools" && (
               <MediaPage
                 initialTool={mediaTool}
+                initialEditorImagePath={editorImagePath}
+                onConsumedEditorImagePath={() => setEditorImagePath(null)}
+                initialPdfTab={pdfTab}
                 utilTab={utilRoute.tab}
                 utilTool={utilRoute.tool}
                 onSelectTool={setMediaTool}
@@ -1950,6 +2065,10 @@ export function App() {
               <SettingsPanel
                 {...appearance}
                 settings={settings}
+                appOpacity={appOpacity}
+                onSetAppOpacity={setAppOpacity}
+                onResetAppOpacity={resetAppOpacity}
+                backdrop={backdrop}
                 zoom={zoom}
                 onZoomIn={() => showZoomToast(zoomIn())}
                 onZoomOut={() => showZoomToast(zoomOut())}

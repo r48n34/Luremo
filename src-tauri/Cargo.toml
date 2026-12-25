@@ -25,7 +25,7 @@ sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 png = "0.18"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tiff", "gif", "webp", "ico"] }
 walkdir = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
@@ -43,6 +43,10 @@ rusty_aac = "2.3.1"
 oxideav-core = "0.1.44"
 oxideav-mp4 = "0.0.12"
 oxideav-ogg = "0.2.0"
+lopdf = "0.48.0"
+qrcode = "0.15.0"
+rqrr = "0.11.0"
+fast_image_resize = { version = "6.2.0", features = ["image"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3", features = ["windows-native"] }
@@ -73,6 +77,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 windows = { version = "0.61", features = [
+    "Foundation",
+    "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

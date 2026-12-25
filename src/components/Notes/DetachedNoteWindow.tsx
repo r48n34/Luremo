@@ -9,6 +9,7 @@ import {
   WindowControls,
 } from "../Layout/WindowControls";
 import { useLook } from "../../lib/appearance";
+import { useAppOpacity } from "../../lib/opacity";
 import { findNoteByTarget } from "../../lib/noteDrag";
 import { createNoteSaves } from "../../lib/noteSaves";
 import { api } from "../../lib/tauri";
@@ -29,6 +30,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   useLook(theme);
+  useAppOpacity();
   const { applyAction: applyZoomAction } = useAppZoom();
 
   const toastTimersRef = useRef<Set<number>>(new Set());

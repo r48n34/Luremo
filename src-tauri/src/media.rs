@@ -3,12 +3,19 @@ use crate::audio_engine::{self, ExtractOutcome};
 use crate::require_main_window;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
+use fast_image_resize::images::Image as FirImage;
+use fast_image_resize::{
+    FilterType as FirFilterType, PixelType, ResizeAlg, ResizeOptions, Resizer,
+};
 use image::codecs::bmp::BmpEncoder;
+use image::codecs::gif::GifEncoder;
+use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
+use image::codecs::tiff::TiffEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ExtendedColorType, ImageEncoder, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, Frame, GenericImageView, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -103,6 +110,9 @@ pub enum ImageOutputFormat {
     Webp,
     Png,
     Bmp,
+    Gif,
+    Tiff,
+    Ico,
 }
 
 impl ImageOutputFormat {
@@ -112,6 +122,9 @@ impl ImageOutputFormat {
             Self::Webp => "webp",
             Self::Png => "png",
             Self::Bmp => "bmp",
+            Self::Gif => "gif",
+            Self::Tiff => "tiff",
+            Self::Ico => "ico",
         }
     }
 }
@@ -159,6 +172,15 @@ pub struct ImageConvertRequest {
     pub format: ImageOutputFormat,
     pub quality: u8,
     pub scale: f32,
+    #[serde(default)]
+    pub target_width: Option<u32>,
+    #[serde(default)]
+    pub target_height: Option<u32>,
+    #[serde(default)]
+    pub keep_aspect: Option<bool>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    pub strip_metadata: bool,
     pub output_dir: Option<String>,
     pub overwrite: bool,
 }
@@ -262,7 +284,7 @@ fn dedupe_paths(paths: Vec<String>) -> Vec<String> {
 fn is_supported_image_ext(ext: &str) -> bool {
     matches!(
         ext,
-        "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "gif" | "webp"
+        "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "gif" | "webp" | "ico"
     )
 }
 
@@ -425,30 +447,156 @@ fn compute_scaled_dimensions(width: u32, height: u32, scale: f32) -> Result<(u32
     Ok((new_w as u32, new_h as u32))
 }
 
-fn convert_single_image(
-    src: &Path,
+pub(crate) fn resize_dynamic_image_simd(
+    img: &DynamicImage,
+    target_w: u32,
+    target_h: u32,
+) -> Result<DynamicImage, String> {
+    let target_w = target_w.max(1);
+    let target_h = target_h.max(1);
+    if img.width() == target_w && img.height() == target_h {
+        return Ok(img.clone());
+    }
+    if target_w > MAX_IMAGE_OUTPUT_EDGE || target_h > MAX_IMAGE_OUTPUT_EDGE {
+        return Err(format!(
+            "Target output exceeds maximum dimension ({MAX_IMAGE_OUTPUT_EDGE}px)."
+        ));
+    }
+
+    let rgba = img.to_rgba8();
+    let src_image = FirImage::from_vec_u8(
+        rgba.width(),
+        rgba.height(),
+        rgba.into_raw(),
+        PixelType::U8x4,
+    )
+    .map_err(|e| format!("Failed to prepare image buffer for resize: {e}"))?;
+    let mut dst_image = FirImage::new(target_w, target_h, PixelType::U8x4);
+    let mut resizer = Resizer::new();
+    let options = ResizeOptions::new()
+        .resize_alg(ResizeAlg::Convolution(FirFilterType::Lanczos3))
+        .use_alpha(true);
+    resizer
+        .resize(&src_image, &mut dst_image, &options)
+        .map_err(|_| "SIMD resize failed, please check dimensions.".to_string())?;
+    let out = RgbaImage::from_raw(target_w, target_h, dst_image.into_vec())
+        .ok_or_else(|| "Failed to construct resized image buffer.".to_string())?;
+    Ok(DynamicImage::ImageRgba8(out))
+}
+
+fn compute_target_dimensions(
+    width: u32,
+    height: u32,
+    scale: f32,
+    target_width: Option<u32>,
+    target_height: Option<u32>,
+    keep_aspect: bool,
+) -> Result<(u32, u32), String> {
+    match (
+        target_width.filter(|&w| w > 0),
+        target_height.filter(|&h| h > 0),
+    ) {
+        (Some(tw), Some(th)) if !keep_aspect => {
+            if tw > MAX_IMAGE_OUTPUT_EDGE || th > MAX_IMAGE_OUTPUT_EDGE {
+                return Err(format!(
+                    "Target output exceeds maximum dimension ({MAX_IMAGE_OUTPUT_EDGE}px)."
+                ));
+            }
+            Ok((tw, th))
+        }
+        (Some(tw), Some(th)) => {
+            let ratio_w = f64::from(tw) / f64::from(width.max(1));
+            let ratio_h = f64::from(th) / f64::from(height.max(1));
+            let ratio = ratio_w.min(ratio_h);
+            let nw = (f64::from(width) * ratio).round().max(1.0) as u32;
+            let nh = (f64::from(height) * ratio).round().max(1.0) as u32;
+            Ok((nw.min(MAX_IMAGE_OUTPUT_EDGE), nh.min(MAX_IMAGE_OUTPUT_EDGE)))
+        }
+        (Some(tw), None) => {
+            if tw > MAX_IMAGE_OUTPUT_EDGE {
+                return Err(format!(
+                    "Target width exceeds maximum dimension ({MAX_IMAGE_OUTPUT_EDGE}px)."
+                ));
+            }
+            let nh = (f64::from(height) * (f64::from(tw) / f64::from(width.max(1))))
+                .round()
+                .max(1.0) as u32;
+            Ok((tw, nh.min(MAX_IMAGE_OUTPUT_EDGE)))
+        }
+        (None, Some(th)) => {
+            if th > MAX_IMAGE_OUTPUT_EDGE {
+                return Err(format!(
+                    "Target height exceeds maximum dimension ({MAX_IMAGE_OUTPUT_EDGE}px)."
+                ));
+            }
+            let nw = (f64::from(width) * (f64::from(th) / f64::from(height.max(1))))
+                .round()
+                .max(1.0) as u32;
+            Ok((nw.min(MAX_IMAGE_OUTPUT_EDGE), th))
+        }
+        (None, None) => compute_scaled_dimensions(width, height, scale),
+    }
+}
+
+fn fit_square_rgba(img: &DynamicImage, size: u32) -> Result<RgbaImage, String> {
+    let (w, h) = img.dimensions();
+    let ratio = f64::from(size) / f64::from(w.max(h).max(1));
+    let rw = (f64::from(w) * ratio).round().max(1.0) as u32;
+    let rh = (f64::from(h) * ratio).round().max(1.0) as u32;
+    let resized = resize_dynamic_image_simd(img, rw, rh)?.to_rgba8();
+    let mut canvas = RgbaImage::new(size, size);
+    let ox = (size.saturating_sub(rw)) / 2;
+    let oy = (size.saturating_sub(rh)) / 2;
+    image::imageops::overlay(&mut canvas, &resized, i64::from(ox), i64::from(oy));
+    Ok(canvas)
+}
+
+fn build_ico_frames(img: &DynamicImage) -> Result<Vec<IcoFrame<'static>>, String> {
+    // Progressive step-down (256 -> 128 -> 64 -> 48 -> 32 -> 16) is much faster and cleaner
+    // than resampling from full 4K+ resolution six separate times.
+    let mut frames = Vec::with_capacity(6);
+    let img_256 = DynamicImage::ImageRgba8(fit_square_rgba(img, 256)?);
+    let sizes: &[u32] = &[256, 128, 64, 48, 32, 16];
+    let mut prev = img_256;
+    for &sz in sizes {
+        let sq = if sz == 256 {
+            prev.to_rgba8()
+        } else {
+            let next = resize_dynamic_image_simd(&prev, sz, sz)?;
+            let rgba = next.to_rgba8();
+            prev = next;
+            rgba
+        };
+        let frame = IcoFrame::as_png(sq.as_raw(), sz, sz, ExtendedColorType::Rgba8)
+            .map_err(|e| format!("Failed creating {sz}px ICO frame: {e}"))?;
+        frames.push(frame);
+    }
+    Ok(frames)
+}
+
+pub(crate) fn encode_image_to_file(
+    img: &DynamicImage,
     dest: &Path,
     format: ImageOutputFormat,
     quality: u8,
-    scale: f32,
 ) -> Result<u64, String> {
-    let decoded = image::open(src).map_err(|e| format!("Failed to decode image: {e}"))?;
-    let (target_w, target_h) = compute_scaled_dimensions(decoded.width(), decoded.height(), scale)?;
-    let img: DynamicImage = if target_w != decoded.width() || target_h != decoded.height() {
-        decoded.resize_exact(target_w, target_h, FilterType::Lanczos3)
-    } else {
-        decoded
-    };
-
-    let file = File::create(dest).map_err(|e| format!("Failed to create output file: {e}"))?;
+    let parent = dest
+        .parent()
+        .ok_or_else(|| "Output path has no parent directory.".to_string())?;
+    let staged = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Failed to stage output file: {e}"))?;
+    let staged_path = staged.into_temp_path();
+    let file = File::create(&staged_path)
+        .map_err(|e| format!("Failed to open temporary output file: {e}"))?;
     let mut writer = BufWriter::new(file);
 
-    let encode_result = match format {
+    let encode_result: Result<(), String> = match format {
         ImageOutputFormat::Jpeg => {
             let mut enc = JpegEncoder::new_with_quality(&mut writer, quality.clamp(1, 100));
             if img.color().has_alpha() {
                 let rgb = flatten_rgba_on_white(&img.to_rgba8());
                 enc.encode(&rgb, img.width(), img.height(), ExtendedColorType::Rgb8)
+                    .map_err(|e| e.to_string())
             } else {
                 let rgb = img.to_rgb8();
                 enc.encode(
@@ -457,6 +605,7 @@ fn convert_single_image(
                     rgb.height(),
                     ExtendedColorType::Rgb8,
                 )
+                .map_err(|e| e.to_string())
             }
         }
         ImageOutputFormat::Webp => {
@@ -469,6 +618,7 @@ fn convert_single_image(
                     rgba.height(),
                     ExtendedColorType::Rgba8,
                 )
+                .map_err(|e| e.to_string())
             } else {
                 let rgb = img.to_rgb8();
                 enc.encode(
@@ -477,6 +627,7 @@ fn convert_single_image(
                     rgb.height(),
                     ExtendedColorType::Rgb8,
                 )
+                .map_err(|e| e.to_string())
             }
         }
         ImageOutputFormat::Png => {
@@ -489,6 +640,7 @@ fn convert_single_image(
                     rgba.height(),
                     ExtendedColorType::Rgba8,
                 )
+                .map_err(|e| e.to_string())
             } else {
                 let rgb = img.to_rgb8();
                 enc.write_image(
@@ -497,6 +649,7 @@ fn convert_single_image(
                     rgb.height(),
                     ExtendedColorType::Rgb8,
                 )
+                .map_err(|e| e.to_string())
             }
         }
         ImageOutputFormat::Bmp => {
@@ -504,6 +657,7 @@ fn convert_single_image(
             if img.color().has_alpha() {
                 let rgb = flatten_rgba_on_white(&img.to_rgba8());
                 enc.encode(&rgb, img.width(), img.height(), ExtendedColorType::Rgb8)
+                    .map_err(|e| e.to_string())
             } else {
                 let rgb = img.to_rgb8();
                 enc.encode(
@@ -512,26 +666,94 @@ fn convert_single_image(
                     rgb.height(),
                     ExtendedColorType::Rgb8,
                 )
+                .map_err(|e| e.to_string())
             }
+        }
+        ImageOutputFormat::Gif => {
+            let mut enc = GifEncoder::new(&mut writer);
+            let frame = Frame::new(img.to_rgba8());
+            enc.encode_frame(frame).map_err(|e| e.to_string())
+        }
+        ImageOutputFormat::Tiff => {
+            let enc = TiffEncoder::new(&mut writer);
+            if img.color().has_alpha() {
+                let rgba = img.to_rgba8();
+                enc.write_image(
+                    rgba.as_raw(),
+                    rgba.width(),
+                    rgba.height(),
+                    ExtendedColorType::Rgba8,
+                )
+                .map_err(|e| e.to_string())
+            } else {
+                let rgb = img.to_rgb8();
+                enc.write_image(
+                    rgb.as_raw(),
+                    rgb.width(),
+                    rgb.height(),
+                    ExtendedColorType::Rgb8,
+                )
+                .map_err(|e| e.to_string())
+            }
+        }
+        ImageOutputFormat::Ico => {
+            let frames = build_ico_frames(img)?;
+            let enc = IcoEncoder::new(&mut writer);
+            enc.encode_images(&frames).map_err(|e| e.to_string())
         }
     };
 
     if let Err(err) = encode_result {
         drop(writer);
-        let _ = fs::remove_file(dest);
         return Err(format!("Failed to encode image: {err}"));
     }
 
     if let Err(err) = writer.flush() {
         drop(writer);
-        let _ = fs::remove_file(dest);
         return Err(format!("Failed to flush output file: {err}"));
     }
     drop(writer);
 
+    staged_path
+        .persist(dest)
+        .map_err(|e| format!("Failed to finalize output file: {e}"))?;
     fs::metadata(dest)
         .map(|m| m.len())
         .map_err(|e| format!("Failed to read output size: {e}"))
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ImageConvertOptions {
+    format: ImageOutputFormat,
+    quality: u8,
+    scale: f32,
+    target_width: Option<u32>,
+    target_height: Option<u32>,
+    keep_aspect: bool,
+}
+
+fn convert_single_image(
+    src: &Path,
+    dest: &Path,
+    opts: &ImageConvertOptions,
+) -> Result<u64, String> {
+    let decoded = image::open(src).map_err(|e| format!("Failed to decode image: {e}"))?;
+    let (target_w, target_h) = compute_target_dimensions(
+        decoded.width(),
+        decoded.height(),
+        opts.scale,
+        opts.target_width,
+        opts.target_height,
+        opts.keep_aspect,
+    )?;
+    let img: DynamicImage = if target_w != decoded.width() || target_h != decoded.height() {
+        resize_dynamic_image_simd(&decoded, target_w, target_h)
+            .unwrap_or_else(|_| decoded.resize_exact(target_w, target_h, FilterType::Lanczos3))
+    } else {
+        decoded
+    };
+    // Encoding fresh RGB/RGBA buffers naturally strips EXIF, IPTC, and XMP metadata.
+    encode_image_to_file(&img, dest, opts.format, opts.quality)
 }
 
 fn emit_running(app: &tauri::AppHandle, job_id: &str, path: &str, progress: f32) {
@@ -778,6 +1000,9 @@ pub async fn convert_images(
     let format = request.format;
     let quality = request.quality;
     let scale = request.scale;
+    let target_width = request.target_width;
+    let target_height = request.target_height;
+    let keep_aspect = request.keep_aspect.unwrap_or(true);
     let overwrite = request.overwrite;
 
     tauri::async_runtime::spawn_blocking(move || {
@@ -808,8 +1033,18 @@ pub async fn convert_images(
                                         overwrite,
                                         &reserved,
                                     )?;
-                                    let size =
-                                        convert_single_image(&src, &dest, format, quality, scale)?;
+                                    let size = convert_single_image(
+                                        &src,
+                                        &dest,
+                                        &ImageConvertOptions {
+                                            format,
+                                            quality,
+                                            scale,
+                                            target_width,
+                                            target_height,
+                                            keep_aspect,
+                                        },
+                                    )?;
                                     if cancel_flag.load(Ordering::SeqCst) {
                                         let _ = fs::remove_file(&dest);
                                         return Err("__CANCELLED__".to_string());
@@ -869,6 +1104,30 @@ pub async fn convert_images(
     .map_err(|_| "Image conversion task failed.".to_string())
 }
 
+// Keep the previous export intact until the encoder has finalized the new file.
+fn stage_audio_output(
+    dest: &Path,
+    overwrite: bool,
+    cancel: &AtomicBool,
+    encode: impl FnOnce(&Path) -> Result<ExtractOutcome, String>,
+) -> Result<ExtractOutcome, String> {
+    let dir = dest.parent().ok_or("Missing output directory.")?;
+    let staged = tempfile::NamedTempFile::new_in(dir)
+        .map_err(|e| format!("Cannot create temporary audio file: {e}"))?
+        .into_temp_path();
+    let outcome = encode(&staged)?;
+    if matches!(outcome, ExtractOutcome::Cancelled) || cancel.load(Ordering::SeqCst) {
+        return Ok(ExtractOutcome::Cancelled);
+    }
+    if overwrite {
+        staged.persist(dest)
+    } else {
+        staged.persist_noclobber(dest)
+    }
+    .map_err(|e| format!("Cannot save audio output: {e}"))?;
+    Ok(outcome)
+}
+
 #[tauri::command]
 pub async fn extract_audio(
     window: tauri::WebviewWindow,
@@ -899,7 +1158,13 @@ pub async fn extract_audio(
     let overwrite = request.overwrite;
 
     tauri::async_runtime::spawn_blocking(move || {
-        let reserved = Mutex::new(HashSet::new());
+        // An earlier export must never replace another input in this batch.
+        let reserved = Mutex::new(
+            paths
+                .iter()
+                .map(|raw| path_key(Path::new(raw.trim())))
+                .collect(),
+        );
         let mut items = Vec::with_capacity(paths.len());
         let mut succeeded = 0usize;
         let mut failed = 0usize;
@@ -912,16 +1177,17 @@ pub async fn extract_audio(
                 continue;
             }
 
-            let validated = validate_input_file(&raw, MediaKind::AudioVideo).and_then(|(src, _)| {
-                let dest = resolve_output_path_reserved(
-                    &src,
-                    output_dir.as_deref(),
-                    format.extension(),
-                    overwrite,
-                    &reserved,
-                )?;
-                Ok((src, dest))
-            });
+            let validated =
+                validate_input_file(&raw, MediaKind::AudioVideo).and_then(|(src, _)| {
+                    let dest = resolve_output_path_reserved(
+                        &src,
+                        output_dir.as_deref(),
+                        format.extension(),
+                        overwrite,
+                        &reserved,
+                    )?;
+                    Ok((src, dest))
+                });
 
             let (src, dest) = match validated {
                 Ok(pair) => pair,
@@ -934,14 +1200,16 @@ pub async fn extract_audio(
 
             emit_running(&app_handle, &job_id, &raw, 0.0);
 
-            let outcome = audio_engine::extract_audio_file(
-                &src,
-                &dest,
-                format,
-                bitrate_kbps,
-                &cancel_flag,
-                |pct| emit_running(&app_handle, &job_id, &raw, pct),
-            );
+            let outcome = stage_audio_output(&dest, overwrite, &cancel_flag, |staged| {
+                audio_engine::extract_audio_file(
+                    &src,
+                    staged,
+                    format,
+                    bitrate_kbps,
+                    &cancel_flag,
+                    |pct| emit_running(&app_handle, &job_id, &raw, pct),
+                )
+            });
 
             match outcome {
                 Ok(ExtractOutcome::Done(size)) => {
@@ -956,11 +1224,9 @@ pub async fn extract_audio(
                 }
                 Ok(ExtractOutcome::Cancelled) => {
                     was_cancelled = true;
-                    let _ = fs::remove_file(&dest);
                     items.push(record_cancelled(&app_handle, &job_id, raw));
                 }
                 Err(err) => {
-                    let _ = fs::remove_file(&dest);
                     failed += 1;
                     items.push(record_error(&app_handle, &job_id, raw, err));
                 }
@@ -1184,6 +1450,34 @@ mod tests {
     use image::{ImageFormat, Rgba};
     use tempfile::tempdir;
 
+    #[test]
+    fn staged_audio_preserves_previous_export_until_success() {
+        let dir = tempdir().unwrap();
+        let dest = dir.path().join("track.mp3");
+        fs::write(&dest, b"old").unwrap();
+        let cancel = AtomicBool::new(false);
+        let encode = |path: &Path| {
+            fs::write(path, b"new").unwrap();
+            Ok(ExtractOutcome::Done(3))
+        };
+        assert!(stage_audio_output(&dest, true, &cancel, |path| {
+            fs::write(path, b"partial").unwrap();
+            Err("encoding failed".into())
+        })
+        .is_err());
+        assert!(stage_audio_output(&dest, false, &cancel, encode).is_err());
+        cancel.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            stage_audio_output(&dest, true, &cancel, encode),
+            Ok(ExtractOutcome::Cancelled)
+        ));
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        cancel.store(false, Ordering::SeqCst);
+        stage_audio_output(&dest, true, &cancel, encode).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+    }
+
     fn make_alpha_png(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
         let mut img = RgbaImage::new(w, h);
         for (x, y, px) in img.enumerate_pixels_mut() {
@@ -1209,25 +1503,42 @@ mod tests {
             ImageOutputFormat::Webp,
             ImageOutputFormat::Png,
             ImageOutputFormat::Bmp,
+            ImageOutputFormat::Gif,
+            ImageOutputFormat::Tiff,
+            ImageOutputFormat::Ico,
         ] {
             let dest = resolve_output_path(&src, None, fmt.extension(), false).unwrap();
-            let size = convert_single_image(&src, &dest, fmt, 85, 1.0).unwrap();
+            let size = convert_single_image(
+                &src,
+                &dest,
+                &ImageConvertOptions {
+                    format: fmt,
+                    quality: 85,
+                    scale: 1.0,
+                    target_width: None,
+                    target_height: None,
+                    keep_aspect: true,
+                },
+            )
+            .unwrap();
             assert!(size > 0, "expected non-empty output for {:?}", fmt);
             assert!(dest.exists());
 
-            let reopened = image::open(&dest).unwrap();
-            assert_eq!((reopened.width(), reopened.height()), (16, 12));
+            if fmt != ImageOutputFormat::Ico {
+                let reopened = image::open(&dest).unwrap();
+                assert_eq!((reopened.width(), reopened.height()), (16, 12));
 
-            if matches!(fmt, ImageOutputFormat::Jpeg | ImageOutputFormat::Bmp) {
-                let rgb = reopened.to_rgb8();
-                let corner = rgb.get_pixel(0, 0);
-                // Transparent pixel must flatten near white, not black.
-                assert!(
-                    corner[0] > 235 && corner[1] > 235 && corner[2] > 235,
-                    "expected white background for {:?}, got {:?}",
-                    fmt,
-                    corner
-                );
+                if matches!(fmt, ImageOutputFormat::Jpeg | ImageOutputFormat::Bmp) {
+                    let rgb = reopened.to_rgb8();
+                    let corner = rgb.get_pixel(0, 0);
+                    // Transparent pixel must flatten near white, not black.
+                    assert!(
+                        corner[0] > 235 && corner[1] > 235 && corner[2] > 235,
+                        "expected white background for {:?}, got {:?}",
+                        fmt,
+                        corner
+                    );
+                }
             }
         }
     }
@@ -1237,9 +1548,38 @@ mod tests {
         let dir = tempdir().unwrap();
         let src = make_alpha_png(dir.path(), "scale.png", 20, 10);
         let dest = dir.path().join("scaled.png");
-        convert_single_image(&src, &dest, ImageOutputFormat::Png, 85, 0.5).unwrap();
+        convert_single_image(
+            &src,
+            &dest,
+            &ImageConvertOptions {
+                format: ImageOutputFormat::Png,
+                quality: 85,
+                scale: 0.5,
+                target_width: None,
+                target_height: None,
+                keep_aspect: true,
+            },
+        )
+        .unwrap();
         let reopened = image::open(&dest).unwrap();
         assert_eq!((reopened.width(), reopened.height()), (10, 5));
+
+        let dest_exact = dir.path().join("exact.png");
+        convert_single_image(
+            &src,
+            &dest_exact,
+            &ImageConvertOptions {
+                format: ImageOutputFormat::Png,
+                quality: 85,
+                scale: 1.0,
+                target_width: Some(40),
+                target_height: None,
+                keep_aspect: true,
+            },
+        )
+        .unwrap();
+        let reopened_exact = image::open(&dest_exact).unwrap();
+        assert_eq!((reopened_exact.width(), reopened_exact.height()), (40, 20));
     }
 
     #[test]

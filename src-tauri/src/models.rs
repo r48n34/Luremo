@@ -348,13 +348,6 @@ pub struct CommitSettingsPreview {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PillVisualizerSource {
-    Audio,
-    Activity,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum PillStyle {
     Cosmic,
     Dark,
@@ -455,6 +448,7 @@ pub enum PillFontStyle {
 #[serde(rename_all = "camelCase")]
 pub enum PillPanelSectionId {
     Monitor,
+    Media,
     Usage,
     Notes,
     Bookmarks,
@@ -463,6 +457,22 @@ pub enum PillPanelSectionId {
     Jobs,
     Tools,
     Sync,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PillItemId {
+    Clock,
+    Weather,
+    Cpu,
+    Gpu,
+    Memory,
+    NetworkUp,
+    NetworkDown,
+    Storage,
+    Uptime,
+    AiUsage,
+    Media,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -480,10 +490,6 @@ fn default_true() -> bool {
 
 fn default_temp_unit() -> TempUnit {
     TempUnit::C
-}
-
-fn default_visualizer_source() -> PillVisualizerSource {
-    PillVisualizerSource::Audio
 }
 
 fn default_pill_style() -> PillStyle {
@@ -529,8 +535,25 @@ fn default_pill_opacity() -> u8 {
 fn default_pill_panel_sections() -> Vec<PillPanelSectionId> {
     vec![
         PillPanelSectionId::Monitor,
+        PillPanelSectionId::Media,
         PillPanelSectionId::Usage,
         PillPanelSectionId::Notes,
+    ]
+}
+
+fn default_pill_item_order() -> Vec<PillItemId> {
+    vec![
+        PillItemId::Clock,
+        PillItemId::Weather,
+        PillItemId::Cpu,
+        PillItemId::Gpu,
+        PillItemId::Memory,
+        PillItemId::NetworkUp,
+        PillItemId::NetworkDown,
+        PillItemId::Storage,
+        PillItemId::Uptime,
+        PillItemId::AiUsage,
+        PillItemId::Media,
     ]
 }
 
@@ -541,8 +564,6 @@ pub struct PillItems {
     pub clock: bool,
     #[serde(default = "default_true")]
     pub weather: bool,
-    #[serde(default = "default_true")]
-    pub visualizer: bool,
     #[serde(default = "default_true")]
     pub cpu: bool,
     #[serde(default = "default_true")]
@@ -559,6 +580,8 @@ pub struct PillItems {
     pub uptime: bool,
     #[serde(default)]
     pub ai_usage: bool,
+    #[serde(default)]
+    pub media: bool,
 }
 
 impl Default for PillItems {
@@ -566,7 +589,6 @@ impl Default for PillItems {
         Self {
             clock: true,
             weather: true,
-            visualizer: true,
             cpu: true,
             gpu: true,
             memory: true,
@@ -575,6 +597,7 @@ impl Default for PillItems {
             storage: false,
             uptime: false,
             ai_usage: false,
+            media: false,
         }
     }
 }
@@ -586,14 +609,14 @@ pub struct PillConfig {
     pub enabled: bool,
     #[serde(default)]
     pub items: PillItems,
+    #[serde(default = "default_pill_item_order")]
+    pub item_order: Vec<PillItemId>,
     #[serde(default = "default_true")]
     pub use_24_hour: bool,
     #[serde(default)]
     pub weather_city: String,
     #[serde(default = "default_temp_unit")]
     pub temp_unit: TempUnit,
-    #[serde(default = "default_visualizer_source")]
-    pub visualizer_source: PillVisualizerSource,
     #[serde(default = "default_pill_style")]
     pub style: PillStyle,
     #[serde(default = "default_pill_shape")]
@@ -620,6 +643,12 @@ pub struct PillConfig {
     pub show_mini_bars: bool,
     #[serde(default = "default_pill_panel_sections")]
     pub panel_sections: Vec<PillPanelSectionId>,
+    #[serde(default = "default_true")]
+    pub media_lyrics_enabled: bool,
+    #[serde(default)]
+    pub island_lyrics_enabled: bool,
+    #[serde(default = "default_true")]
+    pub lyrics_online_lookup: bool,
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
@@ -633,10 +662,10 @@ impl Default for PillConfig {
         Self {
             enabled: false,
             items: PillItems::default(),
+            item_order: default_pill_item_order(),
             use_24_hour: true,
             weather_city: String::new(),
             temp_unit: default_temp_unit(),
-            visualizer_source: default_visualizer_source(),
             style: default_pill_style(),
             shape: default_pill_shape(),
             orientation: default_pill_orientation(),
@@ -650,11 +679,48 @@ impl Default for PillConfig {
             show_dividers: false,
             show_mini_bars: false,
             panel_sections: default_pill_panel_sections(),
+            media_lyrics_enabled: true,
+            island_lyrics_enabled: false,
+            lyrics_online_lookup: true,
             locked: false,
             x: None,
             y: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillMediaSnapshot {
+    pub active: bool,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub source_app: String,
+    pub is_playing: bool,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub last_updated_ms: u64,
+    pub thumbnail_data_url: Option<String>,
+    pub can_seek: bool,
+    pub can_skip_next: bool,
+    pub can_skip_prev: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillLyricLine {
+    pub time_ms: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PillLyricsResult {
+    pub track_key: String,
+    pub synced: Vec<PillLyricLine>,
+    pub plain: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

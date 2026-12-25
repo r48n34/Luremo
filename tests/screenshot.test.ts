@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { HOME_TARGETS, RIBBON_ITEMS } from "../src/lib/preferences";
 import {
+  clampLightboxZoom,
   defaultAdditionalFormat,
   defaultScreenshotConfig,
   filterScreenshotHistory,
@@ -14,7 +15,10 @@ import {
   previewFilenamePatterns,
   sanitizePreviewSegment,
   selectPrimaryFormatPatch,
+  stepLightboxIndex,
+  stripFileExtension,
   toggleAdditionalFormatPatch,
+  toggleSelectionWithRange,
   totalHistoryItemBytes,
 } from "../src/lib/screenshot";
 import { createScreenshotSettings } from "../src/lib/screenshotSettings";
@@ -292,4 +296,74 @@ test("multi-format helpers handle format selection, previewing, and history filt
   expect(totalHistoryItemBytes(item)).toBe(3500);
   expect(filterScreenshotHistory([item], "tiff", "all")).toHaveLength(1);
   expect(filterScreenshotHistory([item], "", "missing")).toHaveLength(1);
+});
+
+test("enhanced config defaults and pinned history filtering", () => {
+  const cfg = defaultScreenshotConfig();
+  expect(cfg.pngCompression).toBe("fast");
+  expect(cfg.regionWindowSnap).toBe(true);
+  expect(cfg.regionConfirmSelection).toBe(true);
+  expect(cfg.showPreviewPopup).toBe(true);
+  expect(cfg.previewPopupDurationSecs).toBe(5);
+  expect(cfg.openInEditorAfterCapture).toBe(false);
+
+  const items: ScreenshotHistoryItem[] = [
+    {
+      id: "a",
+      filePath: "C:\\shots\\a.png",
+      fileName: "a.png",
+      mode: "region",
+      width: 100,
+      height: 100,
+      sizeBytes: 10,
+      format: "png",
+      createdAt: "2026-12-25T00:00:00Z",
+      copiedToClipboard: true,
+      hasThumbnail: true,
+      fileExists: true,
+      pinned: true,
+    },
+    {
+      id: "b",
+      filePath: "C:\\shots\\b.png",
+      fileName: "b.png",
+      mode: "region",
+      width: 100,
+      height: 100,
+      sizeBytes: 10,
+      format: "png",
+      createdAt: "2026-12-25T00:01:00Z",
+      copiedToClipboard: true,
+      hasThumbnail: true,
+      fileExists: true,
+      pinned: false,
+    },
+  ];
+  expect(filterScreenshotHistory(items, "", "pinned").map((i) => i.id)).toEqual(["a"]);
+});
+
+test("batch selection range, lightbox helpers, and rename stem stripping", () => {
+  const order = ["1", "2", "3", "4", "5"];
+  const s1 = toggleSelectionWithRange(order, new Set(), "2", null, false);
+  expect([...s1]).toEqual(["2"]);
+  const s2 = toggleSelectionWithRange(order, s1, "4", "2", true);
+  expect([...s2].sort()).toEqual(["2", "3", "4"]);
+  const s3 = toggleSelectionWithRange(order, new Set(["4"]), "2", "4", true);
+  expect([...s3].sort()).toEqual(["2", "3", "4"]);
+  const s4 = toggleSelectionWithRange(order, s2, "3", "4", false);
+  expect([...s4].sort()).toEqual(["2", "4"]);
+
+  expect(clampLightboxZoom(0.05)).toBe(0.25);
+  expect(clampLightboxZoom(10)).toBe(4);
+  expect(clampLightboxZoom(1.234)).toBe(1.23);
+  expect(clampLightboxZoom(Number.NaN)).toBe(1);
+
+  expect(stepLightboxIndex(0, 0, 1)).toBe(-1);
+  expect(stepLightboxIndex(3, 0, -1)).toBe(2);
+  expect(stepLightboxIndex(3, 2, 1)).toBe(0);
+  expect(stepLightboxIndex(3, 1, 1)).toBe(2);
+
+  expect(stripFileExtension("shot.2026.png")).toBe("shot.2026");
+  expect(stripFileExtension("noext")).toBe("noext");
+  expect(stripFileExtension(".hidden")).toBe(".hidden");
 });

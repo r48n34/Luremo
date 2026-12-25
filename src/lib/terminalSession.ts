@@ -47,11 +47,19 @@ export function connectTerminal(
     pending += data;
     if (id) void flush();
   });
-  const syncSize = () => {
-    if (id) {
-      void invoke("resize_terminal", { id, cols: term.cols, rows: term.rows }).catch(
-        () => undefined,
-      );
+  // During a drag only the latest dimensions matter. Keep PTY resizes ordered.
+  let resizing = false;
+  const syncSize = async () => {
+    if (resizing || !id) return;
+    resizing = true;
+    try {
+      while (id) {
+        const { cols, rows } = term;
+        await invoke("resize_terminal", { id, cols, rows }).catch(() => undefined);
+        if (cols === term.cols && rows === term.rows) break;
+      }
+    } finally {
+      resizing = false;
     }
   };
   term.onResize(syncSize);
@@ -89,7 +97,7 @@ export function connectTerminal(
         return;
       }
       id = key;
-      if (cols !== term.cols || rows !== term.rows) syncSize();
+      if (cols !== term.cols || rows !== term.rows) void syncSize();
       void flush();
     } catch (error) {
       if (disposed || ended) return;

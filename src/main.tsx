@@ -57,22 +57,41 @@ const CodeEditorWindow = lazy(() =>
     default: m.CodeEditorWindow,
   })),
 );
+const PinnedScreenshotWindow = lazy(() =>
+  import("./components/Screenshot/PinnedScreenshotWindow").then((m) => ({
+    default: m.PinnedScreenshotWindow,
+  })),
+);
+const ScreenshotToastWindow = lazy(() =>
+  import("./components/Screenshot/ScreenshotToastWindow").then((m) => ({
+    default: m.ScreenshotToastWindow,
+  })),
+);
 
 const injectedWindow = (window as { __RBOX_WINDOW__?: string }).__RBOX_WINDOW__;
-const queryWindow = new URLSearchParams(window.location.search).get("window");
+const queryParams = new URLSearchParams(window.location.search);
+const queryWindow = queryParams.get("window");
 const isPillWindow = injectedWindow === "pill" || queryWindow === "pill";
 const isScratchpadWindow = injectedWindow === "scratchpad" || queryWindow === "scratchpad";
 const isEditorWindow = injectedWindow === "editor" || queryWindow === "editor";
+const isPinWindow = injectedWindow === "pin" || queryWindow === "pin";
+const isScreenshotToastWindow =
+  injectedWindow === "screenshot-toast" || queryWindow === "screenshot-toast";
 const injectedEditorRoot = (window as { __RBOX_EDITOR_ROOT__?: string }).__RBOX_EDITOR_ROOT__;
-const queryEditorRoot = new URLSearchParams(window.location.search).get("root");
+const queryEditorRoot = queryParams.get("root");
 const editorRoot = injectedEditorRoot || queryEditorRoot || "";
+const injectedPinId = (window as { __RBOX_PIN_ID__?: string }).__RBOX_PIN_ID__;
+const pinId = injectedPinId || queryParams.get("pinId") || "";
 
 if (isPillWindow) {
   document.documentElement.classList.add("is-pill-window");
 }
+if (isPinWindow || isScreenshotToastWindow) {
+  document.documentElement.classList.add("is-screenshot-aux-window");
+}
 
 const injectedNote = (window as { __RBOX_NOTE_PATH__?: string }).__RBOX_NOTE_PATH__;
-const queryNote = new URLSearchParams(window.location.search).get("note");
+const queryNote = queryParams.get("note");
 const detachedNotePath = injectedNote || queryNote || null;
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
@@ -83,7 +102,11 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           <DesktopPill />
         ) : isScratchpadWindow ? (
           <ScratchpadWindow />
-        ) : isEditorWindow && editorRoot ? (
+        ) : isPinWindow ? (
+          <PinnedScreenshotWindow pinId={pinId} />
+        ) : isScreenshotToastWindow ? (
+          <ScreenshotToastWindow />
+        ) : isEditorWindow ? (
           <CodeEditorWindow root={editorRoot} />
         ) : detachedNotePath ? (
           <DetachedNoteWindow notePath={detachedNotePath} />

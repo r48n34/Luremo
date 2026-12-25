@@ -710,7 +710,17 @@ body.is-ce-resizing-y {
   overflow: hidden;
 }
 
+.ce-line-credit {
+  padding: 4px 12px;
+  border-top: 1px solid var(--aui-border-subtle);
+  font-size: 11px;
+  color: var(--aui-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ce-breadcrumb {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -749,10 +759,29 @@ body.is-ce-resizing-y {
 }
 
 .ce-breadcrumb-meta {
+  max-width: 100%;
+  overflow: auto;
+  scrollbar-width: none;
   display: flex;
   align-items: center;
   gap: 4px;
   flex-shrink: 0;
+}
+
+@container (width < 470px) {
+  .ce-breadcrumb-meta .term-badge,
+  .ce-breadcrumb-meta [title="Copy file path"],
+  .ce-breadcrumb-meta [title="Open project folder in Explorer"],
+  .ce-breadcrumb-meta [title="Copy contents"] {
+    display: none;
+  }
+}
+
+@container (width < 300px) {
+  .ce-breadcrumb-meta [title="Save As (Ctrl+Shift+S)"],
+  .ce-breadcrumb-meta [title="Toggle word wrap"] {
+    display: none;
+  }
 }
 
 .ce-code-scroll {
@@ -762,31 +791,131 @@ body.is-ce-resizing-y {
   background: var(--aui-canvas);
 }
 
-.ce-code {
-  padding: 10px 0 24px;
-  min-height: 100%;
+.ce-dirty {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--aui-accent);
 }
 
-.ce-line {
-  cursor: text;
+.ce-edit {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
-.ce-line.is-active-line {
-  background: var(--aui-hover);
+.ce-edit-host {
+  flex: 1;
+  min-height: 0;
 }
 
-.ce-blame-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: 28px;
+.ce-edit-host .cm-editor {
+  height: 100%;
+  background: var(--aui-canvas);
+  color: var(--aui-ink);
+  outline: none;
+}
+
+.ce-edit-host .cm-scroller {
+  font: 13px/1.55 var(--aui-font-mono);
+}
+
+.ce-edit-host .cm-content {
+  padding: 10px 0 30px;
+  caret-color: var(--aui-ink);
+}
+
+.ce-edit-host .cm-line {
+  padding: 0 12px;
+}
+
+.ce-edit-host .cm-gutters {
+  background: var(--aui-canvas);
+  border-color: var(--aui-border-subtle);
   color: var(--aui-ink-faint);
-  font-family: var(--aui-font);
-  font-size: 11px;
-  font-style: normal;
-  user-select: none;
-  pointer-events: auto;
-  white-space: nowrap;
+}
+
+.ce-edit-host .cm-lineNumbers .cm-gutterElement {
+  padding: 0 10px;
+  min-width: 46px;
+}
+
+.ce-edit-host .cm-activeLine {
+  background: var(--aui-accent-soft);
+}
+
+.ce-tools {
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--aui-ink-muted);
+}
+
+.ce-tools .aui-input {
+  min-width: 80px;
+  flex: 1;
+}
+.ce-menu-cover {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+}
+.ce-selection-menu,
+.ce-confirm {
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  border: 1px solid var(--aui-border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px #0003;
+  padding: 5px;
+  font: 13px var(--aui-font);
+}
+.ce-selection-menu {
+  position: fixed;
+  display: grid;
+  width: 230px;
+}
+.ce-selection-menu button {
+  text-align: left;
+  padding: 7px 10px;
+  background: none;
+  border: none;
+  color: inherit;
+  border-radius: 6px;
+  font: inherit;
+}
+.ce-selection-menu button:hover,
+.ce-selection-menu button:focus-visible {
+  background: var(--aui-accent-soft);
+  outline: none;
+}
+.ce-confirm {
+  padding: 22px;
+  width: min(395px, 90vw);
+  overflow-wrap: anywhere;
+  margin: auto;
+}
+.ce-confirm::backdrop {
+  background: #0006;
+}
+.ce-confirm h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.ce-confirm p {
+  margin: 8px 0 22px;
+  color: var(--aui-ink-muted);
+}
+.ce-confirm div {
+  display: flex;
+  gap: 8px;
+}
+.ce-confirm div button:first-child {
+  margin-right: auto;
+}
+.ce-confirm div button:last-child {
+  background: var(--aui-accent);
+  color: var(--aui-accent-ink, white);
 }
 
 /* ---- Empty state ---- */

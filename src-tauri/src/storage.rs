@@ -133,7 +133,7 @@ fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
 }
 
 // Stage on the same filesystem so readers never see a partial note.
-fn write_atomic(
+pub(crate) fn write_atomic(
     path: &Path,
     bytes: &[u8],
     create_only: bool,
@@ -143,9 +143,23 @@ fn write_atomic(
         .parent()
         .ok_or_else(|| StorageError::InvalidPath(path.display().to_string()))?;
     fs::create_dir_all(parent)?;
+    persist_atomic(stage_atomic(parent, bytes)?, path, create_only, owner_only)
+}
+
+// The editor validates the destination after syncing the temporary file.
+pub(crate) fn stage_atomic(parent: &Path, bytes: &[u8]) -> StorageResult<tempfile::NamedTempFile> {
     let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
+    Ok(tmp)
+}
+
+pub(crate) fn persist_atomic(
+    tmp: tempfile::NamedTempFile,
+    path: &Path,
+    create_only: bool,
+    owner_only: bool,
+) -> StorageResult<()> {
     if create_only {
         if owner_only {
             set_owner_only_file_permissions(tmp.as_file())?;

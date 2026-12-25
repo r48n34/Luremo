@@ -22,6 +22,7 @@ function ThemeSwatches({ swatches }: { swatches: ThemeMeta["swatches"] }) {
 export function ThemeSelect({ value, onChange, ariaLabel = "Theme" }: ThemeSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [modeFilter, setModeFilter] = useState<"all" | "dark" | "light">("all");
   const [activeIndex, setActiveIndex] = useState(0);
   const [dropUp, setDropUp] = useState(false);
 
@@ -35,18 +36,22 @@ export function ThemeSelect({ value, onChange, ariaLabel = "Theme" }: ThemeSelec
   const inputId = `${baseId}-search`;
 
   const selectedMeta = getThemeMeta(value);
-  const filtered = useMemo(() => filterThemes(query), [query]);
+  const filtered = useMemo(() => {
+    const byQuery = filterThemes(query);
+    if (modeFilter === "all") return byQuery;
+    return byQuery.filter((t) => t.mode === modeFilter);
+  }, [query, modeFilter]);
 
-  // Keep highlighted option valid as query changes
+  // Keep highlighted option valid as query or mode filter changes
   useEffect(() => {
     if (!open) return;
-    if (query.trim().length > 0) {
+    if (query.trim().length > 0 || modeFilter !== "all") {
       setActiveIndex(0);
       return;
     }
     const idx = filtered.findIndex((t) => t.id === value);
     setActiveIndex(idx >= 0 ? idx : 0);
-  }, [open, query, filtered, value]);
+  }, [open, query, modeFilter, filtered, value]);
 
   // Measure space to flip upward if close to bottom edge, and focus search input
   useEffect(() => {
@@ -193,11 +198,27 @@ export function ThemeSelect({ value, onChange, ariaLabel = "Theme" }: ThemeSelec
 
           <div className="theme-select-meta">
             <span>
-              {query.trim()
+              {query.trim() || modeFilter !== "all"
                 ? `${filtered.length} of ${THEME_CATALOG.length} themes`
                 : `${THEME_CATALOG.length} themes available`}
             </span>
-            <span className="theme-select-hint">↑↓ navigate · Enter select</span>
+            <span className="theme-select-filters" role="group" aria-label="Filter themes">
+              {(["all", "dark", "light"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={modeFilter === m}
+                  className={`theme-select-filter-btn ${modeFilter === m ? "is-active" : ""}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setModeFilter(m);
+                    searchRef.current?.focus();
+                  }}
+                >
+                  {m === "all" ? "All" : m === "dark" ? "Dark" : "Light"}
+                </button>
+              ))}
+            </span>
           </div>
 
           <div

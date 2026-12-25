@@ -1,5 +1,6 @@
 import type {
   HotkeyBinding,
+  PngCompression,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotFormat,
@@ -40,6 +41,24 @@ export const SCREENSHOT_HOTKEY_META: readonly ScreenshotHotkeyMeta[] = [
 ] as const;
 
 export const SCREENSHOT_DELAY_OPTIONS = [0, 1, 2, 3, 5, 10] as const;
+
+export const PREVIEW_POPUP_DURATION_OPTIONS = [
+  { value: 3, label: "3 seconds" },
+  { value: 5, label: "5 seconds" },
+  { value: 8, label: "8 seconds" },
+  { value: 12, label: "12 seconds" },
+  { value: 0, label: "Stay until closed" },
+] as const;
+
+export const PNG_COMPRESSION_OPTIONS: readonly {
+  id: PngCompression;
+  label: string;
+  hint: string;
+}[] = [
+  { id: "fast", label: "Fast", hint: "Instant save (~4–6× faster, slightly larger)" },
+  { id: "balanced", label: "Balanced", hint: "Standard zlib compression" },
+  { id: "best", label: "Best", hint: "Smallest PNG file size (slower)" },
+] as const;
 
 export const SCREENSHOT_FORMAT_OPTIONS: readonly {
   id: ScreenshotFormat;
@@ -99,10 +118,16 @@ export function defaultScreenshotConfig(): ScreenshotConfig {
     regionShowCrosshair: true,
     regionShowMagnifier: true,
     regionDimBackground: true,
+    regionWindowSnap: true,
+    regionConfirmSelection: true,
+    showPreviewPopup: true,
+    previewPopupDurationSecs: 5,
+    openInEditorAfterCapture: false,
     saveDir: null,
     subfolderPattern: "yearMonth",
     filenamePattern: "screenshot_%y-%mo-%d_%h-%mi-%s",
     format: "png",
+    pngCompression: "fast",
     jpegQuality: 90,
     multiFormatEnabled: false,
     additionalFormats: [],
@@ -440,10 +465,12 @@ export function keyboardEventToAccelerator(e: {
   return [...mods, mainKey].join("+");
 }
 
+export type ScreenshotHistoryFilter = "all" | "pinned" | "missing";
+
 export function filterScreenshotHistory(
   items: readonly ScreenshotHistoryItem[],
   query: string,
-  filter: "all" | "missing",
+  filter: ScreenshotHistoryFilter,
 ): ScreenshotHistoryItem[] {
   const q = query.trim().toLowerCase();
   return items.filter((item) => {
@@ -451,6 +478,9 @@ export function filterScreenshotHistory(
     const hasMissing =
       (item.filePath && !item.fileExists) || extras.some((ef) => !ef.fileExists);
     if (filter === "missing" && !hasMissing) {
+      return false;
+    }
+    if (filter === "pinned" && !item.pinned) {
       return false;
     }
     if (!q) return true;
@@ -466,6 +496,50 @@ export function filterScreenshotHistory(
       )
     );
   });
+}
+
+export function clampLightboxZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(4, Math.max(0.25, Math.round(zoom * 100) / 100));
+}
+
+export function stepLightboxIndex(length: number, current: number, delta: -1 | 1): number {
+  if (length <= 0) return -1;
+  if (current < 0 || current >= length) return 0;
+  return (current + delta + length) % length;
+}
+
+export function toggleSelectionWithRange(
+  orderedIds: readonly string[],
+  current: ReadonlySet<string>,
+  targetId: string,
+  anchorId: string | null,
+  shiftKey: boolean,
+): Set<string> {
+  const next = new Set(current);
+  if (shiftKey && anchorId && anchorId !== targetId) {
+    const startIdx = orderedIds.indexOf(anchorId);
+    const endIdx = orderedIds.indexOf(targetId);
+    if (startIdx >= 0 && endIdx >= 0) {
+      const lo = Math.min(startIdx, endIdx);
+      const hi = Math.max(startIdx, endIdx);
+      for (let i = lo; i <= hi; i++) {
+        next.add(orderedIds[i]);
+      }
+      return next;
+    }
+  }
+  if (next.has(targetId)) {
+    next.delete(targetId);
+  } else {
+    next.add(targetId);
+  }
+  return next;
+}
+
+export function stripFileExtension(fileName: string): string {
+  const lastDot = fileName.lastIndexOf(".");
+  return lastDot > 0 ? fileName.slice(0, lastDot) : fileName;
 }
 
 export function mergeScreenshotCapture(

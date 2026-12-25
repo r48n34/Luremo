@@ -3,12 +3,12 @@ export interface SearchMatch {
   length: number;
 }
 
+export function literalPattern(query: string, matchCase: boolean) {
+  return new RegExp(query.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&"), matchCase ? "gu" : "giu");
+}
 export function findMatches(text: string, query: string, matchCase: boolean): SearchMatch[] {
   if (!query) return [];
-  const pattern = new RegExp(
-    query.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&"),
-    matchCase ? "gu" : "giu",
-  );
+  const pattern = literalPattern(query, matchCase);
   return Array.from(text.matchAll(pattern), (m) => ({
     start: m.index,
     length: m[0].length,

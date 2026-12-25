@@ -7,9 +7,9 @@ use oxideav_core::{
     CodecId, CodecParameters, Packet as OxidePacket, StreamInfo as OxideStreamInfo, TimeBase,
     WriteSeek,
 };
-use oxideav_mp4::{BrandPreset, Mp4MuxerOptions};
+use oxideav_mp4::{BrandPreset, Mp4MuxerOptions, TrackGapless};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Indexing, Resampler};
+use rubato::{Fft, FixedSync, Resampler};
 use rusty_aac::{audio_specific_config_bytes, AacEncoder, AacEncoderConfig};
 use rusty_mp3::{Mp3Encoder, Mp3EncoderConfig};
 use rusty_vorbis::{VorbisEncoder, VorbisEncoderConfig};
@@ -72,12 +72,10 @@ fn select_audio_track(
     format: &dyn symphonia::core::formats::FormatReader,
 ) -> Option<&symphonia::core::formats::Track> {
     format.default_track(TrackType::Audio).or_else(|| {
-        format.tracks().iter().find(|t| {
-            t.codec_params
-                .as_ref()
-                .and_then(|p| p.audio())
-                .is_some()
-        })
+        format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.as_ref().and_then(|p| p.audio()).is_some())
     })
 }
 
@@ -161,18 +159,16 @@ fn remix_to_stereo_interleaved(src: &[f32], src_channels: usize, out: &mut Vec<f
 
     match src_channels {
         1 => {
-            for &s in src.iter().take(frames) {
-                let v = if s.is_finite() { s } else { 0.0 };
+            for &s in src {
+                let v = sanitize(s);
                 out.push(v);
                 out.push(v);
             }
         }
         2 => {
-            for frame in src.chunks_exact(2) {
-                let l = if frame[0].is_finite() { frame[0] } else { 0.0 };
-                let r = if frame[1].is_finite() { frame[1] } else { 0.0 };
-                out.push(l);
-                out.push(r);
+            for &[left, right] in src.as_chunks::<2>().0 {
+                out.push(sanitize(left));
+                out.push(sanitize(right));
             }
         }
         6 => {
@@ -180,7 +176,7 @@ fn remix_to_stereo_interleaved(src: &[f32], src_channels: usize, out: &mut Vec<f
             const C_GAIN: f32 = 0.707_106_77;
             const S_GAIN: f32 = 0.707_106_77;
             const NORM: f32 = 1.0 / (1.0 + C_GAIN + S_GAIN);
-            for frame in src.chunks_exact(6) {
+            for frame in src.as_chunks::<6>().0 {
                 let fl = sanitize(frame[0]);
                 let fr = sanitize(frame[1]);
                 let c = sanitize(frame[2]);
@@ -235,6 +231,9 @@ struct StereoResampler {
     in_rate: u32,
     fft: Option<Fft<f32>>,
     pending: Vec<f32>,
+    skip_frames: usize,
+    input_frames: u64,
+    emitted_frames: u64,
     out_data: Vec<f32>,
     out_capacity_frames: usize,
 }
@@ -261,8 +260,11 @@ impl StereoResampler {
             .max(1);
         Ok(Self {
             in_rate,
-            fft,
             pending: Vec::new(),
+            skip_frames: fft.as_ref().map_or(0, |r| r.output_delay()),
+            input_frames: 0,
+            emitted_frames: 0,
+            fft,
             out_data: vec![0.0f32; out_capacity_frames * TARGET_CHANNELS],
             out_capacity_frames,
         })
@@ -280,13 +282,38 @@ impl StereoResampler {
             return Ok(());
         }
 
+        self.input_frames += (stereo_in.len() / TARGET_CHANNELS) as u64;
         self.pending.extend_from_slice(stereo_in);
-        let resampler = self.fft.as_mut().unwrap();
+        self.process(false, emit)
+    }
+
+    fn flush(&mut self, emit: impl FnMut(&[f32]) -> Result<(), String>) -> Result<(), String> {
+        self.process(true, emit)
+    }
+
+    fn process(
+        &mut self,
+        finishing: bool,
+        mut emit: impl FnMut(&[f32]) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(resampler) = self.fft.as_mut() else {
+            return Ok(());
+        };
+        // Count the whole stream, since FFT blocks can buffer part of a previous chunk.
+        let target = (self.input_frames * u64::from(TARGET_SAMPLE_RATE)
+            + u64::from(self.in_rate) / 2)
+            / u64::from(self.in_rate);
         let chunk_in = resampler.input_frames_next();
         let chunk_samples = chunk_in * TARGET_CHANNELS;
 
         let mut consumed = 0usize;
-        while self.pending.len() - consumed >= chunk_samples {
+        while self.pending.len() - consumed >= chunk_samples
+            || (finishing && self.emitted_frames < target)
+        {
+            // Feed silence until the delayed tail has passed through the filter.
+            if self.pending.len() - consumed < chunk_samples {
+                self.pending.resize(consumed + chunk_samples, 0.0);
+            }
             let slice = &self.pending[consumed..consumed + chunk_samples];
             let in_adapter = InterleavedSlice::new(slice, TARGET_CHANNELS, chunk_in)
                 .map_err(|e| format!("Resampler input buffer error: {e}"))?;
@@ -302,9 +329,12 @@ impl StereoResampler {
                     .map_err(|e| format!("Audio resampling failed: {e}"))?;
                 out_frames
             };
-            let out_slice = &self.out_data[..out_frames * TARGET_CHANNELS];
-            if !out_slice.is_empty() {
-                emit(out_slice)?;
+            let skip = self.skip_frames.min(out_frames);
+            self.skip_frames -= skip;
+            let keep = (out_frames - skip).min((target - self.emitted_frames) as usize);
+            if keep > 0 {
+                emit(&self.out_data[skip * TARGET_CHANNELS..(skip + keep) * TARGET_CHANNELS])?;
+                self.emitted_frames += keep as u64;
             }
             consumed += chunk_samples;
         }
@@ -313,54 +343,12 @@ impl StereoResampler {
         }
         Ok(())
     }
-
-    fn flush(
-        &mut self,
-        mut emit: impl FnMut(&[f32]) -> Result<(), String>,
-    ) -> Result<(), String> {
-        let Some(resampler) = self.fft.as_mut() else {
-            return Ok(());
-        };
-        let remaining_frames = self.pending.len() / TARGET_CHANNELS;
-        if remaining_frames == 0 {
-            return Ok(());
-        }
-        let chunk_in = resampler.input_frames_next();
-        let chunk_samples = chunk_in * TARGET_CHANNELS;
-        let expected_out_frames =
-            ((remaining_frames as f64) * (TARGET_SAMPLE_RATE as f64 / self.in_rate as f64))
-                .round() as usize;
-
-        self.pending.resize(chunk_samples, 0.0);
-        let in_adapter = InterleavedSlice::new(&self.pending, TARGET_CHANNELS, chunk_in)
-            .map_err(|e| format!("Resampler flush input error: {e}"))?;
-        let indexing = Indexing::new().partial_len(remaining_frames);
-        let out_frames = {
-            let mut out_adapter = InterleavedSlice::new_mut(
-                &mut self.out_data,
-                TARGET_CHANNELS,
-                self.out_capacity_frames,
-            )
-            .map_err(|e| format!("Resampler flush output error: {e}"))?;
-            let (_, out_frames) = resampler
-                .process_into_buffer(&in_adapter, &mut out_adapter, Some(&indexing))
-                .map_err(|e| format!("Audio resampler flush failed: {e}"))?;
-            out_frames
-        };
-        let keep_frames = out_frames.min(expected_out_frames.max(1));
-        let out_slice = &self.out_data[..keep_frames * TARGET_CHANNELS];
-        if !out_slice.is_empty() {
-            emit(out_slice)?;
-        }
-        self.pending.clear();
-        Ok(())
-    }
 }
 
 enum AudioSink {
     Wav(hound::WavWriter<BufWriter<File>>),
     Flac(FlacStreamingWriter),
-    Mp3(Mp3StreamingWriter),
+    Mp3(Box<Mp3StreamingWriter>),
     Ogg(OggBufferingWriter),
     M4a(M4aStreamingWriter),
 }
@@ -381,9 +369,16 @@ impl AudioSink {
                 Ok(Self::Wav(writer))
             }
             AudioOutputFormat::Flac => Ok(Self::Flac(FlacStreamingWriter::create(dest)?)),
-            AudioOutputFormat::Mp3 => Ok(Self::Mp3(Mp3StreamingWriter::create(dest, safe_bitrate)?)),
-            AudioOutputFormat::Ogg => Ok(Self::Ogg(OggBufferingWriter::create(dest, safe_bitrate)?)),
-            AudioOutputFormat::M4a => Ok(Self::M4a(M4aStreamingWriter::create(dest, safe_bitrate)?)),
+            AudioOutputFormat::Mp3 => Ok(Self::Mp3(Box::new(Mp3StreamingWriter::create(
+                dest,
+                safe_bitrate,
+            )?))),
+            AudioOutputFormat::Ogg => {
+                Ok(Self::Ogg(OggBufferingWriter::create(dest, safe_bitrate)?))
+            }
+            AudioOutputFormat::M4a => {
+                Ok(Self::M4a(M4aStreamingWriter::create(dest, safe_bitrate)?))
+            }
         }
     }
 
@@ -523,7 +518,8 @@ impl FlacStreamingWriter {
         self.stream_info
             .set_block_sizes(FLAC_BLOCK_SIZE, FLAC_BLOCK_SIZE)
             .map_err(|e| format!("FLAC block size error: {e}"))?;
-        self.stream_info.set_total_samples(self.total_samples as usize);
+        self.stream_info
+            .set_total_samples(self.total_samples as usize);
         let mut info_sink = ByteSink::new();
         self.stream_info
             .write(&mut info_sink)
@@ -650,8 +646,8 @@ impl OggBufferingWriter {
             params,
         }];
 
-        let out_file = File::create(&self.dest)
-            .map_err(|e| format!("Failed to create OGG file: {e}"))?;
+        let out_file =
+            File::create(&self.dest).map_err(|e| format!("Failed to create OGG file: {e}"))?;
         let out: Box<dyn WriteSeek> = Box::new(out_file);
         let mut mux = oxideav_ogg::mux::open(out, &streams)
             .map_err(|e| format!("Failed to initialize OGG muxer: {e}"))?;
@@ -714,13 +710,17 @@ impl M4aStreamingWriter {
             params,
         }];
 
-        let out_file = File::create(dest)
-            .map_err(|e| format!("Failed to create M4A file: {e}"))?;
+        let out_file = File::create(dest).map_err(|e| format!("Failed to create M4A file: {e}"))?;
         let out: Box<dyn WriteSeek> = Box::new(out_file);
         let mut opts = Mp4MuxerOptions::default();
         opts.brand = BrandPreset::M4a;
         opts.faststart = true;
         opts.large_mdat = true;
+        // Skip AAC priming at playback. The final packet duration excludes end padding.
+        opts.track_gapless = vec![
+            TrackGapless::new(0, u64::from(encoder.priming_samples()), 0)
+                .with_write_itunsmpb(false),
+        ];
 
         let mut mux = oxideav_mp4::muxer::open_with_options(out, &streams, opts)
             .map_err(|e| format!("Failed to initialize M4A muxer: {e}"))?;
@@ -731,13 +731,21 @@ impl M4aStreamingWriter {
     }
 
     fn drain(&mut self) -> Result<(), String> {
+        let mut next = self.encoder.next_packet();
         loop {
-            match self.encoder.next_packet() {
+            match next {
                 Ok(pkt) => {
+                    next = self.encoder.next_packet();
+                    let padding =
+                        if matches!(next, Err(rusty_aac::Error::Eof | rusty_aac::Error::Again)) {
+                            self.encoder.padding_samples().unwrap_or(0)
+                        } else {
+                            0
+                        };
                     let mut opkt = OxidePacket::new(0, self.tb, pkt.data)
                         .with_pts(pkt.pts)
                         .with_dts(pkt.pts)
-                        .with_duration(i64::from(pkt.duration));
+                        .with_duration(i64::from(pkt.duration) - i64::from(padding));
                     opkt.flags.keyframe = true;
                     self.mux
                         .write_packet(&opkt)
@@ -821,13 +829,8 @@ pub fn extract_audio_file(
             {
                 break;
             }
-            Err(SymphoniaError::ResetRequired) => break,
-            Err(err) => {
-                if decoded_any {
-                    break;
-                }
-                return Err(friendly_symphonia_error(&err));
-            }
+            // A fatal read error after valid packets must not publish a partial export.
+            Err(err) => return Err(friendly_symphonia_error(&err)),
         };
 
         let Some(packet) = packet_opt else {
@@ -838,12 +841,10 @@ pub fn extract_audio_file(
             continue;
         }
 
-        if let (Some(total_s), Some(tb), Some(time)) = (
+        if let (Some(total_s), Some(time)) = (
             duration_secs,
-            time_base,
             time_base.and_then(|tb| tb.calc_time(packet.pts)),
         ) {
-            let _ = tb;
             let cur_s = time.as_secs_f64();
             if cur_s.is_finite() && cur_s >= 0.0 {
                 let pct = ((cur_s / total_s) * 100.0).clamp(0.0, 99.0);
@@ -914,6 +915,44 @@ mod tests {
     use std::f32::consts::TAU;
     use tempfile::tempdir;
 
+    #[test]
+    fn resampling_preserves_length_and_last_frame() {
+        for (rate, frames) in [
+            (44100, 44100),
+            (44100, 1024),
+            (32000, 31),
+            (96000, 4096),
+            (48000, 7),
+        ] {
+            let mut resampler = StereoResampler::new(rate).unwrap();
+            let mut input = vec![0.0; frames * 2];
+            input[frames * 2 - 2] = 1.0;
+            let mut output = Vec::new();
+            let mut collect = |chunk: &[f32]| {
+                output.extend_from_slice(chunk);
+                Ok(())
+            };
+            for chunk in input.chunks(706) {
+                resampler.push(chunk, &mut collect).unwrap();
+            }
+            resampler.flush(collect).unwrap();
+            let expected = (frames as f64 * 48000.0 / rate as f64).round() as usize;
+            assert_eq!(output.len(), expected * 2);
+            assert!(output[output.len() - 6..].iter().any(|v| v.abs() > 0.05));
+        }
+    }
+
+    #[test]
+    fn stereo_remix_sanitizes_samples_and_skips_incomplete_frames() {
+        let mut out = Vec::new();
+        remix_to_stereo_interleaved(&[0.25, f32::NAN, 0.5], 2, &mut out);
+        assert_eq!(out, [0.25, 0.0]);
+        remix_to_stereo_interleaved(&[f32::INFINITY, -0.5], 1, &mut out);
+        assert_eq!(out, [0.0, 0.0, -0.5, -0.5]);
+        remix_to_stereo_interleaved(&[0.0; 7], 6, &mut out);
+        assert_eq!(out, [0.0, 0.0]);
+    }
+
     fn write_test_wav(path: &Path, sample_rate: u32, channels: u16, secs: f32) {
         let spec = hound::WavSpec {
             channels,
@@ -965,12 +1004,17 @@ mod tests {
                 ExtractOutcome::Cancelled => panic!("unexpected cancel for {:?}", fmt),
             }
             // Verify Symphonia can re-open and decode the output file as stereo 48 kHz.
-            let reader = open_and_probe(&dest)
-                .unwrap_or_else(|e| panic!("re-probe {:?} failed: {e}", fmt));
+            let reader =
+                open_and_probe(&dest).unwrap_or_else(|e| panic!("re-probe {:?} failed: {e}", fmt));
             let track = select_audio_track(reader.as_ref())
                 .unwrap_or_else(|| panic!("no audio track in {:?}", fmt));
             let params = track.codec_params.as_ref().unwrap().audio().unwrap();
-            assert_eq!(params.sample_rate, Some(48_000), "rate mismatch for {:?}", fmt);
+            assert_eq!(
+                params.sample_rate,
+                Some(48_000),
+                "rate mismatch for {:?}",
+                fmt
+            );
             assert!(
                 params.channels.as_ref().map(|c| c.count()) == Some(2),
                 "channel mismatch for {:?}",

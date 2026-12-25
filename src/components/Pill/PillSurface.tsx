@@ -15,10 +15,11 @@ import {
   CloudSnow,
   CloudSun,
   Moon,
+  Music2,
   Sun,
 } from "lucide-react";
 import {
-  buildPillLayout,
+  buildOrderedPillSlots,
   busiestDiskPercent,
   formatPillSpeed,
   formatPillTemp,
@@ -32,6 +33,8 @@ import type { MachineStats } from "../../lib/preferences";
 import type {
   PillAiUsageSummary,
   PillConfig,
+  PillItemId,
+  PillMediaSnapshot,
   PillNoticeEvent,
   PillWeatherSnapshot,
 } from "../../types";
@@ -65,10 +68,10 @@ export interface PillSurfaceProps {
   stats: MachineStats | null;
   weather: PillWeatherSnapshot | null;
   usage: PillAiUsageSummary | null;
+  media?: PillMediaSnapshot | null;
+  activeLyric?: string | null;
   notice?: PillNoticeEvent | null;
   now: Date;
-  bars: readonly number[];
-  audioActive?: boolean;
   pillRef?: Ref<HTMLDivElement>;
   onPointerDown?: (e: PointerEvent<HTMLDivElement>) => void;
   onPointerMove?: (e: PointerEvent<HTMLDivElement>) => void;
@@ -94,10 +97,10 @@ export function PillSurface({
   stats,
   weather,
   usage,
+  media = null,
+  activeLyric = null,
   notice = null,
   now,
-  bars,
-  audioActive = false,
   pillRef,
   onPointerDown,
   onPointerMove,
@@ -110,8 +113,6 @@ export function PillSurface({
   onAiDoubleClick,
   interactive = true,
 }: PillSurfaceProps) {
-  const { items } = config;
-  const layout = buildPillLayout(items);
   const ramPct = stats && stats.total > 0 ? Math.round((stats.used / stats.total) * 100) : null;
   const diskPct = busiestDiskPercent(stats);
   const weatherMeta = weather
@@ -124,215 +125,225 @@ export function PillSurface({
     : "Loading weather…";
 
   const iconSize = config.size === "compact" ? 14 : config.size === "large" ? 18 : 16;
+  const slots = buildOrderedPillSlots(config.items, config.itemOrder);
+
+  const renderStackedMetric = (id: PillItemId): ReactNode => {
+    switch (id) {
+      case "cpu": {
+        const cpuVal = stats ? Math.max(0, Math.min(100, stats.cpu)) : 0;
+        return (
+          <span key="cpu" className="pill-metric-wrap">
+            <span className="pill-metric-line">
+              <span className="pill-label is-cpu">CPU</span>
+              <span className="pill-value is-pct">
+                {stats ? `${Math.round(stats.cpu)}%` : "—"}
+              </span>
+            </span>
+            {config.showMiniBars && (
+              <span className="pill-mini-track" aria-hidden="true">
+                <span
+                  className="pill-mini-fill"
+                  style={{ width: `${cpuVal}%`, background: "var(--pill-cpu)" }}
+                />
+              </span>
+            )}
+          </span>
+        );
+      }
+      case "gpu": {
+        const gpuVal = stats && stats.gpu !== null ? Math.max(0, Math.min(100, stats.gpu)) : 0;
+        return (
+          <span key="gpu" className="pill-metric-wrap">
+            <span className="pill-metric-line">
+              <span className="pill-label is-gpu">GPU</span>
+              <span className="pill-value is-pct">
+                {stats && stats.gpu !== null ? `${Math.round(stats.gpu)}%` : "—"}
+              </span>
+            </span>
+            {config.showMiniBars && (
+              <span className="pill-mini-track" aria-hidden="true">
+                <span
+                  className="pill-mini-fill"
+                  style={{ width: `${gpuVal}%`, background: "var(--pill-gpu)" }}
+                />
+              </span>
+            )}
+          </span>
+        );
+      }
+      case "memory":
+        return (
+          <span key="memory" className="pill-metric-wrap">
+            <span className="pill-metric-line">
+              <span className="pill-label is-ram">RAM</span>
+              <span className="pill-value is-pct">{ramPct !== null ? `${ramPct}%` : "—"}</span>
+            </span>
+            {config.showMiniBars && (
+              <span className="pill-mini-track" aria-hidden="true">
+                <span
+                  className="pill-mini-fill"
+                  style={{
+                    width: `${ramPct !== null ? Math.max(0, Math.min(100, ramPct)) : 0}%`,
+                    background: "var(--pill-ram)",
+                  }}
+                />
+              </span>
+            )}
+          </span>
+        );
+      case "networkUp":
+        return (
+          <span key="networkUp" className="pill-metric-line">
+            <span className="pill-label is-up" aria-label="Upload">
+              ↑
+            </span>
+            <span className="pill-value is-speed">{stats ? formatPillSpeed(stats.up) : "—"}</span>
+          </span>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const renderSingleItem = (id: PillItemId): ReactNode => {
+    switch (id) {
+      case "clock":
+        return <span className="pill-clock">{formatPillTime(now, config.use24Hour)}</span>;
+      case "weather":
+        return (
+          <span className="pill-weather" title={weatherTooltip}>
+            <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
+              <WeatherGlyph kind={weatherMeta.kind} size={iconSize} />
+            </span>
+            <span className="pill-weather-temp">
+              {weather && weather.weatherCode >= 0
+                ? formatPillTemp(weather.tempC, config.tempUnit)
+                : "—°"}
+            </span>
+          </span>
+        );
+      case "cpu":
+      case "gpu":
+      case "memory":
+      case "networkUp":
+        return <span className="pill-stack">{renderStackedMetric(id)}</span>;
+      case "networkDown":
+        return (
+          <span className="pill-download-block">
+            <span className="pill-label is-down">Download</span>
+            <span className="pill-value is-speed-lg">
+              {stats ? formatPillSpeed(stats.down) : "—"}
+            </span>
+          </span>
+        );
+      case "storage": {
+        const dVal = diskPct !== null ? Math.max(0, Math.min(100, diskPct)) : 0;
+        return (
+          <span className="pill-single-metric">
+            <span className="pill-label is-disk">Disk</span>
+            <span className="pill-value is-pct">
+              {diskPct !== null ? `${Math.round(diskPct)}%` : "—"}
+            </span>
+            {config.showMiniBars && (
+              <span className="pill-mini-track" aria-hidden="true">
+                <span
+                  className="pill-mini-fill"
+                  style={{ width: `${dVal}%`, background: "var(--pill-disk)" }}
+                />
+              </span>
+            )}
+          </span>
+        );
+      }
+      case "uptime":
+        return (
+          <span className="pill-single-metric">
+            <span className="pill-label is-uptime">Up</span>
+            <span className="pill-value is-uptime">
+              {stats ? formatPillUptime(stats.uptime) : "—"}
+            </span>
+          </span>
+        );
+      case "aiUsage":
+        return (
+          <span
+            className={`pill-ai-chip ${usage?.alertLevel === "critical" ? "is-critical" : usage?.alertLevel === "warning" ? "is-warning" : ""}`}
+            title={usage?.title ?? "Double-click to open AI usage"}
+            onDoubleClick={onAiDoubleClick}
+          >
+            <span className="pill-label is-ai">{usage?.providerLabel ?? "AI"}</span>
+            <span className={`pill-value is-ai ${usage?.hasError ? "is-error" : ""}`}>
+              {usage?.text ?? "—"}
+            </span>
+          </span>
+        );
+      case "media":
+        return (
+          <span
+            className={`pill-media-chip ${media?.active && media.isPlaying ? "is-playing" : ""}`}
+            title={
+              media?.active
+                ? `${media.title}${media.artist ? ` · ${media.artist}` : ""}`
+                : "No media playing"
+            }
+          >
+            {media?.thumbnailDataUrl ? (
+              <img
+                src={media.thumbnailDataUrl}
+                alt=""
+                className="pill-media-chip-art"
+                draggable={false}
+              />
+            ) : (
+              <span className="pill-media-chip-icon" aria-hidden="true">
+                <Music2 size={Math.max(12, iconSize - 2)} strokeWidth={2} />
+              </span>
+            )}
+            <span className="pill-media-chip-title">
+              {media?.active ? media.title : "No media"}
+            </span>
+          </span>
+        );
+      default:
+        return null;
+    }
+  };
 
   const segments: { key: string; node: ReactNode }[] = [];
 
-  if (!layout.hasAnyVisible) {
+  for (const slot of slots) {
+    if (slot.kind === "stack") {
+      segments.push({
+        key: slot.key,
+        node: <span className="pill-stack">{slot.items.map(renderStackedMetric)}</span>,
+      });
+    } else {
+      segments.push({
+        key: slot.id,
+        node: renderSingleItem(slot.id),
+      });
+    }
+  }
+
+  const trimmedLyric = activeLyric?.trim() ?? "";
+  const showIslandLyric =
+    config.islandLyricsEnabled && media?.active && media.isPlaying && trimmedLyric.length > 0;
+  if (showIslandLyric) {
+    segments.push({
+      key: "island-lyric",
+      node: (
+        <span className="pill-island-lyric" title={trimmedLyric}>
+          <Music2 size={11} strokeWidth={2} aria-hidden="true" />
+          <span key={trimmedLyric} className="pill-island-lyric-text">
+            {trimmedLyric}
+          </span>
+        </span>
+      ),
+    });
+  }
+
+  if (segments.length === 0) {
     segments.push({ key: "empty", node: <span className="pill-empty-dot">Luremo</span> });
-  }
-
-  if (items.clock) {
-    segments.push({
-      key: "clock",
-      node: <span className="pill-clock">{formatPillTime(now, config.use24Hour)}</span>,
-    });
-  }
-
-  if (items.weather) {
-    segments.push({
-      key: "weather",
-      node: (
-        <span className="pill-weather" title={weatherTooltip}>
-          <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
-            <WeatherGlyph kind={weatherMeta.kind} size={iconSize} />
-          </span>
-          <span className="pill-weather-temp">
-            {weather && weather.weatherCode >= 0
-              ? formatPillTemp(weather.tempC, config.tempUnit)
-              : "—°"}
-          </span>
-        </span>
-      ),
-    });
-  }
-
-  if (items.visualizer) {
-    segments.push({
-      key: "visualizer",
-      node: (
-        <span
-          className="pill-visualizer"
-          aria-hidden="true"
-          title={
-            config.visualizerSource === "audio" && audioActive
-              ? "System audio meter"
-              : "CPU & network activity"
-          }
-        >
-          {bars.map((val, idx) => (
-            <span
-              key={idx}
-              className="pill-bar"
-              style={{ transform: `scaleY(${val.toFixed(3)})` }}
-            />
-          ))}
-        </span>
-      ),
-    });
-  }
-
-  if (layout.showLeftStack) {
-    const cpuVal = stats ? Math.max(0, Math.min(100, stats.cpu)) : 0;
-    const gpuVal = stats && stats.gpu !== null ? Math.max(0, Math.min(100, stats.gpu)) : 0;
-    segments.push({
-      key: "left-stack",
-      node: (
-        <span className="pill-stack">
-          {items.cpu && (
-            <span className="pill-metric-wrap">
-              <span className="pill-metric-line">
-                <span className="pill-label is-cpu">CPU</span>
-                <span className="pill-value is-pct">
-                  {stats ? `${Math.round(stats.cpu)}%` : "—"}
-                </span>
-              </span>
-              {config.showMiniBars && (
-                <span className="pill-mini-track" aria-hidden="true">
-                  <span
-                    className="pill-mini-fill"
-                    style={{ width: `${cpuVal}%`, background: "var(--pill-cpu)" }}
-                  />
-                </span>
-              )}
-            </span>
-          )}
-          {items.gpu && (
-            <span className="pill-metric-wrap">
-              <span className="pill-metric-line">
-                <span className="pill-label is-gpu">GPU</span>
-                <span className="pill-value is-pct">
-                  {stats && stats.gpu !== null ? `${Math.round(stats.gpu)}%` : "—"}
-                </span>
-              </span>
-              {config.showMiniBars && (
-                <span className="pill-mini-track" aria-hidden="true">
-                  <span
-                    className="pill-mini-fill"
-                    style={{ width: `${gpuVal}%`, background: "var(--pill-gpu)" }}
-                  />
-                </span>
-              )}
-            </span>
-          )}
-        </span>
-      ),
-    });
-  }
-
-  if (layout.showRightStack) {
-    segments.push({
-      key: "right-stack",
-      node: (
-        <span className="pill-stack">
-          {items.memory && (
-            <span className="pill-metric-wrap">
-              <span className="pill-metric-line">
-                <span className="pill-label is-ram">RAM</span>
-                <span className="pill-value is-pct">{ramPct !== null ? `${ramPct}%` : "—"}</span>
-              </span>
-              {config.showMiniBars && (
-                <span className="pill-mini-track" aria-hidden="true">
-                  <span
-                    className="pill-mini-fill"
-                    style={{
-                      width: `${ramPct !== null ? Math.max(0, Math.min(100, ramPct)) : 0}%`,
-                      background: "var(--pill-ram)",
-                    }}
-                  />
-                </span>
-              )}
-            </span>
-          )}
-          {items.networkUp && (
-            <span className="pill-metric-line">
-              <span className="pill-label is-up" aria-label="Upload">
-                ↑
-              </span>
-              <span className="pill-value is-speed">{stats ? formatPillSpeed(stats.up) : "—"}</span>
-            </span>
-          )}
-        </span>
-      ),
-    });
-  }
-
-  if (items.networkDown) {
-    segments.push({
-      key: "down",
-      node: (
-        <span className="pill-download-block">
-          <span className="pill-label is-down">Download</span>
-          <span className="pill-value is-speed-lg">
-            {stats ? formatPillSpeed(stats.down) : "—"}
-          </span>
-        </span>
-      ),
-    });
-  }
-
-  if (items.storage) {
-    const dVal = diskPct !== null ? Math.max(0, Math.min(100, diskPct)) : 0;
-    segments.push({
-      key: "storage",
-      node: (
-        <span className="pill-single-metric">
-          <span className="pill-label is-disk">Disk</span>
-          <span className="pill-value is-pct">
-            {diskPct !== null ? `${Math.round(diskPct)}%` : "—"}
-          </span>
-          {config.showMiniBars && (
-            <span className="pill-mini-track" aria-hidden="true">
-              <span
-                className="pill-mini-fill"
-                style={{ width: `${dVal}%`, background: "var(--pill-disk)" }}
-              />
-            </span>
-          )}
-        </span>
-      ),
-    });
-  }
-
-  if (items.uptime) {
-    segments.push({
-      key: "uptime",
-      node: (
-        <span className="pill-single-metric">
-          <span className="pill-label is-uptime">Up</span>
-          <span className="pill-value is-uptime">
-            {stats ? formatPillUptime(stats.uptime) : "—"}
-          </span>
-        </span>
-      ),
-    });
-  }
-
-  if (items.aiUsage) {
-    segments.push({
-      key: "ai",
-      node: (
-        <span
-          className={`pill-ai-chip ${usage?.alertLevel === "critical" ? "is-critical" : usage?.alertLevel === "warning" ? "is-warning" : ""}`}
-          title={usage?.title ?? "Double-click to open AI usage"}
-          onDoubleClick={onAiDoubleClick}
-        >
-          <span className="pill-label is-ai">{usage?.providerLabel ?? "AI"}</span>
-          <span className={`pill-value is-ai ${usage?.hasError ? "is-error" : ""}`}>
-            {usage?.text ?? "—"}
-          </span>
-        </span>
-      ),
-    });
   }
 
   return (

@@ -48,13 +48,13 @@ export function AudioExtractorTool({
       .then((status) => {
         if (active) setRuntime(status);
       })
-      .catch(() => {
+      .catch((error) => {
         if (active) {
           setRuntime({
-            available: true,
+            available: false,
             engine: "symphonia",
-            version: "Built-in Pure-Rust (Symphonia 0.6)",
-            error: null,
+            version: null,
+            error: String(error),
           });
         }
       });
@@ -108,6 +108,7 @@ export function AudioExtractorTool({
         outputDir: exportDir.effectiveDir,
         overwrite,
       });
+      finishRun(res);
       if (res.cancelled) {
         onNotify("info", `Audio extraction cancelled (${res.succeeded} completed).`);
       } else if (res.failed > 0) {
@@ -116,9 +117,8 @@ export function AudioExtractorTool({
         onNotify("success", `Extracted audio from ${res.succeeded} file(s).`);
       }
     } catch (err) {
-      onNotify("error", String(err));
-    } finally {
       finishRun();
+      onNotify("error", String(err));
     }
   };
 
@@ -138,10 +138,16 @@ export function AudioExtractorTool({
         </div>
         <div
           className="media-runtime-inline"
-          title={runtime?.version ?? "Built-in Pure-Rust (Symphonia 0.6)"}
+          title={runtime?.error ?? runtime?.version ?? undefined}
         >
-          <span className="media-status-dot is-ok" aria-hidden="true" />
-          <span>Built-in engine ready</span>
+          {runtime?.available && <span className="media-status-dot is-ok" aria-hidden="true" />}
+          <span>
+            {!runtime
+              ? "Checking engine…"
+              : runtime.available
+                ? "Built-in engine ready"
+                : "Engine check failed"}
+          </span>
         </div>
       </header>
 

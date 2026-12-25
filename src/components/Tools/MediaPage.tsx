@@ -2,9 +2,14 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
+  Crop,
+  FileText,
   Image as ImageIcon,
   Mic,
   Music,
+  Pin,
+  QrCode,
   Search,
   Wrench,
 } from "lucide-react";
@@ -16,13 +21,20 @@ import {
   type MediaCategory,
   type MediaToolId,
 } from "../../lib/mediaTools";
+import { useLocal } from "../../lib/workbench";
 import { AudioExtractorTool } from "./AudioExtractorTool";
 import { ImageConverterTool } from "./ImageConverterTool";
+import { ImageEditorTool } from "./ImageEditorTool";
+import { PdfStudioTool, type PdfTab } from "./PdfStudioTool";
+import { QrStudioTool } from "./QrStudioTool";
 import { SoundRecorderTool } from "./SoundRecorderTool";
 import { UtilitiesPage, type UtilitiesTab, type UtilityToolId } from "./UtilitiesPage";
 
 interface MediaPageProps {
   initialTool?: MediaToolId | null;
+  initialEditorImagePath?: string | null;
+  onConsumedEditorImagePath?: () => void;
+  initialPdfTab?: PdfTab;
   utilTab?: UtilitiesTab;
   utilTool?: UtilityToolId;
   onSelectTool?: (tool: MediaToolId | null) => void;
@@ -32,12 +44,17 @@ interface MediaPageProps {
 const CATEGORIES: { id: MediaCategory; label: string }[] = [
   { id: "all", label: "All" },
   { id: "image", label: "Images" },
+  { id: "pdf", label: "PDF" },
+  { id: "everyday", label: "Everyday" },
   { id: "audio", label: "Audio & video" },
   { id: "dev", label: "Developer" },
 ];
 
 export function MediaPage({
   initialTool = null,
+  initialEditorImagePath = null,
+  onConsumedEditorImagePath,
+  initialPdfTab = "merge",
   utilTab = "transforms",
   utilTool = "json",
   onSelectTool,
@@ -51,8 +68,13 @@ export function MediaPage({
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<MediaCategory>("all");
   const [isDragOver, setIsDragOver] = useState(false);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherQuery, setSwitcherQuery] = useState("");
+  const [pinnedIds, setPinnedIds] = useLocal<MediaToolId[]>("tools.pinned", []);
 
   const activeToolRef = useRef<MediaToolId | null>(activeTool);
+  const switcherRef = useRef<HTMLDivElement | null>(null);
+  const switcherBtnRef = useRef<HTMLButtonElement | null>(null);
   const dropHandlersRef = useRef<Partial<Record<MediaToolId, (paths: string[]) => void>>>({});
   const pendingDropsRef = useRef<Partial<Record<MediaToolId, string[]>>>({});
 
@@ -60,9 +82,32 @@ export function MediaPage({
     activeToolRef.current = activeTool;
   }, [activeTool]);
 
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (switcherRef.current && !switcherRef.current.contains(e.target as Node)) {
+        setSwitcherOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSwitcherOpen(false);
+        switcherBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [switcherOpen]);
+
   const selectTool = useCallback(
     (next: MediaToolId | null) => {
       setActiveTool(next);
+      setSwitcherOpen(false);
+      setSwitcherQuery("");
       if (next) {
         setVisited((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
       }
@@ -79,41 +124,35 @@ export function MediaPage({
     }
   }, [initialTool]);
 
-  const registerImageDrop = useCallback((handler: (paths: string[]) => void) => {
-    dropHandlersRef.current["image-converter"] = handler;
-    const queued = pendingDropsRef.current["image-converter"];
-    if (queued?.length) {
-      delete pendingDropsRef.current["image-converter"];
-      handler(queued);
-    }
-  }, []);
+  const registerDropFor = useCallback(
+    (id: MediaToolId) => (handler: (paths: string[]) => void) => {
+      dropHandlersRef.current[id] = handler;
+      const queued = pendingDropsRef.current[id];
+      if (queued?.length) {
+        delete pendingDropsRef.current[id];
+        handler(queued);
+      }
+    },
+    [],
+  );
 
-  const registerAudioDrop = useCallback((handler: (paths: string[]) => void) => {
-    dropHandlersRef.current["audio-extractor"] = handler;
-    const queued = pendingDropsRef.current["audio-extractor"];
-    if (queued?.length) {
-      delete pendingDropsRef.current["audio-extractor"];
-      handler(queued);
-    }
-  }, []);
+  const registerImageDrop = useMemo(() => registerDropFor("image-converter"), [registerDropFor]);
+  const registerEditorDrop = useMemo(() => registerDropFor("image-editor"), [registerDropFor]);
+  const registerPdfDrop = useMemo(() => registerDropFor("pdf-studio"), [registerDropFor]);
+  const registerQrDrop = useMemo(() => registerDropFor("qr-studio"), [registerDropFor]);
+  const registerAudioDrop = useMemo(() => registerDropFor("audio-extractor"), [registerDropFor]);
 
-  const handleImageBusy = useCallback((busy: boolean) => {
-    setBusyTools((prev) =>
-      prev["image-converter"] === busy ? prev : { ...prev, "image-converter": busy },
-    );
-  }, []);
+  const makeBusyHandler = useCallback(
+    (id: MediaToolId) => (busy: boolean) => {
+      setBusyTools((prev) => (prev[id] === busy ? prev : { ...prev, [id]: busy }));
+    },
+    [],
+  );
 
-  const handleAudioBusy = useCallback((busy: boolean) => {
-    setBusyTools((prev) =>
-      prev["audio-extractor"] === busy ? prev : { ...prev, "audio-extractor": busy },
-    );
-  }, []);
-
-  const handleRecorderBusy = useCallback((busy: boolean) => {
-    setBusyTools((prev) =>
-      prev["sound-recorder"] === busy ? prev : { ...prev, "sound-recorder": busy },
-    );
-  }, []);
+  const handleImageBusy = useMemo(() => makeBusyHandler("image-converter"), [makeBusyHandler]);
+  const handlePdfBusy = useMemo(() => makeBusyHandler("pdf-studio"), [makeBusyHandler]);
+  const handleAudioBusy = useMemo(() => makeBusyHandler("audio-extractor"), [makeBusyHandler]);
+  const handleRecorderBusy = useMemo(() => makeBusyHandler("sound-recorder"), [makeBusyHandler]);
 
   useEffect(() => {
     let active = true;
@@ -139,7 +178,7 @@ export function MediaPage({
             }
             const inferred = detectDroppedTool(payload.paths);
             if (!inferred) {
-              onNotify("error", "No supported image, audio, or video files found in the drop.");
+              onNotify("error", "No supported image, PDF, audio, or video files found in the drop.");
               return;
             }
             const handler = dropHandlersRef.current[inferred];
@@ -168,13 +207,48 @@ export function MediaPage({
     };
   }, [onNotify, selectTool]);
 
-  const filteredTools = useMemo(() => filterMediaTools(query, category), [query, category]);
+  const togglePin = useCallback(
+    (id: MediaToolId) => {
+      setPinnedIds((prev) =>
+        prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      );
+    },
+    [setPinnedIds],
+  );
 
-  const renderToolIcon = (id: MediaToolId) => {
-    if (id === "image-converter") return <ImageIcon size={40} strokeWidth={1.35} />;
-    if (id === "audio-extractor") return <Music size={40} strokeWidth={1.35} />;
-    if (id === "sound-recorder") return <Mic size={40} strokeWidth={1.35} />;
-    return <Wrench size={40} strokeWidth={1.35} />;
+  const filteredTools = useMemo(() => {
+    const base = filterMediaTools(query, category);
+    const pinnedSet = new Set(pinnedIds);
+    return [...base].sort((a, b) => Number(pinnedSet.has(b.id)) - Number(pinnedSet.has(a.id)));
+  }, [query, category, pinnedIds]);
+
+  const switcherItems = useMemo(
+    () => filterMediaTools(switcherQuery, "all"),
+    [switcherQuery],
+  );
+
+  const activeMeta = useMemo(
+    () => MEDIA_TOOLS.find((t) => t.id === activeTool) ?? null,
+    [activeTool],
+  );
+
+  const renderToolIcon = (id: MediaToolId, size = 40) => {
+    switch (id) {
+      case "image-converter":
+        return <ImageIcon size={size} strokeWidth={1.35} />;
+      case "image-editor":
+        return <Crop size={size} strokeWidth={1.35} />;
+      case "pdf-studio":
+        return <FileText size={size} strokeWidth={1.35} />;
+      case "qr-studio":
+        return <QrCode size={size} strokeWidth={1.35} />;
+      case "audio-extractor":
+        return <Music size={size} strokeWidth={1.35} />;
+      case "sound-recorder":
+        return <Mic size={size} strokeWidth={1.35} />;
+      default:
+        return <Wrench size={size} strokeWidth={1.35} />;
+    }
   };
 
   return (
@@ -184,7 +258,7 @@ export function MediaPage({
           <>
             <header className="media-hub-header">
               <h1>Tools</h1>
-              <p>Local utilities that run directly on your device with no uploads.</p>
+              <p>Local utilities powered by Rust — no uploads or external installs.</p>
             </header>
 
             <div className="media-hub-toolbar">
@@ -194,7 +268,7 @@ export function MediaPage({
                 </span>
                 <input
                   className="aui-input has-icon"
-                  placeholder="Search tools or formats (png, mp3, json, clipboard)..."
+                  placeholder="Search tools or formats (pdf, qr, crop, png, mp3, json)..."
                   aria-label="Search tools"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -246,29 +320,47 @@ export function MediaPage({
               <div className={`media-gallery-grid ${isDragOver ? "is-drag-over" : ""}`}>
                 {filteredTools.map((tool) => {
                   const isRunning = Boolean(busyTools[tool.id]);
+                  const isPinned = pinnedIds.includes(tool.id);
                   return (
-                    <button
+                    <div
                       key={tool.id}
-                      type="button"
-                      className="media-gallery-card"
-                      onClick={() => selectTool(tool.id)}
+                      className={`media-gallery-card-wrap ${isPinned ? "is-pinned" : ""}`}
                     >
-                      <span className="media-gallery-media" aria-hidden="true">
-                        <span className="media-gallery-icon">{renderToolIcon(tool.id)}</span>
-                      </span>
-                      <span className="media-gallery-meta">
-                        <span className="media-gallery-title-row">
-                          <strong>{tool.name}</strong>
-                          <ArrowRight
-                            className="media-gallery-arrow"
-                            size={16}
-                            strokeWidth={1.6}
-                            aria-hidden="true"
-                          />
+                      <button
+                        type="button"
+                        className="media-gallery-card"
+                        onClick={() => selectTool(tool.id)}
+                      >
+                        <span className="media-gallery-media" aria-hidden="true">
+                          <span className="media-gallery-icon">{renderToolIcon(tool.id)}</span>
                         </span>
-                        {isRunning && <span className="media-gallery-count">Running</span>}
-                      </span>
-                    </button>
+                        <span className="media-gallery-meta">
+                          <span className="media-gallery-title-row">
+                            <strong>{tool.shortName}</strong>
+                            <ArrowRight
+                              className="media-gallery-arrow"
+                              size={16}
+                              strokeWidth={1.6}
+                              aria-hidden="true"
+                            />
+                          </span>
+                          <small className="media-gallery-sub">{tool.outputFormats.slice(0, 4).join(" · ")}</small>
+                          {isRunning && <span className="media-gallery-count">Running</span>}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`media-card-pin ${isPinned ? "is-pinned" : ""}`}
+                        aria-label={isPinned ? `Unpin ${tool.shortName}` : `Pin ${tool.shortName}`}
+                        title={isPinned ? "Unpin tool" : "Pin to top"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          togglePin(tool.id);
+                        }}
+                      >
+                        <Pin size={12} />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -280,20 +372,55 @@ export function MediaPage({
               <ArrowLeft size={14} />
               All tools
             </button>
-            <div className="segmented media-switcher" role="tablist" aria-label="Switch tool">
-              {MEDIA_TOOLS.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTool === tool.id}
-                  className={`segmented-btn ${activeTool === tool.id ? "is-active" : ""}`}
-                  onClick={() => selectTool(tool.id)}
-                >
-                  {busyTools[tool.id] && <span className="media-tab-dot" aria-label="Running" />}
-                  {tool.shortName}
-                </button>
-              ))}
+
+            <div className="tool-switcher-wrap" ref={switcherRef}>
+              <button
+                ref={switcherBtnRef}
+                type="button"
+                className="aui-btn aui-btn-sm tool-switcher-trigger"
+                aria-haspopup="listbox"
+                aria-expanded={switcherOpen}
+                onClick={() => setSwitcherOpen((open) => !open)}
+              >
+                {activeMeta && renderToolIcon(activeMeta.id, 14)}
+                <span>{activeMeta?.shortName ?? "Switch tool"}</span>
+                {activeTool && busyTools[activeTool] && <span className="media-tab-dot" />}
+                <ChevronDown size={13} />
+              </button>
+
+              {switcherOpen && (
+                <div className="tool-switcher-menu" role="listbox" aria-label="Switch tool">
+                  <input
+                    className="aui-input tool-switcher-search"
+                    placeholder="Jump to tool…"
+                    autoFocus
+                    value={switcherQuery}
+                    onChange={(e) => setSwitcherQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setSwitcherOpen(false);
+                      if (e.key === "Enter" && switcherItems.length > 0) {
+                        selectTool(switcherItems[0].id);
+                      }
+                    }}
+                  />
+                  <div className="tool-switcher-list">
+                    {switcherItems.map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        role="option"
+                        aria-selected={activeTool === tool.id}
+                        className={`tool-switcher-item ${activeTool === tool.id ? "is-active" : ""}`}
+                        onClick={() => selectTool(tool.id)}
+                      >
+                        {renderToolIcon(tool.id, 15)}
+                        <span className="grow">{tool.shortName}</span>
+                        {busyTools[tool.id] && <span className="media-tab-dot" aria-label="Running" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </nav>
         )}
@@ -304,6 +431,40 @@ export function MediaPage({
               isDragOver={isDragOver && activeTool === "image-converter"}
               registerDropHandler={registerImageDrop}
               onBusyChange={handleImageBusy}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
+        {visited["image-editor"] && (
+          <div hidden={activeTool !== "image-editor"}>
+            <ImageEditorTool
+              initialImagePath={initialEditorImagePath}
+              onConsumedInitialPath={onConsumedEditorImagePath}
+              isDragOver={isDragOver && activeTool === "image-editor"}
+              registerDropHandler={registerEditorDrop}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
+        {visited["pdf-studio"] && (
+          <div hidden={activeTool !== "pdf-studio"}>
+            <PdfStudioTool
+              initialTab={initialPdfTab}
+              isDragOver={isDragOver && activeTool === "pdf-studio"}
+              registerDropHandler={registerPdfDrop}
+              onBusyChange={handlePdfBusy}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
+        {visited["qr-studio"] && (
+          <div hidden={activeTool !== "qr-studio"}>
+            <QrStudioTool
+              isDragOver={isDragOver && activeTool === "qr-studio"}
+              registerDropHandler={registerQrDrop}
               onNotify={onNotify}
             />
           </div>

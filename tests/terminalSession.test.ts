@@ -26,7 +26,7 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, "ResizeObserver");
 });
 
-function mountPane() {
+function mountPane(onResize?: () => Promise<void>) {
   const start = Promise.withResolvers<string>();
   const started = Promise.withResolvers<Channel<number>>();
   const calls: unknown[] = [];
@@ -39,6 +39,7 @@ function mountPane() {
       return start.promise;
     }
     calls.push([cmd, args]);
+    if (cmd === "resize_terminal") return onResize?.();
   });
   const term = {
     cols: 80,
@@ -71,8 +72,8 @@ function mountPane() {
     exits,
     term,
     send: send!,
-    resize: resize!,
     ...session,
+    resize: resize!,
   };
 }
 
@@ -98,6 +99,34 @@ test("input and resize during startup reach the right shell in order", async () 
     ["terminal_input", { id: "pty", data: "ef" }],
     ["close_terminal", { id: "pty" }],
   ]);
+});
+
+test("rapid resizes send the latest size and stop on disposal", async () => {
+  const pending = Promise.withResolvers<void>();
+  const pane = mountPane(() => pending.promise);
+  await pane.started;
+  pane.start.resolve("pty");
+  await Bun.sleep(0);
+  for (const cols of [90, 100, 110]) {
+    pane.term.cols = cols;
+    pane.resize();
+  }
+  await Bun.sleep(0);
+  expect(pane.calls).toHaveLength(1);
+  pending.resolve();
+  await Bun.sleep(0);
+  expect(pane.calls).toEqual([
+    ["resize_terminal", { id: "pty", cols: 90, rows: 24 }],
+    ["resize_terminal", { id: "pty", cols: 110, rows: 24 }],
+  ]);
+  pane.term.cols = 120;
+  pane.resize();
+  pane.term.cols = 130;
+  pane.resize();
+  pane.dispose();
+  await Bun.sleep(0);
+  expect(pane.calls).toHaveLength(4);
+  expect(pane.calls.at(-1)).toEqual(["close_terminal", { id: "pty" }]);
 });
 
 test("an early exit cannot revive a dead terminal or replay buffered input", async () => {

@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import {
   Camera,
+  CheckSquare,
   Copy,
   Crop,
   FolderOpen,
@@ -10,16 +11,21 @@ import {
   LayoutGrid,
   Link,
   List,
+  Pencil,
+  Pin,
   RotateCcw,
   Search,
   Settings2,
   SlidersHorizontal,
+  Star,
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../lib/mediaTools";
 import {
   FILENAME_TOKENS,
+  PNG_COMPRESSION_OPTIONS,
+  PREVIEW_POPUP_DURATION_OPTIONS,
   SCREENSHOT_DELAY_OPTIONS,
   SCREENSHOT_FORMAT_OPTIONS,
   SCREENSHOT_HOTKEY_META,
@@ -29,6 +35,7 @@ import {
   filterScreenshotHistory,
   findHotkeyConflicts,
   formatAcceleratorForDisplay,
+  formatExt,
   formatHistoryFormatsSummary,
   formatScreenshotTimestamp,
   getEffectiveScreenshotFormats,
@@ -37,19 +44,27 @@ import {
   mergeScreenshotCapture,
   previewFilenamePatterns,
   selectPrimaryFormatPatch,
+  stripFileExtension,
   toggleAdditionalFormatPatch,
+  toggleSelectionWithRange,
   totalHistoryItemBytes,
+  type ScreenshotHistoryFilter,
   type ScreenshotHotkeyActionId,
 } from "../../lib/screenshot";
 import {
   createScreenshotSettings,
   type EditableScreenshotSettings,
 } from "../../lib/screenshotSettings";
-import { ScreenshotThumbnail } from "./ScreenshotThumbnail";
+import {
+  ScreenshotThumbnail,
+  invalidateScreenshotThumbnails,
+  primeScreenshotThumbnail,
+} from "./ScreenshotThumbnail";
 import { api } from "../../lib/tauri";
 import type {
   DuplicateAction,
   HotkeyStatus,
+  PngCompression,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotFormat,
@@ -64,6 +79,9 @@ type HistoryViewMode = "grid" | "list";
 
 interface ScreenshotPageProps {
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
+  onEditImage?: (filePath: string) => void;
+  initialPreviewId?: string | null;
+  onConsumedPreviewId?: () => void;
 }
 
 const isMacOs =
@@ -76,7 +94,12 @@ function folderTail(path: string | null): string {
   return parts.at(-1) || path;
 }
 
-export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
+export function ScreenshotPage({
+  onNotify,
+  onEditImage,
+  initialPreviewId,
+  onConsumedPreviewId,
+}: ScreenshotPageProps) {
   const [tab, setTab] = useState<ScreenshotTab>("history");
   const [config, setConfig] = useState<ScreenshotConfig>(defaultScreenshotConfig);
   const [defaultDir, setDefaultDir] = useState<string>("");
@@ -94,12 +117,28 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
   // History filters & UI
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "missing">("all");
+  const [filter, setFilter] = useState<ScreenshotHistoryFilter>("all");
   const [viewMode, setViewMode] = useState<HistoryViewMode>("grid");
   const [previewId, setPreviewId] = useState<string | null>(null);
   const previewItem = history.find((item) => item.id === previewId);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [clearDeleteFiles, setClearDeleteFiles] = useState(false);
+  const [clearKeepPinned, setClearKeepPinned] = useState(true);
+
+  // Batch multi-select state
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+  const [batchDeleteFiles, setBatchDeleteFiles] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+
+  // Inline rename state on History cards/rows
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const renameBusyRef = useRef(false);
+  const favSeqRef = useRef<Map<string, number>>(new Map());
+  const shiftSelectRef = useRef(false);
 
   // Hotkey editor drafts & live recorder
   const [recordingAction, setRecordingAction] = useState<ScreenshotHotkeyActionId | null>(null);
@@ -173,9 +212,16 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     let active = true;
     let initialLoad = true;
     let unlisten: (() => void) | undefined;
+    let unlistenDelete: (() => void) | undefined;
     void listen<ScreenshotCaptureResult>("screenshot-captured", ({ payload }) => {
       if (!active) return;
       ++historySeq.current;
+      if (payload.removedIds.length > 0) {
+        invalidateScreenshotThumbnails(payload.removedIds);
+      }
+      if (payload.thumbnailDataUrl) {
+        primeScreenshotThumbnail(payload.item.id, payload.thumbnailDataUrl);
+      }
       setHistory((prev) => mergeScreenshotCapture(prev, payload));
       if (payload.item.mode === "region")
         settings.current?.syncNative({ lastRegion: payload.lastRegion });
@@ -194,10 +240,29 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
             initialLoad = false;
           });
       });
+    void listen<string>("screenshot-deleted", ({ payload: deletedId }) => {
+      if (!active || !deletedId) return;
+      ++historySeq.current;
+      invalidateScreenshotThumbnails([deletedId]);
+      setHistory((prev) => prev.filter((item) => item.id !== deletedId));
+      setSelectedIds((prev) => {
+        if (!prev.has(deletedId)) return prev;
+        const next = new Set(prev);
+        next.delete(deletedId);
+        return next;
+      });
+      setPreviewId((id) => (id === deletedId ? null : id));
+    })
+      .then((fn) => {
+        if (!active) return fn();
+        unlistenDelete = fn;
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       ++historySeq.current;
       unlisten?.();
+      unlistenDelete?.();
     };
   }, [onNotify, refreshHistory]);
 
@@ -206,8 +271,42 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     if (tab !== "history") {
       setClearConfirmOpen(false);
       setClearDeleteFiles(false);
+      setRenamingId(null);
     }
   }, [tab]);
+
+  useEffect(() => {
+    if (!initialPreviewId) return;
+    setTab("history");
+    setPreviewId(initialPreviewId);
+    if (history.some((item) => item.id === initialPreviewId)) {
+      const visible = filterScreenshotHistory(history, query, filter).some(
+        (item) => item.id === initialPreviewId,
+      );
+      if (!visible) {
+        setQuery("");
+        setFilter("all");
+      }
+    }
+    onConsumedPreviewId?.();
+  }, [filter, history, initialPreviewId, onConsumedPreviewId, query]);
+
+  useEffect(() => {
+    if (selectedIds.size === 0) return;
+    const alive = new Set(history.map((i) => i.id));
+    setSelectedIds((prev) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (alive.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [history, selectedIds.size]);
 
   const effectiveSaveDir = config.saveDir || defaultDir;
   const effectiveFormats = useMemo(() => getEffectiveScreenshotFormats(config), [config]);
@@ -220,6 +319,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
     () => filterScreenshotHistory(history, query, filter),
     [history, query, filter],
   );
+  const filteredIds = useMemo(() => filteredHistory.map((i) => i.id), [filteredHistory]);
+  const previewIndex = previewId ? filteredHistory.findIndex((item) => item.id === previewId) : -1;
+  const pinnedCount = useMemo(() => history.filter((item) => item.pinned).length, [history]);
   const missingCount = useMemo(
     () =>
       history.filter(
@@ -231,8 +333,9 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
   );
 
   useEffect(() => {
-    if (!missingCount) setFilter("all");
-  }, [missingCount]);
+    if (filter === "missing" && !missingCount) setFilter("all");
+    if (filter === "pinned" && !pinnedCount) setFilter("all");
+  }, [filter, missingCount, pinnedCount]);
 
   const applyHotkey = useCallback(
     async (
@@ -346,40 +449,218 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
   const handleDelete = useCallback(
     async (item: ScreenshotHistoryItem, deleteFile: boolean) => {
+      const prevIdx = history.findIndex((x) => x.id === item.id);
+      const wasSelected = selectedIds.has(item.id);
+      const wasPreview = previewId === item.id;
+      ++historySeq.current;
+      setHistory((prev) => prev.filter((x) => x.id !== item.id));
+      setSelectedIds((prev) => {
+        if (!prev.has(item.id)) return prev;
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+      setPreviewId((id) => (id === item.id ? null : id));
       try {
         await api.deleteScreenshotEntry(item.id, deleteFile);
-        ++historySeq.current;
-        setHistory((prev) => prev.filter((x) => x.id !== item.id));
-        setPreviewId((id) => (id === item.id ? null : id));
+        invalidateScreenshotThumbnails([item.id]);
         onNotify("info", deleteFile ? "Deleted screenshot and file" : "Removed from history");
       } catch (err) {
+        // Roll back immediately, then refresh from backend to reconcile.
+        setHistory((prev) => {
+          if (prev.some((x) => x.id === item.id)) return prev;
+          const next = [...prev];
+          if (prevIdx >= 0 && prevIdx <= next.length) {
+            next.splice(prevIdx, 0, item);
+          } else {
+            next.unshift(item);
+          }
+          return next;
+        });
+        if (wasSelected) {
+          setSelectedIds((prev) => new Set(prev).add(item.id));
+        }
+        if (wasPreview) setPreviewId(item.id);
         onNotify("error", String(err));
         void refreshHistory();
       }
     },
-    [onNotify, refreshHistory],
+    [history, onNotify, previewId, refreshHistory, selectedIds],
   );
 
-  const handleClearHistory = useCallback(async () => {
-    const ids = new Set(history.map((item) => item.id));
-    setClearing(true);
+  const handleToggleFavorite = useCallback(
+    (item: ScreenshotHistoryItem) => {
+      const next = !item.pinned;
+      const seq = (favSeqRef.current.get(item.id) ?? 0) + 1;
+      favSeqRef.current.set(item.id, seq);
+      setHistory((prev) => prev.map((x) => (x.id === item.id ? { ...x, pinned: next } : x)));
+      void api.toggleScreenshotPin(item.id, next).catch((err) => {
+        if (favSeqRef.current.get(item.id) === seq) {
+          setHistory((prev) => prev.map((x) => (x.id === item.id ? { ...x, pinned: !next } : x)));
+          onNotify("error", String(err));
+        }
+      });
+    },
+    [onNotify],
+  );
+
+  const handlePinToScreen = useCallback(
+    (item: ScreenshotHistoryItem) => {
+      void api
+        .pinScreenshotEntry(item.id)
+        .then(() => onNotify("success", `Pinned ${item.fileName} to screen`))
+        .catch((err) => onNotify("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleRename = useCallback(
+    async (item: ScreenshotHistoryItem, newStem: string): Promise<boolean> => {
+      const trimmed = newStem.trim();
+      if (!trimmed) return false;
+      renameBusyRef.current = true;
+      setRenameBusy(true);
+      const prevItem = item;
+      const optimisticName = `${trimmed}.${formatExt(item.format)}`;
+      setHistory((prev) =>
+        prev.map((x) => (x.id === item.id ? { ...x, fileName: optimisticName } : x)),
+      );
+      try {
+        const updated = await api.renameScreenshotEntry(item.id, trimmed);
+        ++historySeq.current;
+        setHistory((prev) => prev.map((x) => (x.id === item.id ? updated : x)));
+        setRenamingId(null);
+        onNotify("success", `Renamed to ${updated.fileName}`);
+        return true;
+      } catch (err) {
+        setHistory((prev) => prev.map((x) => (x.id === item.id ? prevItem : x)));
+        onNotify("error", String(err));
+        return false;
+      } finally {
+        renameBusyRef.current = false;
+        setRenameBusy(false);
+      }
+    },
+    [onNotify],
+  );
+
+  const toggleSelectItem = useCallback(
+    (id: string, shiftKey: boolean) => {
+      setSelectedIds((prev) =>
+        toggleSelectionWithRange(filteredIds, prev, id, lastSelectedId, shiftKey),
+      );
+      setLastSelectedId(id);
+    },
+    [filteredIds, lastSelectedId],
+  );
+
+  const handleBatchPin = useCallback(
+    async (pinned: boolean) => {
+      const ids = [...selectedIds];
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const prevPinned = new Map(history.filter((x) => idSet.has(x.id)).map((x) => [x.id, x.pinned]));
+      setBatchBusy(true);
+      setHistory((prev) => prev.map((x) => (idSet.has(x.id) ? { ...x, pinned } : x)));
+      try {
+        await api.setScreenshotsPinned(ids, pinned);
+        onNotify(
+          "success",
+          `${pinned ? "Favorited" : "Unfavorited"} ${ids.length} screenshot${ids.length === 1 ? "" : "s"}`,
+        );
+      } catch (err) {
+        setHistory((prev) =>
+          prev.map((x) => (prevPinned.has(x.id) ? { ...x, pinned: prevPinned.get(x.id) } : x)),
+        );
+        onNotify("error", String(err));
+      } finally {
+        setBatchBusy(false);
+      }
+    },
+    [history, onNotify, selectedIds],
+  );
+
+  const handleBatchCopyPaths = useCallback(() => {
+    const paths = history
+      .filter((x) => selectedIds.has(x.id) && x.filePath)
+      .map((x) => x.filePath as string);
+    if (paths.length === 0) {
+      onNotify("info", "No saved file paths in selection.");
+      return;
+    }
+    void api
+      .copyScreenshotText(paths.join("\n"))
+      .then(() =>
+        onNotify(
+          "success",
+          `Copied ${paths.length} file path${paths.length === 1 ? "" : "s"}`,
+        ),
+      )
+      .catch(() => onNotify("error", "Could not copy paths to clipboard."));
+  }, [history, onNotify, selectedIds]);
+
+  const handleBatchDelete = useCallback(async () => {
+    const ids = [...selectedIds];
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const snapshot = history;
+    const deleteFiles = batchDeleteFiles;
+    setBatchBusy(true);
+    ++historySeq.current;
+    setHistory((prev) => prev.filter((x) => !idSet.has(x.id)));
+    setSelectedIds(new Set());
+    setSelectMode(false);
+    setBatchDeleteFiles(false);
     try {
-      await api.clearScreenshotHistory(clearDeleteFiles, [...ids]);
-      ++historySeq.current;
-      setHistory((prev) => prev.filter((item) => !ids.has(item.id)));
+      const removedIds = await api.clearScreenshotHistory(deleteFiles, ids, false);
+      invalidateScreenshotThumbnails(removedIds);
       onNotify(
         "info",
-        clearDeleteFiles ? "Cleared history and deleted saved files" : "Cleared screenshot history",
+        deleteFiles
+          ? `Deleted ${ids.length} screenshot${ids.length === 1 ? "" : "s"} and files`
+          : `Removed ${ids.length} screenshot${ids.length === 1 ? "" : "s"} from history`,
       );
     } catch (err) {
+      setHistory(snapshot);
+      onNotify("error", String(err));
+      void refreshHistory();
+    } finally {
+      setBatchBusy(false);
+    }
+  }, [batchDeleteFiles, history, onNotify, refreshHistory, selectedIds]);
+
+  const handleClearHistory = useCallback(async () => {
+    const keepPinned = clearKeepPinned && pinnedCount > 0;
+    const deleteFiles = clearDeleteFiles;
+    const snapshot = history;
+    const toRemove = history.filter((item) => !(keepPinned && item.pinned)).map((item) => item.id);
+    const idsSet = new Set(toRemove);
+    setClearing(true);
+    setClearConfirmOpen(false);
+    setClearDeleteFiles(false);
+    ++historySeq.current;
+    setHistory((prev) => prev.filter((item) => !idsSet.has(item.id)));
+    try {
+      const removedIds = await api.clearScreenshotHistory(deleteFiles, undefined, keepPinned);
+      invalidateScreenshotThumbnails(removedIds);
+      onNotify(
+        "info",
+        deleteFiles
+          ? keepPinned
+            ? "Cleared unpinned history and deleted files"
+            : "Cleared history and deleted saved files"
+          : keepPinned
+            ? "Cleared unpinned screenshot history"
+            : "Cleared screenshot history",
+      );
+    } catch (err) {
+      setHistory(snapshot);
       onNotify("error", String(err));
       void refreshHistory();
     } finally {
       setClearing(false);
-      setClearConfirmOpen(false);
-      setClearDeleteFiles(false);
     }
-  }, [clearDeleteFiles, history, onNotify, refreshHistory]);
+  }, [clearDeleteFiles, clearKeepPinned, history, onNotify, pinnedCount, refreshHistory]);
 
   const captureBusy = Boolean(capturingMode);
 
@@ -586,7 +867,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 />
               </div>
 
-              {missingCount > 0 && (
+              {(missingCount > 0 || pinnedCount > 0) && (
                 <div className="segmented" role="group" aria-label="Filter screenshot history">
                   <button
                     type="button"
@@ -596,14 +877,26 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   >
                     All
                   </button>
-                  <button
-                    type="button"
-                    aria-pressed={filter === "missing"}
-                    className={`segmented-btn ${filter === "missing" ? "is-active" : ""}`}
-                    onClick={() => setFilter("missing")}
-                  >
-                    Missing ({missingCount})
-                  </button>
+                  {pinnedCount > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={filter === "pinned"}
+                      className={`segmented-btn ${filter === "pinned" ? "is-active" : ""}`}
+                      onClick={() => setFilter("pinned")}
+                    >
+                      <Star size={12} /> Pinned ({pinnedCount})
+                    </button>
+                  )}
+                  {missingCount > 0 && (
+                    <button
+                      type="button"
+                      aria-pressed={filter === "missing"}
+                      className={`segmented-btn ${filter === "missing" ? "is-active" : ""}`}
+                      onClick={() => setFilter("missing")}
+                    >
+                      Missing ({missingCount})
+                    </button>
+                  )}
                 </div>
               )}
 
@@ -630,7 +923,23 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 </button>
               </div>
 
-              {history.length > 0 && !clearConfirmOpen && (
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  className={`aui-btn aui-btn-sm ${selectMode ? "aui-btn-primary" : ""}`}
+                  aria-pressed={selectMode}
+                  onClick={() => {
+                    setSelectMode((v) => !v);
+                    setSelectedIds(new Set());
+                    setLastSelectedId(null);
+                    setBatchDeleteFiles(false);
+                  }}
+                >
+                  <CheckSquare size={13} /> {selectMode ? "Done" : "Select"}
+                </button>
+              )}
+
+              {history.length > 0 && !clearConfirmOpen && !selectMode && (
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
@@ -650,9 +959,88 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
               </button>
             </div>
 
+            {selectMode && (
+              <div className="aui-card ss-batch-bar" role="region" aria-label="Batch selection actions">
+                <span className="ss-batch-count">
+                  {selectedIds.size} selected
+                </span>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  disabled={batchBusy || filteredIds.length === 0}
+                  onClick={() =>
+                    setSelectedIds((prev) =>
+                      filteredIds.length > 0 && filteredIds.every((id) => prev.has(id))
+                        ? new Set()
+                        : new Set(filteredIds),
+                    )
+                  }
+                >
+                  {filteredIds.length > 0 && filteredIds.every((id) => selectedIds.has(id))
+                    ? "Deselect all"
+                    : "Select all"}
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  disabled={batchBusy || selectedIds.size === 0}
+                  onClick={() => void handleBatchPin(true)}
+                >
+                  <Star size={12} /> Favorite
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  disabled={batchBusy || selectedIds.size === 0}
+                  onClick={() => void handleBatchPin(false)}
+                >
+                  Unfavorite
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  disabled={batchBusy || selectedIds.size === 0}
+                  onClick={handleBatchCopyPaths}
+                >
+                  <Link size={12} /> Copy paths
+                </button>
+                <label className="ss-check-inline">
+                  <input
+                    type="checkbox"
+                    disabled={batchBusy}
+                    checked={batchDeleteFiles}
+                    onChange={(e) => setBatchDeleteFiles(e.target.checked)}
+                  />
+                  <span>Delete files</span>
+                </label>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm aui-btn-danger"
+                  disabled={batchBusy || selectedIds.size === 0}
+                  onClick={() => void handleBatchDelete()}
+                >
+                  <Trash2 size={12} /> Delete selected
+                </button>
+              </div>
+            )}
+
             {clearConfirmOpen && (
               <div className="aui-card ss-clear-banner">
-                <span>Clear all {history.length} screenshot history entries?</span>
+                <span>
+                  Clear {clearKeepPinned && pinnedCount > 0 ? history.length - pinnedCount : history.length}{" "}
+                  screenshot history entries?
+                </span>
+                {pinnedCount > 0 && (
+                  <label className="ss-check-inline">
+                    <input
+                      type="checkbox"
+                      disabled={clearing}
+                      checked={clearKeepPinned}
+                      onChange={(e) => setClearKeepPinned(e.target.checked)}
+                    />
+                    <span>Keep {pinnedCount} pinned favorite{pinnedCount === 1 ? "" : "s"}</span>
+                  </label>
+                )}
                 <label className="ss-check-inline">
                   <input
                     type="checkbox"
@@ -669,7 +1057,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                     disabled={clearing}
                     onClick={handleClearHistory}
                   >
-                    Clear all
+                    Clear {clearKeepPinned && pinnedCount > 0 ? "unpinned" : "all"}
                   </button>
                   <button
                     type="button"
@@ -723,19 +1111,43 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   const hasAnyMissing = isMissing || extraFiles.some((ef) => !ef.fileExists);
                   const totalBytes = totalHistoryItemBytes(item);
                   const formatSummary = formatHistoryFormatsSummary(item);
+                  const isSelected = selectedIds.has(item.id);
+                  const isRenaming = renamingId === item.id;
                   return (
                     <article
                       key={item.id}
-                      className={`aui-card ss-card ${isMissing ? "is-missing" : ""}`}
+                      className={`aui-card ss-card ${isMissing ? "is-missing" : ""} ${
+                        isSelected ? "is-selected" : ""
+                      }`}
                     >
                       <button
                         type="button"
                         className="ss-card-thumb"
-                        onClick={() => setPreviewId(item.id)}
-                        aria-label={`Preview ${item.fileName}`}
+                        onClick={(e) => {
+                          if (selectMode) {
+                            toggleSelectItem(item.id, e.shiftKey);
+                          } else {
+                            setPreviewId(item.id);
+                          }
+                        }}
+                        aria-label={selectMode ? `Select ${item.fileName}` : `Preview ${item.fileName}`}
                       >
                         <ScreenshotThumbnail item={item} size={24} />
-                        <span className="ss-card-mode">{getScreenshotModeLabel(item.mode)}</span>
+                        {selectMode ? (
+                          <span
+                            className={`ss-select-check ${isSelected ? "is-checked" : ""}`}
+                            aria-hidden="true"
+                          >
+                            {isSelected ? "✓" : ""}
+                          </span>
+                        ) : (
+                          <span className="ss-card-mode">{getScreenshotModeLabel(item.mode)}</span>
+                        )}
+                        {item.pinned && (
+                          <span className="ss-card-star" title="Favorite screenshot">
+                            <Star size={11} fill="currentColor" />
+                          </span>
+                        )}
                         {extraFiles.length > 0 && (
                           <span
                             className="ss-card-multi"
@@ -752,9 +1164,45 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                       </button>
 
                       <div className="ss-card-body">
-                        <strong className="ss-card-name" title={item.filePath ?? item.fileName}>
-                          {item.fileName}
-                        </strong>
+                        {isRenaming ? (
+                          <form
+                            className="ss-rename-inline"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleRename(item, renameDraft);
+                            }}
+                          >
+                            <input
+                              className="aui-input ss-rename-input"
+                              value={renameDraft}
+                              disabled={renameBusy}
+                              autoFocus
+                              aria-label="Rename screenshot"
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  setRenamingId(null);
+                                }
+                              }}
+                              onBlur={() => {
+                                if (!renameBusyRef.current) setRenamingId(null);
+                              }}
+                            />
+                          </form>
+                        ) : (
+                          <strong
+                            className="ss-card-name"
+                            title={item.filePath ?? item.fileName}
+                            onDoubleClick={() => {
+                              setRenamingId(item.id);
+                              setRenameDraft(stripFileExtension(item.fileName));
+                            }}
+                          >
+                            {item.fileName}
+                          </strong>
+                        )}
                         <span className="ss-card-meta" title={formatSummary}>
                           {item.width}×{item.height} · {formatSummary}
                           {!item.filePath
@@ -769,8 +1217,38 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                       </div>
 
                       <div className="ss-card-actions">
+                        <button
+                          type="button"
+                          className={`aui-icon-btn ${item.pinned ? "is-starred" : ""}`}
+                          title={item.pinned ? "Remove favorite" : "Favorite"}
+                          aria-label={item.pinned ? "Remove favorite" : "Favorite"}
+                          aria-pressed={Boolean(item.pinned)}
+                          onClick={() => handleToggleFavorite(item)}
+                        >
+                          <Star size={13} fill={item.pinned ? "currentColor" : "none"} />
+                        </button>
+                        <button
+                          type="button"
+                          className="aui-icon-btn"
+                          title="Pin to screen"
+                          aria-label="Pin to screen"
+                          onClick={() => handlePinToScreen(item)}
+                        >
+                          <Pin size={13} />
+                        </button>
                         {item.filePath && item.fileExists && (
                           <>
+                            {onEditImage && (
+                              <button
+                                type="button"
+                                className="aui-icon-btn"
+                                title="Edit in Fast Image Editor"
+                                aria-label="Edit image"
+                                onClick={() => onEditImage(item.filePath!)}
+                              >
+                                <Crop size={13} />
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="aui-icon-btn"
@@ -802,6 +1280,18 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                         )}
                         <button
                           type="button"
+                          className="aui-icon-btn"
+                          title="Rename screenshot"
+                          aria-label="Rename screenshot"
+                          onClick={() => {
+                            setRenamingId(item.id);
+                            setRenameDraft(stripFileExtension(item.fileName));
+                          }}
+                        >
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
                           className="aui-icon-btn ss-del-btn"
                           title="Remove from history"
                           aria-label="Remove from history"
@@ -819,6 +1309,7 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 <table className="ss-list-table">
                   <thead>
                     <tr>
+                      {selectMode && <th aria-label="Select" style={{ width: 32 }} />}
                       <th>Preview</th>
                       <th>File</th>
                       <th>Mode</th>
@@ -834,27 +1325,103 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                       const hasAnyMissing = isMissing || extraFiles.some((ef) => !ef.fileExists);
                       const totalBytes = totalHistoryItemBytes(item);
                       const formatSummary = formatHistoryFormatsSummary(item);
+                      const isSelected = selectedIds.has(item.id);
+                      const isRenaming = renamingId === item.id;
                       return (
-                        <tr key={item.id} className={isMissing ? "is-missing" : undefined}>
+                        <tr
+                          key={item.id}
+                          className={[
+                            isMissing ? "is-missing" : "",
+                            isSelected ? "is-selected" : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || undefined}
+                        >
+                          {selectMode && (
+                            <td>
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                aria-label={`Select ${item.fileName}`}
+                                onClick={(e) => {
+                                  shiftSelectRef.current = e.shiftKey;
+                                }}
+                                onKeyDown={(e) => {
+                                  shiftSelectRef.current = e.shiftKey;
+                                }}
+                                onChange={() => {
+                                  toggleSelectItem(item.id, shiftSelectRef.current);
+                                  shiftSelectRef.current = false;
+                                }}
+                              />
+                            </td>
+                          )}
                           <td>
                             <button
                               type="button"
                               className="ss-list-thumb"
-                              onClick={() => setPreviewId(item.id)}
+                              onClick={(e) => {
+                                if (selectMode) {
+                                  toggleSelectItem(item.id, e.shiftKey);
+                                } else {
+                                  setPreviewId(item.id);
+                                }
+                              }}
                               aria-label={`Preview ${item.fileName}`}
                             >
                               <ScreenshotThumbnail item={item} size={16} />
                             </button>
                           </td>
                           <td>
-                            <button
-                              type="button"
-                              className="ss-list-name-btn"
-                              title={item.filePath ?? item.fileName}
-                              onClick={() => setPreviewId(item.id)}
-                            >
-                              {item.fileName}
-                            </button>
+                            {isRenaming ? (
+                              <form
+                                className="ss-rename-inline"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void handleRename(item, renameDraft);
+                                }}
+                              >
+                                <input
+                                  className="aui-input ss-rename-input"
+                                  value={renameDraft}
+                                  disabled={renameBusy}
+                                  autoFocus
+                                  aria-label="Rename screenshot"
+                                  onChange={(e) => setRenameDraft(e.target.value)}
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Escape") {
+                                      e.preventDefault();
+                                      setRenamingId(null);
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    if (!renameBusyRef.current) setRenamingId(null);
+                                  }}
+                                />
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                className="ss-list-name-btn"
+                                title={item.filePath ?? item.fileName}
+                                onClick={() => setPreviewId(item.id)}
+                                onDoubleClick={(e) => {
+                                  e.stopPropagation();
+                                  setRenamingId(item.id);
+                                  setRenameDraft(stripFileExtension(item.fileName));
+                                }}
+                              >
+                                {item.pinned && (
+                                  <Star
+                                    size={11}
+                                    fill="currentColor"
+                                    className="ss-inline-star"
+                                  />
+                                )}
+                                {item.fileName}
+                              </button>
+                            )}
                             <div className="ss-list-sub">{formatSummary}</div>
                             {hasAnyMissing && (
                               <span className="ss-missing-badge">
@@ -872,8 +1439,37 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                           <td className="ss-nowrap">{formatScreenshotTimestamp(item.createdAt)}</td>
                           <td>
                             <div className="ss-list-actions">
+                              <button
+                                type="button"
+                                className={`aui-icon-btn ${item.pinned ? "is-starred" : ""}`}
+                                title={item.pinned ? "Remove favorite" : "Favorite"}
+                                aria-label={item.pinned ? "Remove favorite" : "Favorite"}
+                                onClick={() => handleToggleFavorite(item)}
+                              >
+                                <Star size={13} fill={item.pinned ? "currentColor" : "none"} />
+                              </button>
+                              <button
+                                type="button"
+                                className="aui-icon-btn"
+                                title="Pin to screen"
+                                aria-label="Pin to screen"
+                                onClick={() => handlePinToScreen(item)}
+                              >
+                                <Pin size={13} />
+                              </button>
                               {item.filePath && item.fileExists && (
                                 <>
+                                  {onEditImage && (
+                                    <button
+                                      type="button"
+                                      className="aui-icon-btn"
+                                      title="Edit image"
+                                      aria-label="Edit image"
+                                      onClick={() => onEditImage(item.filePath!)}
+                                    >
+                                      <Crop size={13} />
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     className="aui-icon-btn"
@@ -903,6 +1499,18 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                                   </button>
                                 </>
                               )}
+                              <button
+                                type="button"
+                                className="aui-icon-btn"
+                                title="Rename"
+                                aria-label="Rename screenshot"
+                                onClick={() => {
+                                  setRenamingId(item.id);
+                                  setRenameDraft(stripFileExtension(item.fileName));
+                                }}
+                              >
+                                <Pencil size={12} />
+                              </button>
                               <button
                                 type="button"
                                 className="aui-icon-btn ss-del-btn"
@@ -990,9 +1598,64 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
 
               <label className="settings-row ss-toggle-row">
                 <div className="settings-row-info">
+                  <div className="settings-row-title">Show floating preview popup</div>
+                  <div className="settings-row-desc">
+                    Non-focus-stealing thumbnail popup with 1-click Copy, Pin, Edit, QR, and Reveal.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.showPreviewPopup}
+                  onChange={(e) => void updateConfig({ showPreviewPopup: e.target.checked })}
+                />
+              </label>
+
+              {config.showPreviewPopup && (
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Preview popup duration</div>
+                    <div className="settings-row-desc">
+                      Hovering the popup pauses the countdown automatically.
+                    </div>
+                  </div>
+                  <select
+                    className="aui-select"
+                    value={config.previewPopupDurationSecs}
+                    onChange={(e) =>
+                      void updateConfig({ previewPopupDurationSecs: Number(e.target.value) })
+                    }
+                  >
+                    {PREVIEW_POPUP_DURATION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Auto-open in Fast Image Editor</div>
+                  <div className="settings-row-desc">
+                    Jump straight into cropping, redaction, framing, and annotations after capture.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.openInEditorAfterCapture}
+                  onChange={(e) =>
+                    void updateConfig({ openInEditorAfterCapture: e.target.checked })
+                  }
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
                   <div className="settings-row-title">Show OS notification</div>
                   <div className="settings-row-desc">
-                    Display a native notification with resolution and saved filename.
+                    Display a native notification with resolution and saved filename (used when
+                    floating preview popup is off).
                   </div>
                 </div>
                 <input
@@ -1100,6 +1763,40 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                   type="checkbox"
                   checked={config.regionDimBackground}
                   onChange={(e) => void updateConfig({ regionDimBackground: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Smart window hover-snap (Windows)</div>
+                  <div className="settings-row-desc">
+                    Highlight desktop windows under the cursor; single-click captures exact
+                    shadow-free bounds. Hold <code>Alt</code> to suppress.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.regionWindowSnap}
+                  onChange={(e) => void updateConfig({ regionWindowSnap: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row ss-toggle-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">
+                    Adjust selection &amp; action bar before capture (Windows)
+                  </div>
+                  <div className="settings-row-desc">
+                    Resize handles, arrow-key nudging, post-select annotation, and Copy / Pin / Edit
+                    / QR bar after dragging. Turn off for instant release-to-capture.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={config.regionConfirmSelection}
+                  onChange={(e) =>
+                    void updateConfig({ regionConfirmSelection: e.target.checked })
+                  }
                 />
               </label>
 
@@ -1360,6 +2057,32 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
                 </div>
               )}
 
+              {effectiveFormats.includes("png") && (
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">PNG compression</div>
+                    <div className="settings-row-desc">
+                      {PNG_COMPRESSION_OPTIONS.find((o) => o.id === config.pngCompression)?.hint}
+                    </div>
+                  </div>
+                  <div className="segmented" role="group" aria-label="PNG compression preset">
+                    {PNG_COMPRESSION_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={config.pngCompression === opt.id}
+                        className={`segmented-btn ${config.pngCompression === opt.id ? "is-active" : ""}`}
+                        onClick={() =>
+                          void updateConfig({ pngCompression: opt.id as PngCompression })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {effectiveFormats.includes("jpeg") && (
                 <div className="settings-row">
                   <div className="settings-row-info">
@@ -1516,11 +2239,19 @@ export function ScreenshotPage({ onNotify }: ScreenshotPageProps) {
         {previewItem && (
           <ScreenshotLightbox
             item={previewItem}
+            items={filteredHistory}
+            activeIndex={previewIndex}
+            onNavigate={(id) => setPreviewId(id)}
             onClose={() => setPreviewId(null)}
             onCopyImage={handleCopyImage}
             onCopyPath={handleCopyPath}
             onReveal={handleReveal}
+            onPinToScreen={handlePinToScreen}
+            onToggleFavorite={handleToggleFavorite}
+            onRename={handleRename}
+            onEditImage={onEditImage}
             onDelete={handleDelete}
+            onNotify={onNotify}
           />
         )}
       </div>

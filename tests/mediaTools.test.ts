@@ -5,6 +5,7 @@ import {
   MEDIA_TOOLS,
   detectDroppedTool,
   filterMediaTools,
+  finalizeMediaQueue,
   filterSupportedPaths,
   formatBytes,
   formatDuration,
@@ -43,17 +44,28 @@ test("tools page replaces separate utils and media items and migrates legacy pre
 test("filterMediaTools matches by tool title, task, format, and category", () => {
   expect(filterMediaTools("")).toHaveLength(MEDIA_TOOLS.length);
   expect(filterMediaTools("png").map((t) => t.id)).toContain("image-converter");
-  expect(filterMediaTools("webp").map((t) => t.id)).toEqual(["image-converter"]);
+  expect(filterMediaTools("ico").map((t) => t.id)).toContain("image-converter");
   expect(filterMediaTools("transfer").map((t) => t.id)).toEqual(["image-converter"]);
+  expect(filterMediaTools("pdfsam").map((t) => t.id)).toEqual(["pdf-studio"]);
+  expect(filterMediaTools("qr").map((t) => t.id)).toEqual(["qr-studio"]);
+  expect(filterMediaTools("pixelate").map((t) => t.id)).toEqual(["image-editor"]);
   expect(filterMediaTools("mp3").map((t) => t.id)).toEqual(["audio-extractor"]);
   expect(filterMediaTools("mkv").map((t) => t.id)).toEqual(["audio-extractor"]);
-  expect(filterMediaTools("extract").map((t) => t.id)).toEqual(["audio-extractor"]);
+  expect(filterMediaTools("extract").map((t) => t.id)).toContain("audio-extractor");
+  expect(filterMediaTools("extract").map((t) => t.id)).toContain("pdf-studio");
   expect(filterMediaTools("microphone").map((t) => t.id)).toEqual(["sound-recorder"]);
   expect(filterMediaTools("record").map((t) => t.id)).toEqual(["sound-recorder"]);
   expect(filterMediaTools("json").map((t) => t.id)).toEqual(["dev-utilities"]);
-  expect(filterMediaTools("clipboard").map((t) => t.id)).toEqual(["dev-utilities"]);
+  expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("dev-utilities");
+  expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("qr-studio");
+  expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("image-editor");
   expect(filterMediaTools("jwt").map((t) => t.id)).toEqual(["dev-utilities"]);
-  expect(filterMediaTools("", "image").map((t) => t.id)).toEqual(["image-converter"]);
+  expect(filterMediaTools("", "image").map((t) => t.id)).toEqual([
+    "image-converter",
+    "image-editor",
+  ]);
+  expect(filterMediaTools("", "pdf").map((t) => t.id)).toEqual(["pdf-studio"]);
+  expect(filterMediaTools("", "everyday").map((t) => t.id)).toEqual(["qr-studio"]);
   expect(filterMediaTools("", "audio").map((t) => t.id)).toEqual([
     "audio-extractor",
     "sound-recorder",
@@ -90,6 +102,10 @@ test("lossless format helpers match configured encoders", () => {
   expect(isLosslessImageFormat("png")).toBe(true);
   expect(isLosslessImageFormat("bmp")).toBe(true);
   expect(isLosslessImageFormat("webp")).toBe(true);
+  expect(isLosslessImageFormat("gif")).toBe(true);
+  expect(isLosslessImageFormat("tiff")).toBe(true);
+  expect(isLosslessImageFormat("ico")).toBe(true);
+  expect(detectDroppedTool(["C:\\docs\\report.pdf"])).toBe("pdf-studio");
 
   expect(isLosslessAudioFormat("mp3")).toBe(false);
   expect(isLosslessAudioFormat("m4a")).toBe(false);
@@ -119,7 +135,8 @@ test("formatting helpers format bytes, durations, and savings", () => {
 test("detectDroppedTool routes hub drops to matching tool", () => {
   expect(detectDroppedTool(["C:\\a\\photo.png", "C:\\a\\pic.webp"])).toBe("image-converter");
   expect(detectDroppedTool(["C:\\a\\clip.mp4", "C:\\a\\song.mp3"])).toBe("audio-extractor");
-  expect(detectDroppedTool(["C:\\a\\notes.txt", "C:\\a\\doc.pdf"])).toBeNull();
+  expect(detectDroppedTool(["C:\\a\\notes.txt", "C:\\a\\doc.pdf"])).toBe("pdf-studio");
+  expect(detectDroppedTool(["C:\\a\\notes.txt", "C:\\a\\readme.md"])).toBeNull();
 });
 
 test("media tools advertise no file size limit", () => {
@@ -129,4 +146,40 @@ test("media tools advertise no file size limit", () => {
   expect(imageTool?.maxSizeLabel).toBe("No file size limit");
   expect(audioTool?.maxSizeLabel).toBe("No file size limit");
   expect(recorderTool?.maxSizeLabel).toBe("No file size limit");
+});
+
+test("batch results repair missed progress events and clear interrupted items", () => {
+  const item = {
+    path: "a.wav",
+    name: "a.wav",
+    ext: "wav",
+    sizeBytes: 10,
+    width: null,
+    height: null,
+    durationSecs: null,
+    error: null,
+    status: "running" as const,
+    progress: 40,
+    outputPath: null,
+    outputSize: null,
+    jobError: null,
+  };
+  const result = {
+    path: item.path,
+    ok: true,
+    cancelled: false,
+    outputPath: "a.mp3",
+    outputSize: 5,
+    error: null,
+  };
+  expect(finalizeMediaQueue([item], [result])[0]).toMatchObject({
+    status: "done",
+    progress: 100,
+    outputPath: "a.mp3",
+    outputSize: 5,
+  });
+  expect(finalizeMediaQueue([item], [{ ...result, ok: false, cancelled: true }])[0].status).toBe(
+    "cancelled",
+  );
+  expect(finalizeMediaQueue([item], [])[0].status).toBe("ready");
 });

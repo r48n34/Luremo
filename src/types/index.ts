@@ -11,7 +11,25 @@ export type ThemeMode =
   | "sunset"
   | "rose"
   | "sakura"
-  | "sage";
+  | "sage"
+  | "tokyo-night"
+  | "catppuccin"
+  | "gruvbox"
+  | "monokai"
+  | "solarized-dark"
+  | "obsidian-gold"
+  | "solarized-light"
+  | "latte"
+  | "sky"
+  | "sand";
+
+export interface AppBackgroundImage {
+  dataUrl: string;
+  fileName: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
 export type EditorMode = "edit" | "split" | "preview";
 export type CloseBehavior = "tray" | "saveAndClose" | "closeWithoutSaving";
 export type SyncConflictStrategy = "ask" | "preferLocal" | "preferRemote";
@@ -208,7 +226,6 @@ export interface ToastMessage {
   text: string;
 }
 
-export type PillVisualizerSource = "audio" | "activity";
 export type PillStyle =
   | "cosmic"
   | "dark"
@@ -253,6 +270,7 @@ export type PillFontStyle = "sans" | "mono" | "display";
 export type PillPanelPlacement = "above" | "below" | "left" | "right";
 export type PillPanelSectionId =
   | "monitor"
+  | "media"
   | "usage"
   | "notes"
   | "bookmarks"
@@ -266,7 +284,6 @@ export type TempUnit = "C" | "F";
 export type PillItemId =
   | "clock"
   | "weather"
-  | "visualizer"
   | "cpu"
   | "gpu"
   | "memory"
@@ -274,17 +291,48 @@ export type PillItemId =
   | "networkDown"
   | "storage"
   | "uptime"
-  | "aiUsage";
+  | "aiUsage"
+  | "media";
 
 export type PillItems = Record<PillItemId, boolean>;
+
+export type PillMediaControlAction = "toggle" | "next" | "previous";
+
+export interface PillMediaSnapshot {
+  active: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  sourceApp: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  lastUpdatedMs: number;
+  thumbnailDataUrl: string | null;
+  canSeek: boolean;
+  canSkipNext: boolean;
+  canSkipPrev: boolean;
+}
+
+export interface PillLyricLine {
+  timeMs: number;
+  text: string;
+}
+
+export interface PillLyricsResult {
+  trackKey: string;
+  synced: PillLyricLine[];
+  plain: string | null;
+  error: string | null;
+}
 
 export interface PillConfig {
   enabled: boolean;
   items: PillItems;
+  itemOrder: PillItemId[];
   use24Hour: boolean;
   weatherCity: string;
   tempUnit: TempUnit;
-  visualizerSource: PillVisualizerSource;
   style: PillStyle;
   shape: PillShape;
   orientation: PillOrientation;
@@ -298,6 +346,9 @@ export interface PillConfig {
   showDividers: boolean;
   showMiniBars: boolean;
   panelSections: PillPanelSectionId[];
+  mediaLyricsEnabled: boolean;
+  islandLyricsEnabled: boolean;
+  lyricsOnlineLookup: boolean;
   locked: boolean;
   x: number | null;
   y: number | null;
@@ -355,13 +406,6 @@ export interface PillNoticeEvent {
   title: string;
   detail?: string;
   durationMs: number;
-}
-
-export interface PillAudioSample {
-  active: boolean;
-  left: number;
-  right: number;
-  peak: number;
 }
 
 export interface ProjectFileEntry {
@@ -452,7 +496,7 @@ export interface ClipboardEntry {
 }
 
 export type MediaKind = "image" | "audioVideo";
-export type ImageOutputFormat = "jpeg" | "webp" | "png" | "bmp";
+export type ImageOutputFormat = "jpeg" | "webp" | "png" | "bmp" | "gif" | "tiff" | "ico";
 export type AudioOutputFormat = "mp3" | "m4a" | "wav" | "ogg" | "flac";
 
 export interface MediaFileInfo {
@@ -472,6 +516,10 @@ export interface ImageConvertRequest {
   format: ImageOutputFormat;
   quality: number;
   scale: number;
+  targetWidth?: number | null;
+  targetHeight?: number | null;
+  keepAspect?: boolean;
+  stripMetadata?: boolean;
   outputDir: string | null;
   overwrite: boolean;
 }
@@ -544,6 +592,8 @@ export type ScreenshotMode = "region" | "lastRegion";
 
 export type ScreenshotFormat = "png" | "jpeg" | "webp" | "bmp" | "gif" | "tiff";
 
+export type PngCompression = "fast" | "balanced" | "best";
+
 export type SubfolderPattern = "none" | "yearMonth" | "yearSlashMonth" | "yearMonthDay";
 
 export type DuplicateAction = "appendNumber" | "overwrite";
@@ -576,10 +626,16 @@ export interface ScreenshotConfig {
   regionShowCrosshair: boolean;
   regionShowMagnifier: boolean;
   regionDimBackground: boolean;
+  regionWindowSnap: boolean;
+  regionConfirmSelection: boolean;
+  showPreviewPopup: boolean;
+  previewPopupDurationSecs: number;
+  openInEditorAfterCapture: boolean;
   saveDir: string | null;
   subfolderPattern: SubfolderPattern;
   filenamePattern: string;
   format: ScreenshotFormat;
+  pngCompression: PngCompression;
   jpegQuality: number;
   multiFormatEnabled: boolean;
   additionalFormats: ScreenshotFormat[];
@@ -609,6 +665,7 @@ export interface ScreenshotHistoryItem {
   copiedToClipboard: boolean;
   hasThumbnail: boolean;
   fileExists: boolean;
+  pinned?: boolean;
   extraFiles?: ScreenshotSavedFile[];
 }
 
@@ -617,6 +674,29 @@ export interface ScreenshotCaptureResult {
   warning: string | null;
   removedIds: string[];
   lastRegion: SavedRegion | null;
+  qrCodes?: QrDecodedItem[];
+  thumbnailDataUrl?: string | null;
+}
+
+export interface PinnedScreenshotPayload {
+  pinId: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  initialWidth: number;
+  initialHeight: number;
+  title: string;
+  screenshotId: string | null;
+  filePath: string | null;
+}
+
+export interface ScreenshotToastPayload {
+  seq: number;
+  item: ScreenshotHistoryItem;
+  thumbnailDataUrl: string | null;
+  qrCodes: QrDecodedItem[];
+  warning: string | null;
+  durationMs: number;
 }
 
 export interface HotkeyStatus {
@@ -632,4 +712,209 @@ export interface ContextMenuStatus {
   modernRegistered: boolean;
   modernPackageAvailable: boolean;
   exePath: string;
+}
+
+// Fast Image Editor
+export interface ImageEditorSource {
+  path: string;
+  name: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  previewDataUrl: string;
+  isTemp: boolean;
+}
+
+export interface EditorCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface EditorRedaction {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: "pixelate" | "blur" | "solid";
+  strength: number;
+  color?: string | null;
+}
+
+export interface EditorAdjustments {
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  blur: number;
+  grayscale: boolean;
+  sepia: boolean;
+  invert: boolean;
+}
+
+export interface EditorFrameOptions {
+  enabled: boolean;
+  padding: number;
+  radius: number;
+  shadow: boolean;
+  background: string;
+  gradientEnd: string | null;
+}
+
+export interface ImageEditorExportRequest {
+  sourcePath: string;
+  crop: EditorCropRect | null;
+  rotateDeg: number;
+  flipH: boolean;
+  flipV: boolean;
+  targetWidth?: number | null;
+  targetHeight?: number | null;
+  adjustments: EditorAdjustments;
+  redactions: EditorRedaction[];
+  overlayPngBase64?: string | null;
+  frame?: EditorFrameOptions | null;
+  format: ImageOutputFormat;
+  quality: number;
+  outputPath?: string | null;
+  copyToClipboard: boolean;
+}
+
+export interface ImageEditorExportResult {
+  outputPath: string | null;
+  sizeBytes: number;
+  width: number;
+  height: number;
+  copiedToClipboard: boolean;
+}
+
+// PDF Studio
+export interface PdfProgressEvent {
+  jobId: string;
+  progress: number;
+  message: string;
+}
+
+export interface PdfFileInfo {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  pageCount: number;
+  pdfVersion: string;
+  title: string | null;
+  author: string | null;
+  subject: string | null;
+  keywords: string | null;
+  encrypted: boolean;
+  error: string | null;
+}
+
+export interface PdfMergeInput {
+  path: string;
+  pageRange?: string | null;
+}
+
+export interface PdfMergeRequest {
+  jobId: string;
+  inputs: PdfMergeInput[];
+  outputPath: string;
+  addBookmarks: boolean;
+}
+
+export interface PdfSplitRequest {
+  jobId: string;
+  path: string;
+  outputDir: string;
+  mode: "eachPage" | "everyN" | "ranges";
+  everyN?: number | null;
+  ranges?: string | null;
+  prefix?: string | null;
+}
+
+export interface PdfPageSpec {
+  sourcePage: number | null;
+  rotateDeg: number;
+}
+
+export interface PdfOrganizeRequest {
+  jobId: string;
+  path: string;
+  pages: PdfPageSpec[];
+  outputPath: string;
+}
+
+export interface PdfImagesRequest {
+  jobId: string;
+  paths: string[];
+  outputPath: string;
+  pageSize: "a4" | "letter" | "fit";
+  orientation: "auto" | "portrait" | "landscape";
+  marginPt: number;
+}
+
+export interface PdfMetadataRequest {
+  jobId: string;
+  path: string;
+  outputPath: string;
+  title?: string | null;
+  author?: string | null;
+  subject?: string | null;
+  keywords?: string | null;
+  compress: boolean;
+}
+
+export interface PdfOperationResult {
+  outputPaths: string[];
+  pageCount: number;
+  inputSizeBytes: number;
+  outputSizeBytes: number;
+  cancelled: boolean;
+}
+
+// QR Studio
+export type QrEcLevel = "L" | "M" | "Q" | "H";
+
+export interface QrGenerateRequest {
+  content: string;
+  ecLevel: QrEcLevel;
+  size: number;
+  margin: number;
+  fgColor: string;
+  bgColor: string;
+  logoPath?: string | null;
+}
+
+export interface QrGenerateResult {
+  svg: string;
+  pngDataUrl: string;
+  pngBase64: string;
+  ecLevel: string;
+  moduleCount: number;
+}
+
+export interface QrBatchItem {
+  label: string;
+  content: string;
+}
+
+export interface QrBatchRequest {
+  items: QrBatchItem[];
+  outputDir: string;
+  format: "png" | "svg";
+  ecLevel: QrEcLevel;
+  size: number;
+  margin: number;
+  fgColor: string;
+  bgColor: string;
+  logoPath?: string | null;
+}
+
+export interface QrBatchResult {
+  saved: number;
+  outputPaths: string[];
+}
+
+export interface QrDecodedItem {
+  text: string;
+  version: number;
+  ecLevel: number;
 }

@@ -1,9 +1,10 @@
-use crate::audio::AudioMeterHandle;
 use crate::desktop::Monitor;
 use crate::models::{
-    PillAiUsageSummary, PillConfig, PillDockPreset, PillNoticeEvent, PillPanelBookmarkSummary,
-    PillPanelNoteSummary, PillPanelSnapshot, PillVisualizerSource, PillWeatherSnapshot, VaultEntry,
+    PillAiUsageSummary, PillConfig, PillDockPreset, PillLyricsResult, PillMediaSnapshot,
+    PillNoticeEvent, PillPanelBookmarkSummary, PillPanelNoteSummary, PillPanelSectionId,
+    PillPanelSnapshot, PillWeatherSnapshot, VaultEntry,
 };
+use crate::now_playing::NowPlayingState;
 use crate::weather::WeatherState;
 use crate::AppState;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -24,13 +25,35 @@ const MAX_PILL_WIDTH: f64 = 1080.0;
 const MIN_PILL_HEIGHT: f64 = 30.0;
 const MAX_PILL_HEIGHT: f64 = 760.0;
 
+#[derive(Debug, Clone, Default)]
+struct PillLoopFlags {
+    enabled: bool,
+    needs_stats: bool,
+    needs_weather: bool,
+    needs_media: bool,
+    weather_city: String,
+}
+
+impl PillLoopFlags {
+    fn from_config(config: &PillConfig) -> Self {
+        Self {
+            enabled: config.enabled,
+            needs_stats: needs_stats(config),
+            needs_weather: config.items.weather
+                || config.panel_sections.contains(&PillPanelSectionId::Monitor),
+            needs_media: needs_media(config),
+            weather_city: config.weather_city.clone(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PillRuntime {
     loop_gen: AtomicU64,
     move_seq: AtomicU64,
     opening: AtomicBool,
     wake_loops: Arc<Notify>,
-    audio: AudioMeterHandle,
+    loop_flags: Mutex<PillLoopFlags>,
     usage_summary: Mutex<Option<PillAiUsageSummary>>,
     tray_toggle_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     anchored_dock: Mutex<Option<PillDockPreset>>,
@@ -87,28 +110,42 @@ impl PillRuntime {
         self.is_locked.load(Ordering::SeqCst)
     }
 
+    fn set_loop_flags(&self, config: &PillConfig) {
+        if let Ok(mut guard) = self.loop_flags.lock() {
+            *guard = PillLoopFlags::from_config(config);
+        }
+    }
+
+    fn loop_flags(&self) -> PillLoopFlags {
+        self.loop_flags
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
+    }
+
     pub fn stop_all(&self) {
         self.loop_gen.fetch_add(1, Ordering::SeqCst);
         self.wake_loops.notify_waiters();
-        self.audio.stop();
     }
 }
 
-fn should_run_audio(config: &PillConfig) -> bool {
+fn needs_media(config: &PillConfig) -> bool {
     config.enabled
-        && config.items.visualizer
-        && config.visualizer_source == PillVisualizerSource::Audio
+        && (config.items.media
+            || config.island_lyrics_enabled
+            || config.panel_sections.contains(&PillPanelSectionId::Media))
 }
 
 pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
     let runtime = app.state::<PillRuntime>();
     runtime.sync_tray_checkbox(config.enabled);
     runtime.set_locked(config.locked);
+    runtime.set_loop_flags(config);
+    runtime.wake_loops.notify_waiters();
 
     if config.enabled {
         let existed = app.get_webview_window(PILL_LABEL).is_some();
         open_pill_window(app, config)?;
-        runtime.audio.set_enabled(app, should_run_audio(config));
         if existed && config.items.weather {
             let app_clone = app.clone();
             let city = config.weather_city.clone();
@@ -133,7 +170,7 @@ fn needs_stats(config: &PillConfig) -> bool {
         || items.network_down
         || items.storage
         || items.uptime
-        || (items.visualizer && config.visualizer_source == PillVisualizerSource::Activity)
+        || config.panel_sections.contains(&PillPanelSectionId::Monitor)
 }
 
 pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
@@ -200,10 +237,10 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
     ensure_win_topmost(app, &win);
 
     // Start background emitter loops scoped to this pill lifetime
+    runtime.set_loop_flags(config);
     let gen = runtime.loop_gen.fetch_add(1, Ordering::SeqCst) + 1;
     let wake = Arc::clone(&runtime.wake_loops);
     wake.notify_waiters();
-    runtime.audio.set_enabled(app, should_run_audio(config));
 
     let app_for_stats = app.clone();
     let wake_for_stats = Arc::clone(&wake);
@@ -214,31 +251,24 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
             _ = wake_for_stats.notified() => {}
         }
         loop {
-            if app_for_stats
-                .state::<PillRuntime>()
-                .loop_gen
-                .load(Ordering::SeqCst)
-                != gen
-            {
+            let rt = app_for_stats.state::<PillRuntime>();
+            if rt.loop_gen.load(Ordering::SeqCst) != gen {
                 break;
             }
             if app_for_stats.get_webview_window(PILL_LABEL).is_none() {
                 break;
             }
-            let storage = app_for_stats.state::<AppState>().storage.clone();
-            let monitor = app_for_stats.state::<Monitor>().inner().clone();
-            let sampled = tauri::async_runtime::spawn_blocking(move || {
-                let cfg = storage.get_pill_config().ok()?;
-                if !cfg.enabled || !needs_stats(&cfg) {
-                    return None;
+            let flags = rt.loop_flags();
+            if flags.enabled && flags.needs_stats {
+                let monitor = app_for_stats.state::<Monitor>().inner().clone();
+                let sampled =
+                    tauri::async_runtime::spawn_blocking(move || monitor.sample_stats().ok())
+                        .await
+                        .ok()
+                        .flatten();
+                if let Some(stats) = sampled {
+                    let _ = app_for_stats.emit_to(PILL_LABEL, "pill-stats", stats);
                 }
-                monitor.sample_stats().ok()
-            })
-            .await
-            .ok()
-            .flatten();
-            if let Some(stats) = sampled {
-                let _ = app_for_stats.emit_to(PILL_LABEL, "pill-stats", stats);
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
@@ -251,39 +281,78 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
     let wake_for_weather = Arc::clone(&wake);
     tauri::async_runtime::spawn(async move {
         loop {
-            if app_for_weather
-                .state::<PillRuntime>()
-                .loop_gen
-                .load(Ordering::SeqCst)
-                != gen
-            {
+            let rt = app_for_weather.state::<PillRuntime>();
+            if rt.loop_gen.load(Ordering::SeqCst) != gen {
                 break;
             }
-            let storage = app_for_weather.state::<AppState>().storage.clone();
-            let current_cfg =
-                tauri::async_runtime::spawn_blocking(move || storage.get_pill_config().ok())
-                    .await
-                    .ok()
-                    .flatten();
-            if let Some(cfg) = current_cfg {
-                if cfg.enabled && cfg.items.weather {
-                    let snap = app_for_weather
-                        .state::<WeatherState>()
-                        .fetch(&cfg.weather_city, false)
-                        .await;
-                    if app_for_weather
-                        .state::<PillRuntime>()
-                        .loop_gen
-                        .load(Ordering::SeqCst)
-                        == gen
-                    {
-                        let _ = app_for_weather.emit_to(PILL_LABEL, "pill-weather", snap);
-                    }
+            let flags = rt.loop_flags();
+            if flags.enabled && flags.needs_weather {
+                let snap = app_for_weather
+                    .state::<WeatherState>()
+                    .fetch(&flags.weather_city, false)
+                    .await;
+                if app_for_weather
+                    .state::<PillRuntime>()
+                    .loop_gen
+                    .load(Ordering::SeqCst)
+                    == gen
+                {
+                    let _ = app_for_weather.emit_to(PILL_LABEL, "pill-weather", snap);
                 }
             }
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(15 * 60)) => {}
                 _ = wake_for_weather.notified() => {}
+            }
+        }
+    });
+
+    let app_for_media = app.clone();
+    let wake_for_media = Arc::clone(&wake);
+    tauri::async_runtime::spawn(async move {
+        let mut last_sent: Option<PillMediaSnapshot> = None;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(400)) => {}
+            _ = wake_for_media.notified() => {}
+        }
+        loop {
+            let rt = app_for_media.state::<PillRuntime>();
+            if rt.loop_gen.load(Ordering::SeqCst) != gen {
+                break;
+            }
+            if app_for_media.get_webview_window(PILL_LABEL).is_none() {
+                break;
+            }
+            let flags = rt.loop_flags();
+            if flags.enabled && flags.needs_media {
+                let app_clone = app_for_media.clone();
+                let snap = tauri::async_runtime::spawn_blocking(move || {
+                    app_clone.state::<NowPlayingState>().sample_media()
+                })
+                .await
+                .ok();
+                if let Some(current) = snap {
+                    let changed = match last_sent.as_ref() {
+                        None => true,
+                        Some(prev) => {
+                            prev.active != current.active
+                                || prev.title != current.title
+                                || prev.artist != current.artist
+                                || prev.is_playing != current.is_playing
+                                || prev.duration_ms != current.duration_ms
+                                || prev.thumbnail_data_url != current.thumbnail_data_url
+                                || prev.position_ms.abs_diff(current.position_ms) > 1800
+                        }
+                    };
+                    if changed {
+                        let _ = app_for_media.emit_to(PILL_LABEL, "pill-media", &current);
+                        last_sent = Some(current);
+                    }
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+                _ = wake_for_media.notified() => {}
             }
         }
     });
@@ -977,6 +1046,113 @@ pub fn resize_pill_window(
     }
 
     Ok(())
+}
+
+#[tauri::command]
+pub async fn get_pill_media(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<PillMediaSnapshot, String> {
+    crate::require_main_or_pill_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || app.state::<NowPlayingState>().sample_media())
+        .await
+        .map_err(|_| "Failed reading media state.".to_string())
+}
+
+#[tauri::command]
+pub async fn pill_media_control(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    action: String,
+) -> Result<PillMediaSnapshot, String> {
+    crate::require_main_or_pill_window(&window)?;
+    let app_clone = app.clone();
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<NowPlayingState>();
+        state.control(&action)?;
+        std::thread::sleep(Duration::from_millis(180));
+        Ok::<_, String>(state.sample_media())
+    })
+    .await
+    .map_err(|_| "Media control failed.".to_string())??;
+    let _ = app.emit_to(PILL_LABEL, "pill-media", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn pill_media_seek(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    position_ms: u64,
+) -> Result<PillMediaSnapshot, String> {
+    crate::require_main_or_pill_window(&window)?;
+    let app_clone = app.clone();
+    let snap = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_clone.state::<NowPlayingState>();
+        state.seek(position_ms)?;
+        std::thread::sleep(Duration::from_millis(140));
+        Ok::<_, String>(state.sample_media())
+    })
+    .await
+    .map_err(|_| "Media seek failed.".to_string())??;
+    let _ = app.emit_to(PILL_LABEL, "pill-media", &snap);
+    Ok(snap)
+}
+
+#[tauri::command]
+pub async fn get_pill_lyrics(
+    window: tauri::WebviewWindow,
+    now_playing: State<'_, NowPlayingState>,
+    title: String,
+    artist: String,
+    duration_ms: u64,
+) -> Result<PillLyricsResult, String> {
+    crate::require_main_or_pill_window(&window)?;
+    Ok(now_playing.fetch_lyrics(&title, &artist, duration_ms).await)
+}
+
+#[tauri::command]
+pub async fn set_pill_media_prefs(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media_lyrics_enabled: Option<bool>,
+    island_lyrics_enabled: Option<bool>,
+) -> Result<PillConfig, String> {
+    crate::require_main_or_pill_window(&window)?;
+    let storage = state.storage.clone();
+    let updated = tauri::async_runtime::spawn_blocking(move || {
+        storage
+            .update_pill_config(|cfg| {
+                let mut changed = false;
+                if let Some(v) = media_lyrics_enabled {
+                    if cfg.media_lyrics_enabled != v {
+                        cfg.media_lyrics_enabled = v;
+                        changed = true;
+                    }
+                }
+                if let Some(v) = island_lyrics_enabled {
+                    if cfg.island_lyrics_enabled != v {
+                        cfg.island_lyrics_enabled = v;
+                        changed = true;
+                    }
+                }
+                changed
+            })
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed updating media preferences.".to_string())??;
+
+    if let Some(saved) = updated {
+        let runtime = app.state::<PillRuntime>();
+        runtime.set_loop_flags(&saved);
+        runtime.wake_loops.notify_waiters();
+        let _ = app.emit("pill-config-updated", &saved);
+        Ok(saved)
+    } else {
+        state.storage.get_pill_config().map_err(|e| e.to_string())
+    }
 }
 
 #[tauri::command]

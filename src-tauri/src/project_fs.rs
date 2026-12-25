@@ -14,7 +14,7 @@ use walkdir::WalkDir;
 
 const MAX_DIR_ENTRIES: usize = 1_500;
 const MAX_SEARCH_FILES: usize = 5_000;
-const MAX_PREVIEW_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 const MAX_MEDIA_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
 const MAX_INDEX_DEPTH: usize = 16;
 
@@ -304,7 +304,7 @@ fn validate_rel_path(rel_path: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
-fn resolve_contained_path(
+pub(crate) fn resolve_contained_path(
     root: &str,
     rel_path: &str,
 ) -> Result<(PathBuf, PathBuf, String), String> {
@@ -344,7 +344,7 @@ fn resolve_contained_path(
     Ok((root_canon, target_canon, clean_rel))
 }
 
-fn detect_language(rel_path: &str) -> String {
+pub(crate) fn detect_language(rel_path: &str) -> String {
     let file_name = Path::new(rel_path)
         .file_name()
         .and_then(|n| n.to_str())
@@ -1029,7 +1029,7 @@ pub async fn read_project_media_preview(
         .map_err(|_| "Media preview task failed.".to_string())?
 }
 
-fn strip_windows_extended_prefix(path: &Path) -> String {
+pub(crate) fn strip_windows_extended_prefix(path: &Path) -> String {
     let s = path.to_string_lossy().into_owned();
     #[cfg(windows)]
     {
@@ -1123,6 +1123,7 @@ pub async fn delete_project_entry(
     rel_path: String,
 ) -> Result<(), String> {
     crate::require_main_or_editor_window(&window)?;
+    crate::editor::ensure_deletable(&window, &validate_deletable_target(&root, &rel_path)?.0)?;
     tauri::async_runtime::spawn_blocking(move || delete_project_entry_inner(&root, &rel_path))
         .await
         .map_err(|_| "Delete task failed.".to_string())?

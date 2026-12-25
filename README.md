@@ -151,7 +151,23 @@ Press **`Ctrl+K`** anywhere in Luremo to find things fast. You can also type a s
 | **`>`** | Run an app command, switch theme, or sync now |
 | **`!`** | Run a command inside a saved folder |
 
-### Helpful Keys
+### Code Editor
+
+In the main window, press **Ctrl+K** and choose **Open Code Editor** for a standalone scratch tab. Drop a file into the editor or use **Ctrl+O**. To work in a project, choose **Open code editor** on a folder in Terminals.
+
+| In the editor | Action |
+| :--- | :--- |
+| **Ctrl+N** | Start a scratch tab. You can also right-click selected code and choose **Open Selection in Scratch Tab**. |
+| **Ctrl+P** | Reopen a recent file or jump to a project location like `src/main.tsx:87`. |
+| **Ctrl+G** | Go to a line in the current document. |
+| **Ctrl+F** / **Ctrl+H** | Find text or replace matches in the current document. |
+| **Ctrl+S** / **Ctrl+Shift+S** | Save or choose a new filename. |
+| **Ctrl+R** / **F5** | Refresh files from disk. Unsaved edits stay intact. Background tabs refresh when you return to them. |
+| **Ctrl+W** | Close the tab. The last view of a modified document prompts you to save, discard, or cancel. |
+
+Use **Format JSON** on a selection or the whole document. Changes stay in memory until you save. The editor supports local UTF-8 text up to 4 MiB with consistent LF or CRLF line endings. Unsupported and incomplete previews stay read-only.
+
+### Helpful Keys in the Main Window
 
 | Shortcut | What it does |
 | :--- | :--- |
