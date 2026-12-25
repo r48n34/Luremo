@@ -27,7 +27,7 @@ export const SCREENSHOT_HOTKEY_META: readonly ScreenshotHotkeyMeta[] = [
     key: "region",
     mode: "region",
     label: "Capture Region",
-    description: "Instantly freeze screen and drag-select an area",
+    description: "Freeze screen and drag-select an area",
     defaultBinding: { enabled: true, shortcut: "CmdOrCtrl+Alt+S" },
   },
   {
@@ -35,7 +35,7 @@ export const SCREENSHOT_HOTKEY_META: readonly ScreenshotHotkeyMeta[] = [
     key: "lastRegion",
     mode: "lastRegion",
     label: "Capture Last Region",
-    description: "Re-capture the exact bounds of the last region shot",
+    description: "Re-capture your previous selection",
     defaultBinding: { enabled: false, shortcut: "" },
   },
 ] as const;

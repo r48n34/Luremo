@@ -19,6 +19,7 @@ import {
   SlidersHorizontal,
   Star,
   Trash2,
+  X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatBytes } from "../../lib/mediaTools";
@@ -42,6 +43,7 @@ import {
   getScreenshotModeLabel,
   keyboardEventToAccelerator,
   mergeScreenshotCapture,
+  normalizeShortcutKey,
   previewFilenamePatterns,
   selectPrimaryFormatPatch,
   stripFileExtension,
@@ -140,9 +142,9 @@ export function ScreenshotPage({
   const favSeqRef = useRef<Map<string, number>>(new Map());
   const shiftSelectRef = useRef(false);
 
-  // Hotkey editor drafts & live recorder
+  // Hotkey live recorder
   const [recordingAction, setRecordingAction] = useState<ScreenshotHotkeyActionId | null>(null);
-  const [hotkeyDrafts, setHotkeyDrafts] = useState<Record<string, string>>({});
+  const activeRecorderRef = useRef<HTMLButtonElement | null>(null);
 
   const settings = useRef<ReturnType<typeof createScreenshotSettings> | null>(null);
   const historySeq = useRef(0);
@@ -355,7 +357,6 @@ export function ScreenshotPage({
         store.syncNative({
           hotkeys: { ...store.current.hotkeys, [meta.key]: { enabled, shortcut: shortcut.trim() } },
         });
-        setHotkeyDrafts((prev) => ({ ...prev, [actionId]: shortcut.trim() }));
         if (!silent && enabled && status.shortcut) {
           onNotify("success", `Bound ${formatAcceleratorForDisplay(status.shortcut)}`);
         }
@@ -384,11 +385,24 @@ export function ScreenshotPage({
       const acc = keyboardEventToAccelerator(e);
       if (!acc) return;
       setRecordingAction(null);
-      setHotkeyDrafts((prev) => ({ ...prev, [recordingAction]: acc }));
       void applyHotkey(recordingAction, true, acc);
     };
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        activeRecorderRef.current &&
+        e.target instanceof Node &&
+        activeRecorderRef.current.contains(e.target)
+      ) {
+        return;
+      }
+      setRecordingAction(null);
+    };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [applyHotkey, recordingAction, tab]);
 
   const triggerCapture = useCallback(
@@ -663,6 +677,22 @@ export function ScreenshotPage({
   }, [clearDeleteFiles, clearKeepPinned, history, onNotify, pinnedCount, refreshHistory]);
 
   const captureBusy = Boolean(capturingMode);
+
+  const isDefaultHotkeys = useMemo(
+    () =>
+      SCREENSHOT_HOTKEY_META.every((meta) => {
+        const current = config.hotkeys[meta.key];
+        const def = meta.defaultBinding;
+        return (
+          current.enabled === def.enabled &&
+          normalizeShortcutKey(current.shortcut) === normalizeShortcutKey(def.shortcut)
+        );
+      }),
+    [config.hotkeys],
+  );
+  const hasHotkeyError = SCREENSHOT_HOTKEY_META.some((meta) =>
+    Boolean(hotkeyStatuses[meta.actionId]?.error),
+  );
 
   const resetDefaultHotkeys = async () => {
     // Free Last Region first in case it currently owns the default region shortcut.
@@ -2126,107 +2156,122 @@ export function ScreenshotPage({
               </div>
             )}
 
-            <div className="aui-card ss-section-card">
+            <div className="aui-card ss-section-card ss-hotkeys-card">
               <div className="ss-hotkeys-head">
                 <div>
                   <h2>Global hotkeys</h2>
-                  <p className="ss-section-desc">
-                    Trigger screenshots system-wide even when Luremo is hidden. Shared safely with
-                    Global Scratchpad (
-                    <code>
-                      {formatAcceleratorForDisplay(scratchpadShortcut || "CmdOrCtrl+Shift+Space")}
-                    </code>
-                    ).
-                  </p>
+                  <p className="ss-section-desc">Works system-wide, even when hidden.</p>
                 </div>
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
-                  disabled={bindingBusy}
+                  disabled={bindingBusy || (isDefaultHotkeys && !hasHotkeyError)}
+                  title="Reset hotkeys to defaults"
                   onClick={() => void resetDefaultHotkeys()}
                 >
-                  <RotateCcw size={13} /> Reset defaults
+                  <RotateCcw size={13} /> Reset
                 </button>
               </div>
 
               <div className="ss-hotkey-list">
                 {SCREENSHOT_HOTKEY_META.map((meta) => {
                   const binding = config.hotkeys[meta.key];
-                  const draft = hotkeyDrafts[meta.actionId] ?? binding.shortcut;
                   const status = hotkeyStatuses[meta.actionId];
                   const conflict = hotkeyConflicts[meta.actionId];
+                  const errorMsg = conflict ?? status?.error;
                   const isRecording = recordingAction === meta.actionId;
+                  const hasShortcut = binding.shortcut.trim().length > 0;
+                  const canClear = hasShortcut || binding.enabled;
+                  const keyParts = hasShortcut
+                    ? formatAcceleratorForDisplay(binding.shortcut).split(" + ")
+                    : [];
+                  const label =
+                    isMacOs && meta.mode === "lastRegion" ? "Reselect Region" : meta.label;
+                  const description =
+                    isMacOs && meta.mode === "lastRegion"
+                      ? "Requires a new selection each time"
+                      : meta.description;
 
                   return (
-                    <div key={meta.actionId} className="ss-hotkey-row">
+                    <div
+                      key={meta.actionId}
+                      className={`ss-hotkey-row ${!binding.enabled && !isRecording ? "is-disabled" : ""}`}
+                    >
                       <div className="ss-hotkey-info">
-                        <label className="ss-hotkey-title">
-                          <input
-                            type="checkbox"
-                            disabled={bindingBusy}
-                            checked={binding.enabled}
-                            onChange={(e) =>
-                              void applyHotkey(meta.actionId, e.target.checked, draft)
-                            }
-                          />
-                          <span>
-                            {isMacOs && meta.mode === "lastRegion" ? "Reselect Region" : meta.label}
-                          </span>
-                        </label>
-                        <div className="ss-hotkey-desc">
-                          {isMacOs && meta.mode === "lastRegion"
-                            ? "macOS requires a new selection for each capture."
-                            : meta.description}
-                        </div>
-                        {(conflict || status?.error) && (
-                          <div className="ss-hotkey-err">{conflict ?? status?.error}</div>
-                        )}
-                        {!conflict && !status?.error && binding.enabled && status?.active && (
-                          <div className="ss-hotkey-ok">
-                            Active: {formatAcceleratorForDisplay(status.shortcut ?? draft)}
-                          </div>
-                        )}
+                        <div className="ss-hotkey-title">{label}</div>
+                        <div className="ss-hotkey-desc">{description}</div>
+                        {errorMsg && <div className="ss-hotkey-err">{errorMsg}</div>}
                       </div>
 
                       <div className="ss-hotkey-controls">
                         <button
+                          ref={isRecording ? activeRecorderRef : undefined}
                           type="button"
-                          className={`aui-btn aui-btn-sm ss-record-btn ${isRecording ? "is-recording" : ""}`}
+                          className={`ss-hotkey-pill ${isRecording ? "is-recording" : ""} ${
+                            !hasShortcut && !isRecording ? "is-empty" : ""
+                          } ${errorMsg && !isRecording ? "is-error" : ""}`}
                           disabled={bindingBusy}
+                          title={
+                            isRecording
+                              ? "Press a key combination (Esc to cancel)"
+                              : "Click to record shortcut"
+                          }
+                          aria-label={`${label} shortcut${
+                            isRecording
+                              ? ", recording"
+                              : hasShortcut
+                                ? `: ${formatAcceleratorForDisplay(binding.shortcut)}`
+                                : ", not set"
+                          }`}
                           onClick={() => setRecordingAction(isRecording ? null : meta.actionId)}
                         >
-                          {isRecording ? "Press keys… (Esc cancel)" : "Record"}
+                          {isRecording ? (
+                            <>
+                              <span className="ss-hotkey-rec-dot" aria-hidden="true" />
+                              <span>Press keys…</span>
+                              <kbd className="ss-hotkey-esc">Esc</kbd>
+                            </>
+                          ) : hasShortcut ? (
+                            keyParts.map((part, idx) => (
+                              <kbd key={`${part}-${idx}`} className="ss-hotkey-kbd">
+                                {part}
+                              </kbd>
+                            ))
+                          ) : (
+                            <span>Not set</span>
+                          )}
                         </button>
-                        <input
-                          className="aui-input term-mono-input ss-hotkey-input"
-                          value={draft}
-                          placeholder="e.g. CmdOrCtrl+Alt+S"
-                          aria-label={`${meta.label} hotkey`}
-                          onChange={(e) =>
-                            setHotkeyDrafts((prev) => ({
-                              ...prev,
-                              [meta.actionId]: e.target.value,
-                            }))
-                          }
-                        />
+
                         <button
                           type="button"
-                          className="aui-btn aui-btn-sm"
+                          className={`aui-icon-btn ss-hotkey-clear ${!canClear ? "is-hidden" : ""}`}
+                          disabled={bindingBusy || !canClear}
+                          tabIndex={canClear ? 0 : -1}
+                          aria-hidden={!canClear}
+                          title="Clear shortcut"
+                          aria-label={`Clear ${label} shortcut`}
+                          onClick={() => void applyHotkey(meta.actionId, false, "")}
+                        >
+                          <X size={13} />
+                        </button>
+
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={binding.enabled}
+                          aria-label={`Enable ${label} hotkey`}
+                          className={`aui-switch ${binding.enabled ? "is-on" : ""}`}
                           disabled={bindingBusy}
-                          onClick={() => void applyHotkey(meta.actionId, binding.enabled, draft)}
-                        >
-                          Apply
-                        </button>
-                        <button
-                          type="button"
-                          className="aui-btn aui-btn-sm"
-                          disabled={bindingBusy || (!draft && !binding.enabled)}
                           onClick={() => {
-                            void applyHotkey(meta.actionId, false, "");
+                            if (binding.enabled) {
+                              void applyHotkey(meta.actionId, false, binding.shortcut);
+                            } else if (hasShortcut) {
+                              void applyHotkey(meta.actionId, true, binding.shortcut);
+                            } else {
+                              setRecordingAction(meta.actionId);
+                            }
                           }}
-                        >
-                          Clear
-                        </button>
+                        />
                       </div>
                     </div>
                   );

@@ -1,0 +1,69 @@
+import { Link } from 'react-router';
+import { SITE } from '~/data/luremo';
+import { BrandMark, GitHubMark } from './BrandMark';
+
+export function SiteFooter() {
+  return (
+    <footer className="site-footer">
+      <div className="section-container site-footer-inner">
+        <div className="footer-brand-col">
+          <Link to="/" className="brand-link">
+            <BrandMark size={22} />
+            <span className="footer-brand-name">{SITE.name}</span>
+          </Link>
+          <p className="footer-note">
+            Lightweight, local-first desktop workspace built with Tauri, Rust, and React. Version{' '}
+            {SITE.version}.
+          </p>
+        </div>
+
+        <nav aria-label="Footer" className="footer-links-grid">
+          <div className="footer-col">
+            <h3 className="footer-col-title">Product</h3>
+            <ul className="footer-col-list">
+              <li>
+                <Link to="/#features">Features</Link>
+              </li>
+              <li>
+                <Link to="/tools">Built-in tools</Link>
+              </li>
+              <li>
+                <Link to="/download">Download</Link>
+              </li>
+              <li>
+                <Link to="/#privacy">Privacy</Link>
+              </li>
+            </ul>
+          </div>
+
+          <div className="footer-col">
+            <h3 className="footer-col-title">Source</h3>
+            <ul className="footer-col-list">
+              <li>
+                <a href={SITE.githubUrl} target="_blank" rel="noreferrer">
+                  <GitHubMark size={14} />
+                  <span>GitHub repository</span>
+                </a>
+              </li>
+              <li>
+                <a href={SITE.releasesUrl} target="_blank" rel="noreferrer">
+                  Releases
+                </a>
+              </li>
+              <li>
+                <a href={SITE.issuesUrl} target="_blank" rel="noreferrer">
+                  Report an issue
+                </a>
+              </li>
+            </ul>
+          </div>
+        </nav>
+      </div>
+
+      <div className="section-container footer-bottom">
+        <p className="footer-copyright">Luremo desktop workspace. Local files stay yours.</p>
+        <p className="footer-platform">Windows and macOS</p>
+      </div>
+    </footer>
+  );
+}

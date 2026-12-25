@@ -67,10 +67,10 @@
 
       <!-- Friendly non-technical tagline -->
       <text x="2" y="158" fill="#d4d4db" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="20" font-weight="400">
-        Your calm, fast home for everyday notes,
+        Your calm, fast home for notes, screenshots,
       </text>
       <text x="2" y="186" fill="#d4d4db" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="20" font-weight="400">
-        handy tools, live PC stats, and easy backups.
+        everyday tools, live PC stats, and easy backups.
       </text>
 
       <!-- Friendly feature pills -->
@@ -79,13 +79,13 @@
         <text x="62" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Notes Vault</text>
 
         <rect x="134" y="0" width="128" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="198" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Desktop Pill</text>
+        <text x="198" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Screenshots</text>
 
-        <rect x="272" y="0" width="144" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="344" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Media &amp; Tools</text>
+        <rect x="272" y="0" width="132" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
+        <text x="338" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Desktop Pill</text>
 
-        <rect x="426" y="0" width="128" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="490" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Private Sync</text>
+        <rect x="414" y="0" width="132" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
+        <text x="480" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Local Tools</text>
       </g>
     </g>
 
@@ -118,8 +118,8 @@
       <!-- Offline tools badge card -->
       <rect x="248" y="122" width="136" height="66" rx="12" fill="#181920" stroke="rgba(255,255,255,0.12)"/>
       <text x="264" y="144" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Local Tools</text>
-      <text x="264" y="162" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="10.8">Images · Audio</text>
-      <text x="264" y="177" fill="#86efac" font-family="Segoe UI, Inter, sans-serif" font-size="10.8">No file uploads</text>
+      <text x="264" y="162" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">PDF · QR · Images</text>
+      <text x="264" y="177" fill="#86efac" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">Audio · No uploads</text>
 
       <!-- Floating Desktop Pill (Cosmic theme) -->
       <g transform="translate(8 206)">

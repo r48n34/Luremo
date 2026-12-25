@@ -1,0 +1,120 @@
+import { useState } from 'react';
+import { SegmentedControl } from '@mantine/core';
+import { Link } from 'react-router';
+import { BUILT_IN_TOOLS, SHORTCUT_GROUPS, THEMES_PREVIEW } from '~/data/luremo';
+
+export function meta() {
+  return [
+    { title: 'Built-in Tools & Shortcuts | Luremo' },
+    {
+      name: 'description',
+      content:
+        'Explore Luremo offline tools including File Converter, Image Editor, PDF Studio, QR Studio, Audio Extractor, Sound Recorder, Quick Utilities, and keyboard shortcuts.',
+    },
+  ];
+}
+
+const CATEGORIES = ['All', 'Images', 'PDF', 'Everyday', 'Audio', 'Developer'] as const;
+
+export default function ToolsPage() {
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>('All');
+
+  const filteredTools =
+    category === 'All'
+      ? BUILT_IN_TOOLS
+      : BUILT_IN_TOOLS.filter((tool) => tool.category === category);
+
+  return (
+    <div className="subpage-flow">
+      <section className="section-container subpage-hero">
+        <h1 className="subpage-title">Built-in offline tools</h1>
+        <p className="subpage-subtitle">
+          Drop a file onto Luremo or open Tools from the sidebar. Every converter, editor, and
+          recorder runs right on your computer.
+        </p>
+      </section>
+
+      <section className="section-container section-band-tight">
+        <div className="filter-bar">
+          <SegmentedControl
+            withItemsBorders={false}
+            value={category}
+            onChange={(val) => setCategory(val as (typeof CATEGORIES)[number])}
+            data={CATEGORIES.map((item) => ({ label: item, value: item }))}
+            className="category-segmented"
+            aria-label="Filter tools by category"
+          />
+        </div>
+
+        <div className="tools-ledger">
+          {filteredTools.map((tool) => (
+            <article key={tool.id} className="tool-ledger-row">
+              <div className="tool-ledger-head">
+                <h2 className="tool-ledger-name">{tool.name}</h2>
+                <span className="tool-ledger-formats">{tool.formats}</span>
+              </div>
+              <p className="tool-ledger-desc">{tool.details}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="section-container section-band">
+        <h2 className="section-heading">Keyboard shortcuts</h2>
+        <p className="section-lead-text">
+          Use Cmd in place of Ctrl on macOS. Global shortcuts work even when Luremo is minimized to
+          the system tray.
+        </p>
+
+        <div className="shortcuts-stack">
+          {SHORTCUT_GROUPS.map((group) => (
+            <div key={group.title} className="shortcut-block">
+              <h3 className="shortcut-group-title">{group.title}</h3>
+              <div className="table-scroll-wrap">
+                <table className="shortcut-table">
+                  <caption>{group.description}</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Shortcut</th>
+                      <th scope="col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {group.items.map((item) => (
+                      <tr key={item.action}>
+                        <td className="shortcut-key-cell">
+                          {item.keys.map((key, idx) => (
+                            <span key={`${key}-${idx}`} className="kbd-combo">
+                              {idx > 0 && <span className="kbd-plus">+</span>}
+                              <kbd className="hero-kbd">{key}</kbd>
+                            </span>
+                          ))}
+                        </td>
+                        <td>{item.action}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="section-container section-band">
+        <div className="themes-summary-panel">
+          <div>
+            <h2 className="section-heading">22 built-in themes</h2>
+            <p className="staircase-desc">
+              Switch between dark and light palettes including {THEMES_PREVIEW.join(', ')}, plus
+              custom backgrounds, ambient light animations, and adjustable window opacity.
+            </p>
+          </div>
+          <Link to="/download" className="btn-primary">
+            Download Luremo
+          </Link>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -53,49 +53,51 @@
     <rect x="1138" y="15.5" width="9" height="9" rx="1" stroke="#9ca3af" stroke-width="1.15" fill="none"/>
     <path d="M1173 15.5 L1182 24.5 M1182 15.5 L1173 24.5" stroke="#9ca3af" stroke-width="1.2" stroke-linecap="round"/>
 
-    <!-- Left Activity Ribbon (exact 8 items + theme & settings) -->
+    <!-- Left Activity Ribbon (9 items + bottom settings & GitHub Sync) -->
     <rect x="0" y="40" width="48" height="430" fill="#141416"/>
     <line x1="48" y1="40" x2="48" y2="470" stroke="rgba(255,255,255,0.07)"/>
 
     <!-- 1. Notes Vault (Active) -->
-    <rect x="8" y="50" width="32" height="32" rx="8" fill="rgba(47,107,255,0.16)" stroke="rgba(47,107,255,0.40)"/>
-    <rect x="18" y="58" width="12" height="16" rx="2" stroke="#5a8dff" stroke-width="1.5" fill="none"/>
-    <line x1="21" y1="63" x2="27" y2="63" stroke="#5a8dff" stroke-width="1.3"/>
-    <line x1="21" y1="67" x2="27" y2="67" stroke="#5a8dff" stroke-width="1.3"/>
-    <line x1="21" y1="71" x2="25" y2="71" stroke="#5a8dff" stroke-width="1.3"/>
+    <rect x="8" y="48" width="32" height="30" rx="8" fill="rgba(47,107,255,0.16)" stroke="rgba(47,107,255,0.40)"/>
+    <rect x="18" y="55" width="12" height="16" rx="2" stroke="#5a8dff" stroke-width="1.5" fill="none"/>
+    <line x1="21" y1="60" x2="27" y2="60" stroke="#5a8dff" stroke-width="1.3"/>
+    <line x1="21" y1="64" x2="27" y2="64" stroke="#5a8dff" stroke-width="1.3"/>
+    <line x1="21" y1="68" x2="25" y2="68" stroke="#5a8dff" stroke-width="1.3"/>
 
     <!-- 2. Applications -->
-    <rect x="17" y="96" width="14" height="12" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <line x1="17" y1="100" x2="31" y2="100" stroke="#86868f" stroke-width="1.3"/>
+    <rect x="17" y="92" width="14" height="12" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
+    <line x1="17" y1="96" x2="31" y2="96" stroke="#86868f" stroke-width="1.3"/>
 
-    <!-- 3. Terminals -->
-    <rect x="17" y="132" width="14" height="12" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <path d="M20 136 L23 138.5 L20 141" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <!-- 3. Bookmarks -->
+    <path d="M19 124 H29 V138 L24 134 L19 138 Z" stroke="#86868f" stroke-width="1.4" fill="none" stroke-linejoin="round"/>
 
-    <!-- 4. Scheduled jobs -->
-    <circle cx="24" cy="174" r="6.8" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <path d="M24 170 V174 L27 176" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <!-- 4. Terminals -->
+    <rect x="17" y="158" width="14" height="12" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
+    <path d="M20 162 L23 164.5 L20 167" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linecap="round"/>
 
-    <!-- 5. AI usage -->
-    <circle cx="24" cy="210" r="6.5" stroke="#86868f" stroke-width="1.4" fill="none" stroke-dasharray="28 12"/>
-    <line x1="24" y1="210" x2="28" y2="207" stroke="#86868f" stroke-width="1.3" stroke-linecap="round"/>
+    <!-- 5. Scheduled jobs -->
+    <circle cx="24" cy="198" r="6.6" stroke="#86868f" stroke-width="1.4" fill="none"/>
+    <path d="M24 194 V198 L27 200" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linecap="round"/>
 
-    <!-- 6. System monitor -->
-    <path d="M16 246 H20 L22 240 L25 252 L28 244 H32" stroke="#86868f" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- 6. AI usage -->
+    <circle cx="24" cy="232" r="6.4" stroke="#86868f" stroke-width="1.4" fill="none" stroke-dasharray="28 12"/>
+    <line x1="24" y1="232" x2="28" y2="229" stroke="#86868f" stroke-width="1.3" stroke-linecap="round"/>
 
-    <!-- 7. Tools -->
-    <path d="M18 286 L23 281 M25 279 C26.5 276 30 276 30.5 278.5 L28 281 L29.5 282.5 L32 280 C32 283 29.5 285.5 27 284 L21 290 C19.5 291.5 17 289 18 286 Z" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linejoin="round"/>
+    <!-- 7. System monitor -->
+    <path d="M16 266 H20 L22 260 L25 272 L28 264 H32" stroke="#86868f" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 
-    <!-- 8. GitHub Sync (with green dot) -->
-    <circle cx="24" cy="318" r="6.5" stroke="#86868f" stroke-width="1.4" fill="none" stroke-dasharray="15 6"/>
-    <circle cx="32" cy="324" r="3" fill="#22c55e" stroke="#141416" stroke-width="1.2"/>
+    <!-- 8. Screenshots -->
+    <rect x="16.5" y="295" width="15" height="11" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
+    <circle cx="24" cy="300.5" r="2.6" stroke="#86868f" stroke-width="1.3" fill="none"/>
 
-    <!-- Bottom Theme + Settings -->
-    <circle cx="24" cy="408" r="4" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <line x1="24" y1="400" x2="24" y2="402" stroke="#86868f" stroke-width="1.3" stroke-linecap="round"/>
-    <line x1="24" y1="414" x2="24" y2="416" stroke="#86868f" stroke-width="1.3" stroke-linecap="round"/>
-    <circle cx="24" cy="444" r="6" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <circle cx="24" cy="444" r="2.1" fill="#86868f"/>
+    <!-- 9. Tools -->
+    <path d="M18 338 L23 333 M25 331 C26.5 328 30 328 30.5 330.5 L28 333 L29.5 334.5 L32 332 C32 335 29.5 337.5 27 336 L21 342 C19.5 343.5 17 341 18 338 Z" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linejoin="round"/>
+
+    <!-- Bottom Settings + GitHub Sync (with green dot) -->
+    <circle cx="24" cy="408" r="6" stroke="#86868f" stroke-width="1.4" fill="none"/>
+    <circle cx="24" cy="408" r="2.1" fill="#86868f"/>
+    <circle cx="24" cy="442" r="6.4" stroke="#86868f" stroke-width="1.4" fill="none" stroke-dasharray="15 6"/>
+    <circle cx="31.5" cy="448" r="3" fill="#22c55e" stroke="#141416" stroke-width="1.2"/>
 
     <!-- Sidebar (Notes Vault) -->
     <rect x="48" y="40" width="232" height="430" fill="#161618"/>
@@ -124,7 +126,7 @@
     <!-- Subtle hint card at bottom of sidebar -->
     <rect x="60" y="394" width="208" height="60" rx="10" fill="#1c1d22" stroke="rgba(255,255,255,0.07)"/>
     <text x="74" y="416" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">Everything in one place</text>
-    <text x="74" y="434" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">Notes · Apps · Tools · Media</text>
+    <text x="74" y="434" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">Notes · Shots · PDF · Tools</text>
     <text x="74" y="447" fill="#5c5c66" font-family="Segoe UI, Inter, sans-serif" font-size="10">Drag any tab out to float</text>
 
     <!-- Tab Bar -->
