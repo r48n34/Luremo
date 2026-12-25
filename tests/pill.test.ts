@@ -51,8 +51,8 @@ import {
 test("pill config defaults without visualizer and normalizes legacy configs safely", () => {
   const defaults = defaultPillConfig();
   expect(defaults.enabled).toBe(false);
-  expect(defaults.items.clock).toBe(true);
-  expect(defaults.items.weather).toBe(true);
+  expect(defaults.items.clock).toBe(false);
+  expect(defaults.items.weather).toBe(false);
   expect(defaults.items.cpu).toBe(true);
   expect(defaults.items.gpu).toBe(true);
   expect(defaults.items.memory).toBe(true);
@@ -225,7 +225,7 @@ test("item ordering helpers support presets, drag reorder, and auto-pairing", ()
   ]);
 
   // Weather first -> Time -> CPU/GPU stack -> RAM/Upload stack
-  const items = defaultPillConfig().items;
+  const items = { ...defaultPillConfig().items, clock: true, weather: true };
   const slots = buildOrderedPillSlots(items, weatherFirst!.order);
   expect(slots).toEqual([
     { kind: "single", id: "weather" },

@@ -25,23 +25,25 @@ pub fn launch_app(
 #[tauri::command]
 pub async fn installed_apps(window: tauri::WebviewWindow) -> Result<Vec<(String, String)>, String> {
     crate::require_main_window(&window)?;
-    Ok(tauri::async_runtime::spawn_blocking(|| {
+    tauri::async_runtime::spawn_blocking(|| {
         let mut apps = Vec::new();
         let mut roots = Vec::new();
-        for key in ["ProgramData", "APPDATA"] {
-            if let Some(root) = std::env::var_os(key) {
-                roots.push(Path::new(&root).join(r"Microsoft\Windows\Start Menu\Programs"));
+        if cfg!(windows) {
+            for key in ["ProgramData", "APPDATA"] {
+                if let Some(root) = std::env::var_os(key) {
+                    roots.push(Path::new(&root).join(r"Microsoft\Windows\Start Menu\Programs"));
+                }
             }
         }
         if cfg!(target_os = "macos") {
             roots.push("/Applications".into());
         }
         for root in roots {
-            for item in walkdir::WalkDir::new(root)
-                .max_depth(6)
-                .into_iter()
-                .flatten()
-            {
+            let mut iter = walkdir::WalkDir::new(root).max_depth(6).into_iter();
+            while let Some(entry) = iter.next() {
+                let Ok(item) = entry else {
+                    continue;
+                };
                 let p = item.path();
                 let ext = p
                     .extension()
@@ -53,6 +55,9 @@ pub async fn installed_apps(window: tauri::WebviewWindow) -> Result<Vec<(String,
                     if !name.to_lowercase().contains("uninstall") {
                         apps.push((name.to_string(), p.display().to_string()));
                     }
+                    if ext == "app" && item.file_type().is_dir() {
+                        iter.skip_current_dir();
+                    }
                 }
             }
         }
@@ -60,7 +65,7 @@ pub async fn installed_apps(window: tauri::WebviewWindow) -> Result<Vec<(String,
         apps
     })
     .await
-    .unwrap_or_default())
+    .map_err(|_| "Failed to scan installed applications".to_string())
 }
 
 #[cfg(windows)]

@@ -560,9 +560,9 @@ fn default_pill_item_order() -> Vec<PillItemId> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PillItems {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub clock: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub weather: bool,
     #[serde(default = "default_true")]
     pub cpu: bool,
@@ -587,8 +587,8 @@ pub struct PillItems {
 impl Default for PillItems {
     fn default() -> Self {
         Self {
-            clock: true,
-            weather: true,
+            clock: false,
+            weather: false,
             cpu: true,
             gpu: true,
             memory: true,

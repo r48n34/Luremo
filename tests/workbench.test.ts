@@ -1,11 +1,15 @@
 import { expect, test } from "bun:test";
 import {
   addProjectRoot,
+  assignRootGroup,
   clampDelaySecs,
+  createRootGroup,
   extractLegacyProfileRoots,
   filterProfiles,
   findTerminalUrls,
   getPaneSteps,
+  getRootGroupId,
+  hasRootGroupName,
   isAbsolutePath,
   isLegacyAbsoluteCwd,
   isRootPinned,
@@ -16,22 +20,29 @@ import {
   moveProjectRootInSection,
   nextRun,
   normalizeProfiles,
+  normalizeRootGroupMap,
+  normalizeRootGroups,
   normalizeRootPath,
   parseEnvText,
+  partitionRootsByGroup,
   pathBaseName,
   pathParentLabel,
   profileHasLegacyAbsoluteCwd,
   removeProjectRoot,
+  removeRootGroupById,
+  renameRootGroupById,
   reorderProjectRoots,
   resolvePaneCwd,
   resolveRootDropSlot,
   resolveShell,
   resolveWorkingDirectory,
+  setRootGroupCollapsedById,
   sortProfilesPinnedFirst,
   sortRootsPinnedFirst,
   stepsToCommandText,
   togglePinnedRoot,
   toggleProfilePinned,
+  toggleRootGroupCollapsedById,
   toTerminalPayload,
   uniquePaths,
   type Job,
@@ -1117,4 +1128,145 @@ test("findTerminalUrls detects http/https URLs and trims trailing punctuation", 
   expect(isTerminalLinkClick({ button: 0, ctrlKey: false, metaKey: true })).toBe(true);
   expect(isTerminalLinkClick({ button: 0, ctrlKey: false, metaKey: false })).toBe(false);
   expect(isTerminalLinkClick({ button: 2, ctrlKey: true, metaKey: false })).toBe(false);
+});
+
+test("terminal directory groups normalize, manage membership, collapse, delete safely, and partition", () => {
+  const normalized = normalizeRootGroups([
+    { id: "g1", name: "  Work  " },
+    { id: "g1", name: "Duplicate" },
+    { id: "g2", name: "   " },
+    { id: "g3", name: "Personal", collapsed: true },
+    null,
+    { name: "Missing id" },
+  ]);
+  expect(normalized).toEqual([
+    { id: "g1", name: "Work" },
+    { id: "g3", name: "Personal", collapsed: true },
+  ]);
+
+  const validIds = new Set(normalized.map((g) => g.id));
+  expect(
+    normalizeRootGroupMap(
+      {
+        "D:/Work/API/": "g1",
+        "d:\\personal\\notes": "g3",
+        "D:\\Stale": "deleted-group",
+        "D:\\Bad": 123,
+      },
+      validIds,
+    ),
+  ).toEqual({
+    "d:\\work\\api": "g1",
+    "d:\\personal\\notes": "g3",
+  });
+
+  // Create, rename, and ignore blank names
+  const created = createRootGroup(normalized, "  Sandbox ", "g4");
+  expect(created.group).toEqual({ id: "g4", name: "Sandbox" });
+  expect(createRootGroup(created.groups, "   ").group).toBeNull();
+
+  const renamed = renameRootGroupById(created.groups, "g4", "Experiments");
+  expect(renamed.find((g) => g.id === "g4")?.name).toBe("Experiments");
+  expect(renameRootGroupById(renamed, "g4", "  ").find((g) => g.id === "g4")?.name).toBe(
+    "Experiments",
+  );
+
+  // Toggle and set collapsed state
+  const toggled = toggleRootGroupCollapsedById(renamed, "g1");
+  expect(toggled.find((g) => g.id === "g1")?.collapsed).toBe(true);
+  const expanded = setRootGroupCollapsedById(toggled, "g1", false);
+  expect(expanded.find((g) => g.id === "g1")?.collapsed).toBeUndefined();
+
+  // Assign & resolve case-insensitively on Windows paths
+  let map = assignRootGroup({}, "D:\\Work\\API\\", "g1");
+  map = assignRootGroup(map, "D:\\Work\\Web", "g1");
+  map = assignRootGroup(map, "D:\\Personal\\Blog", "g3");
+  expect(getRootGroupId(map, expanded, "d:/work/api")).toBe("g1");
+  expect(getRootGroupId(map, expanded, "D:\\Ungrouped")).toBeNull();
+
+  const roots = ["D:\\Work\\API", "D:\\Loose", "D:\\Work\\Web", "D:\\Personal\\Blog"];
+  const part = partitionRootsByGroup(roots, expanded, map);
+  expect(part.grouped.map((entry) => [entry.group.id, entry.roots])).toEqual([
+    ["g1", ["D:\\Work\\API", "D:\\Work\\Web"]],
+    ["g3", ["D:\\Personal\\Blog"]],
+    ["g4", []],
+  ]);
+  expect(part.ungrouped).toEqual(["D:\\Loose"]);
+
+  // Unassign a single root
+  map = assignRootGroup(map, "d:/work/web", null);
+  expect(getRootGroupId(map, expanded, "D:\\Work\\Web")).toBeNull();
+
+  // Deleting a group keeps directories (drops their group mapping only)
+  const deleted = removeRootGroupById(expanded, map, "g1");
+  expect(deleted.groups.map((g) => g.id)).toEqual(["g3", "g4"]);
+  expect(deleted.groupMap).toEqual({ "d:\\personal\\blog": "g3" });
+  expect(roots).toEqual(["D:\\Work\\API", "D:\\Loose", "D:\\Work\\Web", "D:\\Personal\\Blog"]);
+
+  // Duplicate group names are rejected case-insensitively while self-case rename is allowed
+  expect(hasRootGroupName(expanded, "  work ")).toBe(true);
+  expect(hasRootGroupName(expanded, "WORK", "g1")).toBe(false);
+  expect(createRootGroup(expanded, "work", "dup").group).toBeNull();
+  expect(renameRootGroupById(expanded, "g3", "work")).toBe(expanded);
+  expect(renameRootGroupById(expanded, "g3", "PERSONAL").find((g) => g.id === "g3")?.name).toBe(
+    "PERSONAL",
+  );
+
+  // No-ops preserve exact object/array references to avoid redundant renders & storage writes
+  expect(renameRootGroupById(expanded, "g1", "Work")).toBe(expanded);
+  expect(setRootGroupCollapsedById(expanded, "g1", false)).toBe(expanded);
+  expect(setRootGroupCollapsedById(expanded, "g3", true)).toBe(expanded);
+  expect(assignRootGroup(map, "D:\\Personal\\Blog", "g3")).toBe(map);
+  expect(assignRootGroup(map, "D:\\Ungrouped", null)).toBe(map);
+  const noopDelete = removeRootGroupById(expanded, map, "missing");
+  expect(noopDelete.groups).toBe(expanded);
+  expect(noopDelete.groupMap).toBe(map);
+
+  // Extra metadata properties on group objects are preserved when toggling collapsed state
+  const withMeta = [{ id: "m1", name: "Meta", collapsed: true, extra: "keep" } as never];
+  const expandedMeta = setRootGroupCollapsedById(withMeta, "m1", false) as unknown as Record<
+    string,
+    unknown
+  >[];
+  expect(expandedMeta[0]).toEqual({ id: "m1", name: "Meta", extra: "keep" });
+
+  // Prototype-key safety for group lookup
+  expect(getRootGroupId({}, expanded, "toString")).toBeNull();
+
+  // Group-aware Alt+Up/Down reordering stays inside the directory's own group or ungrouped section
+  const groupedRoots = ["D:\\G1A", "D:\\U1", "D:\\G1B", "D:\\G2A", "D:\\U2", "D:\\P1"];
+  const pinned = ["D:\\P1"];
+  const gMap = {
+    "d:\\g1a": "g1",
+    "d:\\g1b": "g1",
+    "d:\\g2a": "g3",
+  };
+  const movedInG1 = moveProjectRootInSection(groupedRoots, pinned, "D:\\G1A", 1, expanded, gMap);
+  expect(
+    partitionRootsByGroup(
+      movedInG1.filter((r) => r !== "D:\\P1"),
+      expanded,
+      gMap,
+    ).grouped[0].roots,
+  ).toEqual(["D:\\G1B", "D:\\G1A"]);
+  // Moving last item in g1 down is a no-op (does not cross into g3 or ungrouped)
+  expect(moveProjectRootInSection(groupedRoots, pinned, "D:\\G1B", 1, expanded, gMap)).toBe(
+    groupedRoots,
+  );
+  // Moving ungrouped item up skips grouped rows and swaps within ungrouped only
+  const movedUngrouped = moveProjectRootInSection(
+    groupedRoots,
+    pinned,
+    "D:\\U2",
+    -1,
+    expanded,
+    gMap,
+  );
+  expect(
+    partitionRootsByGroup(
+      movedUngrouped.filter((r) => r !== "D:\\P1"),
+      expanded,
+      gMap,
+    ).ungrouped,
+  ).toEqual(["D:\\U2", "D:\\U1"]);
 });

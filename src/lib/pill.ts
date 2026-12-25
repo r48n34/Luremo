@@ -556,8 +556,8 @@ export function matchPillOrderPreset(order: readonly PillItemId[]): string | nul
 
 export function defaultPillItems(): PillItems {
   return {
-    clock: true,
-    weather: true,
+    clock: false,
+    weather: false,
     cpu: true,
     gpu: true,
     memory: true,

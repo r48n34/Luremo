@@ -2,25 +2,57 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex, OnceLock,
+    },
     time::UNIX_EPOCH,
 };
 
 const ICON_SIZE: u32 = 64;
 const MAX_BATCH_PATHS: usize = 64;
 const MAX_CACHE_ENTRIES: usize = 512;
+const EVICT_BATCH: usize = 64;
 const MAX_BITMAP_DIM: u32 = 1024;
 
 #[derive(Clone)]
 struct CacheEntry {
     modified: Option<u128>,
     data_url: Option<String>,
+    last_used: u64,
 }
 
 static ICON_CACHE: OnceLock<Mutex<HashMap<String, CacheEntry>>> = OnceLock::new();
+static ACCESS_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn next_access_seq() -> u64 {
+    ACCESS_SEQ.fetch_add(1, Ordering::Relaxed)
+}
 
 fn cache() -> &'static Mutex<HashMap<String, CacheEntry>> {
     ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn insert_cache_entry(
+    map: &mut HashMap<String, CacheEntry>,
+    key: String,
+    entry: CacheEntry,
+    max_entries: usize,
+    evict_batch: usize,
+) {
+    if max_entries == 0 {
+        return;
+    }
+    if !map.contains_key(&key) && map.len() >= max_entries {
+        let remove_count = evict_batch.max(1).min(map.len());
+        let mut by_age: Vec<(String, u64)> =
+            map.iter().map(|(k, v)| (k.clone(), v.last_used)).collect();
+        by_age.sort_unstable_by_key(|(_, seq)| *seq);
+        for (old_key, _) in by_age.into_iter().take(remove_count) {
+            map.remove(&old_key);
+        }
+    }
+    map.insert(key, entry);
 }
 
 pub fn is_unc_or_device_path(raw: &str) -> bool {
@@ -68,7 +100,7 @@ pub fn clear_cache() {
     }
 }
 
-fn extract_icon_cached(path_str: &str) -> Option<String> {
+fn extract_icon_cached(path_str: &str, extractor: Option<&IconExtractor>) -> Option<String> {
     let path = Path::new(path_str);
     if !is_allowed_app_path(path) {
         return None;
@@ -77,34 +109,48 @@ fn extract_icon_cached(path_str: &str) -> Option<String> {
     let key = cache_key(path_str);
     let modified = file_modified_nanos(path);
 
-    if let Ok(guard) = cache().lock() {
-        if let Some(entry) = guard.get(&key) {
+    if let Ok(mut guard) = cache().lock() {
+        if let Some(entry) = guard.get_mut(&key) {
             if entry.modified == modified {
+                entry.last_used = next_access_seq();
                 return entry.data_url.clone();
             }
         }
     }
 
-    let extracted = extract_icon_data_url(path);
+    let extracted = match extractor {
+        Some(ext) => extract_icon_data_url_with(path, ext),
+        None => extract_icon_data_url(path),
+    };
 
     if let Ok(mut guard) = cache().lock() {
-        if !guard.contains_key(&key) && guard.len() >= MAX_CACHE_ENTRIES {
-            guard.clear();
-        }
-        guard.insert(
+        insert_cache_entry(
+            &mut guard,
             key,
             CacheEntry {
                 modified,
                 data_url: extracted.clone(),
+                last_used: next_access_seq(),
             },
+            MAX_CACHE_ENTRIES,
+            EVICT_BATCH,
         );
     }
 
     extracted
 }
 
+fn extract_icon_data_url_with(path: &Path, extractor: &IconExtractor) -> Option<String> {
+    let (rgba, width, height) = extractor.extract_rgba(path)?;
+    rgba_to_png_data_url(rgba, width, height)
+}
+
 fn extract_icon_data_url(path: &Path) -> Option<String> {
     let (rgba, width, height) = extract_rgba(path)?;
+    rgba_to_png_data_url(rgba, width, height)
+}
+
+fn rgba_to_png_data_url(rgba: Vec<u8>, width: u32, height: u32) -> Option<String> {
     if width == 0 || height == 0 || width > MAX_BITMAP_DIM || height > MAX_BITMAP_DIM {
         return None;
     }
@@ -186,7 +232,8 @@ fn downsample_rgba(src: &[u8], src_w: u32, src_h: u32, max_dim: u32) -> (Vec<u8>
 }
 
 #[cfg(windows)]
-fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+mod win_extractor {
+    use super::*;
     use std::os::windows::ffi::OsStrExt;
     use windows::{
         core::{Interface, PCWSTR},
@@ -538,34 +585,65 @@ fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
         None
     }
 
-    let _com = ComGuard::init();
-    let wide = to_wide_null(path);
-
-    let hdc = unsafe { CreateCompatibleDC(None) };
-    if hdc.is_invalid() {
-        return None;
+    pub struct IconExtractor {
+        _com: ComGuard,
+        dc: DcGuard,
     }
-    let _dc_guard = DcGuard(hdc);
 
-    let is_lnk = path
-        .extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-
-    if is_lnk {
-        if let Some(img) = resolve_shortcut_icon(hdc, &wide) {
-            return Some(img);
+    impl IconExtractor {
+        pub fn new() -> Option<Self> {
+            let com = ComGuard::init();
+            let hdc = unsafe { CreateCompatibleDC(None) };
+            if hdc.is_invalid() {
+                return None;
+            }
+            Some(Self {
+                _com: com,
+                dc: DcGuard(hdc),
+            })
         }
-    } else if let Some(img) = extract_via_private_extract_icons(hdc, &wide, 0) {
-        return Some(img);
-    }
 
-    extract_via_shell_item(hdc, &wide).or_else(|| extract_via_shgetfileinfo(hdc, &wide))
+        pub fn extract_rgba(&self, path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+            let wide = to_wide_null(path);
+            let hdc = self.dc.0;
+
+            let is_lnk = path
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+
+            if is_lnk {
+                if let Some(img) = resolve_shortcut_icon(hdc, &wide) {
+                    return Some(img);
+                }
+            } else if let Some(img) = extract_via_private_extract_icons(hdc, &wide, 0) {
+                return Some(img);
+            }
+
+            extract_via_shell_item(hdc, &wide).or_else(|| extract_via_shgetfileinfo(hdc, &wide))
+        }
+    }
 }
 
+#[cfg(windows)]
+use win_extractor::IconExtractor;
+
 #[cfg(not(windows))]
-fn extract_rgba(_path: &Path) -> Option<(Vec<u8>, u32, u32)> {
-    None
+struct IconExtractor;
+
+#[cfg(not(windows))]
+impl IconExtractor {
+    fn new() -> Option<Self> {
+        Some(Self)
+    }
+
+    fn extract_rgba(&self, _path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+        None
+    }
+}
+
+fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+    IconExtractor::new()?.extract_rgba(path)
 }
 
 #[tauri::command]
@@ -575,6 +653,7 @@ pub async fn app_icons(
 ) -> Result<HashMap<String, String>, String> {
     crate::require_main_window(&window)?;
     Ok(tauri::async_runtime::spawn_blocking(move || {
+        let extractor = IconExtractor::new();
         let mut out = HashMap::new();
         let mut seen = HashSet::new();
         for raw in paths.into_iter().take(MAX_BATCH_PATHS) {
@@ -582,7 +661,7 @@ pub async fn app_icons(
             if !seen.insert(key) {
                 continue;
             }
-            if let Some(data_url) = extract_icon_cached(&raw) {
+            if let Some(data_url) = extract_icon_cached(&raw, extractor.as_ref()) {
                 out.insert(raw, data_url);
             }
         }
@@ -613,11 +692,49 @@ mod tests {
         let txt = dir.path().join("notes.txt");
         std::fs::write(&txt, "hi").expect("write");
         assert!(!is_allowed_app_path(&txt));
-        assert!(extract_icon_cached(&txt.to_string_lossy()).is_none());
+        assert!(extract_icon_cached(&txt.to_string_lossy(), None).is_none());
         assert!(is_unc_or_device_path(r"\\server\share\app.exe"));
         assert!(is_unc_or_device_path(r"\\?\UNC\server\share\app.exe"));
         assert!(is_unc_or_device_path("//server/share/app.exe"));
         assert!(!is_allowed_app_path(Path::new(r"\\server\share\app.exe")));
+    }
+
+    #[test]
+    fn normalizes_cache_keys() {
+        if cfg!(windows) {
+            assert_eq!(
+                cache_key("  C:/Program Files/App/App.EXE "),
+                r"c:\program files\app\app.exe"
+            );
+        } else {
+            assert_eq!(
+                cache_key("  /Applications/Test.app  "),
+                "/Applications/Test.app"
+            );
+        }
+    }
+
+    #[test]
+    fn lru_eviction_removes_oldest_entries_only() {
+        let mut map = HashMap::new();
+        let make = |seq: u64, url: &str| CacheEntry {
+            modified: None,
+            data_url: Some(url.to_string()),
+            last_used: seq,
+        };
+        insert_cache_entry(&mut map, "a".into(), make(1, "1"), 3, 2);
+        insert_cache_entry(&mut map, "b".into(), make(2, "2"), 3, 2);
+        insert_cache_entry(&mut map, "c".into(), make(3, "3"), 3, 2);
+        // Simulate touching "a" so "b" and "c" become the oldest two.
+        if let Some(entry) = map.get_mut("a") {
+            entry.last_used = 10;
+        }
+        insert_cache_entry(&mut map, "d".into(), make(11, "4"), 3, 2);
+        assert_eq!(map.len(), 2);
+        assert!(map.contains_key("a"));
+        assert!(map.contains_key("d"));
+        assert!(!map.contains_key("b"));
+        assert!(!map.contains_key("c"));
     }
 
     #[cfg(windows)]

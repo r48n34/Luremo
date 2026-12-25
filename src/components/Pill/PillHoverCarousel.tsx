@@ -182,7 +182,7 @@ export function PillHoverCarousel({
           </div>
           <span className="pill-panel-sub">
             {activeId === "monitor"
-              ? `${formatPillTime(now, config.use24Hour)} · ${formatPillDate(now)}`
+              ? `${formatPillTime(now, config.use24Hour)} · ${formatPillDate(now)}${stats ? ` · Up ${formatPillUptime(stats.uptime)}` : ""}`
               : activeId === "media" && media?.active
                 ? media.isPlaying
                   ? "Playing now"
@@ -224,9 +224,11 @@ export function PillHoverCarousel({
           <div className="pill-sq-monitor">
             <div className="pill-sq-kpi-grid">
               <div className="pill-sq-kpi">
-                <span className="pill-sq-label" style={{ color: "var(--pill-cpu)" }}>
-                  CPU
-                </span>
+                <div className="pill-sq-kpi-head">
+                  <span className="pill-sq-label" style={{ color: "var(--pill-cpu)" }}>
+                    CPU
+                  </span>
+                </div>
                 <strong className="pill-sq-value">
                   {stats ? `${Math.round(stats.cpu)}%` : "—"}
                 </strong>
@@ -259,9 +261,11 @@ export function PillHoverCarousel({
               </div>
 
               <div className="pill-sq-kpi">
-                <span className="pill-sq-label" style={{ color: "var(--pill-gpu)" }}>
-                  GPU
-                </span>
+                <div className="pill-sq-kpi-head">
+                  <span className="pill-sq-label" style={{ color: "var(--pill-gpu)" }}>
+                    GPU
+                  </span>
+                </div>
                 <strong className="pill-sq-value">
                   {gpuPct !== null ? `${Math.round(gpuPct)}%` : "—"}
                 </strong>
@@ -316,10 +320,10 @@ export function PillHoverCarousel({
                   </div>
                 );
               })}
-              {stats && (
+              {fixedDisks.length === 0 && (
                 <div className="pill-sq-kv-row">
-                  <span className="pill-sq-kv-key">System uptime</span>
-                  <span className="pill-sq-kv-val">{formatPillUptime(stats.uptime)}</span>
+                  <span className="pill-sq-kv-key">Storage</span>
+                  <span className="pill-sq-kv-val">No fixed drives reported</span>
                 </div>
               )}
             </div>

@@ -1388,7 +1388,8 @@ mod tests {
 
         let initial = mgr.get_pill_config().unwrap();
         assert!(!initial.enabled);
-        assert!(initial.items.clock);
+        assert!(!initial.items.clock);
+        assert!(!initial.items.weather);
         assert!(!initial.items.storage);
 
         let mut updated = initial.clone();

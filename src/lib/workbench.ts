@@ -10,6 +10,7 @@ import {
   Gauge,
   Wrench,
 } from "lucide-react";
+import { normalizeShortcuts } from "./apps";
 
 export const tools = [
   { id: "apps", name: "Applications", icon: AppWindow },
@@ -23,6 +24,11 @@ export const tools = [
 ] as const;
 export type Tool = (typeof tools)[number]["id"];
 export type Shortcut = { id: string; name: string; path: string };
+export type RootGroup = {
+  id: string;
+  name: string;
+  collapsed?: boolean;
+};
 export type CommandAction = "run" | "type";
 export type ExecutionMode = "sequential" | "continue";
 export type StartProfileOptions = {
@@ -395,6 +401,190 @@ export function removeProjectRoot(roots: readonly string[], path: string): strin
   return roots.filter((r) => rootKey(r) !== key);
 }
 
+export function normalizeRootGroups(raw: unknown): RootGroup[] {
+  if (!Array.isArray(raw)) return [];
+  const out: RootGroup[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const g = item as Partial<RootGroup>;
+    if (typeof g.id !== "string" || !g.id.trim()) continue;
+    if (typeof g.name !== "string") continue;
+    const name = g.name.trim();
+    if (!name) continue;
+    if (seenIds.has(g.id)) continue;
+    seenIds.add(g.id);
+    out.push({
+      id: g.id,
+      name,
+      ...(g.collapsed ? { collapsed: true } : {}),
+    });
+  }
+  return out;
+}
+
+export function normalizeRootGroupMap(
+  raw: unknown,
+  validGroupIds?: ReadonlySet<string>,
+): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v !== "string" || !v) continue;
+    if (validGroupIds && !validGroupIds.has(v)) continue;
+    const normKey = rootKey(k);
+    if (!normKey) continue;
+    out[normKey] = v;
+  }
+  return out;
+}
+
+export function hasRootGroupName(
+  groups: readonly RootGroup[],
+  rawName: string,
+  excludeId?: string,
+): boolean {
+  const target = rawName.trim().toLowerCase();
+  if (!target) return false;
+  return groups.some((g) => g.id !== excludeId && g.name.trim().toLowerCase() === target);
+}
+
+export function createRootGroup(
+  groups: readonly RootGroup[],
+  rawName: string,
+  id = crypto.randomUUID(),
+): { groups: RootGroup[]; group: RootGroup | null } {
+  const name = rawName.trim();
+  if (!name || hasRootGroupName(groups, name)) return { groups: groups as RootGroup[], group: null };
+  const group: RootGroup = { id, name };
+  return { groups: [...groups, group], group };
+}
+
+export function renameRootGroupById(
+  groups: readonly RootGroup[],
+  id: string,
+  rawName: string,
+): RootGroup[] {
+  const name = rawName.trim();
+  if (!name) return groups as RootGroup[];
+  const idx = groups.findIndex((g) => g.id === id);
+  if (idx === -1) return groups as RootGroup[];
+  if (groups[idx].name === name) return groups as RootGroup[];
+  if (hasRootGroupName(groups, name, id)) return groups as RootGroup[];
+  return groups.map((g, i) => (i === idx ? { ...g, name } : g));
+}
+
+export function removeRootGroupById(
+  groups: readonly RootGroup[],
+  groupMap: Readonly<Record<string, string>>,
+  id: string,
+): { groups: RootGroup[]; groupMap: Record<string, string> } {
+  const hasGroup = groups.some((g) => g.id === id);
+  let removedFromMap = false;
+  const nextMap: Record<string, string> = {};
+  for (const [k, v] of Object.entries(groupMap)) {
+    if (v === id) {
+      removedFromMap = true;
+    } else {
+      nextMap[k] = v;
+    }
+  }
+  if (!hasGroup && !removedFromMap) {
+    return { groups: groups as RootGroup[], groupMap: groupMap as Record<string, string> };
+  }
+  return {
+    groups: hasGroup ? groups.filter((g) => g.id !== id) : (groups as RootGroup[]),
+    groupMap: removedFromMap ? nextMap : (groupMap as Record<string, string>),
+  };
+}
+
+export function assignRootGroup(
+  groupMap: Readonly<Record<string, string>>,
+  path: string,
+  groupId: string | null,
+): Record<string, string> {
+  const key = rootKey(path);
+  if (!key) return groupMap as Record<string, string>;
+  const current = Object.prototype.hasOwnProperty.call(groupMap, key) ? groupMap[key] : undefined;
+  if (!groupId) {
+    if (current === undefined) return groupMap as Record<string, string>;
+    const next = { ...groupMap };
+    delete next[key];
+    return next;
+  }
+  if (current === groupId) return groupMap as Record<string, string>;
+  return { ...groupMap, [key]: groupId };
+}
+
+export function getRootGroupId(
+  groupMap: Readonly<Record<string, string>>,
+  groups: readonly RootGroup[],
+  path: string,
+): string | null {
+  const key = rootKey(path);
+  if (!key) return null;
+  const id = Object.prototype.hasOwnProperty.call(groupMap, key) ? groupMap[key] : undefined;
+  if (!id) return null;
+  return groups.some((g) => g.id === id) ? id : null;
+}
+
+export function toggleRootGroupCollapsedById(
+  groups: readonly RootGroup[],
+  id: string,
+): RootGroup[] {
+  const idx = groups.findIndex((g) => g.id === id);
+  if (idx === -1) return groups as RootGroup[];
+  return groups.map((g, i) => {
+    if (i !== idx) return g;
+    if (!g.collapsed) return { ...g, collapsed: true };
+    const { collapsed: _, ...rest } = g;
+    return rest;
+  });
+}
+
+export function setRootGroupCollapsedById(
+  groups: readonly RootGroup[],
+  id: string,
+  collapsed: boolean,
+): RootGroup[] {
+  const idx = groups.findIndex((g) => g.id === id);
+  if (idx === -1) return groups as RootGroup[];
+  const target = groups[idx];
+  if (Boolean(target.collapsed) === collapsed) return groups as RootGroup[];
+  return groups.map((g, i) => {
+    if (i !== idx) return g;
+    if (collapsed) return { ...g, collapsed: true };
+    const { collapsed: _, ...rest } = g;
+    return rest;
+  });
+}
+
+export function partitionRootsByGroup(
+  roots: readonly string[],
+  groups: readonly RootGroup[],
+  groupMap: Readonly<Record<string, string>>,
+): {
+  grouped: { group: RootGroup; roots: string[] }[];
+  ungrouped: string[];
+} {
+  const buckets = new Map<string, string[]>();
+  for (const g of groups) buckets.set(g.id, []);
+  const ungrouped: string[] = [];
+  for (const root of roots) {
+    const key = rootKey(root);
+    const gid = key && Object.prototype.hasOwnProperty.call(groupMap, key) ? groupMap[key] : null;
+    if (gid && buckets.has(gid)) {
+      buckets.get(gid)!.push(root);
+    } else {
+      ungrouped.push(root);
+    }
+  }
+  return {
+    grouped: groups.map((group) => ({ group, roots: buckets.get(group.id) ?? [] })),
+    ungrouped,
+  };
+}
+
 export function isRootPinned(pinned: readonly string[], path: string): boolean {
   const key = rootKey(path);
   if (!key) return false;
@@ -473,15 +663,25 @@ export function moveProjectRootInSection(
   pinned: readonly string[],
   path: string,
   delta: -1 | 1,
+  groups?: readonly RootGroup[],
+  groupMap?: Readonly<Record<string, string>>,
 ): string[] {
   const key = rootKey(path);
   const ordered = sortRootsPinnedFirst(roots, pinned);
   const pinnedSet = new Set(pinned.map((p) => rootKey(p)).filter(Boolean));
   const inPinned = pinnedSet.has(key);
-  const section = ordered.filter((r) => pinnedSet.has(rootKey(r)) === inPinned);
+  let section: string[];
+  if (inPinned || !groups || !groupMap) {
+    section = ordered.filter((r) => pinnedSet.has(rootKey(r)) === inPinned);
+  } else {
+    const targetGroupId = getRootGroupId(groupMap, groups, path);
+    section = ordered.filter(
+      (r) => !pinnedSet.has(rootKey(r)) && getRootGroupId(groupMap, groups, r) === targetGroupId,
+    );
+  }
   const idx = section.findIndex((r) => rootKey(r) === key);
   const targetIdx = idx + delta;
-  if (idx === -1 || targetIdx < 0 || targetIdx >= section.length) return [...roots];
+  if (idx === -1 || targetIdx < 0 || targetIdx >= section.length) return roots as string[];
   const target = section[targetIdx];
   return reorderProjectRoots(ordered, path, target, delta < 0 ? "before" : "after");
 }
@@ -719,7 +919,7 @@ export function useWorkbench(
   select: (tool: Tool) => void,
   notify: (kind: "error" | "info" | "success", text: string) => void,
 ) {
-  const [apps, setApps] = useLocal<Shortcut[]>("apps", []);
+  const [apps, setApps] = useLocal<Shortcut[]>("apps", [], normalizeShortcuts);
   const [profiles, setProfiles] = useLocal<Profile[]>("profiles", [], normalizeProfiles);
   const orderedProfiles = useMemo(() => sortProfilesPinnedFirst(profiles), [profiles]);
   const togglePinProfile = useCallback(
@@ -745,6 +945,20 @@ export function useWorkbench(
     [],
     normalizeStoredRoots,
   );
+  const [rootGroups, setRootGroups] = useLocal<RootGroup[]>(
+    "terminalRootGroups",
+    [],
+    normalizeRootGroups,
+  );
+  const [rawRootGroupMap, setRawRootGroupMap] = useLocal<Record<string, string>>(
+    "terminalRootGroupMap",
+    {},
+    (value) => normalizeRootGroupMap(value),
+  );
+  const rootGroupMap = useMemo(() => {
+    const validIds = new Set(rootGroups.map((g) => g.id));
+    return normalizeRootGroupMap(rawRootGroupMap, validIds);
+  }, [rawRootGroupMap, rootGroups]);
   const [rawSelectedRoot, setRawSelectedRoot] = useLocal<string>(
     "terminalSelectedRoot",
     "",
@@ -752,9 +966,13 @@ export function useWorkbench(
   );
   const rootsRef = useRef(roots);
   const pinnedRootsRef = useRef(pinnedRoots);
+  const rootGroupsRef = useRef(rootGroups);
+  const rootGroupMapRef = useRef(rootGroupMap);
   const selectedRootRef = useRef(rawSelectedRoot);
   rootsRef.current = roots;
   pinnedRootsRef.current = pinnedRoots;
+  rootGroupsRef.current = rootGroups;
+  rootGroupMapRef.current = rootGroupMap;
   selectedRootRef.current = rawSelectedRoot;
   useEffect(() => {
     safeWriteLocal("rbox.terminalRoots", roots);
@@ -774,18 +992,40 @@ export function useWorkbench(
     },
     [setRawSelectedRoot],
   );
+  const applyRootGroupChange = useCallback(
+    (path: string, groupId: string | null) => {
+      const validGroup =
+        groupId && rootGroupsRef.current.some((g) => g.id === groupId) ? groupId : null;
+      const nextMap = assignRootGroup(rootGroupMapRef.current, path, validGroup);
+      if (nextMap !== rootGroupMapRef.current) {
+        rootGroupMapRef.current = nextMap;
+        setRawRootGroupMap(nextMap);
+      }
+      if (validGroup) {
+        setRootGroups((prev) => {
+          const next = setRootGroupCollapsedById(prev, validGroup, false);
+          rootGroupsRef.current = next;
+          return next;
+        });
+      }
+    },
+    [setRawRootGroupMap, setRootGroups],
+  );
   const addRoot = useCallback(
-    (rawPath: string) => {
+    (rawPath: string, groupId?: string | null) => {
       const res = addProjectRoot(rootsRef.current, rawPath);
       rootsRef.current = res.roots;
       setRoots(res.roots);
       if (res.path) {
         selectedRootRef.current = res.path;
         setRawSelectedRoot(res.path);
+        if (groupId !== undefined) {
+          applyRootGroupChange(res.path, groupId);
+        }
       }
       return res.path;
     },
-    [setRawSelectedRoot],
+    [applyRootGroupChange, setRawSelectedRoot],
   );
   const removeRoot = useCallback(
     (path: string) => {
@@ -795,6 +1035,11 @@ export function useWorkbench(
       const nextPinned = removeProjectRoot(pinnedRootsRef.current, path);
       pinnedRootsRef.current = nextPinned;
       setPinnedRoots(nextPinned);
+      const nextMap = assignRootGroup(rootGroupMapRef.current, path, null);
+      if (nextMap !== rootGroupMapRef.current) {
+        rootGroupMapRef.current = nextMap;
+        setRawRootGroupMap(nextMap);
+      }
       if (rootKey(selectedRootRef.current) === rootKey(path)) {
         const nextOrdered = sortRootsPinnedFirst(next, nextPinned);
         const fallback = nextOrdered[0] ?? "";
@@ -802,7 +1047,88 @@ export function useWorkbench(
         setRawSelectedRoot(fallback);
       }
     },
-    [setPinnedRoots, setRawSelectedRoot],
+    [setPinnedRoots, setRawRootGroupMap, setRawSelectedRoot],
+  );
+  const addRootGroup = useCallback(
+    (rawName: string) => {
+      const res = createRootGroup(rootGroupsRef.current, rawName);
+      if (!res.group) return null;
+      rootGroupsRef.current = res.groups;
+      setRootGroups(res.groups);
+      return res.group;
+    },
+    [setRootGroups],
+  );
+  const renameRootGroup = useCallback(
+    (id: string, rawName: string) => {
+      setRootGroups((prev) => {
+        const next = renameRootGroupById(prev, id, rawName);
+        rootGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setRootGroups],
+  );
+  const removeRootGroup = useCallback(
+    (id: string) => {
+      const res = removeRootGroupById(rootGroupsRef.current, rootGroupMapRef.current, id);
+      if (res.groups !== rootGroupsRef.current) {
+        rootGroupsRef.current = res.groups;
+        setRootGroups(res.groups);
+      }
+      if (res.groupMap !== rootGroupMapRef.current) {
+        rootGroupMapRef.current = res.groupMap;
+        setRawRootGroupMap(res.groupMap);
+      }
+    },
+    [setRawRootGroupMap, setRootGroups],
+  );
+  const toggleRootGroup = useCallback(
+    (id: string) => {
+      setRootGroups((prev) => {
+        const next = toggleRootGroupCollapsedById(prev, id);
+        rootGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setRootGroups],
+  );
+  const expandRootGroup = useCallback(
+    (id: string) => {
+      setRootGroups((prev) => {
+        const next = setRootGroupCollapsedById(prev, id, false);
+        rootGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setRootGroups],
+  );
+  const setRootGroup = useCallback(
+    (path: string, groupId: string | null) => {
+      applyRootGroupChange(path, groupId);
+    },
+    [applyRootGroupChange],
+  );
+  const moveRootToGroup = useCallback(
+    (
+      fromPath: string,
+      targetGroupId: string | null,
+      toPath?: string,
+      position: "before" | "after" = "before",
+    ) => {
+      applyRootGroupChange(fromPath, targetGroupId);
+      if (toPath && rootKey(fromPath) !== rootKey(toPath)) {
+        setRoots((prev) =>
+          reorderProjectRoots(
+            sortRootsPinnedFirst(prev, pinnedRootsRef.current),
+            fromPath,
+            toPath,
+            position,
+          ),
+        );
+      }
+    },
+    [applyRootGroupChange],
   );
   const togglePinRoot = useCallback(
     (path: string) => {
@@ -813,25 +1139,32 @@ export function useWorkbench(
   const reorderRoots = useCallback(
     (fromPath: string, toPath: string, position: "before" | "after" = "before") => {
       setRoots((prev) => {
-        const fromPinned = isRootPinned(pinnedRoots, fromPath);
-        const toPinned = isRootPinned(pinnedRoots, toPath);
+        const pinned = pinnedRootsRef.current;
+        const fromPinned = isRootPinned(pinned, fromPath);
+        const toPinned = isRootPinned(pinned, toPath);
         if (fromPinned !== toPinned) return prev;
         return reorderProjectRoots(
-          sortRootsPinnedFirst(prev, pinnedRoots),
+          sortRootsPinnedFirst(prev, pinned),
           fromPath,
           toPath,
           position,
         );
       });
     },
-    [pinnedRoots],
+    [],
   );
-  const moveRoot = useCallback(
-    (path: string, delta: -1 | 1) => {
-      setRoots((prev) => moveProjectRootInSection(prev, pinnedRoots, path, delta));
-    },
-    [pinnedRoots],
-  );
+  const moveRoot = useCallback((path: string, delta: -1 | 1) => {
+    setRoots((prev) =>
+      moveProjectRootInSection(
+        prev,
+        pinnedRootsRef.current,
+        path,
+        delta,
+        rootGroupsRef.current,
+        rootGroupMapRef.current,
+      ),
+    );
+  }, []);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState("");
   const activeJobId = sessions.find((s) => s.id === active)?.jobId;
@@ -1007,6 +1340,15 @@ export function useWorkbench(
     togglePinProfile,
     roots: orderedRoots,
     pinnedRoots,
+    rootGroups,
+    rootGroupMap,
+    addRootGroup,
+    renameRootGroup,
+    removeRootGroup,
+    toggleRootGroup,
+    expandRootGroup,
+    setRootGroup,
+    moveRootToGroup,
     selectedRoot,
     setSelectedRoot,
     addRoot,

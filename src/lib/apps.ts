@@ -6,6 +6,80 @@ export interface AppEntry {
   initials: string;
 }
 
+export interface AppShortcutLike {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export const APP_CATALOG_TTL_MS = 5 * 60 * 1000;
+
+let cachedAppCatalog: { items: [string, string][]; updatedAt: number } | null = null;
+
+export function getCachedAppCatalog(): { items: [string, string][]; updatedAt: number } | null {
+  return cachedAppCatalog;
+}
+
+export function setCachedAppCatalog(items: [string, string][], now = Date.now()): void {
+  cachedAppCatalog = { items, updatedAt: now };
+}
+
+export function clearCachedAppCatalog(): void {
+  cachedAppCatalog = null;
+}
+
+export function isAppCatalogStale(
+  updatedAt: number,
+  now = Date.now(),
+  ttlMs = APP_CATALOG_TTL_MS,
+): boolean {
+  return now - updatedAt >= ttlMs;
+}
+
+export function normalizeAppPathKey(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return "";
+  const isWin = /^[a-zA-Z]:/.test(trimmed) || trimmed.startsWith("\\\\");
+  if (isWin) {
+    const normalized = trimmed.replace(/\//g, "\\");
+    return normalized.length > 3 ? normalized.replace(/\\+$/, "").toLowerCase() : normalized.toLowerCase();
+  }
+  if (/^\/+$/.test(trimmed)) return "/";
+  return trimmed.replace(/\/+$/, "").toLowerCase();
+}
+
+export function deriveAppName(path: string): string {
+  const trimmed = path.trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return "Application";
+  const segment = trimmed.split(/[\\/]/).pop() ?? "";
+  if (!segment) return "Application";
+  const dot = segment.lastIndexOf(".");
+  const stem = dot > 0 ? segment.slice(0, dot) : segment;
+  return stem.trim() || "Application";
+}
+
+export function normalizeShortcuts(raw: unknown): AppShortcutLike[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: AppShortcutLike[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Partial<AppShortcutLike>;
+    if (typeof rec.path !== "string") continue;
+    const path = rec.path.trim();
+    if (!path) continue;
+    const key = normalizeAppPathKey(path);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const name =
+      typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : deriveAppName(path);
+    const id =
+      typeof rec.id === "string" && rec.id.trim() ? rec.id : crypto.randomUUID();
+    out.push({ id, name, path });
+  }
+  return out;
+}
+
 const PROGRAMS_MARKER = /[/\\]start menu[/\\]programs[/\\]/i;
 const MAC_APPS_MARKER = /[/\\]applications[/\\]/i;
 
@@ -46,9 +120,12 @@ export function getAppInitials(name: string): string {
 export function normalizeAppCatalog(catalog: readonly [string, string][]): AppEntry[] {
   const seen = new Set<string>();
   const out: AppEntry[] = [];
-  for (const [name, path] of catalog) {
-    const key = path.toLowerCase();
-    if (seen.has(key)) continue;
+  for (const [rawName, rawPath] of catalog) {
+    const name = rawName.trim();
+    const path = rawPath.trim();
+    if (!name || !path) continue;
+    const key = normalizeAppPathKey(path);
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push({
       name,
