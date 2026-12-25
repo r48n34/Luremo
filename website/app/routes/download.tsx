@@ -125,9 +125,8 @@ export default function DownloadPage() {
             <ShieldCheck size={22} className="pane-icon" aria-hidden="true" />
             <h2 className="bento-heading">Local by default</h2>
             <p className="bento-text">
-              Your notes stay as plain markdown files on disk. Image conversion, PDF editing, QR
-              scanning, audio extraction, and recording all run offline without uploading your
-              files.
+              Your Obsidian-like notes stay as plain markdown files on disk, while quick terminals,
+              the code editor, screenshots, and system pills run fast and offline.
             </p>
           </article>
 

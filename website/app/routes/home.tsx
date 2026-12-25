@@ -1,17 +1,15 @@
 import { useState } from 'react';
 import { Menu, UnstyledButton } from '@mantine/core';
 import {
+  Camera,
   ChevronDown,
+  Code2,
   Download,
   FileText,
-  Image as ImageIcon,
   Lock,
-  Mic,
-  Music,
   Plus,
-  QrCode,
   SlidersHorizontal,
-  Sparkles,
+  Terminal,
   Wrench,
 } from 'lucide-react';
 import { Link } from 'react-router';
@@ -22,8 +20,9 @@ import {
   TwilightMapBackdrop,
 } from '~/components/Artwork';
 import { GitHubMark } from '~/components/BrandMark';
+import { FeatureComparison } from '~/components/FeatureComparison';
 import { HeroWorkspacePreview } from '~/components/HeroWorkspacePreview';
-import { BUILT_IN_TOOLS, PILL_STYLES, SITE } from '~/data/luremo';
+import { PILL_STYLES, SITE } from '~/data/luremo';
 
 export function meta() {
   return [
@@ -31,40 +30,63 @@ export function meta() {
     {
       name: 'description',
       content:
-        'One lightweight offline desktop app for markdown notes, screenshots, PDF and media tools, live PC stats, a floating Desktop Pill, and optional private GitHub backup.',
+        'Obsidian-like markdown notes synced to private GitHub, multi-pane quick terminals, a built-in code editor, region screenshots, and floating system pills in one lightweight desktop app.',
     },
   ];
 }
 
-const TOOL_TILES = [
-  { id: 'pdf-studio', label: 'PDF Studio', icon: FileText },
-  { id: 'image-editor', label: 'Image Editor', icon: ImageIcon },
-  { id: 'qr-studio', label: 'QR Studio', icon: QrCode },
-  { id: 'audio-extractor', label: 'Audio Extractor', icon: Music },
-  { id: 'sound-recorder', label: 'Sound Recorder', icon: Mic },
-  { id: 'quick-utilities', label: 'Quick Utilities', icon: Wrench },
+const CORE_HIGHLIGHTS = [
+  {
+    id: 'screenshots',
+    label: 'Capture',
+    title: 'Screenshots',
+    description:
+      'Press Ctrl+Alt+S to capture any screen region with a pixel magnifier and window snapping. Pop-up toast to copy, pin on screen, annotate, blur sensitive text, or browse your capture history.',
+  },
+  {
+    id: 'code-editor',
+    label: 'Editor',
+    title: 'Built-in code editor',
+    description:
+      'Open any project folder or scratch tab with horizontal/vertical split panes, file tree, project-wide search, symbol outline, find-and-replace, and an integrated terminal.',
+  },
+  {
+    id: 'terminals',
+    label: 'Terminal',
+    title: 'Quick terminals',
+    description:
+      'Multi-pane terminal sessions organized into custom groups with clickable file:line links, local command snippets, and one-click launchers for IDEs and AI coding CLIs.',
+  },
+  {
+    id: 'extras',
+    label: 'Extras',
+    title: 'Additional offline tools',
+    description:
+      'Beyond the core workspace, Luremo also packs PDF Studio, File Converter, Image Editor, QR Studio, Audio Extractor, Sound Recorder, Clipboard History, Bookmarks, and 22 themes.',
+  },
 ] as const;
 
 export default function HomePage() {
   const [selectedPillId, setSelectedPillId] = useState(PILL_STYLES[0].id);
-  const [activeToolId, setActiveToolId] = useState<string>(BUILT_IN_TOOLS[2].id);
+  const [activeHighlightId, setActiveHighlightId] = useState<string>(CORE_HIGHLIGHTS[0].id);
 
   const selectedPill = PILL_STYLES.find((p) => p.id === selectedPillId) ?? PILL_STYLES[0];
-  const selectedTool = BUILT_IN_TOOLS.find((t) => t.id === activeToolId) ?? BUILT_IN_TOOLS[0];
+  const selectedHighlight =
+    CORE_HIGHLIGHTS.find((h) => h.id === activeHighlightId) ?? CORE_HIGHLIGHTS[0];
 
   return (
     <div className="home-flow">
-      {/* 1. Hero (centered obsidian stage + dual actions + floating app window) */}
+      {/* 1. Hero (centered stage + dual actions + floating app window) */}
       <section className="hero-section">
         <div className="section-container hero-content">
           <h1 className="hero-title">
             Your calm, fast
             <br />
-            desktop workspace
+            developer workspace
           </h1>
           <p className="hero-subtitle">
-            Notes, screenshots, offline PDF and media tools, and a floating Desktop Pill in one
-            lightweight window.
+            Obsidian-like notes synced with GitHub, quick terminals, a built-in code editor,
+            screenshots, and floating system pills.
           </p>
           <div className="hero-actions">
             <Link to="/download" className="btn-primary">
@@ -94,19 +116,19 @@ export default function HomePage() {
               <div className="mock-note-card">
                 <div className="mock-note-author">
                   <FileText size={15} aria-hidden="true" />
-                  <span>Quick Scratchpad</span>
+                  <span>Notes Vault + GitHub Sync</span>
                 </div>
                 <p className="mock-note-bubble">
-                  Linked <span className="text-accent-link">[[roadmap-notes]]</span> and auto-saved
-                  straight to your local vault.
+                  Linked <span className="text-accent-link">[[system-pills]]</span> and synced
+                  straight to your private GitHub repository.
                 </p>
               </div>
             </div>
             <div className="bento-copy">
-              <h2 className="bento-heading">Notes and scratchpad</h2>
+              <h2 className="bento-heading">Obsidian-like notes with GitHub</h2>
               <p className="bento-text">
-                Plain markdown files saved on your computer with Edit, Split, and Preview views,
-                wikilinks, and a global floating scratchpad.
+                Plain local markdown files with wikilinks, Edit/Split/Preview views, floating note
+                tabs, a global Quick Scratchpad, and private GitHub backup with conflict safety.
               </p>
             </div>
           </article>
@@ -115,19 +137,23 @@ export default function HomePage() {
             <div className="bento-visual-box">
               <div className="mock-stack-card">
                 <div className="mock-stack-header">
-                  <Sparkles size={14} aria-hidden="true" />
-                  <span>Local Tools</span>
+                  <Terminal size={14} aria-hidden="true" />
+                  <span>Dev Workspace</span>
                 </div>
                 <div className="mock-stack-body">
                   <div className="mock-stack-row">
                     <span className="mock-tool-glyph">
-                      <ImageIcon size={16} aria-hidden="true" />
+                      <Terminal size={16} aria-hidden="true" />
                     </span>
                     <div className="mock-stack-row-text">
-                      <span className="mock-row-title">Image Editor</span>
-                      <span className="mock-row-sub">Crop, annotate, blur, export</span>
+                      <span className="mock-row-title">Quick Terminals</span>
+                      <span className="mock-row-sub">Multi-pane groups &amp; snippets</span>
                     </div>
-                    <Link to="/tools" className="mock-row-action" aria-label="Explore Image Editor">
+                    <Link
+                      to="/download"
+                      className="mock-row-action"
+                      aria-label="Download Luremo for Quick Terminals"
+                    >
                       <Plus size={15} aria-hidden="true" />
                     </Link>
                   </div>
@@ -136,13 +162,17 @@ export default function HomePage() {
 
                   <div className="mock-stack-row">
                     <span className="mock-tool-glyph">
-                      <FileText size={16} aria-hidden="true" />
+                      <Code2 size={16} aria-hidden="true" />
                     </span>
                     <div className="mock-stack-row-text">
-                      <span className="mock-row-title">PDF Studio</span>
-                      <span className="mock-row-sub">Merge, split, rotate, optimize</span>
+                      <span className="mock-row-title">Code Editor</span>
+                      <span className="mock-row-sub">Split view, search &amp; shell</span>
                     </div>
-                    <Link to="/tools" className="mock-row-action" aria-label="Explore PDF Studio">
+                    <Link
+                      to="/download"
+                      className="mock-row-action"
+                      aria-label="Download Luremo for Code Editor"
+                    >
                       <Plus size={15} aria-hidden="true" />
                     </Link>
                   </div>
@@ -151,19 +181,22 @@ export default function HomePage() {
               </div>
             </div>
             <div className="bento-copy">
-              <h2 className="bento-heading">Offline media and PDF tools</h2>
+              <h2 className="bento-heading">Quick terminal and code editor</h2>
               <p className="bento-text">
-                Convert images, edit PDFs, generate QR codes, and extract audio directly on your PC
-                with zero uploads or extra installs.
+                Jump between notes and multi-pane terminals with Ctrl+`, edit local folders in split
+                panes, and keep scratch tabs one keystroke away.
               </p>
             </div>
           </article>
         </div>
       </section>
 
-      {/* 3. Asymmetric painterly feature showcase */}
-      <section className="section-container section-band">
-        <h2 className="section-heading">Built for calm everyday focus</h2>
+      {/* 3. Feature and pricing comparison */}
+      <FeatureComparison />
+
+      {/* 4. Asymmetric feature pair */}
+      <section id="sync" className="section-container section-band">
+        <h2 className="section-heading">Built for speed and quiet focus</h2>
 
         <div className="asymmetric-grid">
           <article className="asymmetric-item">
@@ -195,20 +228,12 @@ export default function HomePage() {
                         <ChevronDown size={13} aria-hidden="true" />
                       </UnstyledButton>
                     </Menu.Target>
-                    <Menu.Dropdown
-                      style={{
-                        backgroundColor: '#121217',
-                        borderColor: 'rgba(255,255,255,0.12)',
-                      }}
-                    >
+                    <Menu.Dropdown className="pill-menu-dropdown">
                       {PILL_STYLES.map((styleOpt) => (
                         <Menu.Item
                           key={styleOpt.id}
                           onClick={() => setSelectedPillId(styleOpt.id)}
-                          style={{
-                            color: styleOpt.id === selectedPillId ? '#8ea8ff' : '#e4e4e9',
-                            fontSize: '0.875rem',
-                          }}
+                          className={`pill-menu-item${styleOpt.id === selectedPillId ? ' is-selected' : ''}`}
                         >
                           {styleOpt.label}
                         </Menu.Item>
@@ -220,10 +245,10 @@ export default function HomePage() {
             </div>
 
             <div className="asymmetric-caption">
-              <h3 className="asymmetric-title">Floating Desktop Pill</h3>
+              <h3 className="asymmetric-title">Floating system pills</h3>
               <p className="asymmetric-desc">
-                Keep clock, weather, live PC stats, AI usage, and media controls docked anywhere in
-                16 styles and 6 shapes.
+                Dock live CPU, GPU, memory, network speed, clock, weather, AI usage, and Now Playing
+                lyrics anywhere on screen in 16 styles and 6 shapes.
               </p>
             </div>
           </article>
@@ -234,78 +259,77 @@ export default function HomePage() {
             </div>
 
             <div className="asymmetric-caption">
-              <h3 className="asymmetric-title">Private GitHub backup</h3>
+              <h3 className="asymmetric-title">Private GitHub sync</h3>
               <p className="asymmetric-desc">
-                Optionally sync notes, bookmarks, and preferences to a private repository on your
-                own GitHub account.
+                Back up and sync your markdown vault, bookmarks, and preferences directly to your
+                own private GitHub repository with conflict prompts.
               </p>
             </div>
           </article>
         </div>
       </section>
 
-      {/* 4. Staircase integration / tools block */}
-      <section id="privacy" className="section-container section-band">
+      {/* 5. Staircase core capabilities + extras block */}
+      <section className="section-container section-band">
         <div className="staircase-card">
           <div className="staircase-copy">
-            <h2 className="section-heading">Seven tools, zero uploads</h2>
+            <h2 className="section-heading">Capture fast, keep extras handy</h2>
             <p className="staircase-desc">
-              {selectedTool.name}: {selectedTool.summary} Everything runs locally, and sensitive
-              items like Clipboard History and terminal snippets stay on your machine.
+              <strong>{selectedHighlight.title}:</strong> {selectedHighlight.description}
             </p>
             <div className="staircase-links">
               <Link to="/tools" className="text-link-action">
-                Explore all built-in tools
+                See additional built-in tools &amp; shortcuts
               </Link>
               <span className="privacy-note-inline">
                 <Lock size={14} aria-hidden="true" />
-                <span>Keys stored in Windows Credential Manager or macOS Keychain</span>
+                <span>Tokens and API keys stay in your OS credential store</span>
               </span>
             </div>
           </div>
 
           <fieldset className="staircase-grid">
-            <legend className="visually-hidden">Built-in local tools</legend>
+            <legend className="visually-hidden">Core features and extras</legend>
             <div className="stair-spacer" aria-hidden="true" />
             <div className="stair-spacer" aria-hidden="true" />
             <button
               type="button"
-              className={`stair-tile${activeToolId === TOOL_TILES[0].id ? ' is-selected' : ''}`}
-              onClick={() => setActiveToolId(TOOL_TILES[0].id)}
-              aria-pressed={activeToolId === TOOL_TILES[0].id}
+              className={`stair-tile${activeHighlightId === 'screenshots' ? ' is-selected' : ''}`}
+              onClick={() => setActiveHighlightId('screenshots')}
+              aria-pressed={activeHighlightId === 'screenshots'}
             >
-              <FileText size={20} aria-hidden="true" />
-              <span>PDF</span>
+              <Camera size={20} aria-hidden="true" />
+              <span>Capture</span>
             </button>
 
             <div className="stair-spacer" aria-hidden="true" />
             <button
               type="button"
-              className={`stair-tile${activeToolId === TOOL_TILES[1].id ? ' is-selected' : ''}`}
-              onClick={() => setActiveToolId(TOOL_TILES[1].id)}
-              aria-pressed={activeToolId === TOOL_TILES[1].id}
+              className={`stair-tile${activeHighlightId === 'code-editor' ? ' is-selected' : ''}`}
+              onClick={() => setActiveHighlightId('code-editor')}
+              aria-pressed={activeHighlightId === 'code-editor'}
             >
-              <ImageIcon size={20} aria-hidden="true" />
-              <span>Image</span>
+              <Code2 size={20} aria-hidden="true" />
+              <span>Editor</span>
             </button>
             <button
               type="button"
-              className={`stair-tile${activeToolId === TOOL_TILES[2].id ? ' is-selected' : ''}`}
-              onClick={() => setActiveToolId(TOOL_TILES[2].id)}
-              aria-pressed={activeToolId === TOOL_TILES[2].id}
+              className={`stair-tile${activeHighlightId === 'terminals' ? ' is-selected' : ''}`}
+              onClick={() => setActiveHighlightId('terminals')}
+              aria-pressed={activeHighlightId === 'terminals'}
             >
-              <QrCode size={20} aria-hidden="true" />
-              <span>QR</span>
+              <Terminal size={20} aria-hidden="true" />
+              <span>Terminal</span>
             </button>
 
             <button
               type="button"
-              className={`stair-tile${activeToolId === TOOL_TILES[3].id ? ' is-selected' : ''}`}
-              onClick={() => setActiveToolId(TOOL_TILES[3].id)}
-              aria-pressed={activeToolId === TOOL_TILES[3].id}
+              className={`stair-tile${activeHighlightId === 'extras' ? ' is-selected' : ''}`}
+              onClick={() => setActiveHighlightId('extras')}
+              aria-pressed={activeHighlightId === 'extras'}
             >
-              <Music size={20} aria-hidden="true" />
-              <span>Audio</span>
+              <Wrench size={20} aria-hidden="true" />
+              <span>Extras</span>
             </button>
             <a
               href={SITE.githubUrl}
@@ -320,13 +344,13 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* 5. Bottom wireframe CTA card */}
+      {/* 6. Bottom wireframe CTA card */}
       <section className="section-container section-band cta-band">
         <div className="cta-card">
           <div className="cta-copy">
-            <h2 className="section-heading">Calm, fast, and yours</h2>
+            <h2 className="section-heading">Write, build, and capture locally</h2>
             <p className="cta-desc">
-              Download Luremo for Windows or macOS, or inspect and build the source code yourself on
+              Download Luremo for Windows or macOS, or explore the source and build instructions on
               GitHub.
             </p>
             <Link to="/download" className="btn-primary">

@@ -357,6 +357,18 @@
 .tool-page > header > div {
   flex: 1 1 240px;
 }
+.tool-header-icon-btn {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  flex-shrink: 0;
+}
+@media (pointer: coarse) {
+  .tool-header-icon-btn {
+    min-inline-size: 40px;
+    min-block-size: 40px;
+  }
+}
 .tool-page :is(h1, h2, p) {
   margin: 0;
 }
@@ -908,10 +920,34 @@ button.tool-card:hover,
 .settings-row:not(.settings-row-stacked) {
   flex-wrap: wrap;
 }
-.monitor-header-actions {
+.tool-page > header > .monitor-header-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
+}
+.monitor-position-btn {
+  min-inline-size: 32px;
+  min-block-size: 28px;
+  padding: 0;
+  justify-content: center;
+}
+.monitor-header-icon-btn {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+  padding: 0;
+  flex-shrink: 0;
+}
+@media (pointer: coarse) {
+  .monitor-position-btn {
+    min-inline-size: 38px;
+    min-block-size: 34px;
+  }
+  .monitor-header-icon-btn {
+    min-inline-size: 40px;
+    min-block-size: 40px;
+  }
 }
 .monitor-toggles {
   display: flex;
@@ -1289,7 +1325,8 @@ button.tool-card:hover,
 }
 
 /* ---- Redesigned Applications Page ---- */
-.apps-header-actions {
+.tool-page.apps-page > header > .apps-header-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2165,22 +2202,21 @@ button.tool-card:hover,
   flex-shrink: 0;
 }
 .term-root-actions {
-  display: none;
+  display: inline-flex;
   align-items: center;
-  gap: 1px;
   flex-shrink: 0;
 }
-.term-root-row:hover .term-root-actions,
-.term-root-row:focus-within .term-root-actions,
-.term-root-row.is-selected .term-root-actions {
-  display: inline-flex;
+.term-root-menu-btn {
+  flex-shrink: 0;
 }
-.term-root-actions .aui-icon-btn {
-  width: 20px;
-  height: 20px;
-}
-.term-root-actions .aui-icon-btn.is-pinned {
+.term-root-menu-btn[aria-expanded="true"] {
+  background: var(--aui-accent-soft);
   color: var(--aui-accent);
+}
+.term-root-row.is-actions-open {
+  background: var(--aui-hover);
+}
+.term-root-row.is-selected.is-actions-open {
   background: var(--aui-accent-soft);
 }
 .term-root-pin-indicator {
@@ -2189,11 +2225,6 @@ button.tool-card:hover,
   color: var(--aui-accent);
   flex-shrink: 0;
   opacity: 0.85;
-}
-.term-root-row:hover .term-root-pin-indicator,
-.term-root-row:focus-within .term-root-pin-indicator,
-.term-root-row.is-selected .term-root-pin-indicator {
-  display: none;
 }
 .term-root-section-label {
   display: flex;
@@ -2578,7 +2609,7 @@ body.is-term-root-dragging * {
   position: fixed;
   z-index: 60;
   width: 224px;
-  max-height: min(360px, calc(100vh - 16px));
+  max-height: min(440px, calc(100vh - 16px));
   overflow-y: auto;
   padding: 5px;
   border-radius: 10px;
@@ -2590,6 +2621,7 @@ body.is-term-root-dragging * {
   gap: 2px;
 }
 .term-menu-header {
+  flex-shrink: 0;
   padding: 5px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -2599,12 +2631,14 @@ body.is-term-root-dragging * {
   text-overflow: ellipsis;
 }
 .term-menu-divider {
+  flex-shrink: 0;
   height: 1px;
   margin: 3px 4px;
   background: var(--aui-border-subtle);
 }
 .term-menu-item {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -2672,6 +2706,31 @@ body.is-term-root-dragging * {
   line-height: 1.3;
   border-radius: 6px;
 }
+.term-root-actions-menu {
+  width: 228px;
+  max-height: calc(100vh - 16px);
+  padding: 4px;
+  gap: 1px;
+}
+.term-root-actions-menu .term-menu-header {
+  padding: 4px 8px 3px;
+  font-size: 10.5px;
+}
+.term-root-actions-menu .term-menu-item {
+  padding: 6px 8px;
+  line-height: 1.3;
+  border-radius: 6px;
+}
+.term-root-actions-menu .term-menu-divider {
+  margin: 2px 4px;
+}
+.term-root-actions-menu .term-menu-caret {
+  margin-left: auto;
+  color: var(--aui-ink-muted);
+}
+.term-root-actions-menu .term-menu-item:hover .term-menu-caret {
+  color: var(--aui-accent);
+}
 .term-menu-item-body {
   display: flex;
   flex-direction: column;
@@ -2690,6 +2749,67 @@ body.is-term-root-dragging * {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.term-confirm-backdrop {
+  z-index: 130;
+}
+.term-confirm-modal {
+  width: min(440px, calc(100vw - 32px));
+}
+.term-confirm-modal:focus {
+  outline: none;
+}
+.term-confirm-heading {
+  flex: 1;
+  min-width: 0;
+}
+.term-confirm-icon {
+  color: var(--aui-danger);
+  background: var(--aui-danger-soft);
+}
+.term-confirm-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-canvas);
+}
+.term-confirm-target-icon {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-accent-soft);
+  color: var(--aui-accent);
+}
+.term-confirm-target-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.term-confirm-target-name {
+  color: var(--aui-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.term-confirm-target-detail {
+  color: var(--aui-ink-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.term-confirm-danger-btn {
+  font-weight: 550;
 }
 .tool-card.term-root-banner {
   flex-direction: row;
@@ -3559,7 +3679,26 @@ body.is-term-root-dragging * {
 }
 
 .term-sidebar-tabs {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 240px;
+}
+
+/* Let both segments share the available header width instead of leaving
+   dead space inside the pill on narrow sidebars. Cap the group so it stays
+   compact when the sidebar is dragged wide. */
+.term-sidebar-tabs .segmented-btn {
+  flex: 1 1 0;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* Keep the pill group from resizing when the directory actions are hidden
+   on the Files tab. */
+.term-sidebar-actions {
+  flex-shrink: 0;
+  min-width: 54px;
+  justify-content: flex-end;
 }
 
 .proj-file-tree {

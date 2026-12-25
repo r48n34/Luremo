@@ -1,4 +1,11 @@
-import { Eye, EyeOff } from "lucide-react";
+import {
+  ArrowLeftToLine,
+  ArrowRightToLine,
+  Eye,
+  EyeOff,
+  Pause,
+  Play,
+} from "lucide-react";
 import { toggleMonitorPaused, useMonitorSnapshot } from "../../lib/monitorStore";
 import {
   MONITOR_ITEMS,
@@ -80,33 +87,59 @@ export function Monitor({
             </p>
           </div>
           <div className="monitor-header-actions">
-            <div className="segmented" role="group" aria-label="Status bar monitor position">
+            <div
+              className="segmented monitor-position-toggle"
+              role="group"
+              aria-label="Status bar monitor position"
+            >
               <button
                 type="button"
-                className={`segmented-btn ${barPosition === "left" ? "is-active" : ""}`}
+                className={`segmented-btn monitor-position-btn ${
+                  barPosition === "left" ? "is-active" : ""
+                }`}
                 aria-pressed={barPosition === "left"}
+                aria-label="Show monitoring readout at bottom left"
                 onClick={() => onChangeBarPosition("left")}
                 title="Show monitoring readout at bottom left"
               >
-                Left
+                <ArrowLeftToLine size={15} aria-hidden="true" />
               </button>
               <button
                 type="button"
-                className={`segmented-btn ${barPosition === "right" ? "is-active" : ""}`}
+                className={`segmented-btn monitor-position-btn ${
+                  barPosition === "right" ? "is-active" : ""
+                }`}
                 aria-pressed={barPosition === "right"}
+                aria-label="Show monitoring readout at bottom right"
                 onClick={() => onChangeBarPosition("right")}
                 title="Show monitoring readout at bottom right"
               >
-                Right
+                <ArrowRightToLine size={15} aria-hidden="true" />
               </button>
             </div>
             {anyHidden && (
-              <button type="button" className="aui-btn" onClick={onShowAll}>
-                Show all
+              <button
+                type="button"
+                className="aui-btn monitor-header-icon-btn"
+                aria-label="Show all monitor items"
+                title="Show all monitor items"
+                onClick={onShowAll}
+              >
+                <Eye size={15} aria-hidden="true" />
               </button>
             )}
-            <button type="button" className="aui-btn" onClick={onTogglePause}>
-              {paused ? "Resume" : "Pause"}
+            <button
+              type="button"
+              className="aui-btn monitor-header-icon-btn"
+              aria-label={paused ? "Resume monitoring" : "Pause monitoring"}
+              title={paused ? "Resume monitoring" : "Pause monitoring"}
+              onClick={onTogglePause}
+            >
+              {paused ? (
+                <Play size={15} aria-hidden="true" />
+              ) : (
+                <Pause size={15} aria-hidden="true" />
+              )}
             </button>
           </div>
         </header>

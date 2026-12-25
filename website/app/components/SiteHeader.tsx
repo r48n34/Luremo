@@ -1,22 +1,29 @@
 import { useEffect, useState } from 'react';
-import { Drawer, UnstyledButton } from '@mantine/core';
+import {
+  ActionIcon,
+  Drawer,
+  UnstyledButton,
+  useComputedColorScheme,
+  useMantineColorScheme,
+} from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { Download, Menu, X } from 'lucide-react';
+import { Download, Menu, Moon, Sun, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { SITE } from '~/data/luremo';
 import { BrandMark, GitHubMark } from './BrandMark';
 
 const NAV_LINKS = [
-  { to: '/#features', label: 'Features', match: '/' },
-  { to: '/tools', label: 'Tools', match: '/tools' },
-  { to: '/download', label: 'Download', match: '/download' },
-  { to: '/#privacy', label: 'Privacy', match: '' },
+  { to: '/#features', label: 'Features' },
+  { to: '/#compare', label: 'Compare' },
+  { to: '/#sync', label: 'GitHub Sync' },
 ];
 
 export function SiteHeader() {
   const location = useLocation();
   const [opened, { toggle, close }] = useDisclosure(false);
   const [scrolled, setScrolled] = useState(false);
+  const { setColorScheme } = useMantineColorScheme();
+  const computedColorScheme = useComputedColorScheme('dark', { getInitialValueInEffect: true });
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 18);
@@ -24,6 +31,17 @@ export function SiteHeader() {
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  useEffect(() => {
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    if (meta) {
+      meta.setAttribute('content', computedColorScheme);
+    }
+  }, [computedColorScheme]);
+
+  const handleToggleColorScheme = () => {
+    setColorScheme(computedColorScheme === 'dark' ? 'light' : 'dark');
+  };
 
   const normalizePath = (p: string) => (p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p);
   const currentPath = normalizePath(location.pathname);
@@ -59,30 +77,78 @@ export function SiteHeader() {
           </nav>
 
           <div className="header-actions-desktop">
-            <a
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              radius="md"
+              onClick={handleToggleColorScheme}
+              className="header-icon-btn"
+              aria-label={
+                computedColorScheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+              }
+            >
+              <Sun size={17} className="theme-icon-sun" aria-hidden="true" />
+              <Moon size={17} className="theme-icon-moon" aria-hidden="true" />
+            </ActionIcon>
+
+            <ActionIcon
+              component="a"
               href={SITE.githubUrl}
               target="_blank"
               rel="noreferrer"
-              className="header-github-link"
+              variant="subtle"
+              size="lg"
+              radius="md"
+              className="header-icon-btn"
               aria-label="Luremo on GitHub"
             >
-              <GitHubMark size={17} />
-              <span>GitHub</span>
-            </a>
+              <GitHubMark size={18} />
+            </ActionIcon>
+
             <Link to="/download" className="header-download-btn">
               Download
             </Link>
           </div>
 
-          <UnstyledButton
-            type="button"
-            className="mobile-menu-trigger"
-            onClick={toggle}
-            aria-label={opened ? 'Close navigation menu' : 'Open navigation menu'}
-            aria-expanded={opened}
-          >
-            {opened ? <X size={20} /> : <Menu size={20} />}
-          </UnstyledButton>
+          <div className="mobile-header-actions">
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              radius="md"
+              onClick={handleToggleColorScheme}
+              className="header-icon-btn"
+              aria-label={
+                computedColorScheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'
+              }
+            >
+              <Sun size={17} className="theme-icon-sun" aria-hidden="true" />
+              <Moon size={17} className="theme-icon-moon" aria-hidden="true" />
+            </ActionIcon>
+
+            <ActionIcon
+              component="a"
+              href={SITE.githubUrl}
+              target="_blank"
+              rel="noreferrer"
+              variant="subtle"
+              size="lg"
+              radius="md"
+              className="header-icon-btn"
+              aria-label="Luremo on GitHub"
+            >
+              <GitHubMark size={17} />
+            </ActionIcon>
+
+            <UnstyledButton
+              type="button"
+              className="mobile-menu-trigger"
+              onClick={toggle}
+              aria-label={opened ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={opened}
+            >
+              {opened ? <X size={20} /> : <Menu size={20} />}
+            </UnstyledButton>
+          </div>
         </div>
       </header>
 
@@ -93,7 +159,7 @@ export function SiteHeader() {
         size="min(82dvw, 20rem)"
         zIndex={300}
         transitionProps={{ transition: 'fade', duration: 140 }}
-        overlayProps={{ backgroundOpacity: 0.78, blur: 4 }}
+        overlayProps={{ backgroundOpacity: 0.72, blur: 4 }}
         closeButtonProps={{ 'aria-label': 'Close navigation menu' }}
         classNames={{
           content: 'mobile-drawer-content',

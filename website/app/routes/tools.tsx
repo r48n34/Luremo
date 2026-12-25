@@ -27,10 +27,10 @@ export default function ToolsPage() {
   return (
     <div className="subpage-flow">
       <section className="section-container subpage-hero">
-        <h1 className="subpage-title">Built-in offline tools</h1>
+        <h1 className="subpage-title">Extras and shortcuts</h1>
         <p className="subpage-subtitle">
-          Drop a file onto Luremo or open Tools from the sidebar. Every converter, editor, and
-          recorder runs right on your computer.
+          Alongside notes with GitHub sync, quick terminals, code editing, screenshots, and system
+          pills, Luremo includes these offline everyday utilities.
         </p>
       </section>
 

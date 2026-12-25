@@ -705,9 +705,14 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               the left to run them inside that root.
             </p>
           </div>
-          <button className="aui-btn aui-btn-primary" onClick={() => set(freshProfile())}>
-            <Plus size={15} />
-            New profile
+          <button
+            type="button"
+            className="aui-btn aui-btn-primary tool-header-icon-btn"
+            title="New profile"
+            aria-label="New profile"
+            onClick={() => set(freshProfile())}
+          >
+            <Plus size={15} aria-hidden="true" />
           </button>
         </header>
 
@@ -1172,7 +1177,10 @@ export function Jobs({ work, vault }: Props) {
             </p>
           </div>
           <button
-            className="aui-btn aui-btn-primary"
+            type="button"
+            className="aui-btn aui-btn-primary tool-header-icon-btn"
+            title="New job"
+            aria-label="New job"
             onClick={() =>
               set({
                 id: crypto.randomUUID(),
@@ -1185,8 +1193,7 @@ export function Jobs({ work, vault }: Props) {
               })
             }
           >
-            <Plus size={15} />
-            New job
+            <Plus size={15} aria-hidden="true" />
           </button>
         </header>
         {job && (

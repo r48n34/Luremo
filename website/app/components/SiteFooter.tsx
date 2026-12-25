@@ -12,8 +12,8 @@ export function SiteFooter() {
             <span className="footer-brand-name">{SITE.name}</span>
           </Link>
           <p className="footer-note">
-            Lightweight, local-first desktop workspace built with Tauri, Rust, and React. Version{' '}
-            {SITE.version}.
+            Local-first desktop workspace for markdown notes, terminals, code editing, screenshots,
+            and system pills. Version {SITE.version}.
           </p>
         </div>
 
@@ -25,13 +25,13 @@ export function SiteFooter() {
                 <Link to="/#features">Features</Link>
               </li>
               <li>
-                <Link to="/tools">Built-in tools</Link>
+                <Link to="/#sync">GitHub Sync</Link>
               </li>
               <li>
                 <Link to="/download">Download</Link>
               </li>
               <li>
-                <Link to="/#privacy">Privacy</Link>
+                <Link to="/tools">Extras &amp; shortcuts</Link>
               </li>
             </ul>
           </div>

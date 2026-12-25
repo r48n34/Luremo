@@ -3,10 +3,10 @@ import { SegmentedControl } from '@mantine/core';
 import { ArrowUp, Camera, FileText, FolderOpen, Search, Terminal } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 
-type PreviewTab = 'search' | 'notes' | 'capture';
+type PreviewTab = 'notes' | 'terminal' | 'capture';
 
 export function HeroWorkspacePreview() {
-  const [tab, setTab] = useState<PreviewTab>('search');
+  const [tab, setTab] = useState<PreviewTab>('notes');
 
   return (
     <div className="hero-window-wrap">
@@ -23,8 +23,8 @@ export function HeroWorkspacePreview() {
             value={tab}
             onChange={(value) => setTab(value as PreviewTab)}
             data={[
-              { label: 'Quick Search', value: 'search' },
               { label: 'Notes', value: 'notes' },
+              { label: 'Terminal', value: 'terminal' },
               { label: 'Capture', value: 'capture' },
             ]}
             className="window-segmented"
@@ -37,50 +37,46 @@ export function HeroWorkspacePreview() {
             <BrandMark size={24} />
             <span className="hero-window-title">Luremo</span>
           </div>
-          <p className="hero-window-subtitle">Your calm desktop workspace, ready offline</p>
-
-          {tab === 'search' && (
-            <div className="preview-stage">
-              <div className="preview-bubble-user">
-                <span className="preview-code">#release-checklist</span>
-                <span>Find notes, tools, or commands in one keystroke.</span>
-              </div>
-              <div className="preview-results">
-                <div className="preview-result-row is-highlighted">
-                  <FileText size={15} aria-hidden="true" />
-                  <span>release-checklist.md</span>
-                  <span className="preview-row-meta">Notes Vault</span>
-                </div>
-                <div className="preview-result-row">
-                  <FolderOpen size={15} aria-hidden="true" />
-                  <span>PDF Studio: Merge &amp; Split</span>
-                  <span className="preview-row-meta">Offline tool</span>
-                </div>
-                <div className="preview-result-row">
-                  <Terminal size={15} aria-hidden="true" />
-                  <span>Open code editor</span>
-                  <span className="preview-row-meta">Command</span>
-                </div>
-              </div>
-            </div>
-          )}
+          <p className="hero-window-subtitle">Notes, terminal, code, capture, and system pills</p>
 
           {tab === 'notes' && (
             <div className="preview-stage">
               <div className="preview-note-sheet">
-                <p className="preview-note-heading">Weekly plan.md</p>
+                <p className="preview-note-heading">architecture.md</p>
                 <p className="preview-note-line">
-                  Draft release notes and link{' '}
-                  <span className="preview-wikilink">[[desktop-pill]]</span> styles before Friday.
+                  Connected <span className="preview-wikilink">[[terminal-profiles]]</span> and{' '}
+                  <span className="preview-wikilink">[[desktop-pill]]</span> inside a local folder.
                 </p>
                 <p className="preview-note-line">
-                  Saved as plain markdown inside your own folder. Auto-saves while you type.
+                  Auto-saved as plain markdown and synced to your private GitHub repository.
                 </p>
               </div>
               <div className="preview-note-meta">
-                <span>Split view</span>
-                <span>Local disk</span>
+                <span>Edit, Split, Preview</span>
+                <span>GitHub synced</span>
                 <span>Ctrl+Shift+Space scratchpad</span>
+              </div>
+            </div>
+          )}
+
+          {tab === 'terminal' && (
+            <div className="preview-stage">
+              <div className="preview-results">
+                <div className="preview-result-row is-highlighted">
+                  <Terminal size={15} aria-hidden="true" />
+                  <span>bun run tauri dev</span>
+                  <span className="preview-row-meta">Split pane</span>
+                </div>
+                <div className="preview-result-row">
+                  <FolderOpen size={15} aria-hidden="true" />
+                  <span>src/components/Workspace.tsx:84</span>
+                  <span className="preview-row-meta">Code Editor</span>
+                </div>
+                <div className="preview-result-row">
+                  <FileText size={15} aria-hidden="true" />
+                  <span>Quick snippets and AI CLIs</span>
+                  <span className="preview-row-meta">Local only</span>
+                </div>
               </div>
             </div>
           )}
@@ -96,14 +92,14 @@ export function HeroWorkspacePreview() {
               <div className="preview-note-meta">
                 <span>Copy image</span>
                 <span>Pin on screen</span>
-                <span>Scan QR code</span>
+                <span>Annotate or blur</span>
               </div>
             </div>
           )}
 
           <div className="hero-window-input" aria-hidden="true">
             <Search size={15} className="hero-input-icon" />
-            <span className="hero-input-placeholder">Jump to notes, tools, or commands</span>
+            <span className="hero-input-placeholder">Search #notes, @files, or !commands</span>
             <kbd className="hero-kbd">Ctrl+K</kbd>
             <span className="hero-send-circle">
               <ArrowUp size={14} />

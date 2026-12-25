@@ -14,6 +14,7 @@ import {
   FolderOpen,
   FolderPlus,
   Folders,
+  MoreHorizontal,
   Pencil,
   Pin,
   Plus,
@@ -48,6 +49,7 @@ import {
   type Workbench,
 } from "../../lib/workbench";
 import { TermIcon } from "./ProfileMetaControls";
+import { TerminalRemoveConfirmModal } from "./TerminalRemoveConfirmModal";
 
 interface TerminalSidebarProps {
   work: Workbench;
@@ -79,6 +81,10 @@ interface GroupMenuState {
   top: number;
   left: number;
 }
+
+type PendingRemoval =
+  | { kind: "directory"; root: string }
+  | { kind: "group"; group: RootGroup; directoryCount: number };
 
 type ContextSubmenuId = "profiles" | "ides" | "agents" | "files" | "groups";
 
@@ -185,6 +191,9 @@ export function TerminalSidebar({
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [contextMenu, setContextMenu] = useState<MenuState | null>(null);
   const [submenu, setSubmenu] = useState<SubmenuState | null>(null);
+  const [rootActionsMenu, setRootActionsMenu] = useState<MenuState | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
+  const [removalReturnFocus, setRemovalReturnFocus] = useState<HTMLElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
@@ -194,6 +203,7 @@ export function TerminalSidebar({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
+  const rootActionsMenuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
   const submenuCloseTimerRef = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -297,6 +307,32 @@ export function TerminalSidebar({
     };
   }, [groupMenu]);
 
+  useEffect(() => {
+    if (!rootActionsMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (rootActionsMenuRef.current?.contains(target) || target?.closest(".term-root-menu-btn")) {
+        return;
+      }
+      setRootActionsMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setRootActionsMenu(null);
+      }
+    };
+    const onClose = () => setRootActionsMenu(null);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onClose);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [rootActionsMenu]);
+
   // Clamp popovers directly in layout phase so they never clip or trigger an extra re-render.
   useLayoutEffect(() => {
     const el = contextMenuRef.current;
@@ -333,11 +369,21 @@ export function TerminalSidebar({
     el.style.left = `${Math.max(8, Math.min(groupMenu.left, maxLeft))}px`;
   }, [groupMenu]);
 
+  useLayoutEffect(() => {
+    const el = rootActionsMenuRef.current;
+    if (!rootActionsMenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    el.style.top = `${Math.max(8, Math.min(rootActionsMenu.top, maxTop))}px`;
+    el.style.left = `${Math.max(8, Math.min(rootActionsMenu.left, maxLeft))}px`;
+  }, [rootActionsMenu]);
+
   useEffect(() => {
     if (!menu) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (menuRef.current?.contains(target) || target?.closest(".term-run-menu-btn")) return;
+      if (menuRef.current?.contains(target)) return;
       setMenu(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -465,6 +511,9 @@ export function TerminalSidebar({
         : null,
     [contextMenuGroupId, rootGroups],
   );
+  const actionsRoot = rootActionsMenu?.root ?? "";
+  const actionsRootPinned = Boolean(actionsRoot) && pinnedKeySet.has(rootKey(actionsRoot));
+  const actionsRootName = actionsRoot ? pathBaseName(actionsRoot) : "";
 
   const sessionsByRoot = useMemo(() => {
     const map = new Map<string, Session[]>();
@@ -563,6 +612,64 @@ export function TerminalSidebar({
     setSidebarTab("roots");
   };
 
+  const rootMenuButtonFor = (root: string) =>
+    listRef.current?.querySelector<HTMLElement>(
+      `[data-root-key="${CSS.escape(rootKey(root))}"] .term-root-menu-btn`,
+    ) ?? null;
+
+  const groupToggleButtonFor = (groupId: string) =>
+    listRef.current?.querySelector<HTMLElement>(
+      `.term-group-header[data-group-id="${CSS.escape(groupId)}"] .term-group-toggle`,
+    ) ?? null;
+
+  const openRemoveRootConfirm = (
+    root: string,
+    trigger: HTMLElement | null = rootMenuButtonFor(root),
+  ) => {
+    setMenu(null);
+    setContextMenu(null);
+    setGroupMenu(null);
+    setRootActionsMenu(null);
+    setSubmenu(null);
+    setRemovalReturnFocus(trigger);
+    setPendingRemoval({ kind: "directory", root });
+  };
+
+  const openRemoveRootGroupConfirm = (
+    group: RootGroup,
+    trigger: HTMLElement | null = groupToggleButtonFor(group.id),
+  ) => {
+    const directoryCount = roots.filter(
+      (root) =>
+        !pinnedKeySet.has(rootKey(root)) &&
+        getRootGroupId(rootGroupMap, rootGroups, root) === group.id,
+    ).length;
+    setMenu(null);
+    setContextMenu(null);
+    setGroupMenu(null);
+    setRootActionsMenu(null);
+    setSubmenu(null);
+    setRemovalReturnFocus(trigger);
+    setPendingRemoval({ kind: "group", group, directoryCount });
+  };
+
+  const closeRemoveConfirm = () => {
+    setPendingRemoval(null);
+    setRemovalReturnFocus(null);
+  };
+
+  const confirmRemove = () => {
+    const pending = pendingRemoval;
+    if (!pending) return;
+    setPendingRemoval(null);
+    setRemovalReturnFocus(null);
+    if (pending.kind === "directory") {
+      removeRoot(pending.root);
+    } else {
+      removeRootGroup(pending.group.id);
+    }
+  };
+
   const openGroupContextMenu = (e: React.MouseEvent<HTMLDivElement>, group: RootGroup) => {
     e.preventDefault();
     e.stopPropagation();
@@ -572,6 +679,7 @@ export function TerminalSidebar({
     const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
     setMenu(null);
     setContextMenu(null);
+    setRootActionsMenu(null);
     setSubmenu(null);
     setGroupMenu({ group, top, left });
   };
@@ -591,13 +699,28 @@ export function TerminalSidebar({
         : anchorBottom + 4;
     setContextMenu(null);
     setGroupMenu(null);
+    setRootActionsMenu(null);
     setMenu((prev) => (prev && rootKey(prev.root) === rootKey(root) ? null : { root, top, left }));
   };
 
-  const openProfileMenu = (e: React.MouseEvent<HTMLButtonElement>, root: string) => {
+  const openRootActionsMenu = (e: React.MouseEvent<HTMLButtonElement>, root: string) => {
+    e.preventDefault();
     e.stopPropagation();
     const rect = e.currentTarget.getBoundingClientRect();
-    openProfileMenuAt(root, rect.left, rect.top, rect.bottom);
+    const menuWidth = 228;
+    const estHeight = 226;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const top =
+      rect.bottom + 4 + estHeight > window.innerHeight
+        ? Math.max(8, rect.top - estHeight - 4)
+        : rect.bottom + 4;
+    setMenu(null);
+    setContextMenu(null);
+    setGroupMenu(null);
+    setSubmenu(null);
+    setRootActionsMenu((prev) =>
+      prev && rootKey(prev.root) === rootKey(root) ? null : { root, top, left },
+    );
   };
 
   const enabledLaunchers = useMemo(() => aiLaunchers.filter((l) => l.enabled), [aiLaunchers]);
@@ -612,6 +735,7 @@ export function TerminalSidebar({
     const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
     setMenu(null);
     setGroupMenu(null);
+    setRootActionsMenu(null);
     setSubmenu(null);
     setContextMenu({ root, top, left });
   };
@@ -746,6 +870,7 @@ export function TerminalSidebar({
         setMenu(null);
         setContextMenu(null);
         setGroupMenu(null);
+        setRootActionsMenu(null);
         window.getSelection()?.removeAllRanges();
         document.body.classList.add("is-term-root-dragging");
         setDragState({
@@ -922,6 +1047,7 @@ export function TerminalSidebar({
     const isSelected = key === selectedKey;
     const isLauncherActive = isSelected && !active;
     const isExpanded = !collapsed[key] && rootSessions.length > 0;
+    const isActionsOpen = Boolean(rootActionsMenu && rootKey(rootActionsMenu.root) === key);
     const baseName = pathBaseName(root);
     const parentLabel = pathParentLabel(root);
     const isDragging = dragState !== null && dragState.key === key;
@@ -939,6 +1065,7 @@ export function TerminalSidebar({
             isSelected ? "is-selected" : "",
             pulsingRootKey === key ? "is-focus-pulse" : "",
             isLauncherActive ? "is-launcher" : "",
+            isActionsOpen ? "is-actions-open" : "",
             pinned ? "is-pinned" : "",
             canDrag ? "is-draggable" : "",
             isDragging ? "is-dragging" : "",
@@ -1021,61 +1148,14 @@ export function TerminalSidebar({
           <div className="term-root-actions">
             <button
               type="button"
-              className={`aui-icon-btn ${pinned ? "is-pinned" : ""}`}
-              title={pinned ? "Unpin directory" : "Pin directory to top"}
-              aria-label={pinned ? `Unpin ${baseName}` : `Pin ${baseName}`}
-              aria-pressed={pinned}
-              onClick={(e) => {
-                e.stopPropagation();
-                togglePinRoot(root);
-              }}
+              className="aui-icon-btn term-root-menu-btn"
+              title="Directory actions"
+              aria-label={`More actions for ${baseName}`}
+              aria-haspopup="menu"
+              aria-expanded={isActionsOpen}
+              onClick={(e) => openRootActionsMenu(e, root)}
             >
-              <Pin size={12} />
-            </button>
-            <button
-              type="button"
-              className="aui-icon-btn term-run-menu-btn"
-              title="Run profile in this directory"
-              aria-label={`Run profile in ${baseName}`}
-              onClick={(e) => openProfileMenu(e, root)}
-            >
-              <Plus size={13} />
-            </button>
-            <button
-              type="button"
-              className="aui-icon-btn"
-              title="Open code editor"
-              aria-label={`Open ${baseName} in code editor`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenCodeEditor(root);
-              }}
-            >
-              <FileCode2 size={12} />
-            </button>
-            <button
-              type="button"
-              className="aui-icon-btn"
-              title="Open in Explorer"
-              aria-label={`Open ${baseName} in Explorer`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenExplorer(root);
-              }}
-            >
-              <ExternalLink size={12} />
-            </button>
-            <button
-              type="button"
-              className="aui-icon-btn danger"
-              title="Remove directory from list"
-              aria-label={`Remove ${baseName}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                removeRoot(root);
-              }}
-            >
-              <Trash2 size={12} />
+              <MoreHorizontal size={15} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -1116,7 +1196,7 @@ export function TerminalSidebar({
             Files
           </button>
         </div>
-        <div className="sidebar-actions">
+        <div className="sidebar-actions term-sidebar-actions">
           {sidebarTab === "roots" && (
             <>
               <button
@@ -1492,7 +1572,7 @@ export function TerminalSidebar({
                                     className="aui-icon-btn danger"
                                     title="Delete group (directories are kept)"
                                     aria-label={`Delete ${group.name}`}
-                                    onClick={() => removeRootGroup(group.id)}
+                                    onClick={() => openRemoveRootGroupConfirm(group)}
                                   >
                                     <Trash2 size={11} />
                                   </button>
@@ -1785,8 +1865,7 @@ export function TerminalSidebar({
             onMouseEnter={scheduleSubmenuClose}
             onClick={() => {
               const target = contextMenu.root;
-              setContextMenu(null);
-              removeRoot(target);
+              openRemoveRootConfirm(target);
             }}
           >
             <Trash2 size={14} />
@@ -2062,14 +2141,101 @@ export function TerminalSidebar({
             className="term-menu-item danger"
             role="menuitem"
             onClick={() => {
-              const id = groupMenu.group.id;
-              setGroupMenu(null);
-              removeRootGroup(id);
+              const group = groupMenu.group;
+              openRemoveRootGroupConfirm(group, groupToggleButtonFor(group.id));
             }}
           >
             <Trash2 size={14} />
             <span className="term-menu-item-body">
               <strong>Delete group</strong>
+            </span>
+          </button>
+        </div>
+      )}
+
+      {rootActionsMenu && (
+        <div
+          ref={rootActionsMenuRef}
+          className="term-menu-popover term-root-actions-menu"
+          role="menu"
+          aria-label={`Directory actions for ${actionsRootName}`}
+          style={{ top: rootActionsMenu.top, left: rootActionsMenu.left }}
+        >
+          <div className="term-menu-header" title={actionsRoot}>
+            {actionsRootName}
+          </div>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              togglePinRoot(actionsRoot);
+              setRootActionsMenu(null);
+            }}
+          >
+            <Pin size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>{actionsRootPinned ? "Unpin directory" : "Pin directory"}</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const target = actionsRoot;
+              const rect = e.currentTarget.getBoundingClientRect();
+              setRootActionsMenu(null);
+              openProfileMenuAt(target, rect.left, rect.top, rect.bottom);
+            }}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>Run profile…</strong>
+            </span>
+            <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = actionsRoot;
+              setRootActionsMenu(null);
+              onOpenCodeEditor(target);
+            }}
+          >
+            <FileCode2 size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>Open code editor</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = actionsRoot;
+              setRootActionsMenu(null);
+              onOpenExplorer(target);
+            }}
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>Open in Explorer</strong>
+            </span>
+          </button>
+          <div className="term-menu-divider" role="separator" />
+          <button
+            type="button"
+            className="term-menu-item danger"
+            role="menuitem"
+            onClick={() => openRemoveRootConfirm(actionsRoot)}
+          >
+            <Trash2 size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>Remove directory</strong>
             </span>
           </button>
         </div>
@@ -2198,6 +2364,45 @@ export function TerminalSidebar({
             </span>
           </button>
         </div>
+      )}
+
+      {pendingRemoval?.kind === "directory" && (
+        <TerminalRemoveConfirmModal
+          title="Remove directory?"
+          description="This removes the directory from your terminal sidebar. Files on disk are untouched, and any open sessions stay available under Other sessions."
+          targetName={pathBaseName(pendingRemoval.root) || pendingRemoval.root}
+          targetDetail={pendingRemoval.root}
+          targetIcon={<Folder size={16} />}
+          confirmLabel="Remove directory"
+          returnFocus={removalReturnFocus}
+          onCancel={closeRemoveConfirm}
+          onConfirm={confirmRemove}
+        />
+      )}
+      {pendingRemoval?.kind === "group" && (
+        <TerminalRemoveConfirmModal
+          title="Delete group?"
+          description={
+            pendingRemoval.directoryCount === 0
+              ? "This deletes the empty group. No directories or files will be removed."
+              : `This deletes the group and moves its ${pendingRemoval.directoryCount} ${
+                  pendingRemoval.directoryCount === 1 ? "directory" : "directories"
+                } back to the ungrouped list. Nothing on disk is removed.`
+          }
+          targetName={pendingRemoval.group.name}
+          targetDetail={
+            pendingRemoval.directoryCount === 0
+              ? "Empty group"
+              : `${pendingRemoval.directoryCount} ${
+                  pendingRemoval.directoryCount === 1 ? "directory" : "directories"
+                }`
+          }
+          targetIcon={<Folders size={16} />}
+          confirmLabel="Delete group"
+          returnFocus={removalReturnFocus}
+          onCancel={closeRemoveConfirm}
+          onConfirm={confirmRemove}
+        />
       )}
     </>
   );

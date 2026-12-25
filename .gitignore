@@ -13,3 +13,6 @@ src-tauri/gen/
 Thumbs.db
 .env
 .env.local
+/.tmp-site-verify
+/.tmp-visual-verify
+/.tmp-website-verify

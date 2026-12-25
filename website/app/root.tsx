@@ -36,14 +36,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="color-scheme" content="dark" />
-        <meta name="theme-color" content="#09090b" />
-        <ColorSchemeScript defaultColorScheme="dark" forceColorScheme="dark" />
+        <meta name="color-scheme" content="light dark" />
+        <ColorSchemeScript defaultColorScheme="dark" />
         <Meta />
         <Links />
       </head>
       <body>
-        <MantineProvider theme={luremoTheme} defaultColorScheme="dark" forceColorScheme="dark">
+        <MantineProvider theme={luremoTheme} defaultColorScheme="dark">
           <a href="#main-content" className="skip-link">
             Skip to main content
           </a>

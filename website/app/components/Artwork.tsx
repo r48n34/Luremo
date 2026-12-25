@@ -302,7 +302,7 @@ export function CtaWireframe() {
           patternTransform="rotate(45 0 0)"
           patternUnits="userSpaceOnUse"
         >
-          <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(255,255,255,0.08)" strokeWidth="1" />
+          <line x1="0" y1="0" x2="0" y2="8" stroke="var(--border-subtle)" strokeWidth="1" />
         </pattern>
       </defs>
 
@@ -312,13 +312,13 @@ export function CtaWireframe() {
         width="260"
         height="250"
         rx="14"
-        stroke="rgba(255,255,255,0.08)"
+        stroke="var(--border-subtle)"
         strokeWidth="1"
-        fill="rgba(255,255,255,0.012)"
+        fill="var(--surface-subtle-tint)"
       />
-      <circle cx="44" cy="64" r="3" fill="rgba(255,255,255,0.1)" />
-      <circle cx="56" cy="64" r="3" fill="rgba(255,255,255,0.1)" />
-      <circle cx="68" cy="64" r="3" fill="rgba(255,255,255,0.1)" />
+      <circle cx="44" cy="64" r="3" fill="var(--border-strong)" />
+      <circle cx="56" cy="64" r="3" fill="var(--border-strong)" />
+      <circle cx="68" cy="64" r="3" fill="var(--border-strong)" />
 
       <rect
         x="198"
@@ -326,7 +326,7 @@ export function CtaWireframe() {
         width="28"
         height="270"
         fill="url(#ctaHatch)"
-        stroke="rgba(255,255,255,0.06)"
+        stroke="var(--border-subtle)"
         strokeWidth="1"
       />
 
@@ -336,13 +336,13 @@ export function CtaWireframe() {
         width="260"
         height="280"
         rx="16"
-        stroke="rgba(255,255,255,0.12)"
+        stroke="var(--border-strong)"
         strokeWidth="1"
-        fill="#0c0c10"
+        fill="var(--surface-1)"
       />
-      <line x1="252" y1="62" x2="364" y2="62" stroke="rgba(255,255,255,0.07)" strokeWidth="1.5" />
-      <line x1="252" y1="84" x2="412" y2="84" stroke="rgba(255,255,255,0.05)" strokeWidth="1.5" />
-      <line x1="252" y1="106" x2="390" y2="106" stroke="rgba(255,255,255,0.05)" strokeWidth="1.5" />
+      <line x1="252" y1="62" x2="364" y2="62" stroke="var(--border-strong)" strokeWidth="1.5" />
+      <line x1="252" y1="84" x2="412" y2="84" stroke="var(--border-subtle)" strokeWidth="1.5" />
+      <line x1="252" y1="106" x2="390" y2="106" stroke="var(--border-subtle)" strokeWidth="1.5" />
     </svg>
   );
 }
