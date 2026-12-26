@@ -6,6 +6,7 @@ import {
   Clock3,
   Copy,
   FolderOpen,
+  FolderPlus,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -718,42 +719,51 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
 
         {!selectedRoot && (
           <div className="tool-card term-root-banner is-empty">
-            <div className="grow">
-              <strong>No target directory selected</strong>
-              <small>
-                Add a local project root here or from the left panel (directories are never synced
-                between PCs).
-              </small>
+            <div className="term-root-banner-head">
+              <span className="term-root-banner-icon" aria-hidden="true">
+                <FolderPlus size={18} />
+              </span>
+              <div className="term-root-banner-copy">
+                <strong>No target directory selected</strong>
+                <small>
+                  Add a local project root here or from the left panel (directories are never synced
+                  between PCs).
+                </small>
+              </div>
             </div>
             <form className="term-root-inline-form" onSubmit={submitInlineRoot}>
               <input
+                type="text"
+                aria-label="Project root directory path"
                 placeholder="D:\path\to\project"
                 value={inlineRoot}
                 onChange={(e) => setInlineRoot(e.target.value)}
               />
-              <button
-                type="submit"
-                className="aui-btn aui-btn-primary"
-                disabled={!inlineRoot.trim()}
-              >
-                Add
-              </button>
-              <button
-                type="button"
-                className="aui-btn"
-                onClick={async () => {
-                  const picked = await api.pickFolder("Add project root directory");
-                  if (picked) addRoot(picked);
-                }}
-              >
-                <FolderOpen size={14} />
-                Browse
-              </button>
-              {vault && (
-                <button type="button" className="aui-btn" onClick={() => addRoot(vault)}>
-                  Add Vault
+              <div className="term-root-inline-actions">
+                <button
+                  type="submit"
+                  className="aui-btn aui-btn-primary"
+                  disabled={!inlineRoot.trim()}
+                >
+                  Add
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="aui-btn"
+                  onClick={async () => {
+                    const picked = await api.pickFolder("Add project root directory");
+                    if (picked) addRoot(picked);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  Browse
+                </button>
+                {vault && (
+                  <button type="button" className="aui-btn" onClick={() => addRoot(vault)}>
+                    Add Vault
+                  </button>
+                )}
+              </div>
             </form>
           </div>
         )}

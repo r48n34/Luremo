@@ -642,7 +642,7 @@
 .tool-page [role="alert"] {
   color: var(--aui-danger, #e57a72);
 }
-.tools :is(input, select, textarea),
+:where(.tools) :is(input, select, textarea):where(:not([type="checkbox"], [type="radio"], [type="range"])),
 .find-bar input,
 .preset select {
   display: block;
@@ -3067,21 +3067,71 @@ body.is-term-root-dragging * {
   background: linear-gradient(135deg, var(--aui-accent-soft), var(--aui-surface));
 }
 .tool-card.term-root-banner.is-empty {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+  padding: 18px 20px;
   border-style: dashed;
   border-color: var(--aui-border-strong);
   background: var(--aui-surface);
 }
-.term-root-inline-form {
+.term-root-banner-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.term-root-banner-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  border: 1px solid var(--aui-border);
+  background: var(--aui-inset);
+  color: var(--aui-ink-secondary);
+}
+.term-root-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.term-root-banner-copy strong {
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: var(--aui-ink);
+}
+.term-root-banner-copy small {
+  line-height: 1.45;
+  color: var(--aui-ink-secondary);
+}
+.tool-card form.term-root-inline-form {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.tool-card form.term-root-inline-form input {
+  width: auto;
+  height: 32px;
+  padding: 0 11px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.term-root-inline-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 320px;
+  flex-shrink: 0;
   flex-wrap: wrap;
 }
-.term-root-inline-form input {
-  width: auto;
-  flex: 1 1 200px;
-  min-width: 0;
+.term-root-inline-actions .aui-btn {
+  white-space: nowrap;
 }
 .term-profile-icon {
   color: var(--aui-accent);
@@ -7537,6 +7587,7 @@ html[data-has-backdrop="true"] .media-gallery-card {
 .api-env-select {
   width: 150px;
   height: 30px;
+  flex-shrink: 0;
   font-size: 12px;
 }
 .api-layout {
@@ -7667,6 +7718,7 @@ html[data-has-backdrop="true"] .media-gallery-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 .api-name-row {
   display: flex;
@@ -7690,6 +7742,7 @@ html[data-has-backdrop="true"] .media-gallery-card {
 }
 .api-method-select {
   width: 98px;
+  flex-shrink: 0;
   font-weight: 700;
 }
 .api-req-tabs {
@@ -7718,6 +7771,14 @@ html[data-has-backdrop="true"] .media-gallery-card {
 }
 .api-kv-row .aui-input {
   flex: 1;
+}
+.api-kv-row input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: var(--aui-accent);
+  cursor: pointer;
 }
 .api-secret-wrap {
   flex: 1;

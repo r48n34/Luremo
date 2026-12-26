@@ -28,6 +28,10 @@
   color: var(--aui-ink-2);
 }
 
+.tool-page.ss-page > header > .ss-save-pill {
+  flex: 0 0 auto;
+}
+
 .ss-save-pill {
   display: inline-flex;
   align-items: center;
@@ -186,6 +190,21 @@
   gap: 6px;
   font-size: 12px;
   color: var(--aui-ink-2);
+  cursor: pointer;
+}
+
+.ss-page .ss-check-inline input[type="checkbox"],
+.ss-page .ss-list-table td input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  min-width: 14px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  flex-shrink: 0;
+  accent-color: var(--aui-accent);
   cursor: pointer;
 }
 
@@ -662,11 +681,14 @@
 }
 
 /* Styled native select matching Luremo Affect UI */
-.ss-select {
+.ss-page .ss-select {
   appearance: none;
   -webkit-appearance: none;
+  display: block;
+  width: auto;
   height: 32px;
-  min-width: 170px;
+  min-width: 190px;
+  max-width: 100%;
   padding: 0 30px 0 10px;
   border-radius: var(--aui-radius-sm);
   border: 1px solid var(--aui-border);
@@ -685,11 +707,11 @@
     background-color var(--aui-dur-fast) var(--aui-ease);
 }
 
-.ss-select:hover {
+.ss-page .ss-select:hover {
   border-color: var(--aui-border-strong);
 }
 
-.ss-select:focus-visible {
+.ss-page .ss-select:focus-visible {
   outline: none;
   border-color: var(--aui-accent);
   box-shadow: 0 0 0 2px var(--aui-accent-soft);
@@ -1064,8 +1086,12 @@
   flex-shrink: 0;
 }
 
-.ss-range {
+.ss-page .ss-range {
   width: 140px;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   accent-color: var(--aui-accent);
   cursor: pointer;
 }
@@ -1188,8 +1214,9 @@
     align-items: flex-start;
   }
 
-  .ss-select {
+  .ss-page .ss-select {
     width: 100%;
+    min-width: 0;
   }
 
   .ss-format-grid {
@@ -1200,7 +1227,8 @@
     width: 100%;
   }
 
-  .ss-range {
+  .ss-page .ss-range {
+    width: auto;
     flex: 1;
   }
 }
