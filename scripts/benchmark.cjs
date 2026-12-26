@@ -1,0 +1,427 @@
+// Run after a production build. See docs/PERFORMANCE.md for the scenarios.
+// No real Tauri commands, accounts, shells or personal files are used here.
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
+const fs = require("node:fs"),
+  path = require("node:path"),
+  http = require("node:http");
+const dist = path.resolve(process.argv[2] || "dist");
+const samples = Number(process.argv[3] || 20);
+if (!Number.isInteger(samples) || samples < 1 || !fs.existsSync(path.join(dist, "index.html")))
+  throw Error("Expected a built dist folder and a positive sample count.");
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  const asset = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+  if (asset !== "index.html" && !/^assets\/[\w.-]+$/.test(asset)) return res.writeHead(404).end();
+  const p = path.join(dist, asset);
+  if (!fs.existsSync(p)) return res.writeHead(404).end();
+  res.setHeader(
+    "Content-Type",
+    p.endsWith(".js") ? "application/javascript" : p.endsWith(".css") ? "text/css" : "text/html",
+  );
+  fs.createReadStream(p).pipe(res);
+});
+(async () => {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const root = "http://127.0.0.1:" + server.address().port + "/";
+    const results = [];
+    for (const scenario of (
+      process.argv[4] || "fresh,vault,delay,editor,terminal,long,offline"
+    ).split(",")) {
+      for (let trial = 0; trial < samples; trial++) {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(5000);
+        const errors = [];
+        page.on("pageerror", (error) => errors.push(error));
+        await page.addInitScript(
+          ({ scenario }) => {
+            localStorage.setItem("rbox.terminalRoots", JSON.stringify(["C:/bench"]));
+            const editor = scenario === "editor" || scenario === "quick";
+            if (["disabled", "enabled", "animated"].includes(scenario)) {
+              localStorage.setItem(
+                "rbox.appBackdrop",
+                JSON.stringify({
+                  imageEnabled: scenario === "enabled",
+                  animation: scenario === "animated" ? "aurora" : "none",
+                }),
+              );
+            }
+            const settings = {
+              theme: "dark",
+              editorMode: "split",
+              fontSize: 15,
+              vaultPath: null,
+              autoSyncOnStart: false,
+              autoSyncIntervalSecs: 0,
+              githubClientId: "",
+            };
+            const n = scenario === "fresh" ? 2 : 1000;
+            const tree = Array.from({ length: n }, (_, i) => ({
+              name: i ? "n" + i : "Welcome",
+              path: i ? "n" + i + ".md" : "Welcome.md",
+              isDir: false,
+              children: [],
+              modifiedAt: "",
+              size: 42,
+            }));
+            const data = {
+              get_settings: settings,
+              get_vault_tree: tree,
+              get_vault_dir: "C:/bench",
+              get_sync_status: {
+                vaultDir: "C:/bench",
+                connected: false,
+                history: [],
+                pendingLocalChanges: 0,
+              },
+              get_terminal_profiles: [],
+              get_bookmarks: [],
+              get_autostart: false,
+              read_note: {
+                ...tree[0],
+                content:
+                  scenario === "long"
+                    ? "## Heading\n\nSample **paragraph** `code`.\n\n".repeat(800)
+                    : "# Hello\n\nSome content.",
+              },
+              get_pill_config: {},
+              machine_stats: { cpu: 0, ram: 0, disks: [] },
+              get_app_background_image: null,
+            };
+            const tiny =
+              "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+            data.get_pinned_screenshot = { dataUrl: tiny, width: 1, height: 1 };
+            data.get_latest_screenshot_toast = {
+              seq: 1,
+              item: { id: "demo", fileName: "demo.png", width: 1, height: 1 },
+              thumbnailDataUrl: tiny,
+              durationMs: 5000,
+            };
+            if (["enabled", "disabled"].includes(scenario))
+              data.get_app_background_image = { dataUrl: tiny + " ".repeat(1024 * 1024) };
+            if (scenario === "background" || scenario === "busyTerminal") {
+              settings.autoSyncOnStart = true;
+              data.get_sync_status.connected = true;
+              data.get_sync_status.repo = { owner: "test", repo: "test", branch: "main" };
+            }
+            window.counts = {};
+            window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+            window.__TAURI_INTERNALS__ = {
+              metadata: {
+                currentWindow: { label: editor ? "editor-bench" : "main" },
+                currentWebview: { label: "main", windowLabel: "main" },
+              },
+              transformCallback: () => 1,
+              unregisterCallback() {},
+              convertFileSrc: (s) => s,
+              async invoke(k, a) {
+                counts[k] = (counts[k] || 0) + 1;
+                if (scenario === "selection" && k === "read_note") {
+                  if (a.path === "Welcome.md") await new Promise((r) => setTimeout(r, 600));
+                  return { path: a.path, name: a.path, content: a.path, version: "original" };
+                }
+                if (scenario === "template" && k === "create_note") {
+                  if (!a.content) throw Error("Template body missing from first write");
+                  return { ...a, name: "Example", version: "created" };
+                }
+                if (scenario === "template" && k === "get_vault_tree" && counts[k] > 1)
+                  throw Error("Refresh failed");
+                if (k === "get_sync_status" && scenario === "delay")
+                  await new Promise((r) => setTimeout(r, 800));
+                if (k === "get_sync_status" && scenario === "offline") throw Error("offline");
+                if (k === "sync_now") {
+                  window.syncActive = true;
+                  await new Promise((r) => setTimeout(r, 1800));
+                  window.syncActive = false;
+                  return {
+                    status: "conflicts",
+                    conflicts: [{ repoPath: "notes/Other.md" }],
+                    deferred: [],
+                    changedPaths: [],
+                    steps: [],
+                  };
+                }
+                if (k === "list_project_files_index") {
+                  await new Promise((r) => setTimeout(r, 180));
+                  return Array.from({ length: 10000 }, (_, n) => "src/file" + n + ".ts");
+                }
+                if (k === "list_project_dir") return [];
+                if (k === "start_terminal") {
+                  if (!a.pane.cwd.toLowerCase().replaceAll("\\", "/").startsWith("c:/bench"))
+                    throw Error("Wrong shell root");
+                  window.started = performance.now();
+                  window.output = a.output;
+                  a.output.onmessage(new TextEncoder().encode("fixture ready\r\n").buffer);
+                  return "fixture";
+                }
+                if (k === "terminal_input") {
+                  window.echo = performance.now();
+                  output.onmessage(new TextEncoder().encode(a.data).buffer);
+                }
+                if (k === "save_note") return { ...a, version: "saved", modifiedAt: "" };
+                return k in data ? data[k] : null;
+              },
+            };
+          },
+          { scenario },
+        );
+        await page.goto(
+          root +
+            ({
+              editor: "?window=editor",
+              quick: "?window=editor&root=C%3A%2Fbench",
+              pin: "?window=pin&pinId=demo",
+              toast: "?window=screenshot-toast",
+            }[scenario] || ""),
+        );
+        const time = await page.evaluate(async (scenario) => {
+          const wait = async (get) => {
+            let t = performance.now();
+            while (!get() && performance.now() - t < 3000) await new Promise(requestAnimationFrame);
+            if (!get()) throw Error("Timeout " + String(get) + " " + scenario);
+            return get();
+          };
+          if (scenario === "selection") {
+            await wait(() => counts.read_note);
+            const item = await wait(() =>
+              [...document.querySelectorAll(".tree-item-label")].find(
+                (node) => node.textContent === "n1",
+              ),
+            );
+            item.click();
+            await wait(() => document.querySelector("textarea.editor-textarea")?.value === "n1.md");
+            const ready = performance.now();
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            return {
+              ready,
+              first: ready,
+              input: [0],
+              ok: document.querySelector("textarea.editor-textarea")?.value === "n1.md",
+            };
+          }
+          if (scenario === "template") {
+            await wait(() => document.querySelector("textarea.editor-textarea"));
+            document.querySelector('[title^="New Markdown Note"]').click();
+            const select = await wait(() => document.querySelector(".tree-template-select"));
+            select.selectedIndex = 1;
+            select.dispatchEvent(new Event("change", { bubbles: true }));
+            const form = select.closest("form");
+            form.querySelector("input").focus();
+            document.execCommand("insertText", false, "Example");
+            await new Promise(requestAnimationFrame);
+            const start = performance.now();
+            form.requestSubmit();
+            await wait(() => counts.create_note && counts.get_vault_tree > 1);
+            await wait(() =>
+              document.querySelector("textarea.editor-textarea")?.value.includes("Example"),
+            );
+            const ready = performance.now() - start;
+            await new Promise((resolve) => setTimeout(resolve, 700));
+            return {
+              ready,
+              first: ready,
+              input: [0],
+              ok: counts.create_note === 1 && !counts.save_note,
+            };
+          }
+          if (scenario === "tools") {
+            (await wait(() => document.querySelector('[aria-label="Tools"]'))).click();
+            await wait(() => document.querySelector(".media-gallery-card"));
+            const ready = performance.now();
+            document.querySelector(".media-gallery-card").click();
+            await wait(() => document.querySelector(".media-workspace"));
+            return {
+              ready,
+              first: performance.now(),
+              input: [performance.now() - ready],
+              ok: true,
+            };
+          }
+          if (scenario === "pin" || scenario === "toast") {
+            await wait(() =>
+              document.querySelector(scenario === "pin" ? ".ss-pin-img" : ".ss-toast-card"),
+            );
+            return { ready: performance.now(), first: performance.now(), input: [0], ok: true };
+          }
+          if (scenario === "quick") {
+            await wait(() => document.querySelector('[aria-label="Quick Open"]'));
+            await new Promise(requestAnimationFrame);
+            const results = [];
+            for (let i = 0; i < 2; i++) {
+              const t = performance.now();
+              document.querySelector('[aria-label="Quick Open"]').click();
+              await wait(() => document.querySelector(".ce-quick-open-row"));
+              results.push(performance.now() - t);
+              const input =
+                document
+                  .querySelector(".ce-quick-open input,.ce-quick-open-list")
+                  ?.parentElement?.querySelector("input") || document.activeElement;
+              input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+              await wait(() => !document.querySelector(".ce-quick-open-row"));
+            }
+            return {
+              ready: results[0],
+              first: results[1],
+              input: results,
+              calls: counts.list_project_files_index,
+              ok: true,
+            };
+          }
+          if (["terminal", "busyTerminal", "index"].includes(scenario)) {
+            (await wait(() => document.querySelector('[aria-label="Terminals"]'))).click();
+            const menu = await wait(() =>
+              document.querySelector('[aria-label="More actions for bench"]'),
+            );
+            if (scenario === "index") {
+              menu.closest("[role=button]").click();
+              (
+                await wait(() =>
+                  [...document.querySelectorAll("[role=tab]")].find(
+                    (el) => el.textContent === "Files",
+                  ),
+                )
+              ).click();
+              const input = await wait(() =>
+                document.querySelector('[placeholder="Filter files…"]'),
+              );
+              input.focus();
+              for (const c of "file999") {
+                document.execCommand("insertText", false, c);
+                await new Promise(requestAnimationFrame);
+              }
+              await new Promise((r) => setTimeout(r, 260));
+              return {
+                ready: performance.now(),
+                first: performance.now(),
+                input: [0],
+                calls: counts.list_project_files_index,
+                ok: Boolean(counts.list_project_files_index),
+              };
+            }
+            menu
+              .closest("[role=button]")
+              .dispatchEvent(
+                new MouseEvent("contextmenu", { bubbles: true, clientX: 80, clientY: 140 }),
+              );
+            (
+              await wait(() =>
+                [...document.querySelectorAll("strong")].find(
+                  (el) => el.textContent === "Quick shell",
+                ),
+              )
+            ).click();
+            await wait(() => window.started);
+            const el = await wait(() => document.querySelector(".xterm-helper-textarea"));
+            el.focus();
+            const t = performance.now();
+            el.dispatchEvent(
+              new KeyboardEvent("keydown", { key: "x", keyCode: 88, which: 88, bubbles: true }),
+            );
+            el.dispatchEvent(
+              new KeyboardEvent("keypress", {
+                key: "x",
+                keyCode: 120,
+                which: 120,
+                charCode: 120,
+                bubbles: true,
+              }),
+            );
+            await wait(() => window.echo);
+            return {
+              ready: started,
+              first: echo,
+              input: [echo - t],
+              ok: scenario !== "busyTerminal" || window.syncActive,
+              calls: counts.sync_now || 0,
+            };
+          }
+          const selector = scenario === "editor" ? ".cm-content" : "textarea.editor-textarea";
+          const until = performance.now() + 3500;
+          let el;
+          while (!(el = document.querySelector(selector)) && performance.now() < until)
+            await new Promise(requestAnimationFrame);
+          if (!el) throw Error("Editor never appeared in " + scenario);
+          el.focus();
+          const ready = performance.now(),
+            calls = counts.publish_ai_usage_summary || 0;
+          const input = [];
+          for (let i = 0; i < 8; i++) {
+            let t = performance.now();
+            document.execCommand("insertText", false, "x");
+            await new Promise(requestAnimationFrame);
+            input.push(performance.now() - t);
+          }
+          if (scenario === "save") {
+            await wait(() => counts.save_note);
+            if (counts.save_note !== 1) throw Error("Duplicate save");
+          }
+          if (scenario === "background") {
+            if (!window.syncActive || !el.value.includes("xxxxxxxx") || el.closest("[inert]"))
+              throw Error("background failed");
+            await wait(() => !window.syncActive);
+            if (
+              counts.sync_now !== 1 ||
+              !el.value.includes("xxxxxxxx") ||
+              document.querySelector("[role=dialog]")
+            )
+              throw Error("review interrupted");
+          }
+          return {
+            ready,
+            first: ready + input[0],
+            input,
+            calls: (counts.publish_ai_usage_summary || 0) - calls,
+            images: counts.get_app_background_image || 0,
+            ok: (el.value || el.textContent).includes("xxxxxxxx"),
+          };
+        }, scenario);
+        if (errors.length) throw errors[0];
+        if (!time.ok) throw Error("Input check failed in " + scenario);
+        if (scenario === "idle") {
+          // Let the last autosave and status refresh finish before measuring idle work.
+          await page.waitForTimeout(1500);
+          const metrics = await page.context().newCDPSession(page);
+          await metrics.send("Performance.enable");
+          const snapshot = async () =>
+            Object.fromEntries(
+              (await metrics.send("Performance.getMetrics")).metrics.map(({ name, value }) => [
+                name,
+                value,
+              ]),
+            );
+          const before = await snapshot();
+          await page.waitForTimeout(60000);
+          const after = await snapshot();
+          console.log({
+            taskMs: (after.TaskDuration - before.TaskDuration) * 1000,
+            scriptMs: (after.ScriptDuration - before.ScriptDuration) * 1000,
+            startHeapBytes: before.JSHeapUsedSize,
+            endHeapBytes: after.JSHeapUsedSize,
+          });
+        }
+        results.push({ scenario, ...time });
+        await page.close();
+      }
+      const group = results.filter((r) => r.scenario === scenario);
+      function stats(arr) {
+        arr.sort((a, b) => a - b);
+        return [0.5, 0.95].map((p) => arr[Math.ceil(arr.length * p) - 1].toFixed(1));
+      }
+      console.log(scenario, {
+        samples,
+        ready: stats(group.map((r) => r.ready)),
+        first: stats(group.map((r) => r.first)),
+        input: stats(group.flatMap((r) => r.input)),
+        calls: stats(group.map((r) => r.calls ?? 0)),
+        images: stats(group.map((r) => r.images ?? 0)),
+      });
+    }
+  } finally {
+    await browser.close();
+    server.close();
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

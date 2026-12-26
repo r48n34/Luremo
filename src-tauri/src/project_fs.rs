@@ -10,9 +10,16 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use walkdir::WalkDir;
 
 const MAX_DIR_ENTRIES: usize = 1_500;
+// Quick Open and the terminal filter only enumerate names. Content search also
+// reads files, so keep its separate, smaller I/O budget.
+const MAX_INDEX_FILES: usize = 20_000;
 const MAX_SEARCH_FILES: usize = 5_000;
 pub(crate) const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 const MAX_MEDIA_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
@@ -517,7 +524,7 @@ fn list_index_inner(root: &str) -> Result<Vec<String>, String> {
             true
         });
     for entry in walker.flatten() {
-        if files.len() >= MAX_SEARCH_FILES {
+        if files.len() >= MAX_INDEX_FILES {
             break;
         }
         if !entry.file_type().is_file() {
@@ -530,7 +537,7 @@ fn list_index_inner(root: &str) -> Result<Vec<String>, String> {
             }
         }
     }
-    files.sort_by_key(|a| a.to_ascii_lowercase());
+    files.sort_by_cached_key(|a| a.to_ascii_lowercase());
     Ok(files)
 }
 
@@ -765,8 +772,16 @@ fn search_text_inner(
     Ok(matches)
 }
 
+#[cfg(test)]
 fn search_global_inner(
     req: &ProjectGlobalSearchRequest,
+) -> Result<ProjectGlobalSearchResult, String> {
+    search_global(req, || false)
+}
+
+fn search_global(
+    req: &ProjectGlobalSearchRequest,
+    cancelled: impl Fn() -> bool,
 ) -> Result<ProjectGlobalSearchResult, String> {
     let trimmed = req.query.trim();
     if trimmed.is_empty() {
@@ -818,6 +833,9 @@ fn search_global_inner(
         });
 
     for entry in walker.flatten() {
+        if cancelled() {
+            return Err("Search superseded".into());
+        }
         if total_files_scanned >= MAX_SEARCH_FILES {
             truncated = true;
             break;
@@ -1089,6 +1107,8 @@ fn validate_deletable_target(root: &str, rel_path: &str) -> Result<(PathBuf, Str
 
 fn delete_project_entry_inner(root: &str, rel_path: &str) -> Result<(), String> {
     let (target, _clean_rel) = validate_deletable_target(root, rel_path)?;
+    let guard = crate::vault_guard::commit();
+    guard.ensure_saved(&target)?;
     #[cfg(windows)]
     {
         let display_target = strip_windows_extended_prefix(&target);
@@ -1158,15 +1178,53 @@ pub async fn search_project_text(
     .map_err(|_| "Project text search failed.".to_string())?
 }
 
+// Searches belong to a window. Replacing its ticket never cancels a sibling editor.
+#[derive(Default)]
+pub struct Searches(Mutex<BTreeMap<String, Arc<AtomicBool>>>);
+
+impl Searches {
+    fn start(&self, window: &str) -> Arc<AtomicBool> {
+        let ticket = Arc::new(AtomicBool::new(false));
+        if let Some(old) = self
+            .0
+            .lock()
+            .unwrap()
+            .insert(window.to_owned(), ticket.clone())
+        {
+            old.store(true, Ordering::Relaxed);
+        }
+        ticket
+    }
+    pub fn cancel(&self, window: &str) {
+        if let Some(old) = self.0.lock().unwrap().remove(window) {
+            old.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn cancel_project_search(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Searches>,
+) -> Result<(), String> {
+    crate::require_main_or_editor_window(&window)?;
+    state.cancel(window.label());
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn search_project_global(
     window: tauri::WebviewWindow,
+    state: tauri::State<'_, Searches>,
     request: ProjectGlobalSearchRequest,
 ) -> Result<ProjectGlobalSearchResult, String> {
     crate::require_main_or_editor_window(&window)?;
-    tauri::async_runtime::spawn_blocking(move || search_global_inner(&request))
-        .await
-        .map_err(|_| "Global project search failed.".to_string())?
+    let ticket = state.start(window.label());
+    tauri::async_runtime::spawn_blocking(move || {
+        search_global(&request, || ticket.load(Ordering::Relaxed))
+    })
+    .await
+    .map_err(|_| "Global project search failed.".to_string())?
 }
 
 #[tauri::command]
@@ -1418,4 +1476,18 @@ author Not Committed Yet
         assert!(!display.starts_with(r"\\?\"));
         assert!(Path::new(&display).exists());
     }
+}
+
+#[test]
+fn searches_are_cancelled_only_in_the_owning_window() {
+    use std::sync::atomic::Ordering;
+    let state = Searches::default();
+    let a = state.start("left");
+    let b = state.start("right");
+    let c = state.start("left");
+    assert!(a.load(Ordering::Relaxed));
+    assert!(!b.load(Ordering::Relaxed));
+    state.cancel("left");
+    assert!(c.load(Ordering::Relaxed));
+    assert!(!b.load(Ordering::Relaxed));
 }

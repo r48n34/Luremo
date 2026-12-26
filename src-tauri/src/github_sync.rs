@@ -1,4 +1,4 @@
-use crate::auth::{extract_github_message, http_client, load_token, APP_USER_AGENT};
+use crate::auth::{extract_github_message, http_client, APP_USER_AGENT};
 use crate::models::{
     AppSettings, CommitSettingsPreview, ConflictItem, ConflictResolution, GitBranchInfo,
     GitCommitInfo, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport, SyncStep,
@@ -16,6 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use uuid::Uuid;
 
+#[cfg(test)]
+#[path = "sync_fixture.rs"]
+mod sync_fixture;
+#[cfg(test)]
+use sync_fixture::API_BASE;
+#[cfg(not(test))]
 const API_BASE: &str = "https://api.github.com";
 
 fn short_sha(sha: &str) -> String {
@@ -251,16 +257,21 @@ pub fn resolve_initial_sync_action(
     action
 }
 
-pub fn count_pending_local_changes(storage: &StorageManager) -> usize {
-    let Ok(state) = storage.load_sync_state() else {
-        return 0;
-    };
-    if state.repo.is_none() {
-        return 0;
+pub fn count_pending_local_changes(
+    storage: &StorageManager,
+    state: &crate::models::SyncState,
+) -> Option<usize> {
+    if state
+        .vault_dir
+        .as_deref()
+        .is_some_and(|v| v != storage.active_vault_dir().to_string_lossy())
+    {
+        return None;
     }
-    let Ok(local_files) = storage.collect_syncable_files() else {
-        return 0;
-    };
+    if state.repo.is_none() {
+        return Some(0);
+    }
+    let local_files = storage.collect_syncable_files().ok()?;
     let local_hashes: BTreeMap<String, String> = local_files
         .iter()
         .map(|(k, v)| (k.clone(), sha256_hex(v)))
@@ -277,11 +288,18 @@ pub fn count_pending_local_changes(storage: &StorageManager) -> usize {
             count += 1;
         }
     }
-    count
+    Some(count)
 }
 
+#[cfg(test)]
 fn require_token() -> Result<String, String> {
-    load_token()?.ok_or_else(|| "Not signed in to GitHub. Please sign in first.".to_string())
+    Ok("fixture".into())
+}
+
+#[cfg(not(test))]
+fn require_token() -> Result<String, String> {
+    crate::auth::load_token()?
+        .ok_or_else(|| "Not signed in to GitHub. Please sign in first.".to_string())
 }
 
 #[derive(Debug, Deserialize)]
@@ -418,7 +436,15 @@ pub fn select_sync_repo(
         .map(|r| r.owner != target.owner || r.repo != target.repo || r.branch != target.branch)
         .unwrap_or(true);
     state.repo = Some(target.clone());
-    if changed_repo {
+    if changed_repo
+        || state
+            .vault_dir
+            .as_deref()
+            .is_some_and(|v| v != storage.active_vault_dir().to_string_lossy())
+    {
+        state.pending_reviews.clear();
+        state.vault_dir = None;
+        state.last_synced_at = None;
         state.last_commit_sha = None;
         state.synced_hashes.clear();
         state.synced_remote_shas.clear();
@@ -479,7 +505,34 @@ struct CreateTreeResponse {
     sha: String,
 }
 
-pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
+// A rename appears as a delete plus an addition. Preserve the source when
+// the other side of that move still needs review.
+fn blocked_rename(
+    path: &str,
+    baseline: &BTreeMap<String, String>,
+    current: &BTreeMap<String, String>,
+    conflicts: &[ConflictItem],
+    deferred: &[String],
+) -> bool {
+    let Some(hash) = baseline.get(path) else {
+        return false;
+    };
+    conflicts
+        .iter()
+        .map(|item| &item.repo_path)
+        .chain(deferred)
+        .any(|dest| current.get(dest) == Some(hash))
+}
+
+#[cfg(test)]
+async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
+    sync_with_updates(storage, |_| {}).await
+}
+
+pub async fn sync_with_updates(
+    storage: &StorageManager,
+    updated: impl FnOnce(&[String]),
+) -> Result<SyncReport, String> {
     let token = require_token()?;
     let client = http_client()?;
     let mut state = storage.load_sync_state().map_err(|e| e.to_string())?;
@@ -488,6 +541,18 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
     })?;
 
     let mut steps = Vec::new();
+
+    let vault = storage.active_vault_dir().to_string_lossy().into_owned();
+    if state
+        .vault_dir
+        .as_ref()
+        .is_some_and(|previous| previous != &vault)
+    {
+        return Err("Vault changed. Select the repository again before syncing.".into());
+    }
+    state.vault_dir = Some(vault);
+    let mut deferred = Vec::new();
+    let mut changed_paths = Vec::new();
 
     // 1. Scan local vault + settings
     let local_files = storage
@@ -544,7 +609,7 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
         .as_ref()
         .map(|s| s.effective_sync_strategy().to_string())
         .unwrap_or_else(|| "ask".to_string());
-    let is_initial_sync = state.synced_hashes.is_empty() && state.synced_remote_shas.is_empty();
+    let is_initial_sync = state.last_synced_at.is_none();
     let remote_has_notes = remote_shas.keys().any(|p| p.starts_with("notes/"));
     let local_settings_are_default = local_settings
         .as_ref()
@@ -553,8 +618,23 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
 
     // Resolve CheckContentConflict by fetching remote blobs & comparing actual content hashes
     let mut fetched_remote_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // Do not let two repository paths target a single local file.
+    #[cfg(any(windows, target_os = "macos"))]
+    let mut aliases = BTreeMap::new();
+    #[cfg(any(windows, target_os = "macos"))]
+    for path in plan.actions.keys() {
+        *aliases.entry(path.to_lowercase()).or_insert(0usize) += 1;
+    }
     for (path, planned_action) in &plan.actions {
-        let action = if is_initial_sync && !remote_shas.is_empty() {
+        #[cfg(any(windows, target_os = "macos"))]
+        if aliases[&path.to_lowercase()] > 1 {
+            deferred.push(path.clone());
+            continue;
+        }
+        let action = if is_initial_sync
+            && !remote_shas.is_empty()
+            && !state.synced_hashes.contains_key(path)
+        {
             resolve_initial_sync_action(
                 path,
                 planned_action.clone(),
@@ -566,7 +646,13 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
             planned_action.clone()
         };
         match action {
-            SyncAction::Noop => {}
+            SyncAction::Noop => {
+                // Both sides independently deleted this file.
+                if !local_hashes.contains_key(path) && !remote_shas.contains_key(path) {
+                    state.synced_hashes.remove(path);
+                    state.synced_remote_shas.remove(path);
+                }
+            }
             SyncAction::PushLocal => to_push.push(path.clone()),
             SyncAction::PullRemote => {
                 if path == "settings/terminal-profiles.json" {
@@ -660,67 +746,81 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
         }
     }
 
+    state.pending_reviews = conflicts.iter().map(|c| c.repo_path.clone()).collect();
+    state.pending_reviews.extend(deferred.iter().cloned());
     if !conflicts.is_empty() {
-        let _ = storage.save_sync_state(&state);
         steps.push(SyncStep {
-            label: "Conflicts need your choice".to_string(),
+            label: "Review needed".to_string(),
             status: "error".to_string(),
             detail: Some(format!(
-                "{} file(s) changed on both this device and GitHub",
+                "{} files need review. Other files can still sync.",
                 conflicts.len()
             )),
         });
-        let now = Utc::now().to_rfc3339();
-        return Ok(SyncReport {
-            status: "conflicts".to_string(),
-            message: format!(
-                "{} conflict(s) detected. Choose how to resolve each file below.",
-                conflicts.len()
-            ),
-            pushed_count: 0,
-            pulled_count: 0,
-            deleted_local_count: 0,
-            deleted_remote_count: 0,
-            commit_sha: Some(head_commit_sha),
-            steps,
-            conflicts,
-            synced_at: now,
-        });
     }
+    // Record the review list without persisting either document's contents.
+    storage.save_sync_state(&state).map_err(|e| e.to_string())?;
 
     // 4. Apply remote pulls & local deletions
     let mut pulled_count = 0usize;
-    for path in &to_pull {
-        if let Some(remote_sha) = remote_shas.get(path) {
-            let bytes = if let Some(cached) = fetched_remote_bytes.remove(path) {
-                cached
-            } else {
-                fetch_blob_bytes(client, &token, &target, remote_sha).await?
-            };
-            storage
-                .write_synced_file(path, &bytes)
-                .map_err(|e| format!("Failed writing pulled file {}: {}", path, e))?;
-            // Recompute stored local hash (important for settings.json which preserves local vault_path stripped during collect)
-            let updated_hash = compute_written_hash(storage, path, &bytes);
-            state.synced_hashes.insert(path.clone(), updated_hash);
-            state
-                .synced_remote_shas
-                .insert(path.clone(), remote_sha.clone());
-            pulled_count += 1;
-        }
-    }
-
     let mut deleted_local_count = 0usize;
-    for path in &to_delete_local {
-        storage
-            .delete_synced_file(path)
-            .map_err(|e| format!("Failed deleting local file {}: {}", path, e))?;
-        state.synced_hashes.remove(path);
-        state.synced_remote_shas.remove(path);
-        deleted_local_count += 1;
-    }
+    let apply = async {
+        for path in &to_pull {
+            if let Some(remote_sha) = remote_shas.get(path) {
+                let bytes = match fetched_remote_bytes.remove(path) {
+                    Some(bytes) => bytes,
+                    None => fetch_blob_bytes(client, &token, &target, remote_sha).await?,
+                };
+                let guard = crate::vault_guard::commit();
+                if !guard.unchanged(storage, path, local_hashes.get(path).map(String::as_str))? {
+                    deferred.push(path.clone());
+                    continue;
+                }
+                storage
+                    .write_synced_file(path, &bytes)
+                    .map_err(|e| format!("Failed writing pulled file {}: {}", path, e))?;
+                // Recompute stored local hash (important for settings.json which preserves local vault_path stripped during collect)
+                let updated_hash = compute_written_hash(storage, path, &bytes);
+                state.synced_hashes.insert(path.clone(), updated_hash);
+                state
+                    .synced_remote_shas
+                    .insert(path.clone(), remote_sha.clone());
+                changed_paths.push(path.clone());
+                pulled_count += 1;
+            }
+        }
 
-    if pulled_count > 0 || deleted_local_count > 0 {
+        for path in &to_delete_local {
+            let guard = crate::vault_guard::commit();
+            if !guard.unchanged(storage, path, local_hashes.get(path).map(String::as_str))?
+                || blocked_rename(
+                    path,
+                    &state.synced_remote_shas,
+                    &remote_shas,
+                    &conflicts,
+                    &deferred,
+                )
+            {
+                deferred.push(path.clone());
+                continue;
+            }
+            storage
+                .delete_synced_file(path)
+                .map_err(|e| format!("Failed deleting local file {}: {}", path, e))?;
+            state.synced_hashes.remove(path);
+            state.synced_remote_shas.remove(path);
+            changed_paths.push(path.clone());
+            deleted_local_count += 1;
+        }
+
+        Ok::<(), String>(())
+    }
+    .await;
+    if !changed_paths.is_empty() {
+        updated(&changed_paths);
+    }
+    state.pending_reviews.extend(deferred.iter().cloned());
+    if !deferred.is_empty() || pulled_count > 0 || deleted_local_count > 0 {
         // Persist baseline immediately so a failure during step 5 cannot cause churn on retry.
         storage.save_sync_state(&state).map_err(|e| e.to_string())?;
         steps.push(SyncStep {
@@ -733,11 +833,49 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
         });
     }
 
+    apply?;
     // 5. Push local changes in one atomic commit
     let mut pushed_count = 0usize;
     let mut deleted_remote_count = 0usize;
     let mut final_commit_sha = head_commit_sha.clone();
 
+    // Do not publish a pre-edit snapshot if the local file is already newer.
+    let mut confirmed_pushes = Vec::new();
+    for path in to_push {
+        if crate::vault_guard::commit().unchanged(
+            storage,
+            &path,
+            local_hashes.get(&path).map(String::as_str),
+        )? {
+            confirmed_pushes.push(path);
+        } else {
+            deferred.push(path);
+        }
+    }
+    let to_push = confirmed_pushes;
+    // If a file was recreated locally, a previously planned delete is stale.
+    let mut confirmed_deletes = Vec::new();
+    for path in to_delete_remote {
+        if crate::vault_guard::commit().unchanged(storage, &path, None)?
+            && !blocked_rename(
+                &path,
+                &state.synced_hashes,
+                &local_hashes,
+                &conflicts,
+                &deferred,
+            )
+        {
+            confirmed_deletes.push(path);
+        } else {
+            deferred.push(path);
+        }
+    }
+    let to_delete_remote = confirmed_deletes;
+    let previous_count = state.pending_reviews.len();
+    state.pending_reviews.extend(deferred.iter().cloned());
+    if state.pending_reviews.len() != previous_count {
+        storage.save_sync_state(&state).map_err(|e| e.to_string())?;
+    }
     if !to_push.is_empty() || !to_delete_remote.is_empty() {
         let mut tree_entries = Vec::new();
         let mut new_blob_shas: BTreeMap<String, String> = BTreeMap::new();
@@ -809,22 +947,37 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
 
     let now = Utc::now().to_rfc3339();
     state.last_commit_sha = Some(final_commit_sha.clone());
-    state.last_synced_at = Some(now.clone());
+    let complete = conflicts.is_empty() && deferred.is_empty();
+    if complete {
+        state.last_synced_at = Some(now.clone());
+    }
 
     let any_changes =
         pushed_count > 0 || pulled_count > 0 || deleted_local_count > 0 || deleted_remote_count > 0;
-    let status = if any_changes { "synced" } else { "up_to_date" };
-    let message = if any_changes {
+    let status = if !complete {
+        "conflicts"
+    } else if any_changes {
+        "synced"
+    } else {
+        "up_to_date"
+    };
+    let message = if !complete {
         format!(
-            "Synced cleanly: {} pushed, {} pulled.",
-            pushed_count, pulled_count
+            "{} synced, {} need review, {} deferred.",
+            pushed_count + pulled_count + deleted_local_count + deleted_remote_count,
+            conflicts.len(),
+            deferred.len()
         )
+    } else if any_changes {
+        format!("{} pushed, {} pulled.", pushed_count, pulled_count)
     } else {
         "Everything is already up to date.".to_string()
     };
 
     steps.push(SyncStep {
-        label: if any_changes {
+        label: if !complete {
+            "Sync incomplete"
+        } else if any_changes {
             "Sync completed"
         } else {
             "Already up to date"
@@ -858,7 +1011,9 @@ pub async fn sync_now(storage: &StorageManager) -> Result<SyncReport, String> {
         deleted_remote_count,
         commit_sha: Some(final_commit_sha),
         steps,
-        conflicts: Vec::new(),
+        conflicts,
+        deferred,
+        changed_paths,
         synced_at: now,
     })
 }
@@ -867,7 +1022,8 @@ pub async fn resolve_conflict(
     storage: &StorageManager,
     repo_path: &str,
     resolution: ConflictResolution,
-    _remote_content: &str,
+    local_hash: &str,
+    remote_hash: &str,
 ) -> Result<(), String> {
     if !is_managed_repo_path(repo_path) {
         return Err(format!("Unsupported sync path '{}'.", repo_path));
@@ -896,24 +1052,39 @@ pub async fn resolve_conflict(
         .find(|i| i.path == repo_path && i.item_type == "blob")
         .map(|i| i.sha);
 
+    if state
+        .vault_dir
+        .as_deref()
+        .is_some_and(|v| v != storage.active_vault_dir().to_string_lossy())
+    {
+        return Err("Vault changed. Refresh sync before resolving.".into());
+    }
+    if !state.pending_reviews.contains(repo_path) {
+        return Err("This conflict is no longer current. Refresh sync.".into());
+    }
+    let rsha = current_remote_sha.ok_or("Remote file no longer exists. Refresh sync.")?;
+    let bytes = fetch_blob_bytes(client, &token, &target, &rsha).await?;
+    let guard = crate::vault_guard::commit();
+    if sha256_hex(&bytes) != remote_hash
+        || !guard.unchanged(
+            storage,
+            repo_path,
+            (!local_hash.is_empty()).then_some(local_hash),
+        )?
+    {
+        return Err(
+            "A version changed during review. Sync again to compare the latest copies.".into(),
+        );
+    }
     match resolution {
         ConflictResolution::KeepLocal => {
             // Mark baseline remote_sha as current remote so next sync treats only local as modified
-            if let Some(rsha) = current_remote_sha {
-                state.synced_remote_shas.insert(repo_path.to_string(), rsha);
-            } else {
-                state.synced_remote_shas.remove(repo_path);
-            }
+            state.synced_remote_shas.insert(repo_path.to_string(), rsha);
             state
                 .synced_hashes
                 .insert(repo_path.to_string(), "__force_push__".to_string());
         }
         ConflictResolution::KeepRemote => {
-            let rsha = current_remote_sha.ok_or_else(|| {
-                "Remote file no longer exists on GitHub. Run sync again to refresh conflicts."
-                    .to_string()
-            })?;
-            let bytes = fetch_blob_bytes(client, &token, &target, &rsha).await?;
             if repo_path == "settings/terminal-profiles.json" {
                 let incoming: serde_json::Value = serde_json::from_slice(&bytes)
                     .map_err(|_| "Remote terminal-profiles.json is invalid JSON.".to_string())?;
@@ -935,11 +1106,6 @@ pub async fn resolve_conflict(
             state.synced_remote_shas.insert(repo_path.to_string(), rsha);
         }
         ConflictResolution::KeepBoth => {
-            let rsha = current_remote_sha.ok_or_else(|| {
-                "Remote file no longer exists on GitHub. Run sync again to refresh conflicts."
-                    .to_string()
-            })?;
-            let bytes = fetch_blob_bytes(client, &token, &target, &rsha).await?;
             // Save local copy alongside, then adopt remote version at original path
             if let Some(note_rel) = repo_path.strip_prefix("notes/") {
                 let local_text = storage
@@ -970,6 +1136,7 @@ pub async fn resolve_conflict(
         }
     }
 
+    state.pending_reviews.remove(repo_path);
     storage.save_sync_state(&state).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -1532,6 +1699,13 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
     let token = require_token()?;
     let client = http_client()?;
 
+    if state
+        .vault_dir
+        .as_deref()
+        .is_some_and(|v| v != storage.active_vault_dir().to_string_lossy())
+    {
+        return Err("Vault changed. Select the repository again before syncing.".into());
+    }
     let bytes = storage.synced_settings_bytes().map_err(|e| e.to_string())?;
     let local_hash = sha256_hex(&bytes);
 
@@ -1558,7 +1732,10 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
 
     let now = Utc::now().to_rfc3339();
     state.last_commit_sha = Some(new_commit_sha.clone());
-    state.last_synced_at = Some(now.clone());
+    state.pending_reviews.remove("settings/app-settings.json");
+    if state.pending_reviews.is_empty() {
+        state.last_synced_at = Some(now.clone());
+    }
     state
         .synced_hashes
         .insert("settings/app-settings.json".to_string(), local_hash);

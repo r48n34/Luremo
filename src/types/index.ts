@@ -59,6 +59,7 @@ export interface VaultEntry {
 }
 
 export interface NoteDocument {
+  version: string;
   path: string;
   name: string;
   content: string;
@@ -178,6 +179,8 @@ export interface ConflictItem {
 export type ConflictResolution = "keepLocal" | "keepRemote" | "keepBoth";
 
 export interface SyncReport {
+  deferred: string[];
+  changedPaths: string[];
   status: "synced" | "conflicts" | "error" | "up_to_date";
   message: string;
   pushedCount: number;
@@ -191,6 +194,8 @@ export interface SyncReport {
 }
 
 export interface SyncStatusSummary {
+  pendingReviews: number;
+  scanFailed: boolean;
   connected: boolean;
   user: GitHubUser | null;
   repo: SyncRepoTarget | null;
@@ -226,6 +231,7 @@ export interface CommitSettingsPreview {
 }
 
 export interface OpenTab {
+  version: string;
   path: string;
   name: string;
   content: string;

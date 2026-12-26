@@ -364,9 +364,11 @@ pub async fn editor_pick_save(
 pub fn editor_set_dirty(window: WebviewWindow, path: String, dirty: bool) -> Result<(), String> {
     check(&window)?;
     let state = window.state::<Editors>();
+    let mut drafts = crate::vault_guard::commit();
     let mut windows = state.windows.lock().unwrap();
     let access = windows.entry(window.label().into()).or_default();
     if let Some(key) = access.paths.iter().find(|p| display(p) == path) {
+        drafts.mark(window.label(), key, dirty);
         if dirty {
             access.dirty.insert(key.clone());
         } else {
@@ -414,6 +416,7 @@ fn save(
     let new_version = version(content.as_bytes());
     // Serialize editor commits, without blocking drops or dirty-state updates during disk I/O.
     let _commit = state.saves.lock().unwrap();
+    let _write = crate::vault_guard::commit();
     if let Some(expected) = expected {
         if load(path).ok().and_then(|doc| doc.version).as_deref() != Some(expected) {
             return Err(

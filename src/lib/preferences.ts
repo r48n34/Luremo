@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   Activity,
   AppWindow,
@@ -378,7 +379,7 @@ export function filterUsageMetrics(
 
 export function useAiUsagePrefs() {
   const [raw, setRaw] = useLocal<AiUsagePrefs>("aiUsagePrefs", defaultAiUsagePrefs());
-  const prefs = normalizeAiUsagePrefs(raw);
+  const prefs = useMemo(() => normalizeAiUsagePrefs(raw), [raw]);
   const toggleProvider = (id: AiProviderId) =>
     setRaw((prev) => {
       const next = normalizeAiUsagePrefs(prev);

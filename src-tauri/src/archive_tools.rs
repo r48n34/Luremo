@@ -498,8 +498,11 @@ fn extract_archive_inner(
                 tmp.write_all(&buf[..n])
                     .map_err(|e| format!("Extraction write error: {e}"))?;
             }
+            let guard = crate::vault_guard::commit();
+            guard.ensure_saved(&dest)?;
             tmp.persist(&dest)
                 .map_err(|e| format!("Could not save extracted file: {e}"))?;
+            drop(guard);
             extracted_count += 1;
             on_progress(((i + 1) as f32 / len.max(1) as f32) * 100.0, &entry_name);
         }
@@ -573,8 +576,11 @@ fn extract_archive_inner(
                 tmp.write_all(&buf[..n])
                     .map_err(|e| format!("TAR write error: {e}"))?;
             }
+            let guard = crate::vault_guard::commit();
+            guard.ensure_saved(&dest)?;
             tmp.persist(&dest)
                 .map_err(|e| format!("Could not save extracted file: {e}"))?;
+            drop(guard);
             extracted_count += 1;
             if last_emit.elapsed() >= Duration::from_millis(40) {
                 let pct = ((total_bytes as f32 / archive_file_size as f32) * 95.0).min(95.0);

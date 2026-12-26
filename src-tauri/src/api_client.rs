@@ -16,37 +16,32 @@ const MAX_RESPONSE_PREVIEW_BYTES: usize = 5 * 1024 * 1024;
 const WORKSPACE_FILE_NAME: &str = "api_client.json";
 const MAX_HISTORY_ITEMS: usize = 50;
 
+#[derive(Default)]
 pub struct ApiClientState {
     in_flight: Mutex<HashMap<String, tokio::task::AbortHandle>>,
-    client_follow: reqwest::Client,
-    client_no_redirect: reqwest::Client,
-}
-
-impl Default for ApiClientState {
-    fn default() -> Self {
-        let client_follow = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        let client_no_redirect = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
-        Self {
-            in_flight: Mutex::new(HashMap::new()),
-            client_follow,
-            client_no_redirect,
-        }
-    }
+    client_follow: std::sync::OnceLock<Result<reqwest::Client, String>>,
+    client_no_redirect: std::sync::OnceLock<Result<reqwest::Client, String>>,
 }
 
 impl ApiClientState {
-    pub fn client_for(&self, follow_redirects: bool) -> reqwest::Client {
-        if follow_redirects {
-            self.client_follow.clone()
+    pub fn client_for(&self, follow_redirects: bool) -> Result<reqwest::Client, String> {
+        let slot = if follow_redirects {
+            &self.client_follow
         } else {
-            self.client_no_redirect.clone()
-        }
+            &self.client_no_redirect
+        };
+        slot.get_or_init(|| {
+            let policy = if follow_redirects {
+                reqwest::redirect::Policy::limited(10)
+            } else {
+                reqwest::redirect::Policy::none()
+            };
+            reqwest::Client::builder()
+                .redirect(policy)
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .clone()
     }
 
     pub fn cancel(&self, request_id: &str) -> bool {
@@ -433,7 +428,7 @@ pub async fn api_client_send(
 ) -> Result<ApiSendResponse, String> {
     require_main_window(&window)?;
     let req_id = request.request_id.clone();
-    let client = state.client_for(request.request.follow_redirects);
+    let client = state.client_for(request.request.follow_redirects)?;
 
     let handle = tokio::spawn(async move {
         let env_vars = request.env_variables.clone();
@@ -705,6 +700,8 @@ pub async fn api_client_save_response(
         if !p.is_absolute() {
             return Err("Output path must be absolute.".to_string());
         }
+        let guard = crate::vault_guard::commit();
+        guard.ensure_saved(&p)?;
         write_atomic(&p, content.as_bytes(), false, false)
             .map_err(|e| format!("Failed saving response: {e}"))
     })

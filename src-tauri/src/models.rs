@@ -49,6 +49,7 @@ pub struct VaultEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteDocument {
+    pub version: String,
     pub path: String,
     pub name: String,
     pub content: String,
@@ -249,6 +250,10 @@ pub struct SyncHistoryEntry {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncState {
+    #[serde(default)]
+    pub pending_reviews: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub vault_dir: Option<String>,
     pub repo: Option<SyncRepoTarget>,
     pub last_commit_sha: Option<String>,
     pub last_synced_at: Option<String>,
@@ -291,6 +296,8 @@ pub enum ConflictResolution {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncReport {
+    pub deferred: Vec<String>,
+    pub changed_paths: Vec<String>,
     pub status: String,
     pub message: String,
     pub pushed_count: usize,
@@ -306,6 +313,8 @@ pub struct SyncReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusSummary {
+    pub pending_reviews: usize,
+    pub scan_failed: bool,
     pub connected: bool,
     pub user: Option<GitHubUser>,
     pub repo: Option<SyncRepoTarget>,

@@ -28,6 +28,7 @@ mod storage;
 mod terminal;
 mod updater;
 mod usage;
+mod vault_guard;
 mod weather;
 
 use crate::models::{
@@ -143,12 +144,30 @@ fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String>
 }
 
 #[tauri::command]
-fn get_vault_tree(
+fn get_vault_dir(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    require_main_window(&window)?;
+    Ok(state
+        .storage
+        .active_vault_dir()
+        .to_string_lossy()
+        .into_owned())
+}
+
+#[tauri::command]
+async fn get_vault_tree(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<Vec<VaultEntry>, String> {
     require_main_or_note_window(&window)?;
-    state.storage.list_vault_tree().map_err(|e| e.to_string())
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        storage.list_vault_tree().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed to read vault".to_string())?
 }
 
 #[tauri::command]
@@ -162,17 +181,40 @@ fn read_note(
 }
 
 #[tauri::command]
-fn save_note(
+fn note_dirty(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+    dirty: bool,
+) -> Result<(), String> {
+    require_main_or_note_window(&window)?;
+    let file = state
+        .storage
+        .resolve_vault_path(&path)
+        .map_err(|e| e.to_string())?;
+    vault_guard::commit().mark(window.label(), &file, dirty);
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_note(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     path: String,
     content: String,
+    expected_version: String,
 ) -> Result<NoteDocument, String> {
     require_main_or_note_window(&window)?;
-    state
-        .storage
-        .save_note(&path, &content)
-        .map_err(|e| e.to_string())
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write = vault_guard::commit();
+        let current = storage.read_note(&path).map_err(|e| e.to_string())?;
+        if current.version != expected_version {
+            if current.content == content { return Ok(current); }
+            return Err("This note changed on disk. Your draft is still open. Copy your changes before reloading.".into());
+        }
+        storage.save_note(&path, &content).map_err(|e| e.to_string())
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -183,6 +225,7 @@ fn create_note(
     content: Option<String>,
 ) -> Result<NoteDocument, String> {
     require_main_window(&window)?;
+    let _write = vault_guard::commit();
     state
         .storage
         .create_note(&path, content.as_deref())
@@ -210,6 +253,12 @@ fn rename_note_entry(
     new_path: String,
 ) -> Result<String, String> {
     require_main_window(&window)?;
+    let guard = vault_guard::commit();
+    let file = state
+        .storage
+        .resolve_vault_path(&old_path)
+        .map_err(|e| e.to_string())?;
+    guard.ensure_saved(&file)?;
     state
         .storage
         .rename_entry(&old_path, &new_path)
@@ -223,6 +272,12 @@ fn delete_note_entry(
     path: String,
 ) -> Result<(), String> {
     require_main_window(&window)?;
+    let guard = vault_guard::commit();
+    let file = state
+        .storage
+        .resolve_vault_path(&path)
+        .map_err(|e| e.to_string())?;
+    guard.ensure_saved(&file)?;
     state.storage.delete_entry(&path).map_err(|e| e.to_string())
 }
 
@@ -267,10 +322,21 @@ fn shutdown_app(app: &tauri::AppHandle) {
 }
 
 fn continue_shutdown(app: &tauri::AppHandle, closed: Option<&str>) {
+    let unsaved = vault_guard::commit().unsaved_window();
+    if let Some(note) = unsaved.and_then(|label| app.get_webview_window(&label)) {
+        let _ = note.show();
+        let _ = note.set_focus();
+        let _ = note.emit("rbox-quit-pending", ());
+        return;
+    }
     if editor::request_quit(app, closed) {
         return;
     }
-    EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+    {
+        // Wait only for the current disk operation. Later sync writes will defer.
+        let _write = vault_guard::commit();
+        EXIT_CONFIRMED.store(true, Ordering::SeqCst);
+    }
     app.state::<clipboard::ClipboardState>().stop();
     app.state::<pill::PillRuntime>().stop_all();
     app.state::<media::MediaState>().stop_all();
@@ -594,6 +660,43 @@ fn save_settings(
     settings: AppSettings,
 ) -> Result<AppSettings, String> {
     require_main_window(&window)?;
+    let current = state.storage.get_settings().map_err(|e| e.to_string())?;
+    let _switch = if settings.vault_path != current.vault_path {
+        Some(
+            state
+                .sync_lock
+                .try_lock()
+                .map_err(|_| "Wait for sync to finish before switching vaults.")?,
+        )
+    } else {
+        None
+    };
+    let _write = vault_guard::commit();
+    if _switch.is_some() {
+        if _write.unsaved_window().is_some()
+            || window
+                .app_handle()
+                .webview_windows()
+                .keys()
+                .any(|k| k.starts_with("note-"))
+        {
+            return Err("Close detached notes before switching vaults.".into());
+        }
+        let mut sync = state.storage.load_sync_state().map_err(|e| e.to_string())?;
+        if sync.repo.is_some() && sync.vault_dir.is_none() {
+            sync.vault_dir = Some(
+                state
+                    .storage
+                    .active_vault_dir()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            state
+                .storage
+                .save_sync_state(&sync)
+                .map_err(|e| e.to_string())?;
+        }
+    }
     let saved = state
         .storage
         .save_settings(&settings)
@@ -621,6 +724,7 @@ fn save_terminal_profiles(
     profiles: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     require_main_window(&window)?;
+    let _write = vault_guard::commit();
     state
         .storage
         .save_terminal_profiles(&profiles)
@@ -643,6 +747,7 @@ fn save_bookmarks(
     bookmarks: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     require_main_window(&window)?;
+    let _write = vault_guard::commit();
     state
         .storage
         .save_bookmarks(&bookmarks)
@@ -761,6 +866,7 @@ async fn github_device_flow_poll(
     device_code: String,
 ) -> Result<DevicePollResult, String> {
     require_main_window(&window)?;
+    let _account = state.sync_lock.lock().await;
     if !GITHUB_BROWSER_SIGN_IN_ENABLED {
         return Err(GITHUB_BROWSER_SIGN_IN_DISABLED_MSG.to_string());
     }
@@ -781,6 +887,7 @@ async fn github_login_with_token(
     token: String,
 ) -> Result<GitHubUser, String> {
     require_main_window(&window)?;
+    let _account = state.sync_lock.lock().await;
     let user = auth::login_with_token(&token).await?;
     state.auth_gen.fetch_add(1, Ordering::SeqCst);
     if let Ok(mut guard) = state.cached_user.lock() {
@@ -795,6 +902,7 @@ async fn github_logout(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     require_main_window(&window)?;
+    let _account = state.sync_lock.lock().await;
     state.auth_gen.fetch_add(1, Ordering::SeqCst);
     tauri::async_runtime::spawn_blocking(auth::delete_token)
         .await
@@ -802,6 +910,7 @@ async fn github_logout(
     if let Ok(mut guard) = state.cached_user.lock() {
         *guard = None;
     }
+    state.auth_gen.fetch_add(1, Ordering::SeqCst);
     Ok(())
 }
 
@@ -841,8 +950,14 @@ async fn sync_now(
     state: State<'_, AppState>,
 ) -> Result<SyncReport, String> {
     require_main_window(&window)?;
-    let _guard = state.sync_lock.lock().await;
-    github_sync::sync_now(&state.storage).await
+    let _guard = state
+        .sync_lock
+        .try_lock()
+        .map_err(|_| "Another sync operation is active.")?;
+    github_sync::sync_with_updates(&state.storage, |paths| {
+        let _ = window.emit("vault-files-updated", paths);
+    })
+    .await
 }
 
 #[tauri::command]
@@ -890,11 +1005,23 @@ async fn resolve_sync_conflict(
     state: State<'_, AppState>,
     repo_path: String,
     resolution: ConflictResolution,
-    remote_content: String,
+    local_hash: String,
+    remote_hash: String,
 ) -> Result<(), String> {
     require_main_window(&window)?;
     let _guard = state.sync_lock.lock().await;
-    github_sync::resolve_conflict(&state.storage, &repo_path, resolution, &remote_content).await
+    github_sync::resolve_conflict(
+        &state.storage,
+        &repo_path,
+        resolution,
+        &local_hash,
+        &remote_hash,
+    )
+    .await?;
+    if resolution != ConflictResolution::KeepLocal {
+        let _ = window.emit("vault-files-updated", vec![repo_path]);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -904,17 +1031,20 @@ async fn get_sync_status(
 ) -> Result<SyncStatusSummary, String> {
     require_main_window(&window)?;
     let storage = state.storage.clone();
+    let req_auth_gen = state.auth_gen.load(Ordering::SeqCst);
     let (sync_state, token, pending, vault_dir) = tauri::async_runtime::spawn_blocking(move || {
         let sync_state = storage.load_sync_state().map_err(|e| e.to_string())?;
-        let token = auth::load_token().unwrap_or(None);
-        let pending = github_sync::count_pending_local_changes(&storage);
+        let token = auth::load_token().map_err(|e| e.to_string())?;
+        let pending = github_sync::count_pending_local_changes(&storage, &sync_state);
         let vault_dir = storage.active_vault_dir().to_string_lossy().to_string();
         Ok::<_, String>((sync_state, token, pending, vault_dir))
     })
     .await
     .map_err(|_| "Failed reading sync status".to_string())??;
 
-    let req_auth_gen = state.auth_gen.load(Ordering::SeqCst);
+    if req_auth_gen != state.auth_gen.load(Ordering::SeqCst) {
+        return Err("Account changed during status check".into());
+    }
     let user = if let Some(tok) = token {
         let cached = state.cached_user.lock().ok().and_then(|g| g.clone());
         if cached.is_some() {
@@ -922,16 +1052,14 @@ async fn get_sync_status(
         } else {
             match auth::fetch_authenticated_user(&tok).await {
                 Ok(u) => {
-                    if state.auth_gen.load(Ordering::SeqCst) == req_auth_gen {
-                        if let Ok(mut guard) = state.cached_user.lock() {
+                    if let Ok(mut guard) = state.cached_user.lock() {
+                        if state.auth_gen.load(Ordering::SeqCst) == req_auth_gen {
                             *guard = Some(u.clone());
                         }
-                        Some(u)
-                    } else {
-                        None
                     }
+                    Some(u)
                 }
-                Err(_) => None,
+                Err(error) => return Err(error.to_string()),
             }
         }
     } else {
@@ -940,12 +1068,30 @@ async fn get_sync_status(
 
     let os = OsKind::current();
 
+    if req_auth_gen != state.auth_gen.load(Ordering::SeqCst) {
+        return Err("Account changed during status check".into());
+    }
+    let current = state.storage.load_sync_state().map_err(|e| e.to_string())?;
+    if vault_dir != state.storage.active_vault_dir().to_string_lossy()
+        || current
+            .repo
+            .as_ref()
+            .map(|r| (&r.owner, &r.repo, &r.branch))
+            != sync_state
+                .repo
+                .as_ref()
+                .map(|r| (&r.owner, &r.repo, &r.branch))
+    {
+        return Err("Sync destination changed during status check".into());
+    }
     Ok(SyncStatusSummary {
         connected: user.is_some(),
         user,
         repo: sync_state.repo,
         last_synced_at: sync_state.last_synced_at,
-        pending_local_changes: pending,
+        pending_local_changes: pending.unwrap_or_default(),
+        scan_failed: pending.is_none(),
+        pending_reviews: sync_state.pending_reviews.len(),
         history: sync_state.history,
         current_os: os,
         current_os_label: os.label().to_string(),
@@ -1000,7 +1146,13 @@ fn setup_tray(app: &tauri::App, pill_enabled: bool) -> tauri::Result<()> {
                 });
             }
             "quit" => {
-                shutdown_app(app);
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                    let _ = main.emit("rbox-close-save-request", ());
+                } else {
+                    shutdown_app(app);
+                }
             }
             _ => {}
         })
@@ -1047,6 +1199,7 @@ pub fn run() {
     }
 
     builder = builder
+        .manage(project_fs::Searches::default())
         .manage(terminal::Sessions::default())
         .manage(desktop::Monitor::default())
         .manage(pill::PillRuntime::default())
@@ -1147,6 +1300,10 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             let label = window.label();
+            if matches!(event, WindowEvent::Destroyed) {
+                vault_guard::commit().forget(label);
+                window.state::<project_fs::Searches>().cancel(label);
+            }
             if label == scratchpad::SCRATCHPAD_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
@@ -1301,6 +1458,7 @@ pub fn run() {
             project_fs::delete_project_entry,
             project_fs::compare_env_files,
             project_fs::search_project_text,
+            project_fs::cancel_project_search,
             project_fs::search_project_global,
             project_fs::get_project_git_blame_line,
             clipboard::get_clipboard_history,
@@ -1410,8 +1568,10 @@ pub fn run() {
             appearance::save_app_background_image_bytes,
             appearance::clear_app_background_image,
             appearance::set_window_opacity,
+            get_vault_dir,
             get_vault_tree,
             read_note,
+            note_dirty,
             save_note,
             create_note,
             create_note_folder,

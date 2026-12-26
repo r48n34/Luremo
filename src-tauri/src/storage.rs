@@ -248,10 +248,13 @@ impl StorageManager {
         }
 
         let vault = self.active_vault_dir();
-        let vault_existed = vault.exists();
-        fs::create_dir_all(&vault)?;
-
+        let vault_existed = vault.try_exists()?;
         let init_marker = self.meta_dir().join(".bootstrapped");
+        // Recreating a disconnected vault would make every synced note look deleted.
+        if !vault_existed && init_marker.exists() {
+            return Ok(());
+        }
+        fs::create_dir_all(&vault)?;
         if !init_marker.exists() && !vault_existed {
             self.seed_welcome_notes(&vault)?;
             fs::write(&init_marker, Utc::now().to_rfc3339())?;
@@ -277,7 +280,7 @@ impl StorageManager {
 
     fn load_settings_raw(&self) -> StorageResult<AppSettings> {
         let path = self.settings_file();
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(AppSettings::default());
         }
         let raw = fs::read_to_string(path)?;
@@ -290,10 +293,12 @@ impl StorageManager {
 
     pub fn save_settings(&self, settings: &AppSettings) -> StorageResult<AppSettings> {
         let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ref custom) = settings.vault_path {
-            let trimmed = custom.trim();
-            if !trimmed.is_empty() {
-                fs::create_dir_all(trimmed)?;
+        if self.load_settings_raw()?.vault_path != settings.vault_path {
+            if let Some(ref custom) = settings.vault_path {
+                let trimmed = custom.trim();
+                if !trimmed.is_empty() {
+                    fs::create_dir_all(trimmed)?;
+                }
             }
         }
         self.write_json_atomic(&self.settings_file(), settings)?;
@@ -336,7 +341,7 @@ impl StorageManager {
 
     pub fn get_terminal_profiles(&self) -> StorageResult<Option<serde_json::Value>> {
         let path = self.terminal_profiles_file();
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(None);
         }
         let raw = fs::read_to_string(path)?;
@@ -357,7 +362,7 @@ impl StorageManager {
 
     pub fn get_bookmarks(&self) -> StorageResult<Option<serde_json::Value>> {
         let path = self.bookmarks_file();
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(None);
         }
         let raw = fs::read_to_string(path)?;
@@ -378,7 +383,7 @@ impl StorageManager {
 
     pub fn load_sync_state(&self) -> StorageResult<SyncState> {
         let path = self.sync_state_file();
-        if !path.exists() {
+        if !path.try_exists()? {
             return Ok(SyncState::default());
         }
         let raw = fs::read_to_string(path)?;
@@ -397,6 +402,9 @@ impl StorageManager {
     pub fn resolve_vault_path(&self, rel_path: &str) -> StorageResult<PathBuf> {
         let normalized = sanitize_rel_path(rel_path)?;
         let vault = self.active_vault_dir();
+        if !vault.is_dir() {
+            return Err(StorageError::InvalidPath("Vault unavailable".into()));
+        }
         let joined = vault.join(&normalized);
         ensure_within_vault(&vault, &joined)?;
         Ok(joined)
@@ -404,7 +412,6 @@ impl StorageManager {
 
     pub fn list_vault_tree(&self) -> StorageResult<Vec<VaultEntry>> {
         let vault = self.active_vault_dir();
-        fs::create_dir_all(&vault)?;
         build_tree(&vault, &vault, 0)
     }
 
@@ -426,6 +433,7 @@ impl StorageManager {
         let name = note_display_name(&clean_rel);
 
         Ok(NoteDocument {
+            version: sha256_hex(content.as_bytes()),
             path: clean_rel,
             name,
             content,
@@ -442,6 +450,7 @@ impl StorageManager {
         write_atomic(&full, content.as_bytes(), false, false)?;
         let meta = fs::metadata(&full)?;
         Ok(NoteDocument {
+            version: sha256_hex(content.as_bytes()),
             path: clean_rel.clone(),
             name: note_display_name(&clean_rel),
             content: content.to_string(),
@@ -466,6 +475,7 @@ impl StorageManager {
         write_atomic(&full, body.as_bytes(), true, false)?;
         let meta = fs::metadata(&full)?;
         Ok(NoteDocument {
+            version: sha256_hex(body.as_bytes()),
             path: clean_rel,
             name: title,
             content: body,
@@ -659,9 +669,25 @@ impl StorageManager {
     pub fn collect_syncable_files(&self) -> StorageResult<BTreeMap<String, Vec<u8>>> {
         let mut files = BTreeMap::new();
         let vault = self.active_vault_dir();
-        if vault.exists() {
-            for entry in WalkDir::new(&vault).into_iter().filter_map(|e| e.ok()) {
+        if !vault.is_dir() {
+            return Err(StorageError::NotFound(
+                "Vault unavailable, sync paused".into(),
+            ));
+        }
+        {
+            for entry in WalkDir::new(&vault).into_iter().filter_entry(|e| {
+                e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
+            }) {
+                let entry = entry.map_err(std::io::Error::other)?;
                 let path = entry.path();
+                if entry.path_is_symlink()
+                    || (entry.file_type().is_dir()
+                        && is_reparse_or_symlink(&fs::symlink_metadata(path)?))
+                {
+                    return Err(StorageError::InvalidPath(
+                        "Incomplete vault scan: linked entry".into(),
+                    ));
+                }
                 if entry.file_type().is_file() && is_markdown_path(path) {
                     if let Ok(rel) = path.strip_prefix(&vault) {
                         if has_hidden_component(rel) {
@@ -718,7 +744,7 @@ impl StorageManager {
         }
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
-            if !full.is_file() {
+            if !full.try_exists()? {
                 return Err(StorageError::NotFound(repo_path.to_string()));
             }
             return Ok(fs::read(full)?);
@@ -729,7 +755,7 @@ impl StorageManager {
     pub fn write_synced_file(&self, repo_path: &str, bytes: &[u8]) -> StorageResult<()> {
         if repo_path == "settings/app-settings.json" {
             let mut incoming: AppSettings = serde_json::from_slice(bytes)?;
-            let current = self.get_settings().unwrap_or_default();
+            let current = self.get_settings()?;
             // Always preserve machine-local and security-relevant preferences on sync pull
             incoming.vault_path = current.vault_path;
             incoming.github_client_id = current.github_client_id;

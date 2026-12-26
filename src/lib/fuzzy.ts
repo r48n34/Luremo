@@ -14,7 +14,8 @@ export function fuzzyScore(query: string, target: string): number {
   if (!q) return 1;
   const t = target.toLowerCase();
 
-  if (t === q) return 1000;
+  // A long consecutive run in a near match can score above any fixed bonus.
+  if (t === q) return Number.MAX_SAFE_INTEGER;
   if (t.startsWith(q)) return Math.max(1, 600 - (t.length - q.length));
 
   const subIdx = t.indexOf(q);

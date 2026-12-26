@@ -1,3 +1,4 @@
+import "../../styles/code-editor.css";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -61,7 +62,7 @@ import { useAppOpacity } from "../../lib/opacity";
 import { extractCodeOutline, type OutlineSymbol } from "../../lib/codeOutline";
 import { cachedPreview, PreviewReads, retainEntries } from "../../lib/editorPreviews";
 import { fuzzyScore } from "../../lib/fuzzy";
-import { api } from "../../lib/tauri";
+import { api, pendingProjectIndex } from "../../lib/tauri";
 import { pathBaseName } from "../../lib/workbench";
 import { resolveZoomAction, useAppZoom } from "../../lib/zoom";
 import type {
@@ -616,6 +617,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       });
       setPrimaryPane(rename);
       setSecondaryPane(rename);
+      pendingProjectIndex.invalidate(root);
       setQuickIndex(null);
       setRefreshSignal((n) => n + 1);
       remember(relPath);
@@ -1067,7 +1069,9 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     setSearchResult(null);
     setSearchLoading(true);
     setSearchError("");
+    let running = false;
     const timer = window.setTimeout(() => {
+      running = true;
       void api
         .searchProjectGlobal({
           root,
@@ -1090,12 +1094,14 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
           if (!cancelled) setSearchError(String(err));
         })
         .finally(() => {
+          running = false;
           if (!cancelled) setSearchLoading(false);
         });
     }, 220);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
+      if (running) void invoke("cancel_project_search").catch(() => undefined);
     };
   }, [
     root,
@@ -1129,8 +1135,8 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
   useEffect(() => {
     if (!root || !quickOpen || quickIndex !== null) return;
     let cancelled = false;
-    void api
-      .listProjectFilesIndex(root)
+    void pendingProjectIndex
+      .list(root)
       .then((list) => {
         if (!cancelled) setQuickIndex(list);
       })
@@ -1158,27 +1164,29 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
   }, [quickOpen, quickCursor]);
 
   const location = useMemo(() => quickLocation(quickQuery, root), [quickQuery, root]);
-  const quickMatches = useMemo(() => {
+  const quickPaths = useMemo(() => {
     if (!quickOpen) return [];
-    const q = location.path;
     const opened = [...primaryPane.tabs, ...secondaryPane.tabs]
       .filter((t) => t.kind === "file" && !t.scratch)
       .map((t) => t.relPath);
     const seen = new Set<string>();
-    const paths = [...recents, ...opened, ...(quickIndex ?? [])].filter((path) => {
+    return [...recents, ...opened, ...(quickIndex ?? [])].filter((path) => {
       const key = fileKey(path, root);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-    if (!q) return paths.slice(0, 60);
-    return paths
+  }, [root, quickOpen, quickIndex, recents, primaryPane.tabs, secondaryPane.tabs]);
+  const quickMatches = useMemo(() => {
+    const q = location.path;
+    if (!q) return quickPaths.slice(0, 60);
+    return quickPaths
       .map((path) => ({ path, score: fuzzyScore(q, path) }))
       .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 60)
       .map((x) => x.path);
-  }, [root, quickOpen, quickIndex, location, recents, primaryPane.tabs, secondaryPane.tabs]);
+  }, [quickPaths, location.path]);
 
   // Lazy: only parse outline when Outline sidebar is actually visible
   const outlineSymbols: OutlineSymbol[] = useMemo(() => {
@@ -1240,6 +1248,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       doc.needsRefresh = Boolean(doc.target && !doc.dirty && !doc.saving);
     }
     reads.retain(new Set());
+    if (root) pendingProjectIndex.invalidate(root);
     setRefreshSignal((s) => s + 1);
     setEnvRefreshSeq((s) => s + 1);
     setQuickIndex(null);
@@ -1248,7 +1257,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
     setBinarySizes({});
     setMediaCache({});
     setErrorByPath({});
-  }, [docs, reads]);
+  }, [docs, reads, root]);
 
   // Global keyboard shortcuts
   useEffect(() => {

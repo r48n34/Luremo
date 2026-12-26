@@ -43,7 +43,6 @@ import {
   pathParentLabel,
   resolveRootDropSlot,
   rootKey,
-  sortRootsPinnedFirst,
   type RootGroup,
   type Session,
   type Workbench,
@@ -456,12 +455,11 @@ export function TerminalSidebar({
   const isFiltering = query.trim().length > 0;
   const filteredRoots = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const base = sortRootsPinnedFirst(roots, pinnedRoots);
-    if (!q) return base;
-    return base.filter(
+    if (!q) return roots;
+    return roots.filter(
       (r) => r.toLowerCase().includes(q) || pathBaseName(r).toLowerCase().includes(q),
     );
-  }, [pinnedRoots, query, roots]);
+  }, [query, roots]);
 
   const pinnedKeySet = useMemo(
     () => new Set(pinnedRoots.map((p) => rootKey(p)).filter(Boolean)),

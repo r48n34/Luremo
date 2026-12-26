@@ -1,3 +1,4 @@
+import "../../styles/screenshot.css";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,

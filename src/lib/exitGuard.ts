@@ -5,6 +5,9 @@ export interface ExitPendingInput {
   settingsSaveFailed: boolean;
   settingsSaving: boolean;
   syncConnected: boolean;
+  syncRunning?: boolean;
+  unknown?: boolean;
+  needsReview?: number;
   pendingLocalChanges: number;
 }
 
@@ -14,6 +17,7 @@ export interface ExitPendingSummary {
   settingsFailed: boolean;
   unsyncedChanges: number;
   hasAny: boolean;
+  syncNotice?: string;
 }
 
 export function collectExitPendingItems(input: ExitPendingInput): ExitPendingSummary {
@@ -30,11 +34,20 @@ export function collectExitPendingItems(input: ExitPendingInput): ExitPendingSum
   const unsyncedChanges =
     input.syncConnected && input.pendingLocalChanges > 0 ? input.pendingLocalChanges : 0;
 
+  const syncNotice = input.syncRunning
+    ? "Sync is in progress. Exiting may leave changes pending."
+    : input.needsReview
+      ? `${input.needsReview} file(s) still need review.`
+      : input.unknown
+        ? "GitHub status is unavailable. You can still save locally."
+        : undefined;
   return {
+    syncNotice,
     unsavedNotes,
     settingsPending,
     settingsFailed,
     unsyncedChanges,
-    hasAny: unsavedNotes.length > 0 || settingsPending || unsyncedChanges > 0,
+    hasAny:
+      Boolean(syncNotice) || unsavedNotes.length > 0 || settingsPending || unsyncedChanges > 0,
   };
 }

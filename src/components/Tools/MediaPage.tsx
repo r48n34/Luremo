@@ -1,3 +1,4 @@
+import { onDemand } from "../../lib/onDemand";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   Archive,
@@ -17,7 +18,7 @@ import {
   Send,
   Wrench,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   MEDIA_TOOLS,
   detectDroppedTool,
@@ -26,17 +27,30 @@ import {
   type MediaToolId,
 } from "../../lib/mediaTools";
 import { useLocal } from "../../lib/workbench";
-import { ApiClientTool } from "./ApiClientTool";
-import { ArchiveStudioTool } from "./ArchiveStudioTool";
-import { AudioExtractorTool } from "./AudioExtractorTool";
-import { ColorStudioTool } from "./ColorStudioTool";
-import { ImageConverterTool } from "./ImageConverterTool";
-import { ImageEditorTool } from "./ImageEditorTool";
-import { ImageOptimizerTool } from "./ImageOptimizerTool";
-import { PdfStudioTool, type PdfTab } from "./PdfStudioTool";
-import { QrStudioTool } from "./QrStudioTool";
-import { SoundRecorderTool } from "./SoundRecorderTool";
-import { UtilitiesPage, type UtilitiesTab, type UtilityToolId } from "./UtilitiesPage";
+import type { PdfTab } from "./PdfStudioTool";
+import type { UtilitiesTab, UtilityToolId } from "./UtilitiesPage";
+
+const ApiClientTool = onDemand(() => import("./ApiClientTool").then((m) => m.ApiClientTool));
+const ArchiveStudioTool = onDemand(() =>
+  import("./ArchiveStudioTool").then((m) => m.ArchiveStudioTool),
+);
+const AudioExtractorTool = onDemand(() =>
+  import("./AudioExtractorTool").then((m) => m.AudioExtractorTool),
+);
+const ColorStudioTool = onDemand(() => import("./ColorStudioTool").then((m) => m.ColorStudioTool));
+const ImageConverterTool = onDemand(() =>
+  import("./ImageConverterTool").then((m) => m.ImageConverterTool),
+);
+const ImageEditorTool = onDemand(() => import("./ImageEditorTool").then((m) => m.ImageEditorTool));
+const ImageOptimizerTool = onDemand(() =>
+  import("./ImageOptimizerTool").then((m) => m.ImageOptimizerTool),
+);
+const PdfStudioTool = onDemand(() => import("./PdfStudioTool").then((m) => m.PdfStudioTool));
+const QrStudioTool = onDemand(() => import("./QrStudioTool").then((m) => m.QrStudioTool));
+const SoundRecorderTool = onDemand(() =>
+  import("./SoundRecorderTool").then((m) => m.SoundRecorderTool),
+);
+const UtilitiesPage = onDemand(() => import("./UtilitiesPage").then((m) => m.UtilitiesPage));
 
 interface MediaPageProps {
   initialTool?: MediaToolId | null;
@@ -251,10 +265,7 @@ export function MediaPage({
     return [...base].sort((a, b) => Number(pinnedSet.has(b.id)) - Number(pinnedSet.has(a.id)));
   }, [query, category, pinnedIds]);
 
-  const switcherItems = useMemo(
-    () => filterMediaTools(switcherQuery, "all"),
-    [switcherQuery],
-  );
+  const switcherItems = useMemo(() => filterMediaTools(switcherQuery, "all"), [switcherQuery]);
 
   const activeMeta = useMemo(
     () => MEDIA_TOOLS.find((t) => t.id === activeTool) ?? null,
@@ -381,7 +392,9 @@ export function MediaPage({
                               aria-hidden="true"
                             />
                           </span>
-                          <small className="media-gallery-sub">{tool.outputFormats.slice(0, 4).join(" · ")}</small>
+                          <small className="media-gallery-sub">
+                            {tool.outputFormats.slice(0, 4).join(" · ")}
+                          </small>
                           {isRunning && <span className="media-gallery-count">Running</span>}
                         </span>
                       </button>
@@ -452,7 +465,9 @@ export function MediaPage({
                       >
                         {renderToolIcon(tool.id, 15)}
                         <span className="grow">{tool.shortName}</span>
-                        {busyTools[tool.id] && <span className="media-tab-dot" aria-label="Running" />}
+                        {busyTools[tool.id] && (
+                          <span className="media-tab-dot" aria-label="Running" />
+                        )}
                       </button>
                     ))}
                   </div>
@@ -462,116 +477,118 @@ export function MediaPage({
           </nav>
         )}
 
-        {visited["image-converter"] && (
-          <div hidden={activeTool !== "image-converter"}>
-            <ImageConverterTool
-              isDragOver={isDragOver && activeTool === "image-converter"}
-              registerDropHandler={registerImageDrop}
-              onBusyChange={handleImageBusy}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+        <Suspense fallback={<div role="status">Loading tool…</div>}>
+          {visited["image-converter"] && (
+            <div hidden={activeTool !== "image-converter"}>
+              <ImageConverterTool
+                isDragOver={isDragOver && activeTool === "image-converter"}
+                registerDropHandler={registerImageDrop}
+                onBusyChange={handleImageBusy}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["image-editor"] && (
-          <div hidden={activeTool !== "image-editor"}>
-            <ImageEditorTool
-              initialImagePath={initialEditorImagePath}
-              onConsumedInitialPath={onConsumedEditorImagePath}
-              isDragOver={isDragOver && activeTool === "image-editor"}
-              registerDropHandler={registerEditorDrop}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["image-editor"] && (
+            <div hidden={activeTool !== "image-editor"}>
+              <ImageEditorTool
+                initialImagePath={initialEditorImagePath}
+                onConsumedInitialPath={onConsumedEditorImagePath}
+                isDragOver={isDragOver && activeTool === "image-editor"}
+                registerDropHandler={registerEditorDrop}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["image-optimizer"] && (
-          <div hidden={activeTool !== "image-optimizer"}>
-            <ImageOptimizerTool
-              isDragOver={isDragOver && activeTool === "image-optimizer"}
-              registerDropHandler={registerOptimizerDrop}
-              onBusyChange={handleOptimizerBusy}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["image-optimizer"] && (
+            <div hidden={activeTool !== "image-optimizer"}>
+              <ImageOptimizerTool
+                isDragOver={isDragOver && activeTool === "image-optimizer"}
+                registerDropHandler={registerOptimizerDrop}
+                onBusyChange={handleOptimizerBusy}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["pdf-studio"] && (
-          <div hidden={activeTool !== "pdf-studio"}>
-            <PdfStudioTool
-              initialTab={initialPdfTab}
-              isDragOver={isDragOver && activeTool === "pdf-studio"}
-              registerDropHandler={registerPdfDrop}
-              onBusyChange={handlePdfBusy}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["pdf-studio"] && (
+            <div hidden={activeTool !== "pdf-studio"}>
+              <PdfStudioTool
+                initialTab={initialPdfTab}
+                isDragOver={isDragOver && activeTool === "pdf-studio"}
+                registerDropHandler={registerPdfDrop}
+                onBusyChange={handlePdfBusy}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["qr-studio"] && (
-          <div hidden={activeTool !== "qr-studio"}>
-            <QrStudioTool
-              isDragOver={isDragOver && activeTool === "qr-studio"}
-              registerDropHandler={registerQrDrop}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["qr-studio"] && (
+            <div hidden={activeTool !== "qr-studio"}>
+              <QrStudioTool
+                isDragOver={isDragOver && activeTool === "qr-studio"}
+                registerDropHandler={registerQrDrop}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["color-studio"] && (
-          <div hidden={activeTool !== "color-studio"}>
-            <ColorStudioTool
-              isDragOver={isDragOver && activeTool === "color-studio"}
-              registerDropHandler={registerColorDrop}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["color-studio"] && (
+            <div hidden={activeTool !== "color-studio"}>
+              <ColorStudioTool
+                isDragOver={isDragOver && activeTool === "color-studio"}
+                registerDropHandler={registerColorDrop}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["archive-studio"] && (
-          <div hidden={activeTool !== "archive-studio"}>
-            <ArchiveStudioTool
-              isDragOver={isDragOver && activeTool === "archive-studio"}
-              registerDropHandler={registerArchiveDrop}
-              onBusyChange={handleArchiveBusy}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["archive-studio"] && (
+            <div hidden={activeTool !== "archive-studio"}>
+              <ArchiveStudioTool
+                isDragOver={isDragOver && activeTool === "archive-studio"}
+                registerDropHandler={registerArchiveDrop}
+                onBusyChange={handleArchiveBusy}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["audio-extractor"] && (
-          <div hidden={activeTool !== "audio-extractor"}>
-            <AudioExtractorTool
-              isDragOver={isDragOver && activeTool === "audio-extractor"}
-              registerDropHandler={registerAudioDrop}
-              onBusyChange={handleAudioBusy}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["audio-extractor"] && (
+            <div hidden={activeTool !== "audio-extractor"}>
+              <AudioExtractorTool
+                isDragOver={isDragOver && activeTool === "audio-extractor"}
+                registerDropHandler={registerAudioDrop}
+                onBusyChange={handleAudioBusy}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
 
-        {visited["sound-recorder"] && (
-          <div hidden={activeTool !== "sound-recorder"}>
-            <SoundRecorderTool onBusyChange={handleRecorderBusy} onNotify={onNotify} />
-          </div>
-        )}
+          {visited["sound-recorder"] && (
+            <div hidden={activeTool !== "sound-recorder"}>
+              <SoundRecorderTool onBusyChange={handleRecorderBusy} onNotify={onNotify} />
+            </div>
+          )}
 
-        {visited["api-client"] && (
-          <div hidden={activeTool !== "api-client"}>
-            <ApiClientTool onBusyChange={handleApiBusy} onNotify={onNotify} />
-          </div>
-        )}
+          {visited["api-client"] && (
+            <div hidden={activeTool !== "api-client"}>
+              <ApiClientTool onBusyChange={handleApiBusy} onNotify={onNotify} />
+            </div>
+          )}
 
-        {visited["dev-utilities"] && (
-          <div hidden={activeTool !== "dev-utilities"}>
-            <UtilitiesPage
-              embedded
-              initialTab={utilTab}
-              initialTool={utilTool}
-              onNotify={onNotify}
-            />
-          </div>
-        )}
+          {visited["dev-utilities"] && (
+            <div hidden={activeTool !== "dev-utilities"}>
+              <UtilitiesPage
+                embedded
+                initialTab={utilTab}
+                initialTool={utilTool}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
+        </Suspense>
       </div>
     </div>
   );

@@ -73,6 +73,7 @@ export function ExitConfirmModal({
           </div>
         </div>
 
+        {pending.syncNotice && <p role="status">{pending.syncNotice}</p>}
         <ul className="exit-pending-list">
           {pending.unsavedNotes.length > 0 && (
             <li className="exit-pending-item">

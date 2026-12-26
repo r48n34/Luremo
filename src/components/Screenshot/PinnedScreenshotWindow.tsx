@@ -1,3 +1,4 @@
+import "../../styles/screenshot.css";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Crop, Download, Eye, X } from "lucide-react";

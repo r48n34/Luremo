@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { ThemeMode } from "../types";
 import { useLocal } from "./workbench";
 
@@ -369,7 +369,7 @@ export function normalizeLook(raw: unknown): Look {
 
 export function useLook(theme: ThemeMode) {
   const [rawLook, setRawLook] = useLocal("look", defaults);
-  const look = normalizeLook(rawLook);
+  const look = useMemo(() => normalizeLook(rawLook), [rawLook]);
   const setLook = (next: Look | ((prev: Look) => Look)) =>
     setRawLook((prev) =>
       normalizeLook(typeof next === "function" ? next(normalizeLook(prev)) : next),

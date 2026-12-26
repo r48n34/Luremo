@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { undo, redo } from "@codemirror/commands";
 import { CodeDocument } from "../src/lib/codeDocument";
+import { fuzzyFilter } from "../src/lib/fuzzy";
 import {
   editorPath,
   matchOffsets,
@@ -18,6 +19,13 @@ test("opening the same file via picker and project resolves to a shared location
   expect(editorPath("", "/home/me/test.rs")).toBe("/home/me/test.rs");
   expect(sameFile("D:/one/app.ts", "D:/two/app.ts")).toBe(false);
   expect(sameFile("D:/ONE/app.ts", "d:/one/app.ts")).toBe(true);
+});
+
+test("Quick Open ranks the exact project path above a longer fuzzy match", () => {
+  const files = ["module10/sample50.ts", "module0/sample50.ts", "module20/sample50.ts"];
+  const query = quickLocation("D:/work/module0/sample50.ts:12", "D:/work");
+  expect(fuzzyFilter(files, query.path, (path) => path)[0]).toBe(files[1]);
+  expect(fuzzyFilter(files, query.path.toUpperCase(), (path) => path)[0]).toBe(files[1]);
 });
 
 test("quick open accepts compiler locations and paths with spaces", () => {

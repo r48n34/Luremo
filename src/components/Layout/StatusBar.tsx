@@ -51,6 +51,7 @@ interface StatusBarProps {
   isDirty: boolean;
   saveFailed?: boolean;
   isSyncing: boolean;
+  reviews: number;
   syncStatus: SyncStatusSummary | null;
   monitorVisibility: MonitorVisibility;
   monitorPosition: MonitorBarPosition;
@@ -67,6 +68,7 @@ export function StatusBar({
   isDirty,
   saveFailed,
   isSyncing,
+  reviews,
   syncStatus,
   monitorVisibility,
   monitorPosition,
@@ -109,7 +111,7 @@ export function StatusBar({
           <button
             type="button"
             className="status-pill"
-            onClick={isSyncing ? onOpenSyncPanel : onSyncClick}
+            onClick={isSyncing || reviews ? onOpenSyncPanel : onSyncClick}
             title={
               syncStatus?.repo
                 ? `Sync with ${syncStatus.repo.owner}/${syncStatus.repo.repo} (Ctrl+Shift+S)`
@@ -121,15 +123,24 @@ export function StatusBar({
             ) : (
               <Cloud
                 size={12}
-                style={{ color: pending > 0 ? "var(--aui-warning)" : "var(--aui-success)" }}
+                style={{
+                  color:
+                    pending > 0 || reviews || syncStatus?.scanFailed
+                      ? "var(--aui-warning)"
+                      : "var(--aui-success)",
+                }}
               />
             )}
             <span>
               {isSyncing
                 ? "Syncing..."
-                : pending > 0
-                  ? `${pending} pending`
-                  : (syncStatus?.repo?.repo ?? "Synced")}
+                : reviews
+                  ? `${reviews} need review`
+                  : syncStatus?.scanFailed
+                    ? "Vault unavailable"
+                    : pending > 0
+                      ? `${pending} pending`
+                      : (syncStatus?.repo?.repo ?? "Synced")}
             </span>
           </button>
         ) : (
@@ -140,7 +151,13 @@ export function StatusBar({
             title="Connect GitHub Sync"
           >
             <CloudOff size={12} />
-            <span>GitHub Sync</span>
+            <span>
+              {!syncStatus
+                ? "Sync status unknown"
+                : syncStatus.repo
+                  ? "Sync offline"
+                  : "GitHub Sync"}
+            </span>
           </button>
         )}
       </div>

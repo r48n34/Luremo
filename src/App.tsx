@@ -1,3 +1,5 @@
+import { onDemand } from "./lib/onDemand";
+import { latestRefresh } from "./lib/refresh";
 import { useLook, nextTheme } from "./lib/appearance";
 import { lazy, Suspense } from "react";
 import {
@@ -98,11 +100,9 @@ import type {
   VaultEntry,
 } from "./types";
 
-const Console = lazy(() => import("./components/Tools/Console"));
-const TerminalSidebar = lazy(() =>
-  import("./components/Tools/TerminalSidebar").then((m) => ({
-    default: m.TerminalSidebar,
-  })),
+const Console = onDemand(() => import("./components/Tools/Console").then((m) => m.default));
+const TerminalSidebar = onDemand(() =>
+  import("./components/Tools/TerminalSidebar").then((m) => m.TerminalSidebar),
 );
 const Apps = lazy(() => import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })));
 const BookmarksPage = lazy(() =>
@@ -114,9 +114,7 @@ const Usage = lazy(() =>
 const Monitor = lazy(() =>
   import("./components/Tools/Dashboard").then((m) => ({ default: m.Monitor })),
 );
-const Projects = lazy(() =>
-  import("./components/Tools/Projects").then((m) => ({ default: m.Projects })),
-);
+const Projects = onDemand(() => import("./components/Tools/Projects").then((m) => m.Projects));
 const Jobs = lazy(() => import("./components/Tools/Projects").then((m) => ({ default: m.Jobs })));
 const SyncPanel = lazy(() =>
   import("./components/Sync/SyncPanel").then((m) => ({ default: m.SyncPanel })),
@@ -144,11 +142,7 @@ const ProjectFileViewer = lazy(() =>
     default: m.ProjectFileViewer,
   })),
 );
-const MediaPage = lazy(() =>
-  import("./components/Tools/MediaPage").then((m) => ({
-    default: m.MediaPage,
-  })),
-);
+const MediaPage = onDemand(() => import("./components/Tools/MediaPage").then((m) => m.MediaPage));
 const ScreenshotPage = lazy(() =>
   import("./components/Screenshot/ScreenshotPage").then((m) => ({
     default: m.ScreenshotPage,
@@ -180,6 +174,9 @@ export function App() {
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   const [vaultTree, setVaultTree] = useState<VaultEntry[]>([]);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const selection = useRef(0);
+  const treeRead = useRef(0);
+  const [searchingNotes, setSearchingNotes] = useState(false);
   const tabsRef = useRef<OpenTab[]>([]);
   const [activeNotePath, setActiveNotePath] = useState<string | null>(null);
   useEffect(() => {
@@ -223,6 +220,9 @@ export function App() {
   const usageSnapshotsRef = useRef<Partial<Record<AiProviderId, UsageMetric[]>>>({});
   const [sidebarWidth, setSidebarWidth] = useState(264);
   const [mainView, setMainView] = useState<MainView>("notes");
+  useEffect(() => {
+    if (mainView === "terminal") void Console.preload().catch(() => undefined);
+  }, [mainView]);
 
   const [cmdOpen, setCmdOpen] = useState(false);
   const [noteSearchSeq, setNoteSearchSeq] = useState(0);
@@ -230,6 +230,7 @@ export function App() {
   const jumpSeqRef = useRef(0);
 
   const [syncStatus, setSyncStatus] = useState<SyncStatusSummary | null>(null);
+  const syncRunning = useRef(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncReport, setLastSyncReport] = useState<SyncReport | null>(null);
   const [conflicts, setConflicts] = useState<ConflictItem[]>([]);
@@ -294,9 +295,12 @@ export function App() {
   useEffect(() => () => window.clearTimeout(zoomToastTimerRef.current), []);
 
   const appearance = useLook(settings.theme);
-  const { opacity: appOpacity, setOpacity: setAppOpacity, resetOpacity: resetAppOpacity } =
-    useAppOpacity();
-  const backdrop = useAppBackdrop();
+  const {
+    opacity: appOpacity,
+    setOpacity: setAppOpacity,
+    resetOpacity: resetAppOpacity,
+  } = useAppOpacity();
+  const backdrop = useAppBackdrop(mainView === "settings");
   const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
   const { homeTarget, setHomeTarget } = useHomeTarget();
   const { config: topBarConfig, updateConfig: updateTopBarConfig } = useTopBarConfig();
@@ -479,7 +483,7 @@ export function App() {
     },
     [setRawBookmarks],
   );
-  const vault = syncStatus?.vaultDir ?? "";
+  const [vault, setVault] = useState("");
   const profilesHydratedRef = useRef(false);
   const skipNextProfileSaveRef = useRef(false);
   const profilesRef = useRef(work.profiles);
@@ -675,7 +679,8 @@ export function App() {
           title: "Color Studio (Eyedropper, WCAG, Palettes)",
           subtitle: "Tools · HEX, RGB, HSL, OKLCH, Tailwind, contrast checker",
           icon: <Pipette size={15} />,
-          searchText: "tools color picker eyedropper palette hex rgb hsl oklch tailwind wcag contrast",
+          searchText:
+            "tools color picker eyedropper palette hex rgb hsl oklch tailwind wcag contrast",
           run: () => {
             setMediaTool("color-studio");
             setMainView("tools");
@@ -839,46 +844,71 @@ export function App() {
     : [];
 
   const refreshVault = useCallback(async () => {
+    const id = ++treeRead.current;
     const tree = await api.getVaultTree();
-    setVaultTree(tree);
+    if (id === treeRead.current) setVaultTree(tree);
     return tree;
   }, []);
 
-  const refreshSyncStatus = useCallback(async () => {
-    try {
-      const status = await api.getSyncStatus();
+  const checkingStatus = useRef(false);
+  const refreshSyncStatus = useMemo(() => {
+    const refresh = latestRefresh(api.getSyncStatus, (status) => {
       setSyncStatus(status);
-      return status;
-    } catch {
-      return null;
-    }
+      if (!status.pendingReviews) setConflicts((items) => (items.length ? [] : items));
+    });
+    return async () => {
+      checkingStatus.current = true;
+      try {
+        return await refresh();
+      } catch {
+        setSyncStatus(null);
+        return null;
+      } finally {
+        checkingStatus.current = false;
+      }
+    };
   }, []);
 
   // A status check scans the vault. Batch bursts of successful saves.
   const statusTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(statusTimer.current), []);
 
+  const queueStatus = useCallback(() => {
+    window.clearTimeout(statusTimer.current);
+    statusTimer.current = window.setTimeout(() => {
+      statusTimer.current = undefined;
+      void refreshSyncStatus();
+    }, 250);
+  }, [refreshSyncStatus]);
+
   const saves = useMemo(
     () =>
       createNoteSaves(
-        async (path, content) => {
-          const saved = await api.saveNote(path, content);
+        async (path, content, version) => {
+          const saved = await api.saveNote(path, content, version);
           setTabs((prev) =>
             prev.map((t) =>
               t.path === path
-                ? { ...t, savedContent: content, modifiedAt: saved.modifiedAt, saveFailed: false }
+                ? {
+                    ...t,
+                    savedContent: content,
+                    version: saved.version,
+                    modifiedAt: saved.modifiedAt,
+                    saveFailed: false,
+                  }
                 : t,
             ),
           );
-          window.clearTimeout(statusTimer.current);
-          statusTimer.current = window.setTimeout(() => void refreshSyncStatus(), 250);
+          queueStatus();
+          return saved.version;
         },
         (path, error) => {
           setTabs((prev) => prev.map((t) => (t.path === path ? { ...t, saveFailed: true } : t)));
           notify("error", `Could not save ${path}: ${String(error)}`);
         },
+        api.markNoteDirty,
       ),
-    [notify, refreshSyncStatus],
+    [notify, queueStatus],
   );
 
   useEffect(() => {
@@ -914,6 +944,17 @@ export function App() {
         settingsSaving: settingsInFlightRef.current > 0,
         syncConnected: Boolean(current.syncStatus?.connected),
         pendingLocalChanges: current.syncStatus?.pendingLocalChanges ?? 0,
+        syncRunning: syncRunning.current,
+        unknown:
+          !current.syncStatus ||
+          current.syncStatus.scanFailed ||
+          Boolean(
+            current.syncStatus.repo &&
+            (!current.syncStatus.connected ||
+              checkingStatus.current ||
+              statusTimer.current !== undefined),
+          ),
+        needsReview: current.syncStatus?.pendingReviews ?? 0,
       });
       if (!pending.hasAny) {
         await api.confirmExitApp();
@@ -989,6 +1030,139 @@ export function App() {
     };
   }, [notify]);
 
+  const withSavedNotes = useCallback(
+    async (action: () => Promise<void>) => {
+      if (locked.current) return;
+      locked.current = true;
+      setBusy(true);
+      try {
+        if (await saves.flushAll()) await action();
+      } catch (err) {
+        notify("error", String(err));
+      } finally {
+        locked.current = false;
+        setBusy(false);
+      }
+    },
+    [saves, notify],
+  );
+
+  const openNote = useCallback(
+    async (path: string) => {
+      setMainView("notes");
+      const intent = ++selection.current;
+      const existing = tabsRef.current.find((t) => t.path === path);
+      if (existing) {
+        setActiveNotePath(path);
+        return;
+      }
+      try {
+        const doc = await api.readNote(path);
+        if (intent !== selection.current) return;
+        setTabs((prev) =>
+          prev.some((t) => t.path === doc.path)
+            ? prev
+            : [
+                ...prev,
+                {
+                  path: doc.path,
+                  name: doc.name,
+                  content: doc.content,
+                  savedContent: doc.content,
+                  version: doc.version,
+                  modifiedAt: doc.modifiedAt,
+                },
+              ],
+        );
+        setActiveNotePath(doc.path);
+      } catch (err) {
+        notify("error", `Could not open note: ${String(err)}`);
+      }
+    },
+    [notify],
+  );
+
+  const reloadVault = useCallback(
+    async (paths?: string[]) => {
+      const changedPaths = paths && new Set(paths);
+      const changed = (path: string) => !changedPaths || changedPaths.has(path);
+      const snapshot = tabsRef.current.filter(
+        (t) =>
+          changed("notes/" + t.path) &&
+          !saves.has(t.path) &&
+          t.content === t.savedContent &&
+          !t.saveFailed,
+      );
+      const previous = {
+        settings: settingsRef.current,
+        profiles: profilesRef.current,
+        bookmarks: bookmarksRef.current,
+      };
+      const results = new Map<OpenTab, OpenTab | null>();
+      await Promise.all(
+        snapshot.map(async (tab) => {
+          try {
+            const doc = await api.readNote(tab.path);
+            results.set(tab, { ...doc, savedContent: doc.content });
+          } catch (error) {
+            if (String(error).startsWith("Not found:")) results.set(tab, null);
+            else notify("error", String(error));
+          }
+        }),
+      );
+      // Object identity changes on every edit or save, even if the text later matches.
+      if (results.size) {
+        setTabs((current) =>
+          current.flatMap((tab) => {
+            if (!results.has(tab) || saves.has(tab.path)) return [tab];
+            const fresh = results.get(tab);
+            return fresh ? [fresh] : [];
+          }),
+        );
+      }
+      if (!paths || paths.some((p) => p.startsWith("notes/"))) await refreshVault();
+      if (changed("settings/app-settings.json")) {
+        const fresh = await api.getSettings();
+        if (
+          previous.settings === settingsRef.current &&
+          !pendingSettingsRef.current &&
+          !settingsInFlightRef.current
+        ) {
+          settingsRef.current = fresh;
+          setSettings(fresh);
+        }
+      }
+      if (changed("settings/terminal-profiles.json")) {
+        const profiles = await api.getTerminalProfiles();
+        const normalized = sortProfilesPinnedFirst(normalizeProfiles(profiles ?? []));
+        if (
+          profilesRef.current === previous.profiles &&
+          JSON.stringify(normalized) !== JSON.stringify(previous.profiles)
+        ) {
+          skipNextProfileSaveRef.current = true;
+          work.setProfiles(normalized);
+        }
+      }
+      if (changed("settings/bookmarks.json")) {
+        const normalized = normalizeBookmarks((await api.getBookmarks()) ?? []);
+        if (
+          bookmarksRef.current === previous.bookmarks &&
+          JSON.stringify(normalized) !== JSON.stringify(previous.bookmarks)
+        ) {
+          skipNextBookmarkSaveRef.current = true;
+          setBookmarks(normalized);
+        }
+      }
+    },
+    [notify, refreshVault, saves, setBookmarks, work.setProfiles],
+  );
+
+  useEffect(() => {
+    if (activeNotePath && !tabs.some((tab) => tab.path === activeNotePath)) {
+      setActiveNotePath(tabs[0]?.path ?? null);
+    }
+  }, [activeNotePath, tabs]);
+
   const handleSaveAndExit = useCallback(
     async (alsoSync: boolean) => {
       setExitSaving(true);
@@ -1010,8 +1184,12 @@ export function App() {
           pendingSettingsRef.current = null;
           setSettingsSaveFailed(false);
         }
-        if (alsoSync && syncStatus?.connected) {
-          if (locked.current || isSyncing) {
+        if (alsoSync && !syncStatus?.connected) {
+          setExitError("GitHub is unavailable. Save locally or retry when connected.");
+          return;
+        }
+        if (alsoSync) {
+          if (locked.current || syncRunning.current || isSyncing) {
             setExitError("Sync is already in progress. Wait a moment and try again.");
             return;
           }
@@ -1021,17 +1199,26 @@ export function App() {
             const report = await api.syncNow();
             setLastSyncReport(report);
             setConflicts(report.conflicts);
+            if (report.changedPaths.length) await reloadVault(report.changedPaths);
             if (report.status === "conflicts") {
-              setExitPrompt(null);
-              setConflictModalOpen(true);
-              notify("info", report.message);
+              setExitError(report.message);
+              void refreshSyncStatus();
               return;
             }
             if (report.status === "error") {
               setExitError(report.message || "GitHub sync failed before closing.");
               return;
             }
-            await refreshSyncStatus();
+            const latest = await refreshSyncStatus();
+            if (
+              !latest ||
+              latest.scanFailed ||
+              latest.pendingLocalChanges ||
+              latest.pendingReviews
+            ) {
+              setExitError("Sync is incomplete. Save locally or retry before closing.");
+              return;
+            }
           } finally {
             locked.current = false;
             setIsSyncing(false);
@@ -1044,177 +1231,61 @@ export function App() {
         setExitSaving(false);
       }
     },
-    [isSyncing, notify, refreshSyncStatus, saves, syncStatus?.connected],
+    [isSyncing, refreshSyncStatus, reloadVault, saves, syncStatus?.connected],
   );
 
-  const withSavedNotes = useCallback(
-    async (action: () => Promise<void>) => {
-      if (locked.current) return;
-      locked.current = true;
-      setBusy(true);
-      try {
-        if (await saves.flushAll()) await action();
-      } catch (err) {
-        notify("error", String(err));
-      } finally {
-        locked.current = false;
-        setBusy(false);
-      }
-    },
-    [saves, notify],
-  );
-
-  const openNote = useCallback(
-    async (path: string) => {
-      setMainView("notes");
-      const existing = tabs.find((t) => t.path === path);
-      if (existing) {
-        setActiveNotePath(path);
-        return;
-      }
-      try {
-        const doc = await api.readNote(path);
-        setTabs((prev) =>
-          prev.some((t) => t.path === doc.path)
-            ? prev
-            : [
-                ...prev,
-                {
-                  path: doc.path,
-                  name: doc.name,
-                  content: doc.content,
-                  savedContent: doc.content,
-                  modifiedAt: doc.modifiedAt,
-                },
-              ],
-        );
-        setActiveNotePath(doc.path);
-      } catch (err) {
-        notify("error", `Could not open note: ${String(err)}`);
-      }
-    },
-    [tabs, notify],
-  );
-
-  const reloadOpenTabsFromDisk = useCallback(async () => {
-    const snapshot = tabsRef.current;
-    const snapshotContentByPath = new Map(snapshot.map((t) => [t.path, t.content]));
-    const results = new Map<string, OpenTab | null>();
-    await Promise.all(
-      snapshot.map(async (tab) => {
-        try {
-          const fresh = await api.readNote(tab.path);
-          results.set(tab.path, { ...fresh, savedContent: fresh.content });
-        } catch (err) {
-          if (String(err).startsWith("Not found:")) {
-            results.set(tab.path, null);
-          } else {
-            notify("error", String(err));
-          }
-        }
-      }),
-    );
-    let nextAlive: OpenTab[] = [];
-    setTabs((prev) => {
-      const merged: OpenTab[] = [];
-      for (const tab of prev) {
-        if (!results.has(tab.path)) {
-          merged.push(tab);
-          continue;
-        }
-        const refreshed = results.get(tab.path);
-        if (refreshed === null) {
-          continue;
-        }
-        if (refreshed && tab.content === snapshotContentByPath.get(tab.path)) {
-          merged.push(refreshed);
-        } else {
-          merged.push(tab);
-        }
-      }
-      nextAlive = merged;
-      return merged;
-    });
-    setActiveNotePath((path) =>
-      nextAlive.some((t) => t.path === path) ? path : (nextAlive[0]?.path ?? null),
-    );
-  }, [notify]);
-
-  const reloadVault = useCallback(async () => {
-    await reloadOpenTabsFromDisk();
-    await refreshVault();
-    const [freshSettings, freshProfiles, freshBookmarks] = await Promise.all([
-      api.getSettings(),
-      api.getTerminalProfiles().catch(() => null),
-      api.getBookmarks().catch(() => null),
-    ]);
-    settingsRef.current = freshSettings;
-    setSettings(freshSettings);
-    if (Array.isArray(freshProfiles)) {
-      const normalized = sortProfilesPinnedFirst(normalizeProfiles(freshProfiles));
-      if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
-        skipNextProfileSaveRef.current = true;
-        work.setProfiles(normalized);
-      }
-    }
-    if (Array.isArray(freshBookmarks)) {
-      const normalized = normalizeBookmarks(freshBookmarks);
-      if (JSON.stringify(normalized) !== JSON.stringify(bookmarksRef.current)) {
-        skipNextBookmarkSaveRef.current = true;
-        setBookmarks(normalized);
-      }
-    }
-  }, [refreshVault, reloadOpenTabsFromDisk, setBookmarks, work.setProfiles]);
-
-  const syncVault = useCallback(async () => {
-    if (isSyncing) return;
+  const runSync = useCallback(async () => {
+    if (locked.current || syncRunning.current) return;
+    syncRunning.current = true;
     setIsSyncing(true);
     try {
+      // Start with saved versions. A draft typed during this await stays protected.
+      const saved = await saves.flushAll();
+      window.clearTimeout(statusTimer.current);
+      statusTimer.current = undefined;
       const report = await api.syncNow();
       setLastSyncReport(report);
       setConflicts(report.conflicts);
-
-      if (report.status === "conflicts") {
-        setConflictModalOpen(true);
-        notify("info", report.message);
-      } else {
-        setConflictModalOpen(false);
-        if (report.pulledCount > 0 || report.deletedLocalCount > 0) {
-          await reloadVault();
-        }
-        notify("success", report.message);
-      }
-      await refreshSyncStatus();
+      if (report.changedPaths.length) await reloadVault(report.changedPaths);
+      if (report.status === "error") notify("error", report.message);
+      else if (saved && report.status === "synced") notify("success", report.message);
     } catch (err) {
       notify("error", String(err));
+      // A later upload can fail after safe downloads have committed.
+      await reloadVault().catch((error) => notify("error", String(error)));
     } finally {
+      syncRunning.current = false;
       setIsSyncing(false);
+      void refreshSyncStatus();
     }
-  }, [isSyncing, notify, refreshSyncStatus, reloadVault]);
-
-  const runSync = useCallback(() => withSavedNotes(syncVault), [withSavedNotes, syncVault]);
+  }, [notify, refreshSyncStatus, reloadVault, saves]);
 
   const runSyncRef = useRef(runSync);
   useEffect(() => {
     runSyncRef.current = runSync;
   }, [runSync]);
 
-  // Scheduled interval auto-sync (minutes to hours)
+  // Unrelated status refreshes must not reset the scheduled sync timer.
+  const scheduleState = !syncStatus
+    ? "unknown"
+    : syncStatus.connected && syncStatus.repo
+      ? "ready"
+      : "off";
   useEffect(() => {
-    if (!syncStatus?.connected || settings.autoSyncIntervalSecs < 60) return;
+    if (settings.autoSyncIntervalSecs < 60 || scheduleState === "off") return;
     const intervalMs = settings.autoSyncIntervalSecs * 1000;
     const timer = window.setInterval(() => {
-      if (locked.current || isSyncing || conflicts.length > 0 || exitPrompt) return;
-      void runSyncRef.current();
+      if (locked.current || isSyncing || exitPrompt) return;
+      if (scheduleState === "unknown") {
+        void refreshSyncStatus().then((status) => {
+          if (status?.connected && status.repo) void runSyncRef.current();
+        });
+      } else {
+        void runSyncRef.current();
+      }
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [
-    conflicts.length,
-    exitPrompt,
-    isSyncing,
-    settings.autoSyncIntervalSecs,
-    syncStatus?.connected,
-  ]);
+  }, [exitPrompt, isSyncing, settings.autoSyncIntervalSecs, scheduleState, refreshSyncStatus]);
 
   const focusTerminalRoot = useCallback(
     (targetRoot: string) => {
@@ -1381,73 +1452,98 @@ export function App() {
     [notify],
   );
 
-  // Initial fast boot
+  // Remote status and optional preferences cannot hold up the first editable note.
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const [
-          loadedSettings,
-          tree,
-          status,
-          loadedPill,
-          loadedAutostart,
-          loadedProfiles,
-          loadedBookmarks,
-        ] = await Promise.all([
-          api.getSettings(),
-          api.getVaultTree(),
-          api.getSyncStatus(),
-          api.getPillConfig().catch(() => defaultPillConfig()),
-          api.getAutostart().catch(() => false),
-          api.getTerminalProfiles().catch(() => null),
-          api.getBookmarks().catch(() => null),
+        const intent = selection.current;
+        const seq = settingsSaveSeqRef.current;
+        const root = settingsRef.current.vaultPath;
+        const statusReady = refreshSyncStatus();
+        void api
+          .getVaultDir()
+          .then((dir) => {
+            if (
+              active &&
+              (root === settingsRef.current.vaultPath || seq === settingsSaveSeqRef.current)
+            )
+              setVault(dir);
+          })
+          .catch((err) => {
+            if (active) notify("error", String(err));
+          });
+        void api
+          .getPillConfig()
+          .then((value) => {
+            if (active) setPillConfig(normalizePillConfig(value));
+          })
+          .catch(() => undefined);
+        void api
+          .getAutostart()
+          .then((value) => {
+            if (active) setAutostartEnabled(Boolean(value));
+          })
+          .catch(() => undefined);
+        const initialProfiles = profilesRef.current;
+        const initialBookmarks = bookmarksRef.current;
+        const extras = Promise.all([
+          api.getTerminalProfiles().catch(() => undefined),
+          api.getBookmarks().catch(() => undefined),
         ]);
+        const [loadedSettings, tree] = await Promise.all([api.getSettings(), refreshVault()]);
         if (!active) return;
-        settingsRef.current = loadedSettings;
-        setSettings(loadedSettings);
-        setVaultTree(tree);
-        setSyncStatus(status);
-        setPillConfig(normalizePillConfig(loadedPill));
-        setAutostartEnabled(Boolean(loadedAutostart));
-        if (Array.isArray(loadedProfiles)) {
+        if (seq === settingsSaveSeqRef.current) {
+          settingsRef.current = loadedSettings;
+          setSettings(loadedSettings);
+        }
+        const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
+        const firstNote =
+          initial && intent === selection.current
+            ? api
+                .readNote(initial.path)
+                .then((doc) => {
+                  if (!active || intent !== selection.current) return;
+                  setTabs((prev) => (prev.length ? prev : [{ ...doc, savedContent: doc.content }]));
+                  setActiveNotePath((path) => path ?? doc.path);
+                })
+                .catch((err) => {
+                  if (active) notify("error", String(err));
+                })
+            : undefined;
+        const [loadedProfiles, loadedBookmarks] = await extras;
+        if (!active) return;
+        if (
+          profilesRef.current !== initialProfiles ||
+          (loadedProfiles === null && initialProfiles.length > 0)
+        ) {
+          void api
+            .saveTerminalProfiles(profilesRef.current)
+            .catch((err) => notify("error", String(err)));
+        } else if (Array.isArray(loadedProfiles)) {
           const normalized = sortProfilesPinnedFirst(normalizeProfiles(loadedProfiles));
           if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
             skipNextProfileSaveRef.current = true;
             work.setProfiles(normalized);
           }
-        } else if (profilesRef.current.length > 0) {
-          void api.saveTerminalProfiles(profilesRef.current).catch(() => undefined);
         }
         profilesHydratedRef.current = true;
-        if (Array.isArray(loadedBookmarks)) {
+        if (
+          bookmarksRef.current !== initialBookmarks ||
+          (loadedBookmarks === null && initialBookmarks.length > 0)
+        ) {
+          void api.saveBookmarks(bookmarksRef.current).catch((err) => notify("error", String(err)));
+        } else if (Array.isArray(loadedBookmarks)) {
           const normalized = normalizeBookmarks(loadedBookmarks);
           if (JSON.stringify(normalized) !== JSON.stringify(bookmarksRef.current)) {
             skipNextBookmarkSaveRef.current = true;
             setBookmarks(normalized);
           }
-        } else if (bookmarksRef.current.length > 0) {
-          void api.saveBookmarks(bookmarksRef.current).catch(() => undefined);
         }
         bookmarksHydratedRef.current = true;
 
-        const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
-        if (initial) {
-          const doc = await api.readNote(initial.path);
-          if (!active) return;
-          setTabs([
-            {
-              path: doc.path,
-              name: doc.name,
-              content: doc.content,
-              savedContent: doc.content,
-              modifiedAt: doc.modifiedAt,
-            },
-          ]);
-          setActiveNotePath(doc.path);
-        }
-
-        if (loadedSettings.autoSyncOnStart && status.connected && status.repo) {
+        const [status] = await Promise.all([statusReady, firstNote]);
+        if (active && settingsRef.current.autoSyncOnStart && status?.connected && status.repo) {
           setSyncOnBoot(true);
         }
       } catch (err) {
@@ -1457,7 +1553,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [notify, setBookmarks, work.setProfiles]);
+  }, [notify, refreshSyncStatus, refreshVault, setBookmarks, work.setProfiles]);
 
   useEffect(() => {
     if (!profilesHydratedRef.current) return;
@@ -1467,14 +1563,11 @@ export function App() {
     }
     void api
       .saveTerminalProfiles(work.profiles)
-      .then(() => {
-        window.clearTimeout(statusTimer.current);
-        statusTimer.current = window.setTimeout(() => void refreshSyncStatus(), 250);
-      })
+      .then(queueStatus)
       .catch((err) => {
         notify("error", `Failed saving terminal profiles: ${String(err)}`);
       });
-  }, [notify, refreshSyncStatus, work.profiles]);
+  }, [notify, queueStatus, work.profiles]);
 
   useEffect(() => {
     if (!bookmarksHydratedRef.current) return;
@@ -1484,14 +1577,11 @@ export function App() {
     }
     void api
       .saveBookmarks(bookmarks)
-      .then(() => {
-        window.clearTimeout(statusTimer.current);
-        statusTimer.current = window.setTimeout(() => void refreshSyncStatus(), 250);
-      })
+      .then(queueStatus)
       .catch((err) => {
         notify("error", `Failed saving bookmarks: ${String(err)}`);
       });
-  }, [bookmarks, notify, refreshSyncStatus]);
+  }, [bookmarks, notify, queueStatus]);
 
   useEffect(() => {
     if (!syncOnBoot) return;
@@ -1502,7 +1592,8 @@ export function App() {
   const updateSettings = useCallback(
     async (patch: Partial<AppSettings>) => {
       const persist = async () => {
-        const next: AppSettings = { ...settingsRef.current, ...patch };
+        const previous = settingsRef.current;
+        const next: AppSettings = { ...previous, ...patch };
         const seq = ++settingsSaveSeqRef.current;
         settingsRef.current = next;
         setSettings(next);
@@ -1516,8 +1607,13 @@ export function App() {
             }
           } catch (err) {
             if (seq === settingsSaveSeqRef.current) {
-              pendingSettingsRef.current = next;
-              setSettingsSaveFailed(true);
+              if (patch.vaultPath !== undefined) {
+                settingsRef.current = previous;
+                setSettings(previous);
+              } else {
+                pendingSettingsRef.current = next;
+                setSettingsSaveFailed(true);
+              }
             }
             notify("error", `Failed saving settings: ${String(err)}`);
             throw err;
@@ -1534,6 +1630,11 @@ export function App() {
           settingsPromisesRef.current.delete(writePromise);
         }
         if (patch.vaultPath !== undefined) {
+          setConflicts([]);
+          setLastSyncReport(null);
+          selection.current++;
+          setSyncStatus(null);
+          setVault(await api.getVaultDir());
           setTabs([]);
           setActiveNotePath(null);
           setVaultTree([]);
@@ -1550,7 +1651,7 @@ export function App() {
   const handleNoteContentChange = useCallback(
     (path: string, content: string) => {
       if (locked.current) return;
-      saves.schedule(path, content);
+      saves.schedule(path, content, tabsRef.current.find((tab) => tab.path === path)?.version);
       setTabs((prev) =>
         prev.map((t) => (t.path === path ? { ...t, content, saveFailed: false } : t)),
       );
@@ -1561,27 +1662,20 @@ export function App() {
   const handleCreateNote = useCallback(
     async (relPath: string, initialContent?: string) => {
       try {
-        const doc = await api.createNote(relPath);
-        let content = doc.content;
-        let modifiedAt = doc.modifiedAt;
-        if (typeof initialContent === "string" && initialContent !== doc.content) {
-          const saved = await api.saveNote(doc.path, initialContent);
-          content = initialContent;
-          modifiedAt = saved.modifiedAt;
+        const intent = ++selection.current;
+        const doc = await api.createNote(relPath, initialContent);
+        setTabs((prev) =>
+          prev.some((t) => t.path === doc.path)
+            ? prev
+            : [...prev, { ...doc, savedContent: doc.content }],
+        );
+        if (intent === selection.current) {
+          setMainView("notes");
+          setActiveNotePath(doc.path);
         }
-        await refreshVault();
-        setMainView("notes");
-        setTabs((prev) => [
-          ...prev.filter((t) => t.path !== doc.path),
-          {
-            path: doc.path,
-            name: doc.name,
-            content,
-            savedContent: content,
-            modifiedAt,
-          },
-        ]);
-        setActiveNotePath(doc.path);
+        void refreshVault().catch((err) =>
+          notify("error", `Note saved, sidebar refresh failed: ${err}`),
+        );
         void refreshSyncStatus();
       } catch (err) {
         notify("error", String(err));
@@ -1679,7 +1773,7 @@ export function App() {
         }
       })();
     },
-    [notify, saves, tabs],
+    [notify, saves],
   );
 
   const handleWikilinkClick = useCallback(
@@ -1694,51 +1788,41 @@ export function App() {
     [handleCreateNote, openNote, vaultTree],
   );
 
-  const handleResolveConflict = useCallback(
-    (item: ConflictItem, resolution: ConflictResolution) =>
-      withSavedNotes(async () => {
-        await api.resolveSyncConflict(item.repoPath, resolution, item.remoteContent);
-        if (resolution !== "keepLocal") await reloadVault();
-        const remaining = conflicts.filter((c) => c.repoPath !== item.repoPath);
-        setConflicts(remaining);
-        notify("success", `Resolved ${item.displayName}`);
-        if (remaining.length === 0) {
-          setConflictModalOpen(false);
-          await syncVault();
+  const resolveItems = useCallback(
+    async (items: ConflictItem[], resolution: ConflictResolution) => {
+      if (syncRunning.current || locked.current || !items.length) return;
+      syncRunning.current = true;
+      setIsSyncing(true);
+      try {
+        for (const item of items) {
+          await api.resolveSyncConflict(item, resolution);
+          setConflicts((current) => current.filter((c) => c.repoPath !== item.repoPath));
+          if (resolution !== "keepLocal") await reloadVault([item.repoPath]);
         }
-      }),
-    [conflicts, notify, reloadVault, syncVault, withSavedNotes],
+        setConflictModalOpen(false);
+      } catch (error) {
+        notify("error", String(error));
+        return;
+      } finally {
+        syncRunning.current = false;
+        setIsSyncing(false);
+        void refreshSyncStatus();
+      }
+      await runSync();
+    },
+    [notify, refreshSyncStatus, reloadVault, runSync],
   );
 
-  const handleResolveAllConflicts = useCallback(
-    (resolution: "keepLocal" | "keepRemote") =>
-      withSavedNotes(async () => {
-        const targets =
-          resolution === "keepRemote"
-            ? conflicts.filter((c) => c.repoPath !== "settings/terminal-profiles.json")
-            : conflicts;
-        const skipped = conflicts.filter((c) => !targets.includes(c));
-        for (const item of targets) {
-          await api.resolveSyncConflict(item.repoPath, resolution, item.remoteContent);
-        }
-        if (resolution !== "keepLocal" && targets.length > 0) await reloadVault();
-        setConflicts(skipped);
-        if (skipped.length === 0) {
-          setConflictModalOpen(false);
-          notify(
-            "success",
-            `Resolved all conflicts using ${resolution === "keepLocal" ? "local" : "cloud"} versions`,
-          );
-          await syncVault();
-        } else {
-          notify(
-            "info",
-            "Resolved eligible conflicts. Please review Terminal Profiles individually before accepting.",
-          );
-        }
-      }),
-    [conflicts, notify, reloadVault, syncVault, withSavedNotes],
-  );
+  const handleResolveConflict = (item: ConflictItem, resolution: ConflictResolution) =>
+    resolveItems([item], resolution);
+  const handleResolveAllConflicts = (resolution: "keepLocal" | "keepRemote") =>
+    resolveItems(
+      conflicts.filter(
+        (item) =>
+          resolution !== "keepRemote" || item.repoPath !== "settings/terminal-profiles.json",
+      ),
+      resolution,
+    );
 
   const cycleEditorMode = useCallback(() => {
     const order: EditorMode[] = ["edit", "split", "preview"];
@@ -1850,12 +1934,19 @@ export function App() {
     [tabs, activeNotePath],
   );
 
+  const revealNote = useCallback(
+    async (path: string) => {
+      await api.revealNoteInOs(path).catch((err) => notify("error", String(err)));
+    },
+    [notify],
+  );
+  const searchTabs = searchingNotes ? tabs : null;
   const dirtyTabs = useMemo(
     () =>
-      tabs
+      (searchTabs ?? [])
         .filter((t) => t.content !== t.savedContent)
         .map((t) => ({ path: t.path, content: t.content })),
-    [tabs],
+    [searchTabs],
   );
 
   const handleOpenSearchMatch = useCallback(
@@ -1878,7 +1969,8 @@ export function App() {
 
   const syncIndicator = useMemo(() => {
     if (isSyncing) return "syncing" as const;
-    if (conflicts.length > 0) return "error" as const;
+    if (conflicts.length || syncStatus?.pendingReviews || syncStatus?.scanFailed)
+      return "error" as const;
     if (!syncStatus?.connected || !syncStatus?.repo) return "disconnected" as const;
     if (syncStatus.pendingLocalChanges > 0) return "pending" as const;
     return "synced" as const;
@@ -1929,22 +2021,17 @@ export function App() {
             {mainView === "notes" ? (
               <NoteTree
                 entries={vaultTree}
+                onSearchMode={setSearchingNotes}
                 dirtyTabs={dirtyTabs}
                 activePath={activeNotePath}
                 searchOpenSeq={noteSearchSeq}
-                onOpenNote={(p) => void openNote(p)}
+                onOpenNote={openNote}
                 onOpenSearchMatch={handleOpenSearchMatch}
                 onCreateNote={handleCreateNote}
                 onCreateFolder={handleCreateFolder}
                 onRenameEntry={handleRenameEntry}
                 onDeleteEntry={handleDeleteEntry}
-                onRevealInOs={async (p) => {
-                  try {
-                    await api.revealNoteInOs(p);
-                  } catch (err) {
-                    notify("error", String(err));
-                  }
-                }}
+                onRevealInOs={revealNote}
                 onPopOutNote={handlePopOutNote}
               />
             ) : (
@@ -2014,7 +2101,7 @@ export function App() {
                 tabs={tabs}
                 activePath={activeNotePath}
                 editorMode={settings.editorMode}
-                onSelectTab={(p) => setActiveNotePath(p)}
+                onSelectTab={openNote}
                 onCloseTab={closeTab}
                 onReorderTabs={handleReorderTabs}
                 onPopOutNote={handlePopOutNote}
@@ -2179,7 +2266,7 @@ export function App() {
                 autostartEnabled={autostartEnabled}
                 autostartBusy={autostartBusy}
                 onToggleAutostart={handleToggleAutostart}
-                activeVaultDir={syncStatus?.vaultDir ?? ""}
+                activeVaultDir={vault}
                 ides={ides}
                 onChangeIdes={setIdes}
                 aiLaunchers={aiLaunchers}
@@ -2194,8 +2281,8 @@ export function App() {
                 onConsumeOpenIdeSettings={consumeOpenIdeSettings}
                 onUpdateSettings={updateSettings}
                 onOpenVaultInExplorer={() => {
-                  if (syncStatus?.vaultDir) {
-                    void api.openFolderInExplorer(syncStatus.vaultDir);
+                  if (vault) {
+                    void api.openFolderInExplorer(vault);
                   }
                 }}
               />
@@ -2216,8 +2303,11 @@ export function App() {
         monitorVisibility={monitorVisibility}
         monitorPosition={monitorBarPosition}
         onOpenMonitor={() => setMainView("monitor")}
+        reviews={Math.max(conflicts.length, syncStatus?.pendingReviews ?? 0)}
         onSyncClick={() => void runSync()}
-        onOpenSyncPanel={() => setMainView("sync")}
+        onOpenSyncPanel={() =>
+          conflicts.length ? setConflictModalOpen(true) : setMainView("sync")
+        }
       />
 
       {cmdOpen && (

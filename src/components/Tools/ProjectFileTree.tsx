@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useReducer, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import {
@@ -22,7 +22,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { fuzzyScore } from "../../lib/fuzzy";
-import { api } from "../../lib/tauri";
+import { api, pendingProjectIndex } from "../../lib/tauri";
 import type { ProjectFileEntry } from "../../types";
 
 interface ProjectFileTreeProps {
@@ -94,6 +94,7 @@ export function ProjectFileTree({
   const showIgnored = showIgnoredOverride ?? localShowIgnored;
   const [childrenByDir, setChildrenByDir] = useState<Record<string, ProjectFileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [indexRevision, invalidateIndex] = useReducer((n: number) => n + 1, 0);
   const [indexFiles, setIndexFiles] = useState<string[] | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -149,6 +150,8 @@ export function ProjectFileTree({
     const seq = ++loadSeqRef.current;
     const openDirs = Object.keys(expandedRef.current).filter((d) => expandedRef.current[d]);
     setIndexFiles(null);
+    pendingProjectIndex.invalidate(root);
+    invalidateIndex();
     setChildrenByDir({});
     void loadDir("", seq);
     for (const dir of openDirs) {
@@ -160,12 +163,13 @@ export function ProjectFileTree({
     if (refreshSignal > 0) refreshAll();
   }, [refreshAll, refreshSignal]);
 
+  // Filter locally as the query changes. Only a new root or refresh needs another walk.
+  const searching = Boolean(query.trim());
   useEffect(() => {
-    const q = query.trim();
-    if (!q || !root || indexFiles !== null) return;
+    if (!searching || !root || indexFiles !== null) return;
     let cancelled = false;
-    void api
-      .listProjectFilesIndex(root)
+    void pendingProjectIndex
+      .list(root)
       .then((list) => {
         if (!cancelled) setIndexFiles(list);
       })
@@ -175,7 +179,7 @@ export function ProjectFileTree({
     return () => {
       cancelled = true;
     };
-  }, [indexFiles, query, root]);
+  }, [indexFiles, searching, root, indexRevision]);
 
   useEffect(() => {
     if (!menu) return;
@@ -250,6 +254,8 @@ export function ProjectFileTree({
         });
       }
       setIndexFiles(null);
+      pendingProjectIndex.invalidate(root);
+      invalidateIndex();
       const parent = parentDirOf(relPath);
       await loadDir(parent);
       onEntryDeleted?.(relPath, isDir);

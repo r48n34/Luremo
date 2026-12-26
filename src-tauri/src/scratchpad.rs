@@ -150,6 +150,7 @@ pub fn send_scratchpad_to_vault(
     } else {
         format!("{}.md", clean_title)
     };
+    let _write = crate::vault_guard::commit();
     state
         .storage
         .create_note(&rel_path, Some(&content))

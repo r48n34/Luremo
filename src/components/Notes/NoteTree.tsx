@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -115,6 +115,7 @@ function getChildrenByDir(tree: VaultEntry[], dirPath: string): VaultEntry[] {
 
 interface NoteTreeProps {
   entries: VaultEntry[];
+  onSearchMode: (searching: boolean) => void;
   dirtyTabs: Pick<OpenTab, "path" | "content">[];
   activePath: string | null;
   searchOpenSeq?: number;
@@ -128,7 +129,8 @@ interface NoteTreeProps {
   onPopOutNote: (path: string, x?: number, y?: number) => void;
 }
 
-export function NoteTree({
+export const NoteTree = memo(function NoteTree({
+  onSearchMode,
   entries,
   dirtyTabs,
   activePath,
@@ -143,6 +145,7 @@ export function NoteTree({
   onPopOutNote,
 }: NoteTreeProps) {
   const [sidebarMode, setSidebarMode] = useState<"tree" | "search">("tree");
+  useEffect(() => onSearchMode(sidebarMode === "search"), [sidebarMode, onSearchMode]);
   const [searchSeedQuery, setSearchSeedQuery] = useState("");
   const [searchScopeSeed, setSearchScopeSeed] = useState<NoteSearchScopeSelection | null>(null);
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
@@ -1329,4 +1332,4 @@ export function NoteTree({
       )}
     </>
   );
-}
+});

@@ -1,3 +1,4 @@
+import { projectIndex } from "./projectIndex";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
@@ -14,6 +15,7 @@ import type {
   AudioExtractRequest,
   AudioRuntimeStatus,
   ClipboardEntry,
+  ConflictItem,
   ConflictResolution,
   ContextMenuStatus,
   CursorPixelSample,
@@ -104,9 +106,14 @@ export function isSafeHttpUrl(raw: string): boolean {
 
 export const api = {
   // Vault & Notes
+  getVaultDir: () => invoke<string>("get_vault_dir"),
   getVaultTree: () => invoke<VaultEntry[]>("get_vault_tree"),
   readNote: (path: string) => invoke<NoteDocument>("read_note", { path }),
-  saveNote: (path: string, content: string) => invoke<NoteDocument>("save_note", { path, content }),
+  saveNote: (path: string, content: string, expectedVersion?: string) =>
+    invoke<NoteDocument>("save_note", { path, content, expectedVersion }),
+  markNoteDirty: (path: string, dirty: boolean) => {
+    void invoke("note_dirty", { path, dirty }).catch(console.error);
+  },
   createNote: (path: string, content?: string) =>
     invoke<NoteDocument>("create_note", { path, content: content ?? null }),
   createNoteFolder: (path: string) => invoke<string>("create_note_folder", { path }),
@@ -571,11 +578,12 @@ export const api = {
     invoke<CommitSettingsPreview>("github_preview_commit_settings", { commitSha }),
   githubPushSettingsNow: () => invoke<string>("github_push_settings_now"),
   syncNow: () => invoke<SyncReport>("sync_now"),
-  resolveSyncConflict: (repoPath: string, resolution: ConflictResolution, remoteContent: string) =>
+  resolveSyncConflict: (item: ConflictItem, resolution: ConflictResolution) =>
     invoke<void>("resolve_sync_conflict", {
-      repoPath,
+      repoPath: item.repoPath,
       resolution,
-      remoteContent,
+      localHash: item.localHash,
+      remoteHash: item.remoteHash,
     }),
   getSyncStatus: () => invoke<SyncStatusSummary>("get_sync_status"),
 
@@ -583,3 +591,5 @@ export const api = {
   getUpdaterInfo: () => invoke<UpdaterInfo>("get_updater_info"),
   checkAppUpdate: () => invoke<UpdateCheckResult>("check_app_update"),
 };
+
+export const pendingProjectIndex = projectIndex(api.listProjectFilesIndex);

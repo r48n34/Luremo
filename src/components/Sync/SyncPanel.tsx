@@ -922,6 +922,12 @@ export function SyncPanel({
             </div>
 
             <div className="step-trail">
+              {lastReport.deferred.length > 0 && (
+                <div role="status">
+                  These files were skipped. Save any drafts and sync again to retry.
+                  <ul>{lastReport.deferred.map((path) => <li key={path}>{path}</li>)}</ul>
+                </div>
+              )}
               {lastReport.steps.map((s, idx) => (
                 <div key={idx} className="step-row">
                   <span className={`step-dot ${s.status}`} />
@@ -952,7 +958,9 @@ export function SyncPanel({
               <div>
                 <h2 className="aui-card-title">Recent Sync History</h2>
                 <p className="aui-card-desc">
-                  {syncStatus.pendingLocalChanges > 0
+                  {syncStatus.scanFailed ? "Vault scan incomplete. Changes are unknown."
+                    : syncStatus.pendingReviews ? `${syncStatus.pendingReviews} file(s) pending. Sync again to refresh the comparison.`
+                    : syncStatus.pendingLocalChanges > 0
                     ? `${syncStatus.pendingLocalChanges} local file(s) changed since last sync.`
                     : "All local notes and settings match your last sync snapshot."}
                 </p>

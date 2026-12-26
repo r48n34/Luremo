@@ -1,11 +1,8 @@
-import React, { Component, lazy, Suspense, type ReactNode } from "react";
+import React, { Component, type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/affect-tokens.css";
 import "./styles/app.css";
 import "./styles/tools.css";
-import "./styles/pill.css";
-import "./styles/code-editor.css";
-import "./styles/screenshot.css";
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
@@ -40,34 +37,6 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
   }
 }
 
-const App = lazy(() => import("./App").then((m) => ({ default: m.App })));
-const DetachedNoteWindow = lazy(() =>
-  import("./components/Notes/DetachedNoteWindow").then((m) => ({ default: m.DetachedNoteWindow })),
-);
-const DesktopPill = lazy(() =>
-  import("./components/Pill/DesktopPill").then((m) => ({ default: m.DesktopPill })),
-);
-const ScratchpadWindow = lazy(() =>
-  import("./components/Scratchpad/ScratchpadWindow").then((m) => ({
-    default: m.ScratchpadWindow,
-  })),
-);
-const CodeEditorWindow = lazy(() =>
-  import("./components/CodeEditor/CodeEditorWindow").then((m) => ({
-    default: m.CodeEditorWindow,
-  })),
-);
-const PinnedScreenshotWindow = lazy(() =>
-  import("./components/Screenshot/PinnedScreenshotWindow").then((m) => ({
-    default: m.PinnedScreenshotWindow,
-  })),
-);
-const ScreenshotToastWindow = lazy(() =>
-  import("./components/Screenshot/ScreenshotToastWindow").then((m) => ({
-    default: m.ScreenshotToastWindow,
-  })),
-);
-
 const injectedWindow = (window as { __RBOX_WINDOW__?: string }).__RBOX_WINDOW__;
 const queryParams = new URLSearchParams(window.location.search);
 const queryWindow = queryParams.get("window");
@@ -94,26 +63,51 @@ const injectedNote = (window as { __RBOX_NOTE_PATH__?: string }).__RBOX_NOTE_PAT
 const queryNote = queryParams.get("note");
 const detachedNotePath = injectedNote || queryNote || null;
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <AppErrorBoundary>
-      <Suspense fallback={null}>
-        {isPillWindow ? (
-          <DesktopPill />
-        ) : isScratchpadWindow ? (
-          <ScratchpadWindow />
-        ) : isPinWindow ? (
-          <PinnedScreenshotWindow pinId={pinId} />
-        ) : isScreenshotToastWindow ? (
-          <ScreenshotToastWindow />
-        ) : isEditorWindow ? (
-          <CodeEditorWindow root={editorRoot} />
-        ) : detachedNotePath ? (
-          <DetachedNoteWindow notePath={detachedNotePath} />
-        ) : (
-          <App />
-        )}
-      </Suspense>
-    </AppErrorBoundary>
-  </React.StrictMode>,
+// Resolve only this window's module before the first React commit. Mounting an
+// empty Suspense boundary here can delay the first useful frame.
+async function loadWindow() {
+  if (isPillWindow) {
+    const { DesktopPill } = await import("./components/Pill/DesktopPill");
+    return <DesktopPill />;
+  }
+  if (isScratchpadWindow) {
+    const { ScratchpadWindow } = await import("./components/Scratchpad/ScratchpadWindow");
+    return <ScratchpadWindow />;
+  }
+  if (isPinWindow) {
+    const { PinnedScreenshotWindow } =
+      await import("./components/Screenshot/PinnedScreenshotWindow");
+    return <PinnedScreenshotWindow pinId={pinId} />;
+  }
+  if (isScreenshotToastWindow) {
+    const { ScreenshotToastWindow } = await import("./components/Screenshot/ScreenshotToastWindow");
+    return <ScreenshotToastWindow />;
+  }
+  if (isEditorWindow) {
+    const { CodeEditorWindow } = await import("./components/CodeEditor/CodeEditorWindow");
+    return <CodeEditorWindow root={editorRoot} />;
+  }
+  if (detachedNotePath) {
+    const { DetachedNoteWindow } = await import("./components/Notes/DetachedNoteWindow");
+    return <DetachedNoteWindow notePath={detachedNotePath} />;
+  }
+  const { App } = await import("./App");
+  return <App />;
+}
+
+const root = ReactDOM.createRoot(document.getElementById("root")!);
+void loadWindow().then(
+  (view) =>
+    root.render(
+      <React.StrictMode>
+        <AppErrorBoundary>{view}</AppErrorBoundary>
+      </React.StrictMode>,
+    ),
+  (error) =>
+    root.render(
+      <div role="alert">
+        Could not load Luremo. {String(error)}{" "}
+        <button onClick={() => window.location.reload()}>Reload</button>
+      </div>,
+    ),
 );

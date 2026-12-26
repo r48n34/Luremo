@@ -1,3 +1,4 @@
+import "../../styles/pill.css";
 import { useEffect, useRef, useState } from "react";
 import { type Look } from "../../lib/appearance";
 import type { BackdropConfig } from "../../lib/backdrop";

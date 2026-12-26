@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { AiProviderId, UsageMetric } from "./preferences";
 import { useLocal } from "./workbench";
 
@@ -41,7 +42,7 @@ export function normalizeAiAlertConfig(raw: unknown): AiQuotaAlertConfig {
 
 export function useAiQuotaAlertConfig() {
   const [raw, setRaw] = useLocal<AiQuotaAlertConfig>("aiQuotaAlerts", DEFAULT_AI_ALERT_CONFIG);
-  const config = normalizeAiAlertConfig(raw);
+  const config = useMemo(() => normalizeAiAlertConfig(raw), [raw]);
   const updateConfig = (patch: Partial<AiQuotaAlertConfig>) => {
     setRaw((prev) => normalizeAiAlertConfig({ ...normalizeAiAlertConfig(prev), ...patch }));
   };

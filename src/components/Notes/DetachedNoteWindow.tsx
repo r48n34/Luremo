@@ -34,6 +34,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   const { applyAction: applyZoomAction } = useAppZoom();
 
   const toastTimersRef = useRef<Set<number>>(new Set());
+  const revision = useRef(0);
   const allowCloseRef = useRef(false);
 
   useEffect(() => {
@@ -57,18 +58,26 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   const saves = useMemo(
     () =>
       createNoteSaves(
-        async (path, content) => {
-          const saved = await api.saveNote(path, content);
+        async (path, content, version) => {
+          const saved = await api.saveNote(path, content, version);
           setTab((prev) =>
             prev && prev.path === path
-              ? { ...prev, savedContent: content, modifiedAt: saved.modifiedAt, saveFailed: false }
+              ? {
+                  ...prev,
+                  savedContent: content,
+                  version: saved.version,
+                  modifiedAt: saved.modifiedAt,
+                  saveFailed: false,
+                }
               : prev,
           );
+          return saved.version;
         },
         (path, err) => {
           setTab((prev) => (prev && prev.path === path ? { ...prev, saveFailed: true } : prev));
           notify("error", `Could not save ${path}: ${String(err)}`);
         },
+        api.markNoteDirty,
       ),
     [notify],
   );
@@ -90,6 +99,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
           name: doc.name,
           content: doc.content,
           savedContent: doc.content,
+          version: doc.version,
           modifiedAt: doc.modifiedAt,
         });
         document.title = `${doc.name} — Luremo`;
@@ -123,6 +133,30 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
       }),
     );
 
+    register(
+      listen("rbox-quit-pending", () => {
+        void saves.flushAll().then((ok) => {
+          if (ok) notify("info", "Note saved. You can quit now.");
+        });
+      }),
+    );
+    register(
+      listen<string[]>("vault-files-updated", ({ payload }) => {
+        if (!payload.includes("notes/" + notePath) || saves.has(notePath)) return;
+        const request = ++revision.current;
+        void api
+          .readNote(notePath)
+          .then((doc) => {
+            if (!active || revision.current !== request || saves.has(notePath)) return;
+            setTab((prev) =>
+              prev && prev.content === prev.savedContent
+                ? { ...doc, savedContent: doc.content }
+                : prev,
+            );
+          })
+          .catch((err) => notify("error", String(err)));
+      }),
+    );
     const win = getCurrentWindow();
     register(
       win.onCloseRequested(async (event) => {
@@ -142,7 +176,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
       active = false;
       for (const fn of unlisteners) fn();
     };
-  }, [notify, saves]);
+  }, [notePath, notify, saves]);
 
   useEffect(() => {
     const flush = () => void saves.flushAll();
@@ -179,12 +213,13 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
   const handleChangeContent = useCallback(
     (path: string, content: string) => {
-      saves.schedule(path, content);
+      revision.current++;
+      saves.schedule(path, content, tab?.version);
       setTab((prev) =>
         prev && prev.path === path ? { ...prev, content, saveFailed: false } : prev,
       );
     },
-    [saves],
+    [saves, tab?.version],
   );
 
   const isDirty = Boolean(tab && tab.content !== tab.savedContent);

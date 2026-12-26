@@ -1,4 +1,5 @@
 interface Draft {
+  version?: string;
   content: string;
   timer?: ReturnType<typeof setTimeout>;
   previous?: Promise<boolean>;
@@ -6,8 +7,9 @@ interface Draft {
 }
 
 export function createNoteSaves(
-  write: (path: string, content: string) => Promise<void>,
+  write: (path: string, content: string, version?: string) => Promise<void | string>,
   onError: (path: string, error: unknown) => void,
+  onDirty?: (path: string, dirty: boolean) => void,
 ) {
   const drafts = new Map<string, Draft>();
 
@@ -25,8 +27,15 @@ export function createNoteSaves(
         if (drafts.get(path) !== draft) return true;
       }
       try {
-        await write(path, draft.content);
-        if (drafts.get(path) === draft) drafts.delete(path);
+        const version = await write(path, draft.content, draft.version);
+        const latest = drafts.get(path);
+        if (latest === draft) {
+          drafts.delete(path);
+          onDirty?.(path, false);
+        } else if (latest && version) {
+          // An edit queued during a write builds on the version just committed.
+          latest.version = version;
+        }
         return true;
       } catch (error) {
         draft.writing = undefined;
@@ -37,10 +46,12 @@ export function createNoteSaves(
     return draft.writing;
   }
 
-  function schedule(path: string, content: string) {
+  function schedule(path: string, content: string, version?: string) {
     const old = drafts.get(path);
     clearTimeout(old?.timer);
+    if (!old) onDirty?.(path, true);
     drafts.set(path, {
+      version: old?.version ?? version,
       content,
       previous: old?.writing ?? old?.previous,
       timer: setTimeout(() => void flush(path), 600),

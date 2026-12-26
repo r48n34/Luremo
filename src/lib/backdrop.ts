@@ -205,7 +205,7 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-export function useAppBackdrop() {
+export function useAppBackdrop(showSettings = false) {
   const [rawConfig, setRawConfig] = useState<BackdropConfig>(readStoredConfig);
   const config = useMemo(() => normalizeBackdropConfig(rawConfig), [rawConfig]);
   const configRef = useRef(config);
@@ -253,7 +253,9 @@ export function useAppBackdrop() {
     };
   }, [flushPersist]);
 
+  const needsImage = config.imageEnabled || showSettings;
   useEffect(() => {
+    if (!needsImage || image || uploading) return;
     const seq = ++opSeqRef.current;
     void api
       .getAppBackgroundImage()
@@ -267,9 +269,9 @@ export function useAppBackdrop() {
           setImage(null);
         }
       });
-  }, []);
+  }, [needsImage, image, uploading]);
 
-  const hasValidImage = Boolean(image && isSafeImageDataUrl(image.dataUrl));
+  const hasValidImage = useMemo(() => Boolean(image && isSafeImageDataUrl(image.dataUrl)), [image]);
   const active = hasActiveBackdrop(config, hasValidImage);
 
   useEffect(() => {

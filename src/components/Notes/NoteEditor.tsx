@@ -21,7 +21,7 @@ import {
   Strikethrough,
 } from "lucide-react";
 import { listEdit } from "../../lib/listEditing";
-import { renderMarkdown } from "../../lib/markdown";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { tokenizeMarkdown } from "../../lib/mdHighlight";
 import { isMdxPath } from "../../lib/noteFormat";
 import { resolveJumpSelectionRange } from "../../lib/noteSearch";
@@ -275,8 +275,6 @@ export function NoteEditor({
     setSplitRatio(clamped);
   };
 
-  const source = editorMode === "edit" ? "" : tab?.content;
-  const previewHtml = useMemo(() => (source ? renderMarkdown(source) : ""), [source]);
   const highlightTokens = useMemo(
     () =>
       highlightEnabled && editorMode !== "preview" && tab ? tokenizeMarkdown(tab.content) : [],
@@ -813,10 +811,12 @@ export function NoteEditor({
 
         {editorMode !== "edit" && (
           <div className="editor-preview-pane" onClick={handlePreviewClick}>
-            <article
-              className={`md-prose is-width-${safeProseWidth}`}
-              style={{ fontSize }}
-              dangerouslySetInnerHTML={{ __html: previewHtml }}
+            <MarkdownPreview
+              key={tab.path + (tab.content.length >= 16_384 ? ":long" : ":short")}
+              content={tab.content}
+              width={safeProseWidth}
+              fontSize={fontSize}
+              editing={editorMode === "split"}
             />
           </div>
         )}
