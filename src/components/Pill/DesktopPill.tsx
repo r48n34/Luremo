@@ -12,24 +12,16 @@ import type {
   PillMediaControlAction,
   PillMediaSnapshot,
   PillNoticeEvent,
-  PillPanelPlacement,
   PillPanelSnapshot,
-  PillWeatherSnapshot,
   ThemeMode,
 } from "../../types";
-import { PillHoverCarousel } from "./PillHoverCarousel";
+import { PillPanelBridge } from "./PillPanelWindow";
 import { PillSurface, pillStageStyleVars } from "./PillSurface";
-
-const PANEL_ESTIMATED_HEIGHT = 356;
-const PANEL_ESTIMATED_WIDTH = 356;
-
-type ResizeAnchor = "top" | "bottom" | "left" | "right" | "center";
 
 export function DesktopPill() {
   const [config, setConfig] = useState<PillConfig>(defaultPillConfig);
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [stats, setStats] = useState<MachineStats | null>(null);
-  const [weather, setWeather] = useState<PillWeatherSnapshot | null>(null);
   const [usage, setUsage] = useState<PillAiUsageSummary | null>(null);
   const [snapshot, setSnapshot] = useState<PillPanelSnapshot | null>(null);
   const [media, setMedia] = useState<PillMediaSnapshot | null>(null);
@@ -40,11 +32,8 @@ export function DesktopPill() {
   const noticeTimerRef = useRef<number | undefined>(undefined);
   const [now, setNow] = useState(() => new Date());
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelPlacement, setPanelPlacement] = useState<PillPanelPlacement>("above");
-
   const stageRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
-  const orientationRef = useRef(config.orientation);
   const lockedRef = useRef(config.locked);
   const mediaAnchorRef = useRef<{ posMs: number; atMs: number }>({ posMs: 0, atMs: Date.now() });
   const lyricsTrackRef = useRef("");
@@ -62,47 +51,20 @@ export function DesktopPill() {
   const justDraggedRef = useRef(false);
   const openTimerRef = useRef<number | undefined>(undefined);
   const closeTimerRef = useRef<number | undefined>(undefined);
-  const hasExpandedRef = useRef(false);
-  const panelOpenRef = useRef(false);
-  const placementRef = useRef<PillPanelPlacement>("above");
-
-  useEffect(() => {
-    orientationRef.current = config.orientation;
-  }, [config.orientation]);
-
+  const overPanelRef = useRef(false);
   useEffect(() => {
     lockedRef.current = config.locked;
   }, [config.locked]);
 
   useEffect(() => {
-    if (!panelOpenRef.current) {
-      hasExpandedRef.current = false;
-    }
-  }, [
-    config.orientation,
-    config.shape,
-    config.size,
-    config.dock,
-    config.items,
-    config.itemOrder,
-    config.islandLyricsEnabled,
-  ]);
-
-  useEffect(() => {
-    panelOpenRef.current = panelOpen;
+    overPanelRef.current = false;
     if (panelOpen) {
-      hasExpandedRef.current = true;
       api
         .getPillPanelSnapshot()
         .then((snap) => setSnapshot(snap))
         .catch(() => undefined);
     }
   }, [panelOpen]);
-
-  useEffect(() => {
-    placementRef.current = panelPlacement;
-    document.documentElement.dataset.pillPlacement = panelPlacement;
-  }, [panelPlacement]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -134,14 +96,6 @@ export function DesktopPill() {
         setConfig(normalized);
         setTheme(settings.theme);
         setUsage(cachedUsage);
-        if (normalized.items.weather || normalized.panelSections.includes("monitor")) {
-          api
-            .getPillWeather()
-            .then((snap) => {
-              if (active) setWeather(snap);
-            })
-            .catch(() => undefined);
-        }
         if (
           normalized.items.media ||
           normalized.islandLyricsEnabled ||
@@ -197,12 +151,6 @@ export function DesktopPill() {
     );
 
     register(
-      listen<PillWeatherSnapshot>("pill-weather", (e) => {
-        setWeather(e.payload);
-      }),
-    );
-
-    register(
       listen<PillMediaSnapshot>("pill-media", (e) => {
         if (active) applyMediaSnapshot(e.payload);
       }),
@@ -250,8 +198,7 @@ export function DesktopPill() {
 
   // Smooth playback position extrapolation only while actively playing
   const shouldTickMedia =
-    Boolean(media?.active && media.isPlaying) &&
-    (panelOpen || config.islandLyricsEnabled);
+    Boolean(media?.active && media.isPlaying) && (panelOpen || config.islandLyricsEnabled);
   useEffect(() => {
     if (!shouldTickMedia || !media) return;
     const id = window.setInterval(() => {
@@ -306,10 +253,10 @@ export function DesktopPill() {
   const activeLyric = useMemo(() => {
     if (!lyrics || lyrics.synced.length === 0) return null;
     const idx = findActiveLyricIndex(lyrics.synced, mediaPosMs);
-    return idx >= 0 ? lyrics.synced[idx]?.text ?? null : null;
+    return idx >= 0 ? (lyrics.synced[idx]?.text ?? null) : null;
   }, [lyrics, mediaPosMs]);
 
-  const lastSentSizeRef = useRef<{ w: number; h: number; anchor: ResizeAnchor } | null>(null);
+  const lastSentSizeRef = useRef<{ w: number; h: number } | null>(null);
 
   // Measure layout box (offsetWidth/offsetHeight ignores CSS transform animations)
   useEffect(() => {
@@ -323,26 +270,12 @@ export function DesktopPill() {
         const w = Math.ceil(el.offsetWidth);
         const h = Math.ceil(el.offsetHeight);
         if (w <= 0 || h <= 0) return;
-        const anchor: ResizeAnchor = hasExpandedRef.current
-          ? placementRef.current === "below"
-            ? "top"
-            : placementRef.current === "above"
-              ? "bottom"
-              : placementRef.current === "right"
-                ? "left"
-                : "right"
-          : "center";
         const prev = lastSentSizeRef.current;
-        if (
-          prev &&
-          Math.abs(prev.w - w) <= 1 &&
-          Math.abs(prev.h - h) <= 1 &&
-          prev.anchor === anchor
-        ) {
+        if (prev && Math.abs(prev.w - w) <= 1 && Math.abs(prev.h - h) <= 1) {
           return;
         }
-        lastSentSizeRef.current = { w, h, anchor };
-        void api.resizePillWindow(w, h, anchor);
+        lastSentSizeRef.current = { w, h };
+        void api.resizePillWindow(w, h);
       });
     };
     measureAndResize();
@@ -366,40 +299,21 @@ export function DesktopPill() {
     config.showMiniBars,
     config.use24Hour,
     config.islandLyricsEnabled,
-    panelOpen,
-    panelPlacement,
   ]);
-
-  const openSeqRef = useRef(0);
 
   const scheduleOpenPanel = () => {
     window.clearTimeout(closeTimerRef.current);
-    if (panelOpenRef.current || dragStateRef.current?.dragging) return;
+    if (panelOpen || dragStateRef.current?.dragging) return;
     window.clearTimeout(openTimerRef.current);
-    const seq = ++openSeqRef.current;
-    openTimerRef.current = window.setTimeout(() => {
-      const orientation = orientationRef.current;
-      void api
-        .getPillPanelPlacement(PANEL_ESTIMATED_HEIGHT, PANEL_ESTIMATED_WIDTH, orientation)
-        .then((placement) => {
-          if (openSeqRef.current !== seq || dragStateRef.current?.dragging) return;
-          setPanelPlacement(placement);
-          setPanelOpen(true);
-        })
-        .catch(() => {
-          if (openSeqRef.current !== seq || dragStateRef.current?.dragging) return;
-          setPanelPlacement(orientation === "vertical" ? "left" : "above");
-          setPanelOpen(true);
-        });
-    }, 120);
+    openTimerRef.current = window.setTimeout(() => setPanelOpen(true), 120);
   };
 
   const scheduleClosePanel = () => {
-    openSeqRef.current += 1;
     window.clearTimeout(openTimerRef.current);
     window.clearTimeout(closeTimerRef.current);
+    // Mouse events from the two webviews can arrive in either order.
     closeTimerRef.current = window.setTimeout(() => {
-      setPanelOpen(false);
+      if (!overPanelRef.current && !stageRef.current?.matches(":hover")) setPanelOpen(false);
     }, 240);
   };
 
@@ -444,8 +358,7 @@ export function DesktopPill() {
       justDraggedRef.current = true;
       window.clearTimeout(openTimerRef.current);
       window.clearTimeout(closeTimerRef.current);
-      hasExpandedRef.current = false;
-      lastSentSizeRef.current = { w: state.compactW, h: state.compactH, anchor: "center" };
+      lastSentSizeRef.current = { w: state.compactW, h: state.compactH };
       setPanelOpen(false);
 
       if (isWindows) {
@@ -458,7 +371,7 @@ export function DesktopPill() {
           // ignore
         }
         void api
-          .resizePillWindow(state.compactW, state.compactH, "center")
+          .resizePillWindow(state.compactW, state.compactH)
           .finally(() => void getCurrentWindow().startDragging());
       }
       return;
@@ -492,8 +405,7 @@ export function DesktopPill() {
     }
   };
 
-  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
+  const showContextMenu = () => {
     window.clearTimeout(openTimerRef.current);
     setPanelOpen(false);
     void api.showPillContextMenu();
@@ -541,21 +453,34 @@ export function DesktopPill() {
   return (
     <div
       ref={stageRef}
-      className={`pill-stage is-${panelPlacement}`}
+      className="pill-stage"
       data-pill-style={config.style}
       data-pill-orientation={config.orientation}
       data-pill-size={config.size}
       data-pill-font={config.fontStyle}
       data-pill-anim-speed={config.animationSpeed}
       style={pillStageStyleVars(config, stats)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        showContextMenu();
+      }}
       onMouseEnter={scheduleOpenPanel}
       onMouseLeave={scheduleClosePanel}
     >
       {panelOpen && (
-        <PillHoverCarousel
+        <PillPanelBridge
+          theme={theme}
+          onEnter={() => {
+            overPanelRef.current = true;
+            window.clearTimeout(closeTimerRef.current);
+          }}
+          onLeave={() => {
+            overPanelRef.current = false;
+            scheduleClosePanel();
+          }}
+          onContext={showContextMenu}
           config={config}
           stats={stats}
-          weather={weather}
           usage={usage}
           snapshot={snapshot}
           media={media}
@@ -574,7 +499,6 @@ export function DesktopPill() {
       <PillSurface
         config={config}
         stats={stats}
-        weather={weather}
         usage={usage}
         media={media}
         activeLyric={activeLyric}
@@ -586,7 +510,6 @@ export function DesktopPill() {
         onPointerUp={finishPointerDrag}
         onPointerCancel={finishPointerDrag}
         onLostPointerCapture={finishPointerDrag}
-        onContextMenu={handleContextMenu}
         onDoubleClick={() => {
           if (justDraggedRef.current) return;
           void api.openMainWindow("monitor");

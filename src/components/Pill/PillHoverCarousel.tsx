@@ -20,13 +20,10 @@ import {
   formatPillDate,
   formatPillGiB,
   formatPillSpeed,
-  formatPillTemp,
   formatPillTime,
   formatPillUptime,
   normalizePillPanelSections,
   PILL_PANEL_SECTIONS,
-  weatherKindFromWmo,
-  type WeatherIconKind,
 } from "../../lib/pill";
 import type { MachineStats } from "../../lib/preferences";
 import type {
@@ -37,10 +34,8 @@ import type {
   PillMediaSnapshot,
   PillPanelSectionId,
   PillPanelSnapshot,
-  PillWeatherSnapshot,
 } from "../../types";
 import { PillMediaCard } from "./PillMediaCard";
-import { WeatherGlyph } from "./PillSurface";
 
 const SECTION_ICON: Record<PillPanelSectionId, LucideIcon> = {
   monitor: Activity,
@@ -67,7 +62,6 @@ function formatShortTimestamp(iso: string | null | undefined): string {
 export interface PillHoverCarouselProps {
   config: PillConfig;
   stats: MachineStats | null;
-  weather: PillWeatherSnapshot | null;
   usage: PillAiUsageSummary | null;
   snapshot: PillPanelSnapshot | null;
   media?: PillMediaSnapshot | null;
@@ -86,7 +80,6 @@ export interface PillHoverCarouselProps {
 export function PillHoverCarousel({
   config,
   stats,
-  weather,
   usage,
   snapshot,
   media = null,
@@ -155,9 +148,6 @@ export function PillHoverCarousel({
 
   const ramPct = stats && stats.total > 0 ? Math.round((stats.used / stats.total) * 100) : null;
   const fixedDisks = stats ? stats.disks.filter((d) => d.total > 0).slice(0, 2) : [];
-  const weatherMeta = weather
-    ? weatherKindFromWmo(weather.weatherCode, weather.isDay)
-    : { kind: "unknown" as WeatherIconKind, label: "Loading weather" };
 
   const openTarget = (view: string) => {
     if (isPreview) return;
@@ -327,25 +317,6 @@ export function PillHoverCarousel({
                 </div>
               )}
             </div>
-
-            {weather && (
-              <div className="pill-sq-weather-strip">
-                <div className="pill-panel-weather-left">
-                  <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
-                    <WeatherGlyph kind={weatherMeta.kind} size={15} />
-                  </span>
-                  <div className="pill-panel-weather-meta">
-                    <strong>{weather.location}</strong>
-                    <small>{weather.error ?? weatherMeta.label}</small>
-                  </div>
-                </div>
-                <strong className="pill-sq-weather-temp">
-                  {weather.weatherCode >= 0
-                    ? `${formatPillTemp(weather.tempC, config.tempUnit)}${config.tempUnit}`
-                    : "—"}
-                </strong>
-              </div>
-            )}
           </div>
         )}
 

@@ -287,7 +287,6 @@ export type PillAnimation =
 export type PillAnimationSpeed = "slow" | "normal" | "fast";
 export type PillBorderStyle = "subtle" | "glow" | "accent" | "none";
 export type PillFontStyle = "sans" | "mono" | "display";
-export type PillPanelPlacement = "above" | "below" | "left" | "right";
 export type PillPanelSectionId =
   | "monitor"
   | "media"
@@ -299,11 +298,9 @@ export type PillPanelSectionId =
   | "jobs"
   | "tools"
   | "sync";
-export type TempUnit = "C" | "F";
 
 export type PillItemId =
   | "clock"
-  | "weather"
   | "cpu"
   | "gpu"
   | "memory"
@@ -351,8 +348,6 @@ export interface PillConfig {
   items: PillItems;
   itemOrder: PillItemId[];
   use24Hour: boolean;
-  weatherCity: string;
-  tempUnit: TempUnit;
   style: PillStyle;
   shape: PillShape;
   orientation: PillOrientation;
@@ -399,15 +394,6 @@ export interface PillPanelSnapshot {
   syncRepo: string | null;
   syncBranch: string | null;
   lastSyncedAt: string | null;
-}
-
-export interface PillWeatherSnapshot {
-  tempC: number;
-  weatherCode: number;
-  isDay: boolean;
-  location: string;
-  fetchedAt: string;
-  error: string | null;
 }
 
 export interface PillAiUsageSummary {

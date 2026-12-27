@@ -91,16 +91,29 @@ fn sanitize_type_step(input: &str) -> String {
 struct Session {
     owner_window: String,
     writer: mpsc::SyncSender<String>,
-    master: Box<dyn MasterPty + Send>,
+    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     cancel_steps: Option<mpsc::SyncSender<()>>,
 }
 
-impl Drop for Session {
-    fn drop(&mut self) {
-        if let Some(tx) = self.cancel_steps.take() {
+impl Session {
+    fn cancel_steps(&self) {
+        if let Some(tx) = &self.cancel_steps {
             let _ = tx.try_send(());
         }
+    }
+
+    fn send_input(&self, data: String) -> Result<(), String> {
+        if data.contains('\x03') {
+            self.cancel_steps();
+        }
+        self.writer.try_send(data).map_err(|e| e.to_string())
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.cancel_steps();
         let _ = self.killer.kill();
     }
 }
@@ -371,17 +384,24 @@ async fn spawn(
             .map_err(|e| e.to_string())?;
         let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
         let mut input = pair.master.take_writer().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        unsafe {
+            // Clear any inherited IGNORE_CTRL_C flag (e.g. from `tauri dev`, process groups,
+            // or GUI launchers) so ConPTY shells and child scripts (like `yarn dev`) receive Ctrl+C.
+            windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0);
+        }
         let mut child = pair
             .slave
             .spawn_command(command)
             .map_err(|e| e.to_string())?;
         drop(pair.slave);
-        let (writer, requests) = mpsc::sync_channel::<String>(256);
+        let (writer, requests) = mpsc::sync_channel::<String>(1024);
         std::thread::spawn(move || {
             for data in requests {
                 if input.write_all(data.as_bytes()).is_err() {
                     break;
                 }
+                let _ = input.flush();
             }
         });
         let (ready_tx, ready_rx) = if interactive_steps {
@@ -405,7 +425,7 @@ async fn spawn(
                 Session {
                     owner_window,
                     writer,
-                    master: pair.master,
+                    master: Arc::new(Mutex::new(pair.master)),
                     killer: child.clone_killer(),
                     cancel_steps: cancel_tx,
                 },
@@ -508,11 +528,11 @@ pub fn terminal_input(
         .lock()
         .map_err(|_| "Terminal state unavailable".to_string())?;
     let session = owned_session(&sessions, &id, window.label())?.ok_or("Session ended")?;
-    session.writer.try_send(data).map_err(|e| e.to_string())
+    session.send_input(data)
 }
 
 #[tauri::command]
-pub fn resize_terminal(
+pub async fn resize_terminal(
     window: tauri::WebviewWindow,
     state: State<'_, Sessions>,
     id: String,
@@ -520,14 +540,23 @@ pub fn resize_terminal(
     rows: u16,
 ) -> Result<(), String> {
     crate::require_main_or_editor_window(&window)?;
-    let sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(session) = owned_session(&sessions, &id, window.label())? {
-        session
-            .master
+    // ConPTY can block on resize. Keep the UI and other sessions' input available.
+    let master = {
+        let sessions = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(session) = owned_session(&sessions, &id, window.label())? else {
+            return Ok(());
+        };
+        Arc::clone(&session.master)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        master
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
             .resize(size(cols, rows))
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -552,96 +581,6 @@ pub async fn close_terminal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn live_terminal() {
-        use std::sync::mpsc;
-        use tauri::ipc::InvokeResponseBody;
-        for job in [true, false] {
-            let state = Sessions::default();
-            let output = Arc::new(Mutex::new(Vec::<u8>::new()));
-            let buffer = output.clone();
-            let (tx, rx) = mpsc::channel();
-            let pane = Pane {
-                cwd: std::env::current_dir().unwrap().display().to_string(),
-                root: None,
-                shell: "powershell".into(),
-                command: "Write-Output firststep\nWrite-Output secondstep".into(),
-                env: HashMap::from([("RBOX_TEST_ENV".to_string(), "hello-rbox".to_string())]),
-                steps: vec![
-                    CommandStep {
-                        action: "run".into(),
-                        command: "Write-Output firststep".into(),
-                        delay_secs: 0.0,
-                    },
-                    CommandStep {
-                        action: "run".into(),
-                        command: "Write-Output \"$env:RBOX_TEST_ENV secondstep\"".into(),
-                        delay_secs: 0.0,
-                    },
-                ],
-                execution_mode: "sequential".into(),
-            };
-            let responder = state.clone();
-            let key = spawn(
-                state.clone(),
-                "test".into(),
-                pane,
-                job,
-                size(100, 32),
-                Channel::new(move |v| {
-                    if let InvokeResponseBody::Raw(raw) = v {
-                        // ConPTY waits for the emulator to report its initial cursor.
-                        if raw.windows(4).any(|bytes| bytes == b"\x1b[6n") {
-                            let map = responder.0.lock().unwrap();
-                            if let Some(session) = map.values().next() {
-                                let _ = session.writer.send("\x1b[1;1R".into());
-                            }
-                        }
-                        buffer.lock().unwrap().extend(raw)
-                    }
-                    Ok(())
-                }),
-                Channel::new(move |v| {
-                    if let InvokeResponseBody::Json(s) = v {
-                        tx.send(s).unwrap()
-                    }
-                    Ok(())
-                }),
-            )
-            .await
-            .unwrap();
-            if !job {
-                for _ in 0..100 {
-                    if String::from_utf8_lossy(&output.lock().unwrap()).contains("secondstep") {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                }
-                let map = state.0.lock().unwrap();
-                assert!(owned_session(&map, &key, "other-window").is_err());
-                assert!(owned_session(&map, "missing", "test").unwrap().is_none());
-                let session = owned_session(&map, &key, "test").unwrap().unwrap();
-                session.master.resize(size(90, 25)).unwrap();
-                session
-                    .writer
-                    .send("Write-Output (6*7); exit 0\r".into())
-                    .unwrap();
-            }
-            assert_eq!(
-                rx.recv_timeout(std::time::Duration::from_secs(12))
-                    .expect("shell did not exit"),
-                "0"
-            );
-            let text = String::from_utf8_lossy(&output.lock().unwrap()).into_owned();
-            assert!(text.contains("firststep") && text.contains("secondstep"));
-            assert!(text.contains("hello-rbox"));
-            if !job {
-                assert!(text.contains("42"))
-            }
-            assert!(state.0.lock().unwrap().is_empty());
-        }
-    }
 
     #[test]
     fn shell_guardrails() {
@@ -740,3 +679,6 @@ mod tests {
         assert_eq!(sanitize_type_step("echo hi\r\nwhoami\0"), "echo hiwhoami");
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests;

@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./tauri";
 
 export const DEFAULT_OPACITY = 1;
@@ -48,8 +47,6 @@ export function useAppOpacity() {
   const opacityRef = useRef(opacity);
   opacityRef.current = opacity;
 
-  const lastSentRef = useRef<number>(DEFAULT_OPACITY);
-  const rafRef = useRef<number | null>(null);
   const persistTimerRef = useRef<number | null>(null);
   const dirtyPersistRef = useRef(false);
 
@@ -81,51 +78,37 @@ export function useAppOpacity() {
     return () => {
       window.removeEventListener("beforeunload", onBeforeUnload);
       flushPersist();
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
     };
   }, [flushPersist]);
 
+  const glass = opacity < DEFAULT_OPACITY;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-glass", glass);
+    root.style.setProperty("--app-opacity", String(opacity));
+    return () => {
+      root.removeAttribute("data-glass");
+      root.style.removeProperty("--app-opacity");
+    };
+  }, [glass, opacity]);
+
+  // Only switch the native effect when crossing the fully opaque threshold.
+  const glassEnabled = useRef(false);
   useEffect(() => {
-    if (opacity === lastSentRef.current) return;
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-    }
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null;
-      const target = opacityRef.current;
-      if (target === lastSentRef.current) return;
-      lastSentRef.current = target;
-      void api.setWindowOpacity(target).catch(() => undefined);
-    });
-  }, [opacity]);
+    if (glassEnabled.current === glass) return;
+    glassEnabled.current = glass;
+    void api.setWindowGlass(glass).catch(() => undefined);
+  }, [glass]);
 
   useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen<number>("rbox-opacity-updated", (e) => {
-      if (typeof e.payload !== "number" || !Number.isFinite(e.payload)) return;
-      const next = clampOpacity(e.payload);
-      // Native side already applied opacity to this window; update lastSentRef to avoid echoing back.
-      lastSentRef.current = next;
-      if (next !== opacityRef.current) {
-        opacityRef.current = next;
-        setOpacityState(next);
-        schedulePersist();
+    const syncOpacity = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY || event.key === null) {
+        setOpacityState(readStoredOpacity());
       }
-    })
-      .then((fn) => {
-        if (active) unlisten = fn;
-        else fn();
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-      unlisten?.();
     };
-  }, [schedulePersist]);
+    window.addEventListener("storage", syncOpacity);
+    return () => window.removeEventListener("storage", syncOpacity);
+  }, []);
 
   const setOpacity = useCallback(
     (next: number) => {

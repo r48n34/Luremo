@@ -365,7 +365,7 @@ export function NoteEditor({
     const start = el.selectionStart;
     const end = el.selectionEnd;
     if (start === end) {
-      // Keep the native context menu when no text is highlighted.
+      // Let the window menu handle a caret without a selection.
       setCtxMenu(null);
       return;
     }

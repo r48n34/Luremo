@@ -2828,6 +2828,7 @@ dependencies = [
  "argon2",
  "base64 0.22.1",
  "chrono",
+ "clipboard-win",
  "exoquant",
  "fast_image_resize",
  "flacenc",

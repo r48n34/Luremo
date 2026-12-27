@@ -472,7 +472,6 @@ pub enum PillPanelSectionId {
 #[serde(rename_all = "camelCase")]
 pub enum PillItemId {
     Clock,
-    Weather,
     Cpu,
     Gpu,
     Memory,
@@ -484,21 +483,8 @@ pub enum PillItemId {
     Media,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum TempUnit {
-    #[serde(rename = "C")]
-    C,
-    #[serde(rename = "F")]
-    F,
-}
-
 fn default_true() -> bool {
     true
-}
-
-fn default_temp_unit() -> TempUnit {
-    TempUnit::C
 }
 
 fn default_pill_style() -> PillStyle {
@@ -550,10 +536,21 @@ fn default_pill_panel_sections() -> Vec<PillPanelSectionId> {
     ]
 }
 
+// Older configurations can include retired items in an otherwise valid order.
+fn deserialize_pill_item_order<'de, D>(deserializer: D) -> Result<Vec<PillItemId>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let ids = Vec::<String>::deserialize(deserializer)?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| serde_json::from_value(serde_json::Value::String(id)).ok())
+        .collect())
+}
+
 fn default_pill_item_order() -> Vec<PillItemId> {
     vec![
         PillItemId::Clock,
-        PillItemId::Weather,
         PillItemId::Cpu,
         PillItemId::Gpu,
         PillItemId::Memory,
@@ -571,8 +568,6 @@ fn default_pill_item_order() -> Vec<PillItemId> {
 pub struct PillItems {
     #[serde(default)]
     pub clock: bool,
-    #[serde(default)]
-    pub weather: bool,
     #[serde(default = "default_true")]
     pub cpu: bool,
     #[serde(default = "default_true")]
@@ -597,7 +592,6 @@ impl Default for PillItems {
     fn default() -> Self {
         Self {
             clock: false,
-            weather: false,
             cpu: true,
             gpu: true,
             memory: true,
@@ -618,14 +612,13 @@ pub struct PillConfig {
     pub enabled: bool,
     #[serde(default)]
     pub items: PillItems,
-    #[serde(default = "default_pill_item_order")]
+    #[serde(
+        default = "default_pill_item_order",
+        deserialize_with = "deserialize_pill_item_order"
+    )]
     pub item_order: Vec<PillItemId>,
     #[serde(default = "default_true")]
     pub use_24_hour: bool,
-    #[serde(default)]
-    pub weather_city: String,
-    #[serde(default = "default_temp_unit")]
-    pub temp_unit: TempUnit,
     #[serde(default = "default_pill_style")]
     pub style: PillStyle,
     #[serde(default = "default_pill_shape")]
@@ -673,8 +666,6 @@ impl Default for PillConfig {
             items: PillItems::default(),
             item_order: default_pill_item_order(),
             use_24_hour: true,
-            weather_city: String::new(),
-            temp_unit: default_temp_unit(),
             style: default_pill_style(),
             shape: default_pill_shape(),
             orientation: default_pill_orientation(),
@@ -763,17 +754,6 @@ pub struct PillPanelSnapshot {
     pub sync_repo: Option<String>,
     pub sync_branch: Option<String>,
     pub last_synced_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PillWeatherSnapshot {
-    pub temp_c: f64,
-    pub weather_code: i32,
-    pub is_day: bool,
-    pub location: String,
-    pub fetched_at: String,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

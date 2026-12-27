@@ -7,6 +7,8 @@ import {
   Clock3,
   FileText,
   Gauge,
+  RefreshCw,
+  Settings,
   SquareTerminal,
   Wrench,
 } from "lucide-react";
@@ -177,32 +179,11 @@ export function shouldShowSidebar(mainView: ActiveRibbonItem, sidebarOpen: boole
   return sidebarOpen && (mainView === "notes" || mainView === "terminal");
 }
 
-export type HomeTarget = RibbonItemId | "sync" | "settings";
-
-export const HOME_TARGETS: readonly { id: HomeTarget; label: string }[] = [
-  ...RIBBON_ITEMS.map(({ id, label }) => ({ id: id as HomeTarget, label })),
-  { id: "settings", label: "Settings" },
-  { id: "sync", label: "GitHub Sync" },
+export const APP_MENU_PAGES = [
+  ...RIBBON_ITEMS,
+  { id: "sync", label: "GitHub Sync", icon: RefreshCw },
+  { id: "settings", label: "Settings", icon: Settings },
 ] as const;
-
-const HOME_TARGET_IDS = new Set<string>(HOME_TARGETS.map((t) => t.id));
-
-export function normalizeHomeTarget(raw: unknown): HomeTarget {
-  if (typeof raw !== "string") return "notes";
-  const migrated = migrateLegacyRibbonId(raw);
-  return HOME_TARGET_IDS.has(migrated) ? (migrated as HomeTarget) : "notes";
-}
-
-export function getHomeTargetLabel(target: HomeTarget): string {
-  return HOME_TARGETS.find((t) => t.id === target)?.label ?? "Notes Vault";
-}
-
-export function useHomeTarget() {
-  const [raw, setRaw] = useLocal<HomeTarget>("homeTarget", "notes");
-  const homeTarget = normalizeHomeTarget(raw);
-  const setHomeTarget = (target: HomeTarget) => setRaw(normalizeHomeTarget(target));
-  return { homeTarget, setHomeTarget };
-}
 
 export type AiProviderId = "codex" | "agy" | "go" | "claude" | "command" | "openai" | "router";
 
@@ -258,15 +239,23 @@ export function getAiProviderMeta(id: AiProviderId): AiProviderMeta {
   return AI_PROVIDERS.find((p) => p.id === id) ?? AI_PROVIDERS[0];
 }
 
+export function isUsageProviderConnected(
+  item: AiProviderMeta,
+  keys: readonly string[],
+  disconnectedCli: readonly AiProviderId[],
+): boolean {
+  return item.cli ? !disconnectedCli.includes(item.id) : keys.includes(item.id);
+}
+
 export function getAutoRefreshProviders(
   keys: readonly string[],
   visibleProviders: AiProviderVisibility,
   topBarProvider: AiProviderId,
   showInTopBar: boolean,
+  disconnectedCli: readonly AiProviderId[] = [],
 ): AiProviderId[] {
   return AI_PROVIDERS.filter((item) => {
-    const connected = item.cli || keys.includes(item.id);
-    if (!connected) return false;
+    if (!isUsageProviderConnected(item, keys, disconnectedCli)) return false;
     return visibleProviders[item.id] || (showInTopBar && item.id === topBarProvider);
   }).map((item) => item.id);
 }
@@ -276,14 +265,16 @@ export function sortProvidersByConnection(
   keys: readonly string[],
   snapshots?: Partial<Record<AiProviderId, UsageMetric[]>>,
   errors?: Partial<Record<AiProviderId, string>>,
+  disconnectedCli: readonly AiProviderId[] = [],
 ): AiProviderMeta[] {
   const rank = (item: AiProviderMeta): number => {
+    if (!isUsageProviderConnected(item, keys, disconnectedCli)) return 1;
     if (item.cli) {
       const hasMetrics = (snapshots?.[item.id]?.length ?? 0) > 0;
       const hasError = Boolean(errors?.[item.id]);
       return hasMetrics || !hasError ? 0 : 1;
     }
-    return keys.includes(item.id) ? 0 : 1;
+    return 0;
   };
   return [...providers].sort((a, b) => rank(a) - rank(b));
 }
@@ -408,6 +399,18 @@ export function formatCompactNumber(value: number): string {
   return value.toLocaleString(undefined, { maximumFractionDigits: 1 });
 }
 
+export function formatUsagePercent(value: number): string {
+  // Ignore floating-point noise from converting remaining fractions to percentages.
+  const tenths = Number.isFinite(value) ? Number((value * 10).toFixed(10)) : 0;
+  return `${(Math.ceil(tenths) / 10).toFixed(1)}%`;
+}
+
+export function formatUsageMetric({ value, unit }: UsageMetric): string {
+  if (unit === "%") return formatUsagePercent(value);
+  const safe = Number.isFinite(value) ? value : 0;
+  return `${safe.toLocaleString(undefined, { maximumFractionDigits: 3 })} ${unit}`;
+}
+
 export function formatUsageBadge(
   metrics: UsageMetric[] | undefined,
   fields?: UsageFieldVisibility,
@@ -420,9 +423,7 @@ export function formatUsageBadge(
   const showReset = fields ? fields.reset : true;
   const title = visible
     .map((m) => {
-      const safeVal = Number.isFinite(m.value) ? m.value : 0;
-      const num = safeVal.toLocaleString(undefined, { maximumFractionDigits: 3 });
-      const base = `${m.label}: ${num} ${m.unit}${m.unit === "%" ? " used" : ""}`;
+      const base = `${m.label}: ${formatUsageMetric(m)}${m.unit === "%" ? " used" : ""}`;
       if (showReset && m.reset) {
         const ms =
           typeof m.reset === "number"
@@ -458,14 +459,13 @@ export function formatUsageBadge(
 
   const first = visible[0];
   if (first.unit === "%") {
-    return { text: `${Math.round(first.value)}%`, title };
+    return { text: formatUsagePercent(first.value), title };
   }
 
   return { text: `${formatCompactNumber(first.value)} ${first.unit}`, title };
 }
 
 export interface TopBarConfig {
-  showHomeButton: boolean;
   showAiUsage: boolean;
   aiUsageProvider: AiProviderId;
   showAiRefreshButton: boolean;
@@ -473,7 +473,6 @@ export interface TopBarConfig {
 
 export function defaultTopBarConfig(): TopBarConfig {
   return {
-    showHomeButton: true,
     showAiUsage: true,
     aiUsageProvider: "claude",
     showAiRefreshButton: true,
@@ -484,7 +483,6 @@ export function normalizeTopBarConfig(raw: unknown): TopBarConfig {
   const base = defaultTopBarConfig();
   if (!raw || typeof raw !== "object") return base;
   const record = raw as Record<string, unknown>;
-  if (typeof record.showHomeButton === "boolean") base.showHomeButton = record.showHomeButton;
   if (typeof record.showAiUsage === "boolean") base.showAiUsage = record.showAiUsage;
   if (typeof record.showAiRefreshButton === "boolean") {
     base.showAiRefreshButton = record.showAiRefreshButton;
@@ -494,10 +492,13 @@ export function normalizeTopBarConfig(raw: unknown): TopBarConfig {
 }
 
 export function useTopBarConfig() {
-  const [raw, setRaw] = useLocal<TopBarConfig>("topBarConfig", defaultTopBarConfig());
-  const config = normalizeTopBarConfig(raw);
+  const [config, setConfig] = useLocal(
+    "topBarConfig",
+    defaultTopBarConfig(),
+    normalizeTopBarConfig,
+  );
   const updateConfig = (patch: Partial<TopBarConfig>) =>
-    setRaw((prev) => normalizeTopBarConfig({ ...normalizeTopBarConfig(prev), ...patch }));
+    setConfig((prev) => normalizeTopBarConfig({ ...prev, ...patch }));
   return { config, updateConfig };
 }
 

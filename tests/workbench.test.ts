@@ -70,14 +70,12 @@ import {
   formatCompactNumber,
   formatStatusBarStats,
   formatUsageBadge,
-  getHomeTargetLabel,
   getAutoRefreshProviders,
   AI_PROVIDERS,
   sortProvidersByConnection,
-  HOME_TARGETS,
+  APP_MENU_PAGES,
   moveRibbonItem,
   normalizeAiUsagePrefs,
-  normalizeHomeTarget,
   normalizeMonitorBarPosition,
   normalizeMonitorVisibility,
   normalizeRibbonMenu,
@@ -232,15 +230,12 @@ test("monitor visibility normalizes safely and toggles individual items", () => 
   expect(defaults.gpu).toBe(true);
 });
 
-test("home target normalizes valid pages and falls back to notes", () => {
-  expect(normalizeHomeTarget("monitor")).toBe("monitor");
-  expect(normalizeHomeTarget("settings")).toBe("settings");
-  expect(normalizeHomeTarget("invalid")).toBe("notes");
-  expect(normalizeHomeTarget(null)).toBe("notes");
-  expect(getHomeTargetLabel("monitor")).toBe("System monitor");
-  expect(getHomeTargetLabel("settings")).toBe("Settings");
-  expect(HOME_TARGETS.some((t) => t.id === "notes")).toBe(true);
-  expect(HOME_TARGETS.some((t) => t.id === "settings")).toBe(true);
+test("app menu includes each workspace page, sync, and settings once", () => {
+  expect(APP_MENU_PAGES.map(({ id }) => id)).toEqual([
+    ...defaultRibbonMenu().map(({ id }) => id),
+    "sync",
+    "settings",
+  ]);
 });
 
 test("top bar config normalizes safely and formats token, USD, and percent usage badges", () => {
@@ -254,7 +249,6 @@ test("top bar config normalizes safely and formats token, USD, and percent usage
       aiUsageProvider: "openai",
     }),
   ).toEqual({
-    showHomeButton: false,
     showAiUsage: false,
     showAiRefreshButton: true,
     aiUsageProvider: "openai",
@@ -280,7 +274,7 @@ test("top bar config normalizes safely and formats token, USD, and percent usage
     ])?.text,
   ).toBe("$4.50 left");
   expect(formatUsageBadge([{ label: "5 hours", value: 42.6, unit: "%", reset: null }])?.text).toBe(
-    "43%",
+    "42.6%",
   );
 
   const prefs = normalizeAiUsagePrefs({

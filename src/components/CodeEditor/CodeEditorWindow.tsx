@@ -56,6 +56,7 @@ import {
   WindowControls,
 } from "../Layout/WindowControls";
 import { ProjectFileTree } from "../Tools/ProjectFileTree";
+import { AppContextMenu } from "../Layout/AppContextMenu";
 
 import { useLook } from "../../lib/appearance";
 import { useAppOpacity } from "../../lib/opacity";
@@ -456,7 +457,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
 
   useLook(theme);
   useAppOpacity();
-  const { applyAction: applyZoomAction } = useAppZoom();
+  const { zoom, applyAction: applyZoomAction } = useAppZoom();
 
   const notify = useCallback((kind: "info" | "success" | "error", text: string) => {
     const id = crypto.randomUUID();
@@ -2207,6 +2208,15 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
 
   return (
     <div className="ce-shell">
+      <AppContextMenu
+        zoom={zoom}
+        onZoom={applyZoomAction}
+        actions={[
+          { label: "New scratch tab", icon: Plus, shortcut: "Ctrl+N", run: () => addScratch() },
+          { label: "Open file…", icon: FolderOpen, shortcut: "Ctrl+O", run: pickFiles },
+          { label: "Quick open", icon: Search, shortcut: "Ctrl+P", run: () => setQuickOpen(true) },
+        ]}
+      />
       <header
         className="ce-topbar"
         onMouseDown={handleTitleBarMouseDown}

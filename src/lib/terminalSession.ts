@@ -14,7 +14,7 @@ export function connectTerminal(
   let ended = false;
   let id = "";
   let pending = "";
-  let writing = false;
+  let writing: Promise<void> | undefined;
 
   const fit = new FitAddon();
   term.loadAddon(fit);
@@ -25,28 +25,32 @@ export function connectTerminal(
   const observer = new ResizeObserver(resize);
   observer.observe(host);
 
-  // Keep one IPC write in flight and combine input that arrives while it is pending.
-  const flush = async () => {
-    if (writing) return;
-    writing = true;
+  // Batch ordinary keystrokes, but don't let a stalled IPC acknowledgement
+  // hold Ctrl+C / control signals (or the next prompt's input) hostage.
+  const flush = async (urgent = false) => {
+    if (!id || !pending || (writing && !urgent)) return;
+    const data = pending;
+    pending = "";
+    const request = invoke<void>("terminal_input", { id, data });
+    writing = request;
     try {
-      while (id && pending) {
-        const data = pending;
-        pending = "";
-        await invoke("terminal_input", { id, data });
-      }
+      await request;
     } catch (error) {
-      pending = "";
       if (id) term.writeln("\r\n[Terminal input failed: " + String(error) + "]");
     } finally {
-      writing = false;
+      if (writing === request) {
+        writing = undefined;
+        if (pending) void flush();
+      }
     }
   };
-  term.onData((data) => {
-    if (disposed || ended) return;
+  const sendInput = (data: string) => {
+    if (disposed || ended || !data) return;
     pending += data;
-    if (id) void flush();
-  });
+    const urgent = data.includes("\x03") || data.includes("\x04") || data.includes("\x1a");
+    void flush(urgent);
+  };
+  term.onData(sendInput);
   // During a drag only the latest dimensions matter. Keep PTY resizes ordered.
   let resizing = false;
   const syncSize = async () => {
@@ -108,6 +112,7 @@ export function connectTerminal(
 
   return {
     resize,
+    sendInput,
     dispose() {
       disposed = true;
       window.clearTimeout(timer);

@@ -46,6 +46,60 @@ export type MediaToolId =
   | "api-client"
   | "dev-utilities";
 export type MediaCategory = "all" | "image" | "pdf" | "everyday" | "audio" | "dev";
+export type MediaCategoryId = Exclude<MediaCategory, "all">;
+export type ToolsNavSelection = MediaCategory | "pinned";
+
+export interface MediaCategoryMeta {
+  id: MediaCategoryId;
+  label: string;
+  summary: string;
+  description: string;
+  searchPlaceholder: string;
+  keywords: string;
+}
+
+export const MEDIA_CATEGORIES: readonly MediaCategoryMeta[] = [
+  {
+    id: "image",
+    label: "Images",
+    summary: "Convert, edit & optimize",
+    description: "Batch-convert, crop, annotate, compress, and scrub metadata from images locally.",
+    searchPlaceholder: "Search within Images (png, webp, crop, exif, resize)...",
+    keywords: "image images photo picture graphic screenshot png jpg jpeg webp gif bmp tiff ico exif crop edit compress optimize",
+  },
+  {
+    id: "pdf",
+    label: "PDF",
+    summary: "Merge, split, sign & lock",
+    description: "Organize pages, export to images or text, sign, watermark, compress, and encrypt PDFs offline.",
+    searchPlaceholder: "Search within PDF (merge, split, sign, watermark, lock)...",
+    keywords: "pdf document doc merge split extract reorder rotate export sign watermark compress encrypt decrypt password",
+  },
+  {
+    id: "audio",
+    label: "Audio & video",
+    summary: "Extract tracks & record",
+    description: "Extract stereo audio from videos, re-encode formats, or record directly from your microphone.",
+    searchPlaceholder: "Search within Audio & video (mp3, wav, mkv, mic, record)...",
+    keywords: "audio video sound music track voice mic microphone record mp4 mov webm mkv mp3 m4a aac wav ogg flac",
+  },
+  {
+    id: "everyday",
+    label: "Everyday",
+    summary: "Colors, archives & QR",
+    description: "Handy desktop essentials for picking colors, inspecting or encrypting archives, and scanning QR codes.",
+    searchPlaceholder: "Search within Everyday (qr, color, oklch, zip, encrypt)...",
+    keywords: "everyday utility color palette eyedropper wcag oklch archive zip tar gz vault encrypt decrypt lenc qr wifi vcard",
+  },
+  {
+    id: "dev",
+    label: "Developer",
+    summary: "API client & transforms",
+    description: "Send local HTTP/REST requests, format JSON, decode JWTs, test regex, and search clipboard history.",
+    searchPlaceholder: "Search within Developer (http, curl, json, jwt, regex)...",
+    keywords: "developer dev code api http rest postman curl json jwt base64 url timestamp regex uuid sha256 hash clipboard",
+  },
+];
 
 export interface MediaToolMeta {
   id: MediaToolId;
@@ -386,6 +440,57 @@ export function filterMediaTools(query: string, category: MediaCategory = "all")
     return terms.every((term) => haystack.includes(term));
   });
   return fuzzyFilter(matched, query, getText);
+}
+
+/**
+ * Filters the top-level tool genres (categories) for the left navigation pane.
+ * Prefers direct matches against genre label, summary, and keywords so typing
+ * "image" surfaces only Images rather than unrelated genres mentioning images;
+ * falls back to matching contained tools when no genre matches directly.
+ */
+export function filterMediaCategories(
+  query: string,
+  tools: readonly MediaToolMeta[] = MEDIA_TOOLS,
+): MediaCategoryMeta[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [...MEDIA_CATEGORIES];
+  const directMatches = MEDIA_CATEGORIES.filter((cat) => {
+    const haystack = `${cat.label} ${cat.summary} ${cat.keywords}`.toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+  if (directMatches.length > 0) return directMatches;
+
+  return MEDIA_CATEGORIES.filter((cat) => {
+    const catTools = tools.filter((t) => t.category === cat.id);
+    const haystack = [
+      cat.label,
+      cat.summary,
+      cat.description,
+      cat.keywords,
+      ...catTools.map(
+        (t) =>
+          `${t.name} ${t.shortName} ${t.subtitle} ${t.acceptedExtensions.join(" ")} ${t.outputFormats.join(" ")} ${t.keywords}`,
+      ),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
+}
+
+export interface MediaToolGroup {
+  category: MediaCategoryMeta;
+  tools: MediaToolMeta[];
+}
+
+/**
+ * Groups a list of tools under their canonical genre headings, omitting empty groups.
+ */
+export function groupMediaToolsByCategory(tools: readonly MediaToolMeta[]): MediaToolGroup[] {
+  return MEDIA_CATEGORIES.map((category) => ({
+    category,
+    tools: tools.filter((tool) => tool.category === category.id),
+  })).filter((group) => group.tools.length > 0);
 }
 
 export function isLosslessImageFormat(format: ImageOutputFormat): boolean {

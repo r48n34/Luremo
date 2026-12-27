@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Terminal, type ILink } from "@xterm/xterm";
+import { attachTerminalKeyboard } from "../../lib/terminalKeyboard";
 import { connectTerminal } from "../../lib/terminalSession";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
@@ -22,7 +23,6 @@ import { getXtermTheme, resolveTerminalFontFamily } from "../../lib/terminalThem
 import { snippetInput, useTerminalSnippets } from "../../lib/terminalSnippets";
 import {
   blankPane,
-  isTerminalCopyShortcut,
   pathBaseName,
   type Session,
   type SessionPane,
@@ -31,22 +31,6 @@ import {
 import type { ThemeMode } from "../../types";
 import { TermIcon, termColorHex } from "./ProfileMetaControls";
 import { TerminalSnippetsBar } from "./TerminalSnippetsBar";
-
-function copyTextFallback(text: string): boolean {
-  const ta = document.createElement("textarea");
-  ta.value = text;
-  ta.setAttribute("readonly", "");
-  ta.style.position = "fixed";
-  ta.style.top = "-9999px";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  try {
-    return document.execCommand("copy");
-  } finally {
-    ta.remove();
-  }
-}
 
 const LINK_HINT =
   typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent)
@@ -143,7 +127,6 @@ const Screen = memo(function Screen({
 
   useEffect(() => {
     const el = host.current!;
-    let disposed = false;
     let hoveredLink: ILink | null = null;
     let tooltip: HTMLDivElement | null = null;
     const showTooltip = (event: MouseEvent, text = LINK_HINT) => {
@@ -221,46 +204,16 @@ const Screen = memo(function Screen({
         leave: hideTooltip,
       },
     );
-    const copySelection = () => {
-      if (!term.hasSelection()) return;
-      const text = term.getSelection();
-      if (!text) return;
-      const fallback = () => {
-        copyTextFallback(text);
-        if (!disposed) term.focus();
-      };
-      if (navigator.clipboard?.writeText) {
-        void navigator.clipboard.writeText(text).catch(fallback);
-      } else {
-        fallback();
-      }
-    };
-    term.attachCustomKeyEventHandler((e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "`") return false;
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
-        if (e.type === "keydown") {
-          e.preventDefault();
-          setSearchOpen(true);
-          searchInputRef.current?.select();
-        }
-        return false;
-      }
-      if (isTerminalCopyShortcut(e)) {
-        if (e.type === "keydown") {
-          e.preventDefault();
-          if (!e.repeat) copySelection();
-        }
-        return false;
-      }
-      return true;
-    });
     const session = connectTerminal(term, el, pane, job, (status) => {
       setCode(status);
       end.current(status);
     });
+    attachTerminalKeyboard(term, session.sendInput, () => {
+      setSearchOpen(true);
+      searchInputRef.current?.select();
+    });
     sessionRef.current = session;
     return () => {
-      disposed = true;
       hideTooltip();
       tooltip?.remove();
       tooltip = null;
@@ -282,10 +235,14 @@ const Screen = memo(function Screen({
     if (!selected) return;
     if (searchOpen) {
       searchInputRef.current?.select();
-    } else {
-      searchAddonRef.current?.clearDecorations();
-      termRef.current?.focus();
+      return;
     }
+    searchAddonRef.current?.clearDecorations();
+    termRef.current?.focus();
+    const raf = window.requestAnimationFrame(() => {
+      termRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [selected, searchOpen]);
 
   const accentHex = termColorHex(pane.color);
@@ -308,7 +265,7 @@ const Screen = memo(function Screen({
           <button
             className="aui-btn aui-btn-sm"
             onClick={() => {
-              termRef.current?.input("\x03");
+              sessionRef.current?.sendInput("\x03");
               termRef.current?.focus();
             }}
             title="Send Ctrl+C"
@@ -319,7 +276,14 @@ const Screen = memo(function Screen({
           <span>Exit {code}</span>
         )}
       </header>
-      <div className="screen-body">
+      <div
+        className="screen-body"
+        onMouseDown={(e) => {
+          if (e.target !== e.currentTarget || e.button !== 0) return;
+          e.preventDefault();
+          termRef.current?.focus();
+        }}
+      >
         {searchOpen && (
           <div className="term-search-bar" role="search" aria-label="Search terminal scrollback">
             <input
@@ -513,6 +477,7 @@ export default function Console({
 }) {
   const {
     active,
+    activeTerminal,
     setActive,
     sessions,
     setSessions,
@@ -530,6 +495,13 @@ export default function Console({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const snippetsWrapRef = useRef<HTMLDivElement | null>(null);
   const [target, setTarget] = useState<Terminal | null>(null);
+  const onTarget = useCallback(
+    (term: Terminal | null) => {
+      activeTerminal.current = term;
+      setTarget(term);
+    },
+    [activeTerminal],
+  );
   const activeSession = sessions.find((s) => s.id === active);
   const targetRoot = activeSession?.root || selectedRoot || "";
 
@@ -632,13 +604,7 @@ export default function Console({
         <div className="session-tabs-scroll">
           {sessions.map((s) => (
             <div key={s.id} className={"session-tab " + (s.id === active ? "selected" : "")}>
-              <button
-                onClick={() => {
-                  if (s.id === active) target?.focus();
-                  else setActive(s.id);
-                }}
-                title={s.root || undefined}
-              >
+              <button onClick={() => work.showOutput(s.id)} title={s.root || undefined}>
                 <span className={`term-status-dot ${s.ended ? "is-ended" : "is-running"}`} />
                 {s.name}
               </button>
@@ -683,6 +649,7 @@ export default function Console({
             canExecute={Boolean(target)}
             onExecute={(command, autoRun) => {
               target?.input(snippetInput(command, autoRun));
+              target?.focus();
             }}
             onClose={() => {
               setSnippetsPos(null);
@@ -756,7 +723,7 @@ export default function Console({
             finish={finish}
             active={visible && active === s.id}
             target={active === s.id ? target : null}
-            onTarget={setTarget}
+            onTarget={onTarget}
             openFileLinkRef={openFileLinkRef}
             onSessionComplete={onSessionComplete}
           />

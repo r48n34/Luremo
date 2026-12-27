@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
+import { attachTerminalKeyboard } from "../../lib/terminalKeyboard";
 import { connectTerminal } from "../../lib/terminalSession";
 import "@xterm/xterm/css/xterm.css";
 import { ChevronDown, Maximize2, Minimize2, Plus, Square, SquareTerminal, X } from "lucide-react";
 import { openTerminalUrl, registerTerminalLinks } from "../../lib/terminalLinkProvider";
 import { getXtermTheme, resolveTerminalFontFamily } from "../../lib/terminalTheme";
-import { blankPane, isTerminalCopyShortcut } from "../../lib/workbench";
+import { blankPane } from "../../lib/workbench";
 import type { ThemeMode } from "../../types";
 
 interface EditorTermTab {
@@ -13,11 +14,16 @@ interface EditorTermTab {
   label: string;
 }
 
+interface EditorTermTarget {
+  focus: () => void;
+  sendInput: (data: string) => void;
+}
+
 interface TermPaneProps {
   root: string;
   theme: ThemeMode;
   active: boolean;
-  onTarget: (term: Terminal | null) => void;
+  onTarget: (target: EditorTermTarget | null) => void;
   onOpenFileLink: (relPath: string, line: number, col?: number) => void;
 }
 
@@ -30,6 +36,7 @@ const EditorTermPane = memo(function EditorTermPane({
 }: TermPaneProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
+  const sessionRef = useRef<ReturnType<typeof connectTerminal> | null>(null);
   const [ended, setEnded] = useState(false);
   const themeRef = useRef(theme);
   themeRef.current = theme;
@@ -60,57 +67,45 @@ const EditorTermPane = memo(function EditorTermPane({
       linkCbRef.current(path, line, col),
     );
 
-    term.attachCustomKeyEventHandler((e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "`") return false;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") return false;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") return false;
-      if (isTerminalCopyShortcut(e)) {
-        if (e.type === "keydown" && !e.repeat && term.hasSelection()) {
-          e.preventDefault();
-          const sel = term.getSelection();
-          if (sel) void navigator.clipboard?.writeText(sel).catch(() => undefined);
-        }
-        return false;
-      }
-      return true;
-    });
-
     const session = connectTerminal(term, el, { ...blankPane(root), root }, false, (code) => {
       setEnded(true);
       term.writeln(`\r\n[process exited with code ${code}]`);
     });
+    attachTerminalKeyboard(term, session.sendInput);
+    sessionRef.current = session;
     return () => {
       linkProvider.dispose();
       termRef.current = null;
+      sessionRef.current = null;
       session.dispose();
     };
   }, [root]);
 
   useEffect(() => {
     if (!active) return;
-    onTarget(ended ? null : termRef.current);
+    if (ended || !termRef.current || !sessionRef.current) {
+      onTarget(null);
+      return;
+    }
+    const term = termRef.current;
+    const session = sessionRef.current;
+    onTarget({
+      focus: () => term.focus(),
+      sendInput: (data) => session.sendInput(data),
+    });
     return () => onTarget(null);
   }, [active, ended, onTarget, root]);
 
   useEffect(() => {
-    if (active) termRef.current?.focus();
+    if (!active) return;
+    termRef.current?.focus();
+    const raf = window.requestAnimationFrame(() => {
+      termRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [active, root]);
 
-  return (
-    <div
-      ref={hostRef}
-      className="ce-term-host"
-      hidden={!active}
-      onKeyDown={(e) => {
-        if (!(
-          (e.ctrlKey || e.metaKey) &&
-          (e.key === "`" || e.key.toLowerCase() === "p" || e.key.toLowerCase() === "b")
-        )) {
-          e.stopPropagation();
-        }
-      }}
-    />
-  );
+  return <div ref={hostRef} className="ce-term-host" hidden={!active} />;
 });
 
 interface CodeEditorTerminalProps {
@@ -139,7 +134,7 @@ export function CodeEditorTerminal({
     { id: crypto.randomUUID(), label: "Terminal" },
   ]);
   const [activeId, setActiveId] = useState<string>(() => tabs[0].id);
-  const [target, setTarget] = useState<Terminal | null>(null);
+  const [target, setTarget] = useState<EditorTermTarget | null>(null);
 
   const addTab = () => {
     counterRef.current += 1;
@@ -212,7 +207,7 @@ export function CodeEditorTerminal({
             aria-label="Interrupt active terminal"
             disabled={!target}
             onClick={() => {
-              target?.input("\x03");
+              target?.sendInput("\x03");
               target?.focus();
             }}
           >
@@ -241,7 +236,21 @@ export function CodeEditorTerminal({
           </button>
         </div>
       </header>
-      <div className="ce-term-body">
+      <div
+        className="ce-term-body"
+        onMouseDown={(e) => {
+          if (e.target !== e.currentTarget || e.button !== 0) return;
+          e.preventDefault();
+          target?.focus();
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if ((e.ctrlKey || e.metaKey) && e.key === "`") {
+            e.preventDefault();
+            onClosePanel();
+          }
+        }}
+      >
         {tabs.map((tab) => (
           <EditorTermPane
             key={tab.id}

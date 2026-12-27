@@ -4,6 +4,7 @@ import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";
 import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
 import { applyThemeToRoot } from "../../lib/appearance";
 import { api } from "../../lib/tauri";
+import { AppContextMenu } from "../Layout/AppContextMenu";
 
 export function ScratchpadWindow() {
   const [content, setContent] = useState("");
@@ -115,10 +116,17 @@ export function ScratchpadWindow() {
 
   return (
     <div className="scratchpad-shell">
+      <AppContextMenu
+        actions={[
+          { label: "Format JSON", icon: Braces, run: handleFormatJson },
+          { label: "Save as Vault note", icon: FilePlus, run: handleSendToVault },
+          { label: pinned ? "Unpin window" : "Pin window", icon: Pin, run: togglePin },
+        ]}
+      />
       <header
         className="scratchpad-header"
         onMouseDown={(e) => {
-          if ((e.target as HTMLElement).closest("button")) return;
+          if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
           void getCurrentWindow()
             .startDragging()
             .catch(() => undefined);

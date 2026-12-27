@@ -2,8 +2,10 @@ import { expect, test } from "bun:test";
 import {
   AUDIO_VIDEO_ACCEPTED_EXTS,
   IMAGE_ACCEPTED_EXTS,
+  MEDIA_CATEGORIES,
   MEDIA_TOOLS,
   detectDroppedTool,
+  filterMediaCategories,
   filterMediaTools,
   finalizeMediaQueue,
   filterSupportedPaths,
@@ -11,25 +13,17 @@ import {
   formatDuration,
   formatSavings,
   getFileExtension,
+  groupMediaToolsByCategory,
   isLosslessAudioFormat,
   isLosslessImageFormat,
 } from "../src/lib/mediaTools";
-import {
-  HOME_TARGETS,
-  RIBBON_ITEMS,
-  normalizeHomeTarget,
-  normalizeRibbonMenu,
-} from "../src/lib/preferences";
+import { APP_MENU_PAGES, RIBBON_ITEMS, normalizeRibbonMenu } from "../src/lib/preferences";
 
 test("tools page replaces separate utils and media items and migrates legacy preferences", () => {
   expect(RIBBON_ITEMS.some((item) => item.id === "tools")).toBe(true);
   expect(RIBBON_ITEMS.some((item) => (item.id as string) === "utils")).toBe(false);
   expect(RIBBON_ITEMS.some((item) => (item.id as string) === "media")).toBe(false);
-  expect(HOME_TARGETS.some((target) => target.id === "tools")).toBe(true);
-
-  expect(normalizeHomeTarget("utils")).toBe("tools");
-  expect(normalizeHomeTarget("media")).toBe("tools");
-  expect(normalizeHomeTarget("tools")).toBe("tools");
+  expect(APP_MENU_PAGES.some((target) => target.id === "tools")).toBe(true);
 
   const migrated = normalizeRibbonMenu([
     { id: "notes", visible: true },
@@ -193,4 +187,36 @@ test("batch results repair missed progress events and clear interrupted items", 
     "cancelled",
   );
   expect(finalizeMediaQueue([item], [])[0].status).toBe("ready");
+});
+
+test("filterMediaCategories matches genre labels, keywords, and falls back to contained tools", () => {
+  expect(filterMediaCategories("")).toHaveLength(MEDIA_CATEGORIES.length);
+  expect(filterMediaCategories("image").map((c) => c.id)).toEqual(["image"]);
+  expect(filterMediaCategories("photo").map((c) => c.id)).toEqual(["image"]);
+  expect(filterMediaCategories("mp3").map((c) => c.id)).toEqual(["audio"]);
+  expect(filterMediaCategories("video").map((c) => c.id)).toEqual(["audio"]);
+  expect(filterMediaCategories("qr").map((c) => c.id)).toEqual(["everyday"]);
+  expect(filterMediaCategories("curl").map((c) => c.id)).toEqual(["dev"]);
+  expect(filterMediaCategories("postman").map((c) => c.id)).toEqual(["dev"]);
+  expect(filterMediaCategories("watermark").map((c) => c.id)).toEqual(["pdf"]);
+  expect(filterMediaCategories("nonexistent-xyz")).toEqual([]);
+});
+
+test("groupMediaToolsByCategory groups tools in canonical order and skips empty groups", () => {
+  const allGroups = groupMediaToolsByCategory(MEDIA_TOOLS);
+  expect(allGroups.map((g) => g.category.id)).toEqual(["image", "pdf", "audio", "everyday", "dev"]);
+  expect(allGroups.find((g) => g.category.id === "image")?.tools.map((t) => t.id)).toEqual([
+    "image-converter",
+    "image-editor",
+    "image-optimizer",
+  ]);
+  expect(allGroups.find((g) => g.category.id === "audio")?.tools.map((t) => t.id)).toEqual([
+    "audio-extractor",
+    "sound-recorder",
+  ]);
+
+  const audioOnly = groupMediaToolsByCategory(filterMediaTools("mp3"));
+  expect(audioOnly).toHaveLength(1);
+  expect(audioOnly[0].category.id).toBe("audio");
+  expect(audioOnly[0].tools.map((t) => t.id)).toEqual(["audio-extractor"]);
 });

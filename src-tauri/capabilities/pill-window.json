@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "pill-window",
   "description": "Capabilities for the floating Luremo desktop pill window",
-  "windows": ["pill"],
+  "windows": ["pill", "pill-panel"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

@@ -478,7 +478,8 @@ export function TerminalSidebar({
     [rootGroupMap, rootGroups, unpinnedList],
   );
   const visibleGroups = useMemo(
-    () => (isFiltering ? groupedUnpinned.filter((entry) => entry.roots.length > 0) : groupedUnpinned),
+    () =>
+      isFiltering ? groupedUnpinned.filter((entry) => entry.roots.length > 0) : groupedUnpinned,
     [groupedUnpinned, isFiltering],
   );
   const addingGroup = useMemo(
@@ -493,8 +494,8 @@ export function TerminalSidebar({
     () =>
       Boolean(
         renamingGroupId &&
-          renameDraft.trim() &&
-          hasRootGroupName(rootGroups, renameDraft, renamingGroupId),
+        renameDraft.trim() &&
+        hasRootGroupName(rootGroups, renameDraft, renamingGroupId),
       ),
     [renameDraft, renamingGroupId, rootGroups],
   );
@@ -751,22 +752,22 @@ export function TerminalSidebar({
 
   const renderSessionRow = (s: Session, targetRoot?: string) => {
     const isActive = s.id === active;
+    const selectSession = () => {
+      if (targetRoot) setSelectedRoot(targetRoot);
+      work.showOutput(s.id);
+    };
     return (
       <div
         key={s.id}
         className={`term-session-item ${isActive ? "is-active" : ""}`}
-        onClick={() => {
-          if (targetRoot) setSelectedRoot(targetRoot);
-          setActive(s.id);
-        }}
+        onClick={selectSession}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.target !== e.currentTarget) return;
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            if (targetRoot) setSelectedRoot(targetRoot);
-            setActive(s.id);
+            selectSession();
           }
         }}
         title={s.panes.map((p) => `${p.name}: ${p.cwd}`).join("\n")}
@@ -1221,12 +1222,7 @@ export function TerminalSidebar({
                 onClick={() => {
                   setCreatingGroup(false);
                   setPendingAssignRoot(null);
-                  if (adding && !addingToGroupId) {
-                    setAdding(false);
-                  } else {
-                    setAddingToGroupId(null);
-                    setAdding(true);
-                  }
+                  void pickDirectory(null);
                 }}
               >
                 <FolderPlus size={15} />
@@ -1479,11 +1475,7 @@ export function TerminalSidebar({
                         dropTarget?.kind === "group" && dropTarget.groupId === group.id;
                       const isRenaming = renamingGroupId === group.id;
                       return (
-                        <div
-                          key={group.id}
-                          className="term-group-folder"
-                          data-group-id={group.id}
-                        >
+                        <div key={group.id} className="term-group-folder" data-group-id={group.id}>
                           <div
                             className={`term-group-header ${isDropTarget ? "is-drop-target" : ""}`}
                             data-group-id={group.id}
@@ -1493,7 +1485,11 @@ export function TerminalSidebar({
                             {isRenaming ? (
                               <div className="term-group-toggle-wrap">
                                 <span className="term-group-chevron" aria-hidden="true">
-                                  {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                                  {isExpanded ? (
+                                    <ChevronDown size={13} />
+                                  ) : (
+                                    <ChevronRight size={13} />
+                                  )}
                                 </span>
                                 <span className="term-group-icon" aria-hidden="true">
                                   {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
@@ -1815,9 +1811,7 @@ export function TerminalSidebar({
             <span className="term-menu-item-body">
               <strong>Move to group</strong>
             </span>
-            {contextMenuGroupName && (
-              <span className="term-menu-meta">{contextMenuGroupName}</span>
-            )}
+            {contextMenuGroupName && <span className="term-menu-meta">{contextMenuGroupName}</span>}
             <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
           </button>
           <button
@@ -2005,7 +1999,9 @@ export function TerminalSidebar({
                     <span className="term-menu-item-body">
                       <strong>{group.name}</strong>
                     </span>
-                    {isMember && <Check size={13} className="term-menu-pin" aria-label="In group" />}
+                    {isMember && (
+                      <Check size={13} className="term-menu-pin" aria-label="In group" />
+                    )}
                   </button>
                 );
               })}

@@ -29,7 +29,6 @@ mod terminal;
 mod updater;
 mod usage;
 mod vault_guard;
-mod weather;
 
 use crate::models::{
     AppSettings, CommitSettingsPreview, ConflictResolution, DeviceCodeStart, DevicePollResult,
@@ -409,6 +408,7 @@ async fn open_note_window(
         .inner_size(760.0, 620.0)
         .min_inner_size(420.0, 320.0)
         .resizable(true)
+        .transparent(true)
         .decorations(false)
         .initialization_script(&init_script);
 
@@ -529,6 +529,7 @@ pub(crate) fn build_main_window(
         .min_inner_size(820.0, 540.0)
         .center()
         .resizable(true)
+        .transparent(true)
         .decorations(false)
         .visible(visible);
 
@@ -572,6 +573,7 @@ pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> R
     .inner_size(1280.0, 800.0)
     .min_inner_size(720.0, 480.0)
     .resizable(true)
+    .transparent(true)
     .decorations(false)
     .center()
     .initialization_script(&init_script);
@@ -1210,7 +1212,6 @@ pub fn run() {
         .manage(screenshot::ScreenshotRuntime::default())
         .manage(screenshot::pin::PinnedShots::default())
         .manage(screenshot::toast::ToastState::default())
-        .manage(weather::WeatherState::default())
         .manage(media::MediaState::default())
         .manage(pdf_tools::PdfState::default())
         .manage(image_optimizer::ImageOptimizerState::default())
@@ -1331,6 +1332,15 @@ pub fn run() {
                 return;
             }
 
+            if label == pill::panel::LABEL {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                return;
+            }
             if label == pill::PILL_LABEL {
                 match event {
                     WindowEvent::Moved(pos) => {
@@ -1432,12 +1442,10 @@ pub fn run() {
             pill::save_pill_config,
             pill::reset_pill_position,
             pill::snap_pill_position,
-            pill::get_pill_panel_placement,
+            pill::panel::set_pill_panel_visible,
             pill::resize_pill_window,
             pill::drag_pill_window,
             pill::end_pill_drag,
-            pill::get_pill_weather,
-            pill::refresh_pill_weather,
             pill::get_pill_media,
             pill::pill_media_control,
             pill::pill_media_seek,
@@ -1567,7 +1575,7 @@ pub fn run() {
             appearance::save_app_background_image_from_path,
             appearance::save_app_background_image_bytes,
             appearance::clear_app_background_image,
-            appearance::set_window_opacity,
+            appearance::set_window_glass,
             get_vault_dir,
             get_vault_tree,
             read_note,

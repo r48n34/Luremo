@@ -43,13 +43,11 @@ import { PillSurface, pillStageStyleVars } from "../Pill/PillSurface";
 import {
   AI_PROVIDERS,
   defaultRibbonMenu,
-  HOME_TARGETS,
   moveRibbonItem,
   reorderRibbonMenu,
   RIBBON_ITEMS,
   toggleRibbonItem,
   type AiProviderId,
-  type HomeTarget,
   type RibbonItemId,
   type RibbonMenuItem,
   type TopBarConfig,
@@ -152,20 +150,11 @@ const PILL_PREVIEW_SNAPSHOT = {
 const PILL_PREVIEW_USAGE = {
   providerId: "claude",
   providerLabel: "Claude",
-  text: "74% left",
+  text: "74.0% left",
   title: "Sample quota preview (resets in 2h 15m)",
   hasError: false,
   alertLevel: "none" as const,
   peakPercent: 26,
-};
-
-const PILL_PREVIEW_WEATHER = {
-  tempC: 22,
-  weatherCode: 2,
-  isDay: true,
-  location: "Taipei",
-  fetchedAt: "",
-  error: null,
 };
 
 const PILL_PREVIEW_MEDIA = {
@@ -229,8 +218,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     id: "toolbar",
     label: "Top Toolbar",
     title: "Top Toolbar",
-    description:
-      "Configure the top-left home button and the top-right AI usage token readout around the search bar.",
+    description: "Choose which AI usage details and controls appear beside the app menu.",
     icon: PanelTop,
     scope: "Saved on this device.",
   },
@@ -239,7 +227,7 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: "Left Menu",
     title: "Left Menu",
     description:
-      "Drag items to reorder them or toggle visibility. Hidden items stay reachable from Ctrl+K. Settings and GitHub Sync remain pinned at the bottom.",
+      "Drag items to reorder them or toggle visibility. Hidden items stay available in the app menu and through Ctrl+K. Settings and GitHub Sync remain pinned at the bottom.",
     icon: PanelLeft,
     scope: "Saved on this device.",
   },
@@ -308,15 +296,12 @@ interface SettingsPanelProps {
   onSetZoom: (zoom: number) => void;
   ribbonMenu: RibbonMenuItem[];
   onChangeRibbonMenu: (next: RibbonMenuItem[]) => void;
-  homeTarget: HomeTarget;
-  onChangeHomeTarget: (next: HomeTarget) => void;
   topBarConfig: TopBarConfig;
   onUpdateTopBarConfig: (patch: Partial<TopBarConfig>) => void;
   pillConfig: PillConfig;
   onUpdatePillConfig: (patch: Partial<PillConfig>) => Promise<void>;
   onResetPillPosition: () => Promise<void>;
   onSnapPillPosition: (dock: PillDockPreset) => Promise<void>;
-  onRefreshPillWeather: () => Promise<void>;
   autostartEnabled: boolean;
   autostartBusy: boolean;
   onToggleAutostart: (enabled: boolean) => Promise<void>;
@@ -354,15 +339,12 @@ export function SettingsPanel({
   onSetZoom,
   ribbonMenu,
   onChangeRibbonMenu,
-  homeTarget,
-  onChangeHomeTarget,
   topBarConfig,
   onUpdateTopBarConfig,
   pillConfig,
   onUpdatePillConfig,
   onResetPillPosition,
   onSnapPillPosition,
-  onRefreshPillWeather,
   autostartEnabled,
   autostartBusy,
   onToggleAutostart,
@@ -395,8 +377,6 @@ export function SettingsPanel({
     id: RibbonItemId;
     position: "before" | "after";
   } | null>(null);
-  const [cityDraft, setCityDraft] = useState(pillConfig.weatherCity);
-  const [weatherRefreshing, setWeatherRefreshing] = useState(false);
   const [draggingPillItemId, setDraggingPillItemId] = useState<PillItemId | null>(null);
   const [pillItemDropTarget, setPillItemDropTarget] = useState<{
     id: PillItemId;
@@ -494,10 +474,6 @@ export function SettingsPanel({
   }, [settings.autoSyncIntervalSecs]);
 
   useEffect(() => {
-    setCityDraft(pillConfig.weatherCity);
-  }, [pillConfig.weatherCity]);
-
-  useEffect(() => {
     if (!openIdeSettings) return;
     setRawSection("workspace");
     onConsumeOpenIdeSettings?.();
@@ -547,23 +523,6 @@ export function SettingsPanel({
   const selectSection = (id: SettingsSectionId) => {
     setRawSection(id);
     contentRef.current?.scrollTo({ top: 0 });
-  };
-
-  const commitWeatherCity = async () => {
-    const trimmed = cityDraft.trim();
-    if (trimmed !== pillConfig.weatherCity) {
-      await onUpdatePillConfig({ weatherCity: trimmed });
-    }
-  };
-
-  const handleRefreshWeather = async () => {
-    setWeatherRefreshing(true);
-    try {
-      await commitWeatherCity();
-      await onRefreshPillWeather();
-    } finally {
-      setWeatherRefreshing(false);
-    }
   };
 
   const togglePillItem = (id: PillItemId) => {
@@ -656,7 +615,7 @@ export function SettingsPanel({
                       App Opacity ({formatOpacityPercent(appOpacity)})
                     </div>
                     <div className="settings-row-desc">
-                      Make the app window translucent so your desktop shows faintly behind it.
+                      Lower the background opacity for a frosted glass effect. Text and controls stay solid.
                     </div>
                   </div>
                   <div className="opacity-controls">
@@ -861,48 +820,6 @@ export function SettingsPanel({
 
           {activeSection === "toolbar" && (
             <div className="aui-card">
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Show Home Button (Top Left)</div>
-                  <div className="settings-row-desc">
-                    Display the Luremo home button in the top-left corner of the toolbar.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={topBarConfig.showHomeButton}
-                  aria-label="Show top-left home button"
-                  className={`aui-switch ${topBarConfig.showHomeButton ? "is-on" : ""}`}
-                  onClick={() =>
-                    onUpdateTopBarConfig({ showHomeButton: !topBarConfig.showHomeButton })
-                  }
-                />
-              </div>
-
-              <div className="settings-row">
-                <div className="settings-row-info">
-                  <div className="settings-row-title">Top-Left Home Button Target</div>
-                  <div className="settings-row-desc">
-                    Select which page opens when you click the Luremo button in the top-left corner.
-                  </div>
-                </div>
-                <select
-                  className="aui-input"
-                  aria-label="Top-left home button target"
-                  style={{ width: 200 }}
-                  disabled={!topBarConfig.showHomeButton}
-                  value={homeTarget}
-                  onChange={(e) => onChangeHomeTarget(e.target.value as HomeTarget)}
-                >
-                  {HOME_TARGETS.map((target) => (
-                    <option key={target.id} value={target.id}>
-                      {target.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
               <div className="settings-row">
                 <div className="settings-row-info">
                   <div className="settings-row-title">Show AI Usage (Top Right)</div>
@@ -1130,14 +1047,6 @@ export function SettingsPanel({
                         config={pillConfig}
                         interactive={false}
                         stats={PILL_PREVIEW_STATS}
-                        weather={{
-                          tempC: 22,
-                          weatherCode: 2,
-                          isDay: true,
-                          location: pillConfig.weatherCity || "Taipei",
-                          fetchedAt: "",
-                          error: null,
-                        }}
                         usage={{
                           providerId: "claude",
                           providerLabel: "AI",
@@ -1756,10 +1665,6 @@ export function SettingsPanel({
                             isPreview
                             config={pillConfig}
                             stats={PILL_PREVIEW_STATS}
-                            weather={{
-                              ...PILL_PREVIEW_WEATHER,
-                              location: pillConfig.weatherCity || PILL_PREVIEW_WEATHER.location,
-                            }}
                             usage={PILL_PREVIEW_USAGE}
                             snapshot={PILL_PREVIEW_SNAPSHOT}
                             media={PILL_PREVIEW_MEDIA}
@@ -1789,8 +1694,7 @@ export function SettingsPanel({
                   <div>
                     <h3 className="aui-card-title">Display Items, Order & Data</h3>
                     <p className="aui-card-desc">
-                      Choose a preset order or drag items to arrange weather, time, PC metrics, and
-                      now playing exactly how you prefer.
+                      Choose a preset or drag items into your preferred order.
                     </p>
                   </div>
                 </div>
@@ -2015,57 +1919,6 @@ export function SettingsPanel({
                       }
                     >
                       <span>Online lookup</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="settings-row">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">Weather Location & Unit</div>
-                    <div className="settings-row-desc">
-                      Leave blank to detect your city automatically via IP lookup, or enter a city
-                      name (e.g. <code>Taipei</code>).
-                    </div>
-                  </div>
-                  <div className="pill-weather-controls">
-                    <input
-                      className="aui-input"
-                      aria-label="Weather city"
-                      placeholder="Auto (IP location)"
-                      style={{ width: 155 }}
-                      disabled={!pillConfig.items.weather}
-                      value={cityDraft}
-                      onChange={(e) => setCityDraft(e.target.value)}
-                      onBlur={() => void commitWeatherCity()}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.currentTarget.blur();
-                        }
-                      }}
-                    />
-                    <div className="segmented" role="group" aria-label="Temperature unit">
-                      {(["C", "F"] as const).map((unit) => (
-                        <button
-                          key={unit}
-                          type="button"
-                          disabled={!pillConfig.items.weather}
-                          className={`segmented-btn ${pillConfig.tempUnit === unit ? "is-active" : ""}`}
-                          aria-pressed={pillConfig.tempUnit === unit}
-                          onClick={() => void onUpdatePillConfig({ tempUnit: unit })}
-                        >
-                          °{unit}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      className="aui-btn aui-btn-sm"
-                      disabled={!pillConfig.items.weather || weatherRefreshing}
-                      onClick={() => void handleRefreshWeather()}
-                      title="Refresh weather now"
-                    >
-                      <RefreshCw size={13} className={weatherRefreshing ? "spin" : undefined} />
-                      Refresh
                     </button>
                   </div>
                 </div>

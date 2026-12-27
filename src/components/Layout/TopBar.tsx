@@ -1,4 +1,6 @@
 import { Gauge, RefreshCw, Search } from "lucide-react";
+import { AppMenu, type AppMenuProps } from "./AppMenu";
+import type { SystemMenuProps } from "./SystemMenu";
 import {
   handleTitleBarDoubleClick,
   handleTitleBarMouseDown,
@@ -7,38 +9,35 @@ import {
 import {
   formatUsageBadge,
   getAiProviderMeta,
-  type TopBarConfig,
   type UsageFieldVisibility,
   type UsageMetric,
 } from "../../lib/preferences";
 
-interface TopBarProps {
-  busy: boolean;
-  config: TopBarConfig;
-  homeLabel: string;
+interface TopBarProps extends AppMenuProps {
+  systemMenu: SystemMenuProps;
   usageMetrics?: UsageMetric[];
   visibleFields?: UsageFieldVisibility;
   usageLoading: boolean;
   usageError?: string;
-  onGoHome: () => void;
   onOpenCommandPalette: () => void;
-  onOpenUsage: () => void;
-  onRefreshUsage: () => void;
+  onRefreshUsage?: () => void;
 }
 
 export function TopBar({
   busy,
   config,
-  homeLabel,
+  mainView,
+  systemMenu,
   usageMetrics,
   visibleFields,
   usageLoading,
   usageError,
-  onGoHome,
+  onNavigate,
+  onUpdateConfig,
   onOpenCommandPalette,
-  onOpenUsage,
   onRefreshUsage,
 }: TopBarProps) {
+  const menuProps = { busy, mainView, config, onNavigate, onUpdateConfig };
   const providerMeta = getAiProviderMeta(config.aiUsageProvider);
   const badge = formatUsageBadge(usageMetrics, visibleFields);
   const usageLabel = usageLoading ? "…" : badge ? badge.text : usageError ? "Error" : "—";
@@ -54,21 +53,8 @@ export function TopBar({
       onMouseDown={handleTitleBarMouseDown}
       onDoubleClick={handleTitleBarDoubleClick}
     >
-      <div className="top-bar-slot top-bar-left" inert={busy}>
-        {config.showHomeButton && (
-          <button
-            type="button"
-            className="top-bar-brand"
-            onClick={onGoHome}
-            title={`Home: ${homeLabel}`}
-            aria-label={`Home — go to ${homeLabel}`}
-          >
-            <span className="top-bar-mark" aria-hidden="true">
-              LR
-            </span>
-            <span className="top-bar-name">Luremo</span>
-          </button>
-        )}
+      <div className="top-bar-slot top-bar-left">
+        <AppMenu systemMenu={systemMenu} {...menuProps} />
       </div>
 
       <button
@@ -91,7 +77,7 @@ export function TopBar({
             <button
               type="button"
               className={`top-usage-chip ${usageError ? "is-error" : badge ? "has-data" : ""}`}
-              onClick={onOpenUsage}
+              onClick={() => onNavigate("usage")}
               title={usageTitle}
               aria-label={`AI usage (${providerMeta.label}): ${usageLabel}`}
             >
@@ -99,7 +85,7 @@ export function TopBar({
               <span className="top-usage-provider">{providerMeta.shortLabel}</span>
               <span className="top-usage-value">{usageLabel}</span>
             </button>
-            {config.showAiRefreshButton && (
+            {config.showAiRefreshButton && onRefreshUsage && (
               <button
                 type="button"
                 className="top-usage-refresh"
@@ -113,6 +99,7 @@ export function TopBar({
             )}
           </div>
         )}
+        <AppMenu {...menuProps} />
         <WindowControls />
       </div>
     </header>

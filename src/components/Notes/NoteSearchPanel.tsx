@@ -94,8 +94,6 @@ export function NoteSearchPanel({
   const allFolders = useMemo(() => collectVaultFolders(entries), [entries]);
   const allNotes = useMemo(() => collectVaultNotes(entries), [entries]);
 
-  const scopeFolders = scopeMode === "folders" ? selectedFolders : [];
-  const scopeFiles = scopeMode === "files" ? selectedFiles : [];
   const needsScopePick =
     (scopeMode === "folders" && selectedFolders.length === 0) ||
     (scopeMode === "files" && selectedFiles.length === 0);
@@ -114,6 +112,8 @@ export function NoteSearchPanel({
 
       setSearching(true);
       setError(null);
+      const scopeFolders = scopeMode === "folders" ? selectedFolders : [];
+      const scopeFiles = scopeMode === "files" ? selectedFiles : [];
       try {
         const backend = await api.searchNotes({
           query: trimmed,
@@ -145,7 +145,7 @@ export function NoteSearchPanel({
         }
       }
     },
-    [dirtyTabs, matchCase, needsScopePick, scopeFiles, scopeFolders],
+    [dirtyTabs, matchCase, needsScopePick, scopeMode, selectedFiles, selectedFolders],
   );
 
   useEffect(() => {

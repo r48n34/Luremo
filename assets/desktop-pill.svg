@@ -100,12 +100,7 @@
       <circle cx="720" cy="45" r="1.4" fill="#c4b5fd" opacity="0.5"/>
 
       <!-- Clock -->
-      <text x="36" y="36" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="19" font-weight="700">13:45</text>
-      <line x1="106" y1="16" x2="106" y2="44" stroke="rgba(255,255,255,0.16)"/>
-
-      <!-- Weather -->
-      <circle cx="132" cy="30" r="8" fill="#fde68a"/>
-      <text x="150" y="36" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="17" font-weight="600">22°C</text>
+      <text x="110" y="36" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="19" font-weight="700">13:45</text>
       <line x1="210" y1="16" x2="210" y2="44" stroke="rgba(255,255,255,0.16)"/>
 
       <!-- Now Playing mini readout -->

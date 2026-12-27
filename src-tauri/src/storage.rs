@@ -1415,12 +1415,10 @@ mod tests {
         let initial = mgr.get_pill_config().unwrap();
         assert!(!initial.enabled);
         assert!(!initial.items.clock);
-        assert!(!initial.items.weather);
         assert!(!initial.items.storage);
 
         let mut updated = initial.clone();
         updated.enabled = true;
-        updated.weather_city = "Taipei".to_string();
         updated.items.storage = true;
         updated.x = Some(1200);
         updated.y = Some(1040);
@@ -1431,6 +1429,16 @@ mod tests {
 
         let syncable = mgr.collect_syncable_files().unwrap();
         assert!(!syncable.keys().any(|k| k.contains("pill")));
+
+        fs::write(
+            mgr.pill_config_file(),
+            r#"{"enabled":true,"itemOrder":["gpu","retired","clock"]}"#,
+        )
+        .unwrap();
+        let legacy = mgr.get_pill_config().unwrap();
+        assert!(legacy.enabled);
+        use crate::models::PillItemId;
+        assert_eq!(legacy.item_order, vec![PillItemId::Gpu, PillItemId::Clock]);
 
         // Partial JSON gracefully uses defaults for omitted fields
         fs::write(mgr.pill_config_file(), r#"{"enabled": true}"#).unwrap();

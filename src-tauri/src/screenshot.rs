@@ -27,6 +27,8 @@ mod history;
 pub mod pin;
 mod render;
 pub mod toast;
+#[cfg(windows)]
+mod win_clipboard;
 mod win_snap;
 use history::{load_history_from_meta, load_history_raw_from_meta};
 
@@ -911,8 +913,12 @@ fn write_thumbnail(
     Ok((true, Some(data_url)))
 }
 
-fn copy_rgba_to_clipboard(img: &RgbaImage) -> Result<(), String> {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn copy_rgba_to_clipboard(_app: &AppHandle, img: &RgbaImage) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        win_clipboard::copy_image(_app, img)
+    }
+    #[cfg(not(any(windows, target_os = "android", target_os = "ios")))]
     {
         let mut cb = arboard::Clipboard::new().map_err(|e| format!("Clipboard error: {e}"))?;
         let data = arboard::ImageData {
@@ -1057,7 +1063,7 @@ fn finalize_capture(
     let id_ref = id.as_str();
     let (clip_res, encoded_res, thumb_res, qr_codes) = std::thread::scope(|s| {
         let clip_handle = if effective_copy_image {
-            Some(s.spawn(move || copy_rgba_to_clipboard(img_ref)))
+            Some(s.spawn(move || copy_rgba_to_clipboard(app, img_ref)))
         } else {
             None
         };
@@ -6565,7 +6571,7 @@ pub async fn copy_screenshot_image(
         let rgba = image::load_from_memory(&bytes)
             .map_err(|e| format!("Could not decode screenshot image: {e}"))?
             .into_rgba8();
-        copy_rgba_to_clipboard(&rgba)
+        copy_rgba_to_clipboard(window.app_handle(), &rgba)
     })
     .await
     .map_err(|_| "Copy image task failed.".to_string())?

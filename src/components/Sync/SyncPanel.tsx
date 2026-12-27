@@ -15,6 +15,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { BranchHistoryCard } from "./BranchHistoryCard";
+import { SyncGuide } from "./SyncGuide";
 import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
 import type {
@@ -1006,6 +1007,8 @@ export function SyncPanel({
             )}
           </div>
         )}
+
+        <SyncGuide />
       </div>
     </div>
   );

@@ -28,8 +28,17 @@ import {
   Camera,
   SquareTerminal,
   Clock3,
+  Command,
   Crop,
+  FilePlus2,
   FileText,
+  FolderOpen,
+  PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
+  RotateCw,
+  Save,
+  Search,
   Sparkles,
   Image as ImageIcon,
   Mic,
@@ -38,18 +47,22 @@ import {
   Pipette,
   QrCode,
   Send,
+  Settings,
+  StickyNote,
   Wrench,
 } from "lucide-react";
 import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { evaluateQuotaAlerts, resolveHighestPercent, useAiQuotaAlertConfig } from "./lib/aiAlerts";
 import { useAiLaunchers, type AiCliLauncher } from "./lib/aiLaunchers";
+import { useUsageConnections } from "./lib/usageConnections";
 import { dispatchNotice } from "./lib/notify";
 import type { ProjectFileViewRequest } from "./components/Tools/ProjectFileViewer";
 import type { PdfTab } from "./components/Tools/PdfStudioTool";
 import type { UtilitiesTab, UtilityToolId } from "./components/Tools/UtilitiesPage";
 import type { MediaToolId } from "./lib/mediaTools";
 import { ActivityRibbon } from "./components/Layout/ActivityRibbon";
+import { AppContextMenu } from "./components/Layout/AppContextMenu";
 import { AppBackdrop } from "./components/Layout/AppBackdrop";
 import { StatusBar } from "./components/Layout/StatusBar";
 import { useAppBackdrop } from "./lib/backdrop";
@@ -60,12 +73,11 @@ import { TopBar } from "./components/Layout/TopBar";
 import { setMonitorPollingEnabled } from "./lib/monitorStore";
 import {
   formatUsageBadge,
+  formatUsagePercent,
   getAiProviderMeta,
-  getHomeTargetLabel,
   MONITOR_ITEMS,
   shouldShowSidebar,
   useAiUsagePrefs,
-  useHomeTarget,
   useMonitorBarPosition,
   useMonitorVisibility,
   useRibbonMenu,
@@ -74,7 +86,7 @@ import {
   type UsageMetric,
 } from "./lib/preferences";
 import { defaultPillConfig, normalizePillConfig } from "./lib/pill";
-import { formatZoomPercent, resolveZoomAction, useAppZoom } from "./lib/zoom";
+import { formatZoomPercent, resolveZoomAction, useAppZoom, type ZoomAction } from "./lib/zoom";
 import { NoteEditor } from "./components/Notes/NoteEditor";
 import { NoteTree } from "./components/Notes/NoteTree";
 import { TabBar } from "./components/Notes/TabBar";
@@ -132,6 +144,11 @@ const ExitConfirmModal = lazy(() =>
     default: m.ExitConfirmModal,
   })),
 );
+const TerminalRemoveConfirmModal = lazy(() =>
+  import("./components/Tools/TerminalRemoveConfirmModal").then((m) => ({
+    default: m.TerminalRemoveConfirmModal,
+  })),
+);
 const ConflictResolverModal = lazy(() =>
   import("./components/Sync/ConflictResolverModal").then((m) => ({
     default: m.ConflictResolverModal,
@@ -187,6 +204,7 @@ export function App() {
   }, [tabs]);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [ribbonVisible, setRibbonVisible] = useState(true);
   const [terminalSidebarOpen, setTerminalSidebarOpen] = useState(true);
   const [terminalFocusReq, setTerminalFocusReq] = useState<{ root: string; seq: number } | null>(
     null,
@@ -302,7 +320,6 @@ export function App() {
   } = useAppOpacity();
   const backdrop = useAppBackdrop(mainView === "settings");
   const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
-  const { homeTarget, setHomeTarget } = useHomeTarget();
   const { config: topBarConfig, updateConfig: updateTopBarConfig } = useTopBarConfig();
   const {
     prefs: usagePrefs,
@@ -310,6 +327,7 @@ export function App() {
     toggleField: toggleUsageField,
     reset: resetUsagePrefs,
   } = useAiUsagePrefs();
+  const usageConnections = useUsageConnections(mainView === "usage");
   const {
     visibility: monitorVisibility,
     toggle: toggleMonitorItem,
@@ -387,9 +405,9 @@ export function App() {
         alertedQuotaKeysRef.current.add(ev.dedupeKey);
         const title =
           ev.kind === "quota-critical"
-            ? `${ev.providerLabel} critical (${Math.round(ev.percent)}%)`
+            ? `${ev.providerLabel} critical (${formatUsagePercent(ev.percent)})`
             : ev.kind === "quota-warning"
-              ? `${ev.providerLabel} warning (${Math.round(ev.percent)}%)`
+              ? `${ev.providerLabel} warning (${formatUsagePercent(ev.percent)})`
               : `${ev.providerLabel} quota reset`;
         void dispatchNotice({
           kind: ev.kind,
@@ -432,22 +450,26 @@ export function App() {
     });
   }, []);
 
+  const setUsageBusy = useCallback((provider: AiProviderId, busy: boolean) => {
+    if (busy) usageInFlightRef.current.add(provider);
+    else usageInFlightRef.current.delete(provider);
+    setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: busy }));
+  }, []);
+
   const refreshUsageProvider = useCallback(
     async (provider: AiProviderId) => {
       if (usageInFlightRef.current.has(provider)) return;
-      usageInFlightRef.current.add(provider);
-      setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: true }));
+      setUsageBusy(provider, true);
       try {
         const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
         handleUsageUpdate(provider, metrics);
       } catch (err) {
         setUsageErrors((prev) => ({ ...prev, [provider]: String(err) }));
       } finally {
-        usageInFlightRef.current.delete(provider);
-        setUsageLoadingByProvider((prev) => ({ ...prev, [provider]: false }));
+        setUsageBusy(provider, false);
       }
     },
-    [handleUsageUpdate],
+    [handleUsageUpdate, setUsageBusy],
   );
 
   const refreshConnectedUsage = useCallback(
@@ -458,18 +480,23 @@ export function App() {
     [refreshUsageProvider],
   );
 
-  const refreshTopBarUsage = useCallback(async () => {
-    await refreshUsageProvider(topBarConfig.aiUsageProvider);
-  }, [refreshUsageProvider, topBarConfig.aiUsageProvider]);
-
-  const handleGoHome = useCallback(() => {
-    if (homeTarget === "notes") {
-      setMainView("notes");
-      setSidebarOpen(true);
-    } else {
-      setMainView(homeTarget);
+  async function changeUsageConnection(provider: AiProviderId, connected: boolean, key?: string) {
+    if (usageInFlightRef.current.has(provider)) return;
+    setUsageBusy(provider, true);
+    try {
+      await usageConnections.setConnection(provider, connected, key);
+      handleUsageClear(provider);
+    } finally {
+      setUsageBusy(provider, false);
     }
-  }, [homeTarget]);
+    if (connected) void refreshUsageProvider(provider);
+  }
+
+  const navigateTo = (view: MainView) => {
+    setMainView(view);
+    if (view === "notes") setSidebarOpen(true);
+    if (view === "terminal") setTerminalSidebarOpen(true);
+  };
 
   const work = useWorkbench(setMainView, notify);
   const [rawBookmarks, setRawBookmarks] = useLocal<Bookmark[]>("bookmarks", []);
@@ -497,14 +524,24 @@ export function App() {
     bookmarksRef.current = bookmarks;
   }, [bookmarks]);
   const commandProjects = useMemo(() => uniquePaths([...work.roots, vault]), [work.roots, vault]);
-  const closeTerminalSession = useCallback(
+  const [pendingCloseSession, setPendingCloseSession] = useState<Session | null>(null);
+  const performCloseTerminalSession = useCallback(
     (s: Session) => {
-      if (!s.ended && !window.confirm("Close this session and stop its terminals?")) return;
       if (!s.ended) work.finish(s.id, s.jobId, -1);
       work.setSessions((prev) => prev.filter((x) => x.id !== s.id));
       if (work.active === s.id) work.setActive("");
     },
     [work.active, work.finish, work.setActive, work.setSessions],
+  );
+  const closeTerminalSession = useCallback(
+    (s: Session) => {
+      if (!s.ended) {
+        setPendingCloseSession(s);
+        return;
+      }
+      performCloseTerminalSession(s);
+    },
+    [performCloseTerminalSession],
   );
   const runShell = (cwd: string, command = "") =>
     work.start({
@@ -547,6 +584,8 @@ export function App() {
     },
     [notify, osNotifyEnabled],
   );
+  const openCodeEditor = () =>
+    api.openCodeEditorWindow("").catch((err) => notify("error", String(err)));
   const extra: CommandItem[] = cmdOpen
     ? [
         ...tools.map(({ id, name, icon: Icon }) => ({
@@ -769,7 +808,7 @@ export function App() {
           subtitle: "Edit a file or start a scratch tab",
           icon: <FileCode2 size={15} />,
           searchText: "standalone code editor file scratch tab",
-          run: () => void api.openCodeEditorWindow("").catch((err) => notify("error", String(err))),
+          run: openCodeEditor,
         },
         {
           id: "util:scratchpad",
@@ -1163,6 +1202,31 @@ export function App() {
     }
   }, [activeNotePath, tabs]);
 
+  const flushSettings = useCallback(async () => {
+    await Promise.allSettled(Array.from(settingsPromisesRef.current));
+    const pending = pendingSettingsRef.current;
+    if (!pending) return;
+    await api.saveSettings(pending);
+    settingsRef.current = pending;
+    setSettings(pending);
+    pendingSettingsRef.current = null;
+    setSettingsSaveFailed(false);
+  }, []);
+
+  const reloadWindow = () => {
+    if (syncRunning.current) return;
+    if (
+      !window.confirm(
+        "Reload Luremo? Notes and settings will be saved. Active terminals and unsaved tool work may be lost.",
+      )
+    )
+      return;
+    return withSavedNotes(async () => {
+      await flushSettings();
+      window.location.reload();
+    });
+  };
+
   const handleSaveAndExit = useCallback(
     async (alsoSync: boolean) => {
       setExitSaving(true);
@@ -1173,17 +1237,7 @@ export function App() {
           setExitError("Could not save one or more notes. Fix the error and try again.");
           return;
         }
-        if (settingsPromisesRef.current.size > 0) {
-          await Promise.allSettled(Array.from(settingsPromisesRef.current));
-        }
-        if (pendingSettingsRef.current) {
-          const toRetry = pendingSettingsRef.current;
-          await api.saveSettings(toRetry);
-          settingsRef.current = toRetry;
-          setSettings(toRetry);
-          pendingSettingsRef.current = null;
-          setSettingsSaveFailed(false);
-        }
+        await flushSettings();
         if (alsoSync && !syncStatus?.connected) {
           setExitError("GitHub is unavailable. Save locally or retry when connected.");
           return;
@@ -1231,7 +1285,7 @@ export function App() {
         setExitSaving(false);
       }
     },
-    [isSyncing, refreshSyncStatus, reloadVault, saves, syncStatus?.connected],
+    [flushSettings, isSyncing, refreshSyncStatus, reloadVault, saves, syncStatus?.connected],
   );
 
   const runSync = useCallback(async () => {
@@ -1417,19 +1471,6 @@ export function App() {
     },
     [notify],
   );
-
-  const handleRefreshPillWeather = useCallback(async () => {
-    try {
-      const snap = await api.refreshPillWeather();
-      if (snap.error) {
-        notify("error", snap.error);
-      } else {
-        notify("success", `Updated weather for ${snap.location}`);
-      }
-    } catch (err) {
-      notify("error", `Could not refresh weather: ${String(err)}`);
-    }
-  }, [notify]);
 
   const handleToggleAutostart = useCallback(
     async (enabled: boolean) => {
@@ -1830,11 +1871,34 @@ export function App() {
     void updateSettings({ editorMode: next });
   }, [settings.editorMode, updateSettings]);
 
+  const newNote = useCallback(() => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    return handleCreateNote(`Untitled-${stamp}-${Math.floor(Math.random() * 90 + 10)}`);
+  }, [handleCreateNote]);
+
+  const findNotes = useCallback(() => {
+    setMainView("notes");
+    setSidebarOpen(true);
+    setNoteSearchSeq((n) => n + 1);
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    if (mainView === "notes") setSidebarOpen((open) => !open);
+    if (mainView === "terminal") setTerminalSidebarOpen((open) => !open);
+  }, [mainView]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod || e.defaultPrevented || e.isComposing) return;
+      if (e.target instanceof Element && e.target.closest(".xterm, .screen-host, .ce-term-host")) {
+        if (e.key === "`") {
+          e.preventDefault();
+          setMainView((v) => (v === "terminal" ? "notes" : "terminal"));
+        }
+        return;
+      }
       const zoomAction = resolveZoomAction(e);
       if (zoomAction) {
         e.preventDefault();
@@ -1844,7 +1908,10 @@ export function App() {
       }
       const key = e.key.toLowerCase();
       const paletteShortcut = key === "k" || key === "p";
-      const modalBlocking = Boolean(exitPrompt) || (conflictModalOpen && conflicts.length > 0);
+      const modalBlocking =
+        Boolean(exitPrompt) ||
+        Boolean(pendingCloseSession) ||
+        (conflictModalOpen && conflicts.length > 0);
       if (locked.current || modalBlocking || (cmdOpen && !paletteShortcut)) {
         if (["w", "s", "n", "p", "k", "e", "b", "`"].includes(key)) e.preventDefault();
         return;
@@ -1858,23 +1925,16 @@ export function App() {
         setCmdOpen((o) => !o);
       } else if (key === "b") {
         e.preventDefault();
-        if (mainView === "notes") {
-          setSidebarOpen((o) => !o);
-        } else if (mainView === "terminal") {
-          setTerminalSidebarOpen((o) => !o);
-        }
+        toggleSidebar();
       } else if (key === "e") {
         e.preventDefault();
         cycleEditorMode();
       } else if (key === "n") {
         e.preventDefault();
-        const stamp = new Date().toISOString().slice(0, 10);
-        void handleCreateNote(`Untitled-${stamp}-${Math.floor(Math.random() * 90 + 10)}`);
+        void newNote();
       } else if (key === "f" && e.shiftKey) {
         e.preventDefault();
-        setMainView("notes");
-        setSidebarOpen(true);
-        setNoteSearchSeq((n) => n + 1);
+        findNotes();
       } else if (key === "s" && e.shiftKey) {
         e.preventDefault();
         void runSync();
@@ -1897,11 +1957,14 @@ export function App() {
     conflicts.length,
     cycleEditorMode,
     exitPrompt,
-    handleCreateNote,
+    findNotes,
     mainView,
+    newNote,
+    pendingCloseSession,
     runSync,
     saves,
     showZoomToast,
+    toggleSidebar,
   ]);
 
   // Sidebar resize drag
@@ -1976,45 +2039,116 @@ export function App() {
     return "synced" as const;
   }, [conflicts.length, isSyncing, syncStatus]);
 
+  const commandPalette = {
+    label: "Command palette",
+    icon: Command,
+    shortcut: "Ctrl+K",
+    run: () => setCmdOpen(true),
+  };
+  const openSettings = { label: "Settings", icon: Settings, run: () => navigateTo("settings") };
+  const changeZoom = (action: ZoomAction) => showZoomToast(applyZoomAction(action));
+
   return (
     <div className="app-shell" aria-busy={busy}>
+      <AppContextMenu
+        zoom={zoom}
+        onZoom={changeZoom}
+        actions={
+          busy
+            ? []
+            : [
+                commandPalette,
+                { label: "Open notes", icon: FileText, run: () => navigateTo("notes") },
+                { label: "Toggle scratchpad", icon: StickyNote, run: api.toggleScratchpadWindow },
+                openSettings,
+              ]
+        }
+      />
       <AppBackdrop config={backdrop.config} image={backdrop.image} />
       <TopBar
         busy={busy}
+        systemMenu={{
+          zoom,
+          onZoom: changeZoom,
+          files: [
+            { label: "New note", icon: FilePlus2, shortcut: "Ctrl+N", run: newNote },
+            { label: "Find notes", icon: Search, shortcut: "Ctrl+Shift+F", run: findNotes },
+            {
+              label: "Save note",
+              icon: Save,
+              shortcut: "Ctrl+S",
+              disabled: !activeNotePath,
+              run: () => {
+                if (activeNotePath) void saves.flush(activeNotePath);
+              },
+            },
+            {
+              label: "Open vault folder",
+              icon: FolderOpen,
+              disabled: !vault,
+              run: () =>
+                api.openFolderInExplorer(vault).catch((err) => notify("error", String(err))),
+            },
+            { label: "Open code editor", icon: FileCode2, run: openCodeEditor },
+          ],
+          view: [
+            {
+              label: showSidebar ? "Hide sidebar" : "Show sidebar",
+              icon: showSidebar ? PanelLeftClose : PanelLeftOpen,
+              shortcut: "Ctrl+B",
+              disabled: !shouldShowSidebar(mainView, true),
+              run: toggleSidebar,
+            },
+            {
+              label: ribbonVisible ? "Hide left menu" : "Show left menu",
+              icon: PanelLeft,
+              run: () => setRibbonVisible((visible) => !visible),
+            },
+          ],
+          application: [
+            commandPalette,
+            openSettings,
+            { label: "Reload window…", icon: RotateCw, disabled: isSyncing, run: reloadWindow },
+          ],
+        }}
         config={topBarConfig}
-        homeLabel={getHomeTargetLabel(homeTarget)}
+        mainView={mainView}
+        onNavigate={navigateTo}
+        onUpdateConfig={updateTopBarConfig}
         usageMetrics={usageSnapshots[topBarConfig.aiUsageProvider]}
         visibleFields={usagePrefs.visibleFields}
         usageLoading={Boolean(usageLoadingByProvider[topBarConfig.aiUsageProvider])}
         usageError={usageErrors[topBarConfig.aiUsageProvider]}
-        onGoHome={handleGoHome}
-        onOpenCommandPalette={() => setCmdOpen(true)}
-        onOpenUsage={() => setMainView("usage")}
-        onRefreshUsage={() => void refreshTopBarUsage()}
+        onOpenCommandPalette={commandPalette.run}
+        onRefreshUsage={
+          usageConnections.canRefresh(topBarConfig.aiUsageProvider)
+            ? () => void refreshUsageProvider(topBarConfig.aiUsageProvider)
+            : undefined
+        }
       />
 
       <div className="app-body" inert={busy}>
-        <ActivityRibbon
-          menuItems={ribbonMenu}
-          mainView={mainView}
-          syncIndicator={syncIndicator}
-          onSelectNotes={() => {
-            if (mainView !== "notes") {
-              setMainView("notes");
-              setSidebarOpen(true);
-            } else {
-              setSidebarOpen((o) => !o);
-            }
-          }}
-          onSelectMain={(view) => {
-            if (view === "terminal" && mainView === "terminal") {
-              setTerminalSidebarOpen((o) => !o);
-            } else {
-              setMainView(view);
-              if (view === "terminal") setTerminalSidebarOpen(true);
-            }
-          }}
-        />
+        {ribbonVisible && (
+          <ActivityRibbon
+            menuItems={ribbonMenu}
+            mainView={mainView}
+            syncIndicator={syncIndicator}
+            onSelectNotes={() => {
+              if (mainView !== "notes") {
+                navigateTo("notes");
+              } else {
+                setSidebarOpen((o) => !o);
+              }
+            }}
+            onSelectMain={(view) => {
+              if (view === "terminal" && mainView === "terminal") {
+                setTerminalSidebarOpen((o) => !o);
+              } else {
+                navigateTo(view);
+              }
+            }}
+          />
+        )}
 
         {showSidebar && (
           <aside className="sidebar" style={{ width: sidebarWidth }}>
@@ -2175,6 +2309,10 @@ export function App() {
             {mainView === "usage" && (
               <Usage
                 prefs={usagePrefs}
+                keys={usageConnections.keys}
+                disconnectedCli={usageConnections.disconnectedCli}
+                error={usageConnections.error}
+                onChangeConnection={changeUsageConnection}
                 topBarProvider={topBarConfig.aiUsageProvider}
                 showInTopBar={topBarConfig.showAiUsage}
                 snapshots={usageSnapshots}
@@ -2192,8 +2330,6 @@ export function App() {
                 onToggleShowInTopBar={() =>
                   updateTopBarConfig({ showAiUsage: !topBarConfig.showAiUsage })
                 }
-                onUsageUpdate={handleUsageUpdate}
-                onUsageClear={handleUsageClear}
               />
             )}
             {mainView === "jobs" && <Jobs work={work} vault={vault} />}
@@ -2254,15 +2390,12 @@ export function App() {
                 onSetZoom={(v) => showZoomToast(setZoom(v))}
                 ribbonMenu={ribbonMenu}
                 onChangeRibbonMenu={setRibbonMenu}
-                homeTarget={homeTarget}
-                onChangeHomeTarget={setHomeTarget}
                 topBarConfig={topBarConfig}
                 onUpdateTopBarConfig={updateTopBarConfig}
                 pillConfig={pillConfig}
                 onUpdatePillConfig={handleUpdatePillConfig}
                 onResetPillPosition={handleResetPillPosition}
                 onSnapPillPosition={handleSnapPillPosition}
-                onRefreshPillWeather={handleRefreshPillWeather}
                 autostartEnabled={autostartEnabled}
                 autostartBusy={autostartBusy}
                 onToggleAutostart={handleToggleAutostart}
@@ -2339,13 +2472,7 @@ export function App() {
                 theme: nextTheme(settings.theme),
               })
             }
-            onToggleSidebar={() => {
-              if (mainView === "notes") {
-                setSidebarOpen((o) => !o);
-              } else if (mainView === "terminal") {
-                setTerminalSidebarOpen((o) => !o);
-              }
-            }}
+            onToggleSidebar={toggleSidebar}
             onCycleEditorMode={cycleEditorMode}
           />
         </Suspense>
@@ -2374,6 +2501,29 @@ export function App() {
               setMainView("sync");
             }}
             onDismiss={() => setConflictModalOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {pendingCloseSession && (
+        <Suspense fallback={null}>
+          <TerminalRemoveConfirmModal
+            title="Close terminal session?"
+            description="This session is still running. Closing it will stop all running commands in its terminals."
+            targetName={pendingCloseSession.name}
+            targetDetail={
+              pendingCloseSession.root ||
+              pendingCloseSession.panes.map((p) => p.cwd).filter(Boolean).join(" · ") ||
+              "Running terminal"
+            }
+            targetIcon={<SquareTerminal size={15} />}
+            confirmLabel="Stop & close"
+            onCancel={() => setPendingCloseSession(null)}
+            onConfirm={() => {
+              const target = pendingCloseSession;
+              setPendingCloseSession(null);
+              performCloseTerminalSession(target);
+            }}
           />
         </Suspense>
       )}

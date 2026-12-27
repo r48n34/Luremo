@@ -350,7 +350,7 @@ pub async fn copy_pinned_screenshot(
         let img = image::load_from_memory(&bytes)
             .map_err(|e| format!("Could not decode pinned image: {e}"))?
             .into_rgba8();
-        copy_rgba_to_clipboard(&img)
+        copy_rgba_to_clipboard(window.app_handle(), &img)
     })
     .await
     .map_err(|_| "Copy pinned screenshot task failed.".to_string())?

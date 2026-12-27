@@ -63,7 +63,6 @@ import type {
   PillAiUsageSummary,
   PillConfig,
   PillNoticeEvent,
-  PillWeatherSnapshot,
   ProjectFileEntry,
   ProjectFilePreview,
   ProjectGitBlameLine,
@@ -153,21 +152,10 @@ export const api = {
   resetPillPosition: () => invoke<PillConfig>("reset_pill_position"),
   snapPillPosition: (dock: import("../types").PillDockPreset) =>
     invoke<PillConfig>("snap_pill_position", { dock }),
-  getPillPanelPlacement: (
-    panelHeight: number,
-    panelWidth?: number,
-    orientation?: import("../types").PillOrientation,
-  ) =>
-    invoke<import("../types").PillPanelPlacement>("get_pill_panel_placement", {
-      panelHeight,
-      panelWidth: panelWidth ?? null,
-      orientation: orientation ?? null,
-    }),
-  resizePillWindow: (
-    width: number,
-    height: number,
-    anchor: "top" | "bottom" | "left" | "right" | "center" = "center",
-  ) => invoke<void>("resize_pill_window", { width, height, anchor }),
+  setPillPanelVisible: (visible: boolean, vertical: boolean) =>
+    invoke<void>("set_pill_panel_visible", { visible, vertical }),
+  resizePillWindow: (width: number, height: number) =>
+    invoke<void>("resize_pill_window", { width, height }),
   dragPillWindow: (offsetX: number, offsetY: number, width?: number, height?: number) =>
     invoke<void>("drag_pill_window", {
       offsetX,
@@ -180,8 +168,6 @@ export const api = {
       offsetX: offsetX ?? null,
       offsetY: offsetY ?? null,
     }),
-  getPillWeather: () => invoke<PillWeatherSnapshot>("get_pill_weather"),
-  refreshPillWeather: () => invoke<PillWeatherSnapshot>("refresh_pill_weather"),
   getPillMedia: () => invoke<import("../types").PillMediaSnapshot>("get_pill_media"),
   pillMediaControl: (action: import("../types").PillMediaControlAction) =>
     invoke<import("../types").PillMediaSnapshot>("pill_media_control", { action }),
@@ -193,10 +179,7 @@ export const api = {
       artist,
       durationMs,
     }),
-  setPillMediaPrefs: (prefs: {
-    mediaLyricsEnabled?: boolean;
-    islandLyricsEnabled?: boolean;
-  }) =>
+  setPillMediaPrefs: (prefs: { mediaLyricsEnabled?: boolean; islandLyricsEnabled?: boolean }) =>
     invoke<PillConfig>("set_pill_media_prefs", {
       mediaLyricsEnabled: prefs.mediaLyricsEnabled ?? null,
       islandLyricsEnabled: prefs.islandLyricsEnabled ?? null,
@@ -218,7 +201,7 @@ export const api = {
   saveAppBackgroundImageBytes: (fileName: string, dataBase64: string) =>
     invoke<AppBackgroundImage>("save_app_background_image_bytes", { fileName, dataBase64 }),
   clearAppBackgroundImage: () => invoke<void>("clear_app_background_image"),
-  setWindowOpacity: (opacity: number) => invoke<number>("set_window_opacity", { opacity }),
+  setWindowGlass: (enabled: boolean) => invoke<void>("set_window_glass", { enabled }),
 
   // Read-only Project File Browser & .env Diff
   listProjectDir: (root: string, relDir: string, includeIgnored = false) =>
@@ -368,7 +351,8 @@ export const api = {
     invoke<void>("api_client_set_env_secret", { envId, varId, value }),
   apiClientListEnvSecretIds: (envId: string, varIds: string[]) =>
     invoke<string[]>("api_client_list_env_secret_ids", { envId, varIds }),
-  apiClientSend: (request: ApiSendRequest) => invoke<ApiSendResponse>("api_client_send", { request }),
+  apiClientSend: (request: ApiSendRequest) =>
+    invoke<ApiSendResponse>("api_client_send", { request }),
   apiClientCancel: (requestId: string) => invoke<boolean>("api_client_cancel", { requestId }),
   apiClientSaveResponse: (outputPath: string, content: string) =>
     invoke<void>("api_client_save_response", { outputPath, content }),

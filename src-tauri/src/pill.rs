@@ -2,10 +2,9 @@ use crate::desktop::Monitor;
 use crate::models::{
     PillAiUsageSummary, PillConfig, PillDockPreset, PillLyricsResult, PillMediaSnapshot,
     PillNoticeEvent, PillPanelBookmarkSummary, PillPanelNoteSummary, PillPanelSectionId,
-    PillPanelSnapshot, PillWeatherSnapshot, VaultEntry,
+    PillPanelSnapshot, VaultEntry,
 };
 use crate::now_playing::NowPlayingState;
-use crate::weather::WeatherState;
 use crate::AppState;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,9 +28,7 @@ const MAX_PILL_HEIGHT: f64 = 760.0;
 struct PillLoopFlags {
     enabled: bool,
     needs_stats: bool,
-    needs_weather: bool,
     needs_media: bool,
-    weather_city: String,
 }
 
 impl PillLoopFlags {
@@ -39,10 +36,7 @@ impl PillLoopFlags {
         Self {
             enabled: config.enabled,
             needs_stats: needs_stats(config),
-            needs_weather: config.items.weather
-                || config.panel_sections.contains(&PillPanelSectionId::Monitor),
             needs_media: needs_media(config),
-            weather_city: config.weather_city.clone(),
         }
     }
 }
@@ -144,17 +138,7 @@ pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), Str
     runtime.wake_loops.notify_waiters();
 
     if config.enabled {
-        let existed = app.get_webview_window(PILL_LABEL).is_some();
         open_pill_window(app, config)?;
-        if existed && config.items.weather {
-            let app_clone = app.clone();
-            let city = config.weather_city.clone();
-            tauri::async_runtime::spawn(async move {
-                let weather_state = app_clone.state::<WeatherState>();
-                let snap = weather_state.fetch(&city, false).await;
-                let _ = app_clone.emit_to(PILL_LABEL, "pill-weather", snap);
-            });
-        }
     } else {
         close_pill_window(app);
     }
@@ -171,6 +155,53 @@ fn needs_stats(config: &PillConfig) -> bool {
         || items.storage
         || items.uptime
         || config.panel_sections.contains(&PillPanelSectionId::Monitor)
+}
+
+pub mod panel;
+
+fn create_window(
+    app: &AppHandle,
+    label: &str,
+    width: f64,
+    height: f64,
+) -> Result<WebviewWindow, String> {
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title(if label == PILL_LABEL {
+            "Luremo Pill"
+        } else {
+            "Luremo Pill Panel"
+        })
+        .inner_size(width, height)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .focused(false)
+        .visible(false)
+        .initialization_script(format!(r#"window.__RBOX_WINDOW__ = "{label}";"#));
+
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("Failed to create desktop pill window: {e}"))?;
+
+    #[cfg(windows)]
+    apply_tool_window_styles(app, &win);
+
+    Ok(win)
 }
 
 pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
@@ -195,38 +226,11 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
     }
     let _open_guard = OpenGuard(&runtime.opening);
 
-    let mut builder =
-        WebviewWindowBuilder::new(app, PILL_LABEL, WebviewUrl::App("index.html".into()))
-            .title("Luremo Pill")
-            .inner_size(DEFAULT_PILL_WIDTH, DEFAULT_PILL_HEIGHT)
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .maximizable(false)
-            .minimizable(false)
-            .focused(false)
-            .visible(false)
-            .initialization_script(r#"window.__RBOX_WINDOW__ = "pill";"#);
-
-    if let Some(args) = app
-        .config()
-        .app
-        .windows
-        .first()
-        .and_then(|w| w.additional_browser_args.as_deref())
-    {
-        builder = builder.additional_browser_args(args);
+    let win = create_window(app, PILL_LABEL, DEFAULT_PILL_WIDTH, DEFAULT_PILL_HEIGHT)?;
+    if let Err(err) = create_window(app, panel::LABEL, panel::SIZE, panel::SIZE) {
+        let _ = win.destroy();
+        return Err(err);
     }
-
-    let win = builder
-        .build()
-        .map_err(|e| format!("Failed to create desktop pill window: {e}"))?;
-
-    #[cfg(windows)]
-    apply_tool_window_styles(app, &win);
 
     runtime.set_locked(config.locked);
     runtime.suppress_move_events(Duration::from_millis(600));
@@ -273,36 +277,6 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                 _ = wake_for_stats.notified() => {}
-            }
-        }
-    });
-
-    let app_for_weather = app.clone();
-    let wake_for_weather = Arc::clone(&wake);
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let rt = app_for_weather.state::<PillRuntime>();
-            if rt.loop_gen.load(Ordering::SeqCst) != gen {
-                break;
-            }
-            let flags = rt.loop_flags();
-            if flags.enabled && flags.needs_weather {
-                let snap = app_for_weather
-                    .state::<WeatherState>()
-                    .fetch(&flags.weather_city, false)
-                    .await;
-                if app_for_weather
-                    .state::<PillRuntime>()
-                    .loop_gen
-                    .load(Ordering::SeqCst)
-                    == gen
-                {
-                    let _ = app_for_weather.emit_to(PILL_LABEL, "pill-weather", snap);
-                }
-            }
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(15 * 60)) => {}
-                _ = wake_for_weather.notified() => {}
             }
         }
     });
@@ -391,6 +365,9 @@ pub fn close_pill_window(app: &AppHandle) {
     let runtime = app.state::<PillRuntime>();
     runtime.stop_all();
     runtime.set_anchored_dock(None);
+    if let Some(panel) = app.get_webview_window(panel::LABEL) {
+        let _ = panel.destroy();
+    }
     if let Some(win) = app.get_webview_window(PILL_LABEL) {
         let _ = win.destroy();
     }
@@ -806,15 +783,6 @@ pub async fn save_pill_config(
     apply_pill_config(&app, &saved)?;
     let _ = app.emit("pill-config-updated", &saved);
 
-    if saved.enabled && saved.items.weather && prev.weather_city != saved.weather_city {
-        let app_clone = app.clone();
-        let city = saved.weather_city.clone();
-        tauri::async_runtime::spawn(async move {
-            let snap = app_clone.state::<WeatherState>().fetch(&city, true).await;
-            let _ = app_clone.emit_to(PILL_LABEL, "pill-weather", snap);
-        });
-    }
-
     Ok(saved)
 }
 
@@ -838,76 +806,11 @@ pub fn snap_pill_position(
 }
 
 #[tauri::command]
-pub fn get_pill_panel_placement(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    panel_height: f64,
-    panel_width: Option<f64>,
-    orientation: Option<String>,
-) -> Result<String, String> {
-    crate::require_pill_window(&window)?;
-    let is_vertical = orientation.as_deref() == Some("vertical");
-    let Some(win) = app.get_webview_window(PILL_LABEL) else {
-        return Ok(if is_vertical { "left" } else { "above" }.to_string());
-    };
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let needed_h_px = (panel_height.max(180.0) * scale).round() as i32;
-    let needed_w_px = (panel_width.unwrap_or(340.0).max(240.0) * scale).round() as i32;
-    let Ok(pos) = win.outer_position() else {
-        return Ok(if is_vertical { "left" } else { "above" }.to_string());
-    };
-    let size = win.outer_size().unwrap_or(PhysicalSize::new(0, 0));
-    let center_x = pos.x + size.width as i32 / 2;
-    let center_y = pos.y + size.height as i32 / 2;
-
-    let active_mon = app.available_monitors().ok().and_then(|monitors| {
-        monitors.into_iter().find(|m| {
-            let mp = m.position();
-            let ms = m.size();
-            center_x >= mp.x
-                && center_x <= mp.x + ms.width as i32
-                && center_y >= mp.y
-                && center_y <= mp.y + ms.height as i32
-        })
-    });
-
-    if is_vertical {
-        if let Some(mon) = active_mon {
-            let mp = mon.position();
-            let ms = mon.size();
-            let space_left = pos.x - mp.x;
-            let space_right = (mp.x + ms.width as i32) - (pos.x + size.width as i32);
-            if space_left >= needed_w_px || space_left >= space_right {
-                return Ok("left".to_string());
-            }
-            return Ok("right".to_string());
-        }
-        return Ok(if pos.x >= needed_w_px {
-            "left"
-        } else {
-            "right"
-        }
-        .to_string());
-    }
-
-    if let Some(mon) = active_mon {
-        let space_above = pos.y - mon.position().y;
-        if space_above < needed_h_px {
-            return Ok("below".to_string());
-        }
-    } else if pos.y < needed_h_px {
-        return Ok("below".to_string());
-    }
-    Ok("above".to_string())
-}
-
-#[tauri::command]
 pub fn resize_pill_window(
     window: tauri::WebviewWindow,
     app: AppHandle,
     width: f64,
     height: f64,
-    anchor: Option<String>,
 ) -> Result<(), String> {
     crate::require_pill_window(&window)?;
     let Some(win) = app.get_webview_window(PILL_LABEL) else {
@@ -935,50 +838,15 @@ pub fn resize_pill_window(
 
     let anchored_dock = runtime.anchored_dock();
     let current_pos = win.outer_position().ok();
-    let anchor_mode = anchor.as_deref().unwrap_or("center");
 
     if let Some(pos) = current_pos {
-        let (mut next_x, mut next_y) = if anchor_mode == "center" {
-            if let Some(dock) = anchored_dock {
-                if let Some((dx, dy)) =
-                    dock_pill_position(&app, dock, target_w as i32, target_h as i32)
-                {
-                    (dx, dy)
-                } else {
-                    (pos.x, pos.y)
-                }
-            } else {
-                (pos.x, pos.y + (current.height as i32 - target_h as i32) / 2)
-            }
+        let (mut next_x, mut next_y) = if let Some(dock) = anchored_dock {
+            dock_pill_position(&app, dock, target_w as i32, target_h as i32)
+                .unwrap_or((pos.x, pos.y))
         } else {
-            // When expanding or collapsing the hover panel, keep the pill's own edge anchored
-            // so the panel opens cleanly away from the pill rather than shifting over the taskbar.
-            let nx = match (anchor_mode, anchored_dock) {
-                ("right", _) => pos.x + (current.width as i32 - target_w as i32),
-                ("left", _) => pos.x,
-                (
-                    _,
-                    Some(
-                        PillDockPreset::Taskbar
-                        | PillDockPreset::TopRight
-                        | PillDockPreset::MiddleRight
-                        | PillDockPreset::BottomRight,
-                    ),
-                ) => pos.x + (current.width as i32 - target_w as i32),
-                (_, Some(PillDockPreset::TopCenter | PillDockPreset::BottomCenter)) => {
-                    pos.x + (current.width as i32 - target_w as i32) / 2
-                }
-                _ => pos.x,
-            };
-            let ny = match anchor_mode {
-                "bottom" => pos.y + (current.height as i32 - target_h as i32),
-                "top" => pos.y,
-                _ => pos.y + (current.height as i32 - target_h as i32) / 2,
-            };
-            (nx, ny)
+            (pos.x, pos.y + (current.height as i32 - target_h as i32) / 2)
         };
 
-        // Keep expanded hover panels inside the active monitor horizontally/vertically
         if let Ok(monitors) = app.available_monitors() {
             let cx = pos.x + current.width as i32 / 2;
             let cy = pos.y + current.height as i32 / 2;
@@ -1153,44 +1021,6 @@ pub async fn set_pill_media_prefs(
     } else {
         state.storage.get_pill_config().map_err(|e| e.to_string())
     }
-}
-
-#[tauri::command]
-pub async fn get_pill_weather(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    state: State<'_, AppState>,
-    weather_state: State<'_, WeatherState>,
-) -> Result<PillWeatherSnapshot, String> {
-    crate::require_main_or_pill_window(&window)?;
-    let storage = state.storage.clone();
-    let cfg = tauri::async_runtime::spawn_blocking(move || {
-        storage.get_pill_config().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "Failed reading pill config".to_string())??;
-    let snap = weather_state.fetch(&cfg.weather_city, false).await;
-    let _ = app.emit_to(PILL_LABEL, "pill-weather", &snap);
-    Ok(snap)
-}
-
-#[tauri::command]
-pub async fn refresh_pill_weather(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    state: State<'_, AppState>,
-    weather_state: State<'_, WeatherState>,
-) -> Result<PillWeatherSnapshot, String> {
-    crate::require_main_window(&window)?;
-    let storage = state.storage.clone();
-    let cfg = tauri::async_runtime::spawn_blocking(move || {
-        storage.get_pill_config().map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "Failed reading pill config".to_string())??;
-    let snap = weather_state.fetch(&cfg.weather_city, true).await;
-    let _ = app.emit_to(PILL_LABEL, "pill-weather", &snap);
-    Ok(snap)
 }
 
 #[tauri::command]

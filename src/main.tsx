@@ -4,6 +4,10 @@ import "./styles/affect-tokens.css";
 import "./styles/app.css";
 import "./styles/tools.css";
 
+// Suppress the WebView menu even while a window is loading. Component and
+// document handlers get first refusal as the event bubbles up to window.
+window.addEventListener("contextmenu", (event) => event.preventDefault());
+
 class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
@@ -40,6 +44,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { error: Error
 const injectedWindow = (window as { __RBOX_WINDOW__?: string }).__RBOX_WINDOW__;
 const queryParams = new URLSearchParams(window.location.search);
 const queryWindow = queryParams.get("window");
+const isPillPanel = injectedWindow === "pill-panel";
 const isPillWindow = injectedWindow === "pill" || queryWindow === "pill";
 const isScratchpadWindow = injectedWindow === "scratchpad" || queryWindow === "scratchpad";
 const isEditorWindow = injectedWindow === "editor" || queryWindow === "editor";
@@ -52,7 +57,7 @@ const editorRoot = injectedEditorRoot || queryEditorRoot || "";
 const injectedPinId = (window as { __RBOX_PIN_ID__?: string }).__RBOX_PIN_ID__;
 const pinId = injectedPinId || queryParams.get("pinId") || "";
 
-if (isPillWindow) {
+if (isPillWindow || isPillPanel) {
   document.documentElement.classList.add("is-pill-window");
 }
 if (isPinWindow || isScreenshotToastWindow) {
@@ -66,6 +71,10 @@ const detachedNotePath = injectedNote || queryNote || null;
 // Resolve only this window's module before the first React commit. Mounting an
 // empty Suspense boundary here can delay the first useful frame.
 async function loadWindow() {
+  if (isPillPanel) {
+    const { PillPanelWindow } = await import("./components/Pill/PillPanelWindow");
+    return <PillPanelWindow />;
+  }
   if (isPillWindow) {
     const { DesktopPill } = await import("./components/Pill/DesktopPill");
     return <DesktopPill />;

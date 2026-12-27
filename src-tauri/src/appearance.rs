@@ -10,7 +10,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, State};
+use tauri::State;
 
 static BG_STORE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -20,9 +20,6 @@ const MAX_GIF_BYTES: usize = 8 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 2560;
 const MAX_DECODE_DIMENSION: u32 = 16384;
 const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
-
-pub const MIN_WINDOW_OPACITY: f64 = 0.45;
-pub const MAX_WINDOW_OPACITY: f64 = 1.0;
 
 const META_FILE: &str = "app-background.json";
 const STORED_PREFIX: &str = "app-background.";
@@ -56,13 +53,6 @@ fn require_appearance_window(window: &tauri::WebviewWindow) -> Result<(), String
     } else {
         Err("Command is not permitted from this window.".to_string())
     }
-}
-
-pub(crate) fn clamp_window_opacity(opacity: f64) -> Result<f64, String> {
-    if !opacity.is_finite() {
-        return Err("Invalid window opacity value.".to_string());
-    }
-    Ok(opacity.clamp(MIN_WINDOW_OPACITY, MAX_WINDOW_OPACITY))
 }
 
 fn sanitize_file_name(raw: &str) -> String {
@@ -332,66 +322,6 @@ pub(crate) fn clear_stored_background(meta_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn apply_win_opacity(app: &tauri::AppHandle, win: &tauri::WebviewWindow, opacity: f64) {
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos,
-        GWL_EXSTYLE, LWA_ALPHA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, WS_EX_LAYERED,
-    };
-
-    let alpha = (opacity * 255.0).round().clamp(115.0, 255.0) as u8;
-    if let Ok(raw_hwnd) = win.hwnd() {
-        let hwnd_val = raw_hwnd.0 as usize;
-        let _ = app.run_on_main_thread(move || {
-            let hwnd = hwnd_val as HWND;
-            let layered = WS_EX_LAYERED as isize;
-            unsafe {
-                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let has_layered = (ex_style & layered) != 0;
-                if alpha == 255 {
-                    if has_layered {
-                        SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style & !layered);
-                        SetWindowPos(
-                            hwnd,
-                            std::ptr::null_mut(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_FRAMECHANGED
-                                | SWP_NOMOVE
-                                | SWP_NOSIZE
-                                | SWP_NOZORDER
-                                | SWP_NOACTIVATE,
-                        );
-                    }
-                } else {
-                    if !has_layered {
-                        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | layered);
-                        SetWindowPos(
-                            hwnd,
-                            std::ptr::null_mut(),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_FRAMECHANGED
-                                | SWP_NOMOVE
-                                | SWP_NOSIZE
-                                | SWP_NOZORDER
-                                | SWP_NOACTIVATE,
-                        );
-                    }
-                    SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
-                }
-            }
-        });
-    }
-}
-
 #[tauri::command]
 pub async fn get_app_background_image(
     window: tauri::WebviewWindow,
@@ -480,28 +410,24 @@ pub async fn clear_app_background_image(
 }
 
 #[tauri::command]
-pub fn set_window_opacity(
-    window: tauri::WebviewWindow,
-    app: tauri::AppHandle,
-    opacity: f64,
-) -> Result<f64, String> {
+pub fn set_window_glass(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
     require_appearance_window(&window)?;
-    let clamped = clamp_window_opacity(opacity)?;
-
     #[cfg(windows)]
-    apply_win_opacity(&app, &window, clamped);
+    {
+        use tauri::window::{Color, Effect, EffectsBuilder};
 
-    if window.label() == "main" {
-        for (label, other) in app.webview_windows() {
-            if label.starts_with("note-") || label.starts_with("editor-") {
-                #[cfg(windows)]
-                apply_win_opacity(&app, &other, clamped);
-                let _ = other.emit("rbox-opacity-updated", clamped);
-            }
-        }
+        // Windows blurs the desktop. The webview paints the theme tint above it.
+        let effects = enabled.then(|| {
+            EffectsBuilder::new()
+                .effect(Effect::Acrylic)
+                .color(Color(0, 0, 0, 1))
+                .build()
+        });
+        window.set_effects(effects).map_err(|e| e.to_string())?;
     }
-
-    Ok(clamped)
+    #[cfg(not(windows))]
+    let _ = enabled;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -518,17 +444,6 @@ mod tests {
             .write_image(img.as_raw(), width, height, ColorType::Rgba8.into())
             .expect("encode png");
         out
-    }
-
-    #[test]
-    fn clamp_opacity_enforces_bounds_and_rejects_non_finite() {
-        assert_eq!(clamp_window_opacity(0.1).unwrap(), MIN_WINDOW_OPACITY);
-        assert_eq!(clamp_window_opacity(0.45).unwrap(), 0.45);
-        assert_eq!(clamp_window_opacity(0.82).unwrap(), 0.82);
-        assert_eq!(clamp_window_opacity(1.5).unwrap(), MAX_WINDOW_OPACITY);
-        assert!(clamp_window_opacity(f64::NAN).is_err());
-        assert!(clamp_window_opacity(f64::INFINITY).is_err());
-        assert!(clamp_window_opacity(f64::NEG_INFINITY).is_err());
     }
 
     #[test]

@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes } from "../../lib/mediaTools";
 import { api, isSafeHttpUrl } from "../../lib/tauri";
+import { AppContextMenu } from "../Layout/AppContextMenu";
 import type { QrDecodedItem, ScreenshotToastPayload, ThemeMode } from "../../types";
 
 export function ScreenshotToastWindow() {
@@ -177,23 +178,33 @@ export function ScreenshotToastWindow() {
       .finally(() => setScanningQr(false));
   };
 
+  const openHistory = () => {
+    void api
+      .openScreenshotInHistory(item.id)
+      .then(() => dismiss(payload.seq))
+      .catch((err) => showStatus(String(err)));
+  };
+
   return (
     <div
       className="ss-toast-shell"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
+      <AppContextMenu
+        key={payload.seq}
+        actions={[
+          { label: "Open in history", icon: ImageIcon, run: openHistory },
+          { label: "Scan QR code", icon: QrCode, run: handleScanQr },
+          { label: "Dismiss", icon: X, run: () => dismiss(payload.seq) },
+        ]}
+      />
       <div className="ss-toast-card" role="status" aria-label="Screenshot captured">
         <button
           type="button"
           className="ss-toast-thumb"
           title="Open in Screenshots history"
-          onClick={() => {
-            void api
-              .openScreenshotInHistory(item.id)
-              .then(() => dismiss(payload.seq))
-              .catch((err) => showStatus(String(err)));
-          }}
+          onClick={openHistory}
         >
           {thumbnailDataUrl ? (
             <img src={thumbnailDataUrl} alt={item.fileName} />

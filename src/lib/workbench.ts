@@ -455,7 +455,8 @@ export function createRootGroup(
   id = crypto.randomUUID(),
 ): { groups: RootGroup[]; group: RootGroup | null } {
   const name = rawName.trim();
-  if (!name || hasRootGroupName(groups, name)) return { groups: groups as RootGroup[], group: null };
+  if (!name || hasRootGroupName(groups, name))
+    return { groups: groups as RootGroup[], group: null };
   const group: RootGroup = { id, name };
   return { groups: [...groups, group], group };
 }
@@ -1143,12 +1144,7 @@ export function useWorkbench(
         const fromPinned = isRootPinned(pinned, fromPath);
         const toPinned = isRootPinned(pinned, toPath);
         if (fromPinned !== toPinned) return prev;
-        return reorderProjectRoots(
-          sortRootsPinnedFirst(prev, pinned),
-          fromPath,
-          toPath,
-          position,
-        );
+        return reorderProjectRoots(sortRootsPinnedFirst(prev, pinned), fromPath, toPath, position);
       });
     },
     [],
@@ -1167,9 +1163,11 @@ export function useWorkbench(
   }, []);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState("");
+  const activeTerminal = useRef<{ focus(): void } | null>(null);
   const activeJobId = sessions.find((s) => s.id === active)?.jobId;
   const showOutput = (id: string) => {
-    setActive(id);
+    if (id === active) activeTerminal.current?.focus();
+    else setActive(id);
     select("terminal");
   };
   const running = useRef(new Set<string>());
@@ -1365,6 +1363,7 @@ export function useWorkbench(
     setSessions,
     active,
     setActive,
+    activeTerminal,
     finish,
     showOutput,
   };
@@ -1374,6 +1373,20 @@ export function isTerminalCopyShortcut(
 ): boolean {
   if (e.altKey || e.isComposing || e.key.toLowerCase() !== "c") return false;
   return (e.ctrlKey && e.shiftKey && !e.metaKey) || (e.metaKey && !e.ctrlKey && !e.shiftKey);
+}
+
+export function isTerminalPasteShortcut(
+  e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "key" | "isComposing">,
+): boolean {
+  if (e.altKey || e.isComposing || e.key.toLowerCase() !== "v") return false;
+  return (e.ctrlKey && !e.metaKey) || (e.metaKey && !e.ctrlKey && !e.shiftKey);
+}
+
+export function isTerminalInterruptShortcut(
+  e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "key" | "code">,
+): boolean {
+  if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return false;
+  return e.key.toLowerCase() === "c" || e.code === "KeyC";
 }
 
 export interface TerminalUrlMatch {

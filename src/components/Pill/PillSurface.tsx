@@ -6,28 +6,14 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import {
-  Cloud,
-  CloudFog,
-  CloudLightning,
-  CloudMoon,
-  CloudRain,
-  CloudSnow,
-  CloudSun,
-  Moon,
-  Music2,
-  Sun,
-} from "lucide-react";
+import { Music2 } from "lucide-react";
 import {
   buildOrderedPillSlots,
   busiestDiskPercent,
   formatPillSpeed,
-  formatPillTemp,
   formatPillTime,
   formatPillUptime,
   loadPulseLevel,
-  weatherKindFromWmo,
-  type WeatherIconKind,
 } from "../../lib/pill";
 import type { MachineStats } from "../../lib/preferences";
 import type {
@@ -36,37 +22,11 @@ import type {
   PillItemId,
   PillMediaSnapshot,
   PillNoticeEvent,
-  PillWeatherSnapshot,
 } from "../../types";
-
-export function WeatherGlyph({ kind, size = 16 }: { kind: WeatherIconKind; size?: number }) {
-  const props = { size, strokeWidth: 2, "aria-hidden": true as const };
-  switch (kind) {
-    case "clear-day":
-      return <Sun {...props} />;
-    case "clear-night":
-      return <Moon {...props} />;
-    case "partly-cloudy-day":
-      return <CloudSun {...props} />;
-    case "partly-cloudy-night":
-      return <CloudMoon {...props} />;
-    case "fog":
-      return <CloudFog {...props} />;
-    case "rain":
-      return <CloudRain {...props} />;
-    case "snow":
-      return <CloudSnow {...props} />;
-    case "storm":
-      return <CloudLightning {...props} />;
-    default:
-      return <Cloud {...props} />;
-  }
-}
 
 export interface PillSurfaceProps {
   config: PillConfig;
   stats: MachineStats | null;
-  weather: PillWeatherSnapshot | null;
   usage: PillAiUsageSummary | null;
   media?: PillMediaSnapshot | null;
   activeLyric?: string | null;
@@ -78,7 +38,6 @@ export interface PillSurfaceProps {
   onPointerUp?: (e: PointerEvent<HTMLDivElement>) => void;
   onPointerCancel?: (e: PointerEvent<HTMLDivElement>) => void;
   onLostPointerCapture?: (e: PointerEvent<HTMLDivElement>) => void;
-  onContextMenu?: (e: MouseEvent<HTMLDivElement>) => void;
   onDoubleClick?: () => void;
   onNoticeClick?: (notice: PillNoticeEvent) => void;
   onAiDoubleClick?: (e: MouseEvent) => void;
@@ -95,7 +54,6 @@ export function pillStageStyleVars(config: PillConfig, stats: MachineStats | nul
 export function PillSurface({
   config,
   stats,
-  weather,
   usage,
   media = null,
   activeLyric = null,
@@ -107,7 +65,6 @@ export function PillSurface({
   onPointerUp,
   onPointerCancel,
   onLostPointerCapture,
-  onContextMenu,
   onDoubleClick,
   onNoticeClick,
   onAiDoubleClick,
@@ -115,14 +72,6 @@ export function PillSurface({
 }: PillSurfaceProps) {
   const ramPct = stats && stats.total > 0 ? Math.round((stats.used / stats.total) * 100) : null;
   const diskPct = busiestDiskPercent(stats);
-  const weatherMeta = weather
-    ? weatherKindFromWmo(weather.weatherCode, weather.isDay)
-    : { kind: "unknown" as WeatherIconKind, label: "Loading weather" };
-  const weatherTooltip = weather
-    ? weather.error
-      ? `${weather.location}: ${weather.error}`
-      : `${weather.location} · ${weatherMeta.label} (${formatPillTemp(weather.tempC, config.tempUnit)})`
-    : "Loading weather…";
 
   const iconSize = config.size === "compact" ? 14 : config.size === "large" ? 18 : 16;
   const slots = buildOrderedPillSlots(config.items, config.itemOrder);
@@ -209,19 +158,6 @@ export function PillSurface({
     switch (id) {
       case "clock":
         return <span className="pill-clock">{formatPillTime(now, config.use24Hour)}</span>;
-      case "weather":
-        return (
-          <span className="pill-weather" title={weatherTooltip}>
-            <span className={`pill-weather-icon is-${weatherMeta.kind}`}>
-              <WeatherGlyph kind={weatherMeta.kind} size={iconSize} />
-            </span>
-            <span className="pill-weather-temp">
-              {weather && weather.weatherCode >= 0
-                ? formatPillTemp(weather.tempC, config.tempUnit)
-                : "—°"}
-            </span>
-          </span>
-        );
       case "cpu":
       case "gpu":
       case "memory":
@@ -371,7 +307,6 @@ export function PillSurface({
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
         onLostPointerCapture={onLostPointerCapture}
-        onContextMenu={onContextMenu}
         onDoubleClick={onDoubleClick}
       >
         <span className="pill-bg-layer" aria-hidden="true" />

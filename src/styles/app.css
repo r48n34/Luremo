@@ -88,7 +88,7 @@ select:focus-visible {
   height: 38px;
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(180px, 460px) minmax(0, 1fr);
+  grid-template-columns: minmax(32px, 1fr) minmax(0, min(38vw, 460px)) minmax(max-content, 1fr);
   align-items: stretch;
   gap: 10px;
   padding: 0 0 0 12px;
@@ -167,30 +167,111 @@ select:focus-visible {
   color: #ffffff;
 }
 
-.top-bar-brand {
-  display: inline-flex;
+.app-menu-trigger {
+  padding: 0;
+}
+
+.app-menu-trigger.top-bar-brand {
+  width: auto;
+  height: 30px;
+  min-width: 0;
+  gap: 8px;
+  padding: 0 4px;
+}
+
+.app-menu-trigger:has(+ .app-menu:popover-open) {
+  background: var(--aui-active);
+  color: var(--aui-ink);
+}
+
+.app-menu.tree-menu {
+  inset: 38px 140px auto auto;
+  margin: 0;
+  width: min(232px, 100vw - 148px);
+  max-height: calc(100vh - 46px);
+  overflow: auto;
+}
+
+.top-bar-left .app-menu {
+  inset: 38px auto auto 12px;
+  width: min(254px, 100vw - 24px);
+}
+
+.top-bar-left .app-menu-heading {
+  padding-bottom: 4px;
+}
+
+.top-bar-left [role="group"]:first-child .app-menu-heading {
+  border: 0;
+  margin-top: 0;
+  padding-top: 3px;
+}
+
+.system-menu-zoom {
+  display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  justify-self: start;
-  height: 28px;
-  padding: 0 8px 0 4px;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  color: var(--aui-ink-secondary);
+}
+
+.system-menu-zoom button {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--aui-border);
   border-radius: var(--aui-radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
+  background: var(--aui-inset);
   cursor: pointer;
-  transition:
-    background var(--aui-dur-fast) var(--aui-ease),
-    border-color var(--aui-dur-fast) var(--aui-ease);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
-.top-bar-brand:hover {
+.system-menu-zoom button:first-of-type {
+  margin-left: auto;
+}
+
+.system-menu-zoom button:hover {
   background: var(--aui-hover);
-  border-color: var(--aui-border);
+  color: var(--aui-ink);
 }
 
-.top-bar-brand:hover .top-bar-name {
-  color: var(--aui-ink);
+.system-menu-zoom button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.app-menu:not(:popover-open) {
+  display: none;
+}
+
+.app-menu .tree-menu-item[aria-current="page"] {
+  color: var(--aui-accent);
+  background: var(--aui-accent-soft);
+}
+
+.app-menu .tree-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+  background: transparent;
+}
+
+.app-menu-check,
+.app-menu .aui-switch {
+  margin-left: auto;
+  pointer-events: none;
+}
+
+.app-menu-heading {
+  border-top: 1px solid var(--aui-border);
+  margin-top: 2px;
+  padding: 7px 8px 2px;
+  color: var(--aui-ink-muted);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .top-bar-mark {
@@ -364,6 +445,13 @@ select:focus-visible {
 @media (max-width: 900px) {
   .top-bar-name,
   .top-search-kbd {
+    display: none;
+  }
+}
+
+@media (max-width: 620px) {
+  .top-usage-provider,
+  .top-usage-value {
     display: none;
   }
 }
@@ -953,6 +1041,44 @@ body.is-note-dragging * {
 .tree-menu-item.danger:hover {
   background: var(--aui-danger-soft);
   color: var(--aui-danger);
+}
+
+.app-context-menu {
+  inset: auto;
+  margin: 0;
+  width: min(240px, 100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  display: block;
+  z-index: 10000;
+  user-select: none;
+  cursor: default;
+}
+
+.app-context-menu [role="group"] + [role="group"] {
+  border-top: 1px solid var(--aui-border);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+
+.app-context-menu .tree-menu-item:focus-visible {
+  background: var(--aui-hover);
+  color: var(--aui-ink);
+  outline-offset: -2px;
+}
+
+.app-menu kbd,
+.app-context-menu kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  color: var(--aui-ink-muted);
+}
+
+.app-context-menu [role="alert"] {
+  padding: 4px 8px;
+  color: var(--aui-danger);
+  font-size: 12px;
 }
 
 .tree-inline-form {
@@ -3058,13 +3184,6 @@ body.is-note-dragging * {
   opacity: 0.45;
   cursor: not-allowed;
 }
-.pill-weather-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .pill-preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
@@ -5173,13 +5292,42 @@ body.is-note-dragging * {
   }
 }
 
+/* Paint one tinted canvas over the native blur. Keep foreground content opaque. */
+html[data-glass],
+html[data-glass] body,
+html[data-glass] #root,
+html[data-glass] :is(.detached-shell, .ce-shell, .ce-pane, .ce-code-scroll, .ce-breadcrumb),
+html[data-glass] .ce-edit-host :is(.cm-editor, .cm-gutters) {
+  background: transparent;
+}
+
+html[data-glass] {
+  color-scheme: normal;
+}
+
+html[data-glass][data-theme="dark"] body {
+  color-scheme: dark;
+}
+
+html[data-glass][data-theme="light"] body {
+  color-scheme: light;
+}
+
+html[data-glass]:not([data-has-backdrop="true"]) #root {
+  background: color-mix(in srgb, var(--aui-canvas) calc(var(--app-opacity) * 100%), transparent);
+}
+
+html[data-glass] .app-backdrop {
+  opacity: var(--app-opacity);
+}
+
 /* Glass/translucent surface layering when a backdrop is active */
-html[data-has-backdrop="true"] .app-shell,
-html[data-has-backdrop="true"] .main-pane,
-html[data-has-backdrop="true"] .settings-shell,
-html[data-has-backdrop="true"] .panel-scroll,
-html[data-has-backdrop="true"] .editor-highlight,
-html[data-has-backdrop="true"] .editor-textarea:not(.has-highlight) {
+html:is([data-has-backdrop="true"], [data-glass]) .app-shell,
+html:is([data-has-backdrop="true"], [data-glass]) .main-pane,
+html:is([data-has-backdrop="true"], [data-glass]) .settings-shell,
+html:is([data-has-backdrop="true"], [data-glass]) .panel-scroll,
+html:is([data-has-backdrop="true"], [data-glass]) .editor-highlight,
+html:is([data-has-backdrop="true"], [data-glass]) .editor-textarea:not(.has-highlight) {
   background: transparent;
 }
 
@@ -5188,25 +5336,30 @@ html[data-has-backdrop="true"] .editor-preview-pane {
   background: color-mix(in srgb, var(--aui-canvas) 62%, transparent);
 }
 
-html[data-has-backdrop="true"] .top-bar,
-html[data-has-backdrop="true"] .ribbon,
-html[data-has-backdrop="true"] .sidebar,
-html[data-has-backdrop="true"] .status-bar,
-html[data-has-backdrop="true"] .tab-bar,
-html[data-has-backdrop="true"] .editor-toolbar,
-html[data-has-backdrop="true"] .settings-nav,
-html[data-has-backdrop="true"] .editor-panes.is-split .editor-preview-pane {
+html[data-glass] :is(.ce-topbar, .ce-sidebar, .ce-group-tabbar, .detached-header),
+html:is([data-has-backdrop="true"], [data-glass]) .top-bar,
+html:is([data-has-backdrop="true"], [data-glass]) .ribbon,
+html:is([data-has-backdrop="true"], [data-glass]) .sidebar,
+html:is([data-has-backdrop="true"], [data-glass]) .status-bar,
+html:is([data-has-backdrop="true"], [data-glass]) .tab-bar,
+html:is([data-has-backdrop="true"], [data-glass]) .editor-toolbar,
+html:is([data-has-backdrop="true"], [data-glass]) .settings-nav,
+html:is([data-has-backdrop="true"], [data-glass]) .editor-panes.is-split .editor-preview-pane {
   background: color-mix(in srgb, var(--aui-surface) 74%, transparent);
   backdrop-filter: blur(8px);
 }
 
-html[data-has-backdrop="true"] .aui-card {
+html:is([data-has-backdrop="true"], [data-glass]) .aui-card {
   background: color-mix(in srgb, var(--aui-surface) 82%, transparent);
   backdrop-filter: blur(8px);
 }
 
-html[data-has-backdrop="true"] .tab-item.is-active {
+html:is([data-has-backdrop="true"], [data-glass]) .tab-item.is-active {
   background: color-mix(in srgb, var(--aui-canvas) 66%, transparent);
+}
+
+html[data-glass]:not([data-has-backdrop="true"]) :is(.editor-write-pane, .editor-preview-pane) {
+  background: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {

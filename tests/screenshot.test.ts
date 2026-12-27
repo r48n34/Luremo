@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { HOME_TARGETS, RIBBON_ITEMS } from "../src/lib/preferences";
+import { APP_MENU_PAGES, RIBBON_ITEMS } from "../src/lib/preferences";
 import {
   clampLightboxZoom,
   defaultAdditionalFormat,
@@ -24,9 +24,9 @@ import {
 import { createScreenshotSettings } from "../src/lib/screenshotSettings";
 import type { ScreenshotHistoryItem } from "../src/types";
 
-test("screenshot section is registered in ribbon and home targets", () => {
+test("screenshot section is registered in the ribbon and app menu", () => {
   expect(RIBBON_ITEMS.some((item) => item.id === "screenshot")).toBe(true);
-  expect(HOME_TARGETS.some((target) => target.id === "screenshot")).toBe(true);
+  expect(APP_MENU_PAGES.some((target) => target.id === "screenshot")).toBe(true);
 });
 
 test("previewFilenamePattern expands tokens and subfolder patterns without prefix collision", () => {

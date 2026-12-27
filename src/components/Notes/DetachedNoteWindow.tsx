@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Columns2, Eye, FileText, PencilLine } from "lucide-react";
+import { Columns2, Eye, FileText, FolderOpen, PencilLine, Save } from "lucide-react";
+import { AppContextMenu } from "../Layout/AppContextMenu";
 import { NoteEditor } from "./NoteEditor";
 import {
   handleTitleBarDoubleClick,
@@ -31,7 +32,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
   useLook(theme);
   useAppOpacity();
-  const { applyAction: applyZoomAction } = useAppZoom();
+  const { zoom, applyAction: applyZoomAction } = useAppZoom();
 
   const toastTimersRef = useRef<Set<number>>(new Set());
   const revision = useRef(0);
@@ -226,6 +227,27 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
   return (
     <div className="detached-shell">
+      <AppContextMenu
+        zoom={zoom}
+        onZoom={applyZoomAction}
+        actions={
+          tab
+            ? [
+                {
+                  label: "Save note",
+                  icon: Save,
+                  shortcut: "Ctrl+S",
+                  run: () => saves.flush(tab.path),
+                },
+                {
+                  label: "Show in folder",
+                  icon: FolderOpen,
+                  run: () => api.revealNoteInOs(tab.path),
+                },
+              ]
+            : []
+        }
+      />
       <header
         className="detached-header"
         onMouseDown={handleTitleBarMouseDown}

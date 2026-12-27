@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { KeyRound, Pin, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { AiQuotaAlertConfig } from "../../lib/aiAlerts";
 import {
   AI_PROVIDERS,
   filterUsageMetrics,
+  formatUsageMetric,
   getAutoRefreshProviders,
+  isUsageProviderConnected,
   sortProvidersByConnection,
   USAGE_FIELDS,
   type AiProviderId,
@@ -46,10 +48,8 @@ interface ProviderCardProps {
   visibleFields: UsageFieldVisibility;
   isTopBarPinned: boolean;
   onPinTopBar: (provider: AiProviderId) => void;
-  onRefreshProvider?: (provider: AiProviderId) => Promise<void>;
-  onKeyChanged?: (provider: AiProviderId, saved: boolean) => void;
-  onUsageUpdate?: (provider: AiProviderId, metrics: UsageMetric[]) => void;
-  onUsageClear?: (provider: AiProviderId) => void;
+  onRefreshProvider: (provider: AiProviderId) => Promise<void>;
+  onChangeConnection: (provider: AiProviderId, connected: boolean, key?: string) => Promise<void>;
 }
 
 function ProviderCard({
@@ -63,77 +63,57 @@ function ProviderCard({
   isTopBarPinned,
   onPinTopBar,
   onRefreshProvider,
-  onKeyChanged,
-  onUsageUpdate,
-  onUsageClear,
+  onChangeConnection,
 }: ProviderCardProps) {
   const { id: provider, label: title, hint, cli } = item;
-  const [saved, setSaved] = useState(connected);
-  useEffect(() => {
-    setSaved(connected);
-  }, [connected]);
   const [editing, setEditing] = useState(false);
   const [key, setKey] = useState("");
-  const [localData, setLocalData] = useState<UsageMetric[]>(cachedMetrics ?? []);
   const [localError, setLocalError] = useState("");
-  const [localBusy, setLocalBusy] = useState(false);
-  const [localUpdated, setLocalUpdated] = useState("");
+  const [confirming, setConfirming] = useState(false);
 
-  async function refresh(change?: string | null) {
-    setLocalError("");
-    if (change !== undefined) {
-      setLocalBusy(true);
-      try {
-        await invoke("set_usage_key", { provider, key: change });
-        const nextSaved = change !== null;
-        setSaved(nextSaved);
-        onKeyChanged?.(provider, nextSaved);
-        setKey("");
-        setEditing(false);
-        setLocalData([]);
-        setLocalUpdated("");
-        onUsageClear?.(provider);
-        if (!nextSaved) return;
-      } catch (e) {
-        setLocalError(String(e));
-        return;
-      } finally {
-        setLocalBusy(false);
-      }
-    }
-
-    if (onRefreshProvider) {
-      await onRefreshProvider(provider);
-      return;
-    }
-
-    setLocalBusy(true);
+  async function changeConnection(connect: boolean) {
     try {
-      const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
-      setLocalData(metrics);
-      onUsageUpdate?.(provider, metrics);
-      setLocalUpdated(new Date().toLocaleTimeString());
+      if (!connect) {
+        setConfirming(true);
+        const detail = cli
+          ? "Usage checks will stop. Your local CLI will stay signed in."
+          : "This removes the saved API key from this device. You’ll need it to reconnect.";
+        const confirmed = await confirm(`Disconnect ${title}?\n\n${detail}`, {
+          kind: "warning",
+          okLabel: "Disconnect",
+          cancelLabel: "Cancel",
+        });
+        if (!confirmed) return;
+      }
+      setLocalError("");
+      await onChangeConnection(provider, connect, cli || !connect ? undefined : key);
+      setKey("");
+      setEditing(false);
     } catch (e) {
       setLocalError(String(e));
     } finally {
-      setLocalBusy(false);
+      setConfirming(false);
     }
   }
 
-  const ready = cli || saved;
-  const busy = localBusy || Boolean(externalLoading);
-  const sourceMetrics = cachedMetrics ?? localData;
-  const error = externalError !== undefined ? externalError || localError : localError;
-  const updated = externalUpdated || localUpdated;
+  const busy = Boolean(externalLoading);
+  const sourceMetrics = cachedMetrics ?? [];
+  const error = localError || externalError;
   const shownMetrics = filterUsageMetrics(sourceMetrics, visibleFields);
-  const statusText = cli ? "Local CLI" : saved ? "Connected" : "Needs API key";
+  const statusText = connected
+    ? cli
+      ? "Local CLI"
+      : "Connected"
+    : cli
+      ? "Disconnected"
+      : "Needs API key";
 
   return (
     <article className={`usage-card ${isTopBarPinned ? "is-pinned" : ""}`}>
       <div className="usage-card-head">
         <div className="usage-card-identity">
           <h2 className="usage-card-title">{title}</h2>
-          <span className={`usage-card-status ${ready ? "is-ready" : ""}`}>
+          <span className={`usage-card-status ${connected ? "is-ready" : ""}`}>
             {statusText}
             {isTopBarPinned ? " · Shown in top bar" : ""}
           </span>
@@ -153,7 +133,7 @@ function ProviderCard({
             <Pin size={14} />
           </button>
 
-          {!cli && saved && (
+          {!cli && connected && (
             <button
               type="button"
               className="aui-icon-btn"
@@ -169,12 +149,15 @@ function ProviderCard({
             </button>
           )}
 
-          {ready ? (
+          {connected ? (
             <button
               type="button"
               className="aui-btn aui-btn-sm"
               disabled={busy}
-              onClick={() => void refresh()}
+              onClick={() => {
+                setLocalError("");
+                void onRefreshProvider(provider);
+              }}
             >
               <RefreshCw size={13} className={busy ? "spin" : undefined} />
               {busy ? "Checking…" : "Check"}
@@ -185,6 +168,7 @@ function ProviderCard({
               className="aui-btn aui-btn-primary aui-btn-sm"
               disabled={busy}
               onClick={() => {
+                if (cli) return void changeConnection(true);
                 setKey("");
                 setEditing((v) => !v);
               }}
@@ -200,7 +184,7 @@ function ProviderCard({
           className="usage-key-form"
           onSubmit={(e) => {
             e.preventDefault();
-            void refresh(key);
+            void changeConnection(true);
           }}
         >
           <input
@@ -230,16 +214,6 @@ function ProviderCard({
             >
               Cancel
             </button>
-            {saved && (
-              <button
-                type="button"
-                className="aui-btn aui-btn-sm usage-remove-btn"
-                disabled={busy}
-                onClick={() => void refresh(null)}
-              >
-                Remove key
-              </button>
-            )}
           </div>
         </form>
       )}
@@ -260,10 +234,7 @@ function ProviderCard({
             <div key={`${m.label}-${i}`} className="usage-metric-row">
               <div className="usage-metric-line">
                 <span className="usage-metric-label">{m.label}</span>
-                <span className="usage-metric-value">
-                  {m.value.toLocaleString(undefined, { maximumFractionDigits: 3 })}
-                  {m.unit === "%" ? "%" : ` ${m.unit}`}
-                </span>
+                <span className="usage-metric-value">{formatUsageMetric(m)}</span>
               </div>
               {m.unit === "%" && <UsageMeter value={m.value} />}
               {visibleFields.reset && m.reset && (
@@ -281,13 +252,30 @@ function ProviderCard({
         <p className="usage-card-note">{hint}</p>
       ) : null}
 
-      {updated && <div className="usage-card-footer">Checked {updated}</div>}
+      {connected && (
+        <div className="usage-card-footer">
+          {externalUpdated && <span>Checked {externalUpdated}</span>}
+          <button
+            type="button"
+            className="aui-btn aui-btn-sm usage-remove-btn"
+            aria-label={`Disconnect ${title}`}
+            disabled={busy || confirming}
+            onClick={() => void changeConnection(false)}
+          >
+            Disconnect
+          </button>
+        </div>
+      )}
     </article>
   );
 }
 
 export interface UsageProps {
   prefs: AiUsagePrefs;
+  keys: string[] | null;
+  disconnectedCli: AiProviderId[];
+  error: string;
+  onChangeConnection: ProviderCardProps["onChangeConnection"];
   topBarProvider: AiProviderId;
   showInTopBar: boolean;
   snapshots?: Partial<Record<AiProviderId, UsageMetric[]>>;
@@ -296,19 +284,21 @@ export interface UsageProps {
   checkedAt?: Partial<Record<AiProviderId, string>>;
   alertConfig?: AiQuotaAlertConfig;
   onUpdateAlertConfig?: (patch: Partial<AiQuotaAlertConfig>) => void;
-  onRefreshProvider?: (provider: AiProviderId) => Promise<void>;
+  onRefreshProvider: ProviderCardProps["onRefreshProvider"];
   onRefreshAll?: (providers: AiProviderId[]) => Promise<void>;
   onToggleProvider: (id: AiProviderId) => void;
   onToggleField: (id: UsageFieldId) => void;
   onResetPrefs: () => void;
   onSelectTopBarProvider: (id: AiProviderId) => void;
   onToggleShowInTopBar: () => void;
-  onUsageUpdate?: (provider: AiProviderId, metrics: UsageMetric[]) => void;
-  onUsageClear?: (provider: AiProviderId) => void;
 }
 
 export function Usage({
   prefs,
+  keys,
+  disconnectedCli,
+  error,
+  onChangeConnection,
   topBarProvider,
   showInTopBar,
   snapshots,
@@ -324,54 +314,34 @@ export function Usage({
   onResetPrefs,
   onSelectTopBarProvider,
   onToggleShowInTopBar,
-  onUsageUpdate,
-  onUsageClear,
 }: UsageProps) {
-  const [keys, setKeys] = useState<string[] | null>(null);
-  const [error, setError] = useState("");
   const [tab, setTab] = useState<"providers" | "customize">("providers");
   const didAutoRefreshRef = useRef(false);
-  const prefsRef = useRef({
-    visibleProviders: prefs.visibleProviders,
-    topBarProvider,
-    showInTopBar,
-  });
-  const onRefreshAllRef = useRef(onRefreshAll);
-  prefsRef.current = { visibleProviders: prefs.visibleProviders, topBarProvider, showInTopBar };
-  onRefreshAllRef.current = onRefreshAll;
+  const refreshTargets = keys
+    ? getAutoRefreshProviders(
+        keys,
+        prefs.visibleProviders,
+        topBarProvider,
+        showInTopBar,
+        disconnectedCli,
+      )
+    : [];
 
   useEffect(() => {
-    let active = true;
-    invoke<string[]>("usage_keys")
-      .then((loaded) => {
-        if (!active) return;
-        setKeys(loaded);
-        if (didAutoRefreshRef.current) return;
-        didAutoRefreshRef.current = true;
-        const targets = getAutoRefreshProviders(
-          loaded,
-          prefsRef.current.visibleProviders,
-          prefsRef.current.topBarProvider,
-          prefsRef.current.showInTopBar,
-        );
-        if (targets.length > 0) {
-          void onRefreshAllRef.current?.(targets);
-        }
-      })
-      .catch((e) => {
-        if (active) setError(String(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (!keys || didAutoRefreshRef.current) return;
+    didAutoRefreshRef.current = true;
+    if (refreshTargets.length > 0) void onRefreshAll?.(refreshTargets);
+  }, [keys, onRefreshAll, refreshTargets]);
 
-  const refreshTargets = keys
-    ? getAutoRefreshProviders(keys, prefs.visibleProviders, topBarProvider, showInTopBar)
-    : [];
   const refreshingAny = refreshTargets.some((id) => Boolean(loadingByProvider?.[id]));
 
-  const orderedProviders = sortProvidersByConnection(AI_PROVIDERS, keys ?? [], snapshots, errors);
+  const orderedProviders = sortProvidersByConnection(
+    AI_PROVIDERS,
+    keys ?? [],
+    snapshots,
+    errors,
+    disconnectedCli,
+  );
   const visibleProviders = orderedProviders.filter((item) => prefs.visibleProviders[item.id]);
   const hiddenProviderCount = AI_PROVIDERS.length - visibleProviders.length;
   const hiddenFieldCount = USAGE_FIELDS.filter((f) => !prefs.visibleFields[f.id]).length;
@@ -483,7 +453,7 @@ export function Usage({
                     <ProviderCard
                       key={item.id}
                       item={item}
-                      connected={keys.includes(item.id)}
+                      connected={isUsageProviderConnected(item, keys, disconnectedCli)}
                       cachedMetrics={snapshots?.[item.id]}
                       externalError={errors?.[item.id]}
                       externalLoading={loadingByProvider?.[item.id]}
@@ -495,15 +465,7 @@ export function Usage({
                         onSelectTopBarProvider(id);
                       }}
                       onRefreshProvider={onRefreshProvider}
-                      onKeyChanged={(id, saved) =>
-                        setKeys((prev) => {
-                          if (!prev) return prev;
-                          if (saved) return prev.includes(id) ? prev : [...prev, id];
-                          return prev.filter((k) => k !== id);
-                        })
-                      }
-                      onUsageUpdate={onUsageUpdate}
-                      onUsageClear={onUsageClear}
+                      onChangeConnection={onChangeConnection}
                     />
                   ))}
               </div>

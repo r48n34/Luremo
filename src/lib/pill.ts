@@ -14,7 +14,6 @@ import type {
   PillShape,
   PillSize,
   PillStyle,
-  TempUnit,
 } from "../types";
 
 export interface PillStylePresetMeta {
@@ -256,7 +255,7 @@ export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] 
   {
     id: "monitor",
     label: "System monitor",
-    description: "CPU, GPU, RAM, network, disks & weather",
+    description: "CPU, GPU, RAM, network & disks",
   },
   { id: "media", label: "Media", description: "Now playing controls & synced lyrics" },
   { id: "usage", label: "AI usage", description: "Active provider quota & alert status" },
@@ -391,7 +390,6 @@ export interface PillItemMeta {
 
 export const PILL_ITEMS: readonly PillItemMeta[] = [
   { id: "clock", label: "Clock", description: "Local time readout" },
-  { id: "weather", label: "Weather", description: "Condition icon & temperature" },
   { id: "cpu", label: "CPU", description: "Processor utilization %" },
   { id: "gpu", label: "GPU", description: "Busiest GPU engine %" },
   { id: "memory", label: "RAM", description: "Memory usage %" },
@@ -407,7 +405,6 @@ const PILL_ITEM_IDS = new Set<string>(PILL_ITEMS.map((item) => item.id));
 
 export const DEFAULT_PILL_ITEM_ORDER: readonly PillItemId[] = [
   "clock",
-  "weather",
   "cpu",
   "gpu",
   "memory",
@@ -430,31 +427,13 @@ export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
   {
     id: "time-first",
     label: "Time first",
-    description: "Clock, weather, then PC performance",
+    description: "Clock, then PC performance",
     order: DEFAULT_PILL_ITEM_ORDER,
-  },
-  {
-    id: "weather-first",
-    label: "Weather first",
-    description: "Weather, clock, then PC performance",
-    order: [
-      "weather",
-      "clock",
-      "cpu",
-      "gpu",
-      "memory",
-      "networkUp",
-      "networkDown",
-      "storage",
-      "uptime",
-      "aiUsage",
-      "media",
-    ],
   },
   {
     id: "perf-first",
     label: "Performance first",
-    description: "PC metrics first, then weather and clock",
+    description: "PC metrics first, then clock",
     order: [
       "cpu",
       "gpu",
@@ -463,7 +442,6 @@ export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
       "networkDown",
       "storage",
       "uptime",
-      "weather",
       "clock",
       "aiUsage",
       "media",
@@ -472,10 +450,9 @@ export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
   {
     id: "media-first",
     label: "Media first",
-    description: "Now playing first, then weather, clock, and stats",
+    description: "Now playing first, then clock and stats",
     order: [
       "media",
-      "weather",
       "clock",
       "cpu",
       "gpu",
@@ -557,7 +534,6 @@ export function matchPillOrderPreset(order: readonly PillItemId[]): string | nul
 export function defaultPillItems(): PillItems {
   return {
     clock: false,
-    weather: false,
     cpu: true,
     gpu: true,
     memory: true,
@@ -576,8 +552,6 @@ export function defaultPillConfig(): PillConfig {
     items: defaultPillItems(),
     itemOrder: [...DEFAULT_PILL_ITEM_ORDER],
     use24Hour: true,
-    weatherCity: "",
-    tempUnit: "C",
     style: "cosmic",
     shape: "capsule",
     orientation: "horizontal",
@@ -606,8 +580,6 @@ export function normalizePillConfig(raw: unknown): PillConfig {
   const r = raw as Record<string, unknown>;
   if (typeof r.enabled === "boolean") base.enabled = r.enabled;
   if (typeof r.use24Hour === "boolean") base.use24Hour = r.use24Hour;
-  if (typeof r.weatherCity === "string") base.weatherCity = r.weatherCity;
-  if (r.tempUnit === "C" || r.tempUnit === "F") base.tempUnit = r.tempUnit;
   base.itemOrder = normalizePillItemOrder(r.itemOrder);
   base.style = normalizePillStyle(r.style);
   base.shape = normalizePillShape(r.shape);
@@ -666,12 +638,6 @@ export function formatPillSpeed(bytesPerSec: number): string {
   return `${(mb / 1024).toFixed(2)} GB/s`;
 }
 
-export function formatPillTemp(tempC: number, unit: TempUnit): string {
-  if (!Number.isFinite(tempC)) return "—°";
-  const value = unit === "F" ? (tempC * 9) / 5 + 32 : tempC;
-  return `${Math.round(value)}°`;
-}
-
 export function formatPillUptime(secs: number): string {
   if (!Number.isFinite(secs) || secs < 0) return "0m";
   const totalMins = Math.floor(secs / 60);
@@ -708,44 +674,6 @@ export function busiestDiskPercent(stats: MachineStats | null): number | null {
     if (Number.isFinite(pct) && pct > max) max = pct;
   }
   return Math.max(0, Math.min(100, max));
-}
-
-export type WeatherIconKind =
-  | "clear-day"
-  | "clear-night"
-  | "partly-cloudy-day"
-  | "partly-cloudy-night"
-  | "cloudy"
-  | "fog"
-  | "rain"
-  | "snow"
-  | "storm"
-  | "unknown";
-
-export function weatherKindFromWmo(
-  code: number,
-  isDay: boolean,
-): { kind: WeatherIconKind; label: string } {
-  if (!Number.isFinite(code) || code < 0) return { kind: "unknown", label: "Unavailable" };
-  if (code === 0) {
-    return { kind: isDay ? "clear-day" : "clear-night", label: "Clear sky" };
-  }
-  if (code === 1 || code === 2) {
-    return {
-      kind: isDay ? "partly-cloudy-day" : "partly-cloudy-night",
-      label: code === 1 ? "Mainly clear" : "Partly cloudy",
-    };
-  }
-  if (code === 3) return { kind: "cloudy", label: "Overcast" };
-  if (code === 45 || code === 48) return { kind: "fog", label: "Foggy" };
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
-    return { kind: "rain", label: "Rain" };
-  }
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
-    return { kind: "snow", label: "Snow" };
-  }
-  if (code >= 95 && code <= 99) return { kind: "storm", label: "Thunderstorm" };
-  return { kind: "cloudy", label: "Cloudy" };
 }
 
 export function formatMediaTime(ms: number): string {
@@ -837,7 +765,6 @@ export function buildPillLayout(items: PillItems): PillStackLayout {
   const showRightStack = items.memory || items.networkUp;
   const hasAnyVisible =
     items.clock ||
-    items.weather ||
     showLeftStack ||
     showRightStack ||
     items.networkDown ||

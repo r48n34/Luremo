@@ -5,6 +5,7 @@ import { Copy, Crop, Download, Eye, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stripFileExtension } from "../../lib/screenshot";
 import { api } from "../../lib/tauri";
+import { AppContextMenu } from "../Layout/AppContextMenu";
 import type { PinnedScreenshotPayload, ThemeMode } from "../../types";
 
 interface PinnedScreenshotWindowProps {
@@ -142,6 +143,7 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
     const el = rootRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       e.preventDefault();
       const delta = e.deltaY < 0 ? 1 : -1;
       if (e.ctrlKey) {
@@ -185,6 +187,13 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
       }}
       title="Drag to move · Scroll to zoom · Ctrl+Scroll for opacity · 0 to reset · Double-click or Esc to close"
     >
+      <AppContextMenu
+        actions={[
+          { label: "Copy image", icon: Copy, shortcut: "Ctrl+C", run: handleCopy },
+          { label: "Save as PNG", icon: Download, shortcut: "Ctrl+S", run: handleSaveAs },
+          { label: "Edit image", icon: Crop, run: handleEdit },
+        ]}
+      />
       {payload ? (
         <img
           src={payload.dataUrl}
