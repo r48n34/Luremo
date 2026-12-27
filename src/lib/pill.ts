@@ -8,7 +8,6 @@ import type {
   PillFontStyle,
   PillItemId,
   PillItems,
-  PillLyricLine,
   PillOrientation,
   PillPanelSectionId,
   PillShape,
@@ -257,14 +256,14 @@ export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] 
     label: "System monitor",
     description: "CPU, GPU, RAM, network & disks",
   },
-  { id: "media", label: "Media", description: "Now playing controls & synced lyrics" },
+  { id: "media", label: "Media", description: "Now playing & playback controls" },
   { id: "usage", label: "AI usage", description: "Active provider quota & alert status" },
-  { id: "notes", label: "Notes Vault", description: "Recent notes & vault count" },
-  { id: "bookmarks", label: "Bookmarks", description: "Pinned & saved websites" },
-  { id: "terminal", label: "Terminals", description: "Saved profiles & quick jump" },
-  { id: "apps", label: "Applications", description: "Quick launch to app shortcuts" },
+  { id: "notes", label: "Notes Vault", description: "Open pinned notes" },
+  { id: "bookmarks", label: "Bookmarks", description: "Open pinned websites" },
+  { id: "terminal", label: "Terminals", description: "Pinned profiles & project folders" },
+  { id: "apps", label: "Applications", description: "Launch pinned apps" },
   { id: "jobs", label: "Scheduled jobs", description: "Quick access to automation jobs" },
-  { id: "tools", label: "Tools", description: "Media converters, audio & dev utilities" },
+  { id: "tools", label: "Tools", description: "Open pinned tools" },
   { id: "sync", label: "GitHub Sync", description: "Repo status & last backup time" },
 ] as const;
 
@@ -289,6 +288,13 @@ export function normalizePillPanelSections(raw: unknown): PillPanelSectionId[] {
     out.push(id);
   }
   return out.length > 0 ? out : ["monitor"];
+}
+
+export function pillPanelSectionIndex(
+  sections: readonly PillPanelSectionId[],
+  selected?: PillPanelSectionId | null,
+): number {
+  return selected ? Math.max(0, sections.indexOf(selected)) : 0;
 }
 
 export function togglePillPanelSection(
@@ -565,9 +571,6 @@ export function defaultPillConfig(): PillConfig {
     showDividers: false,
     showMiniBars: false,
     panelSections: [...DEFAULT_PILL_PANEL_SECTIONS],
-    mediaLyricsEnabled: true,
-    islandLyricsEnabled: false,
-    lyricsOnlineLookup: true,
     locked: false,
     x: null,
     y: null,
@@ -594,15 +597,6 @@ export function normalizePillConfig(raw: unknown): PillConfig {
   if (typeof r.showDividers === "boolean") base.showDividers = r.showDividers;
   if (typeof r.showMiniBars === "boolean") base.showMiniBars = r.showMiniBars;
   base.panelSections = normalizePillPanelSections(r.panelSections);
-  if (typeof r.mediaLyricsEnabled === "boolean") {
-    base.mediaLyricsEnabled = r.mediaLyricsEnabled;
-  }
-  if (typeof r.islandLyricsEnabled === "boolean") {
-    base.islandLyricsEnabled = r.islandLyricsEnabled;
-  }
-  if (typeof r.lyricsOnlineLookup === "boolean") {
-    base.lyricsOnlineLookup = r.lyricsOnlineLookup;
-  }
   if (typeof r.locked === "boolean") base.locked = r.locked;
   if (typeof r.x === "number" && Number.isFinite(r.x)) base.x = Math.round(r.x);
   if (typeof r.y === "number" && Number.isFinite(r.y)) base.y = Math.round(r.y);
@@ -693,23 +687,6 @@ export function formatMediaRemaining(positionMs: number, durationMs: number): st
   const safePos = Number.isFinite(positionMs) ? Math.max(0, positionMs) : 0;
   const remaining = Math.max(0, durationMs - safePos);
   return `-${formatMediaTime(remaining)}`;
-}
-
-export function findActiveLyricIndex(lines: readonly PillLyricLine[], positionMs: number): number {
-  if (lines.length === 0 || !Number.isFinite(positionMs) || positionMs < 0) return -1;
-  let lo = 0;
-  let hi = lines.length - 1;
-  let ans = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (lines[mid].timeMs <= positionMs) {
-      ans = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return ans;
 }
 
 export type PillRenderSlot =

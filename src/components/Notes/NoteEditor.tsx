@@ -48,6 +48,7 @@ interface NoteEditorProps {
   onJumpHandled?: (id: number) => void;
   onChangeContent: (path: string, content: string) => void;
   onSaveNow: (path: string) => void;
+  onCloseWindow?: () => void;
   onWikilinkClick: (target: string) => void;
   onExternalLinkClick: (url: string) => void;
   onRevealInOs: (path: string) => void;
@@ -143,6 +144,7 @@ export function NoteEditor({
   onJumpHandled,
   onChangeContent,
   onSaveNow,
+  onCloseWindow,
   onWikilinkClick,
   onExternalLinkClick,
   onRevealInOs,
@@ -829,6 +831,7 @@ export function NoteEditor({
           selectionStart={ctxSelection.start}
           selectionEnd={ctxSelection.end}
           onClose={closeCtxMenu}
+          onCloseWindow={onCloseWindow}
           onToggleInline={handleToggleInline}
           onClearFormatting={handleClearFormatting}
           onToggleLineBlock={handleToggleLineBlock}

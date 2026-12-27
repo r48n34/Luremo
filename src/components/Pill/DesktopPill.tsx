@@ -1,14 +1,15 @@
 import "../../styles/pill.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { defaultPillConfig, findActiveLyricIndex, normalizePillConfig } from "../../lib/pill";
+import { defaultPillConfig, normalizePillConfig } from "../../lib/pill";
 import type { MachineStats } from "../../lib/preferences";
 import { api } from "../../lib/tauri";
+import { NOTE_PINS_KEY, readNotePins } from "../../lib/notePins";
+import { latestRefresh } from "../../lib/refresh";
 import type {
   PillAiUsageSummary,
   PillConfig,
-  PillLyricsResult,
   PillMediaControlAction,
   PillMediaSnapshot,
   PillNoticeEvent,
@@ -26,8 +27,6 @@ export function DesktopPill() {
   const [snapshot, setSnapshot] = useState<PillPanelSnapshot | null>(null);
   const [media, setMedia] = useState<PillMediaSnapshot | null>(null);
   const [mediaPosMs, setMediaPosMs] = useState(0);
-  const [lyrics, setLyrics] = useState<PillLyricsResult | null>(null);
-  const [lyricsLoading, setLyricsLoading] = useState(false);
   const [notice, setNotice] = useState<PillNoticeEvent | null>(null);
   const noticeTimerRef = useRef<number | undefined>(undefined);
   const [now, setNow] = useState(() => new Date());
@@ -36,7 +35,6 @@ export function DesktopPill() {
   const pillRef = useRef<HTMLDivElement>(null);
   const lockedRef = useRef(config.locked);
   const mediaAnchorRef = useRef<{ posMs: number; atMs: number }>({ posMs: 0, atMs: Date.now() });
-  const lyricsTrackRef = useRef("");
   const dragStateRef = useRef<{
     pointerId: number;
     startScreenX: number;
@@ -58,12 +56,27 @@ export function DesktopPill() {
 
   useEffect(() => {
     overPanelRef.current = false;
-    if (panelOpen) {
-      api
-        .getPillPanelSnapshot()
-        .then((snap) => setSnapshot(snap))
-        .catch(() => undefined);
+    let active = true;
+    if (!panelOpen) {
+      setSnapshot(null);
+      return;
     }
+    const load = latestRefresh(
+      () => api.getPillPanelSnapshot(readNotePins()),
+      (snap) => {
+        if (active) setSnapshot(snap);
+      },
+    );
+    const refresh = (event?: StorageEvent) => {
+      if (event?.key && event.key !== "rbox." + NOTE_PINS_KEY) return;
+      void load().catch(() => undefined);
+    };
+    refresh();
+    window.addEventListener("storage", refresh);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", refresh);
+    };
   }, [panelOpen]);
 
   useEffect(() => {
@@ -96,11 +109,7 @@ export function DesktopPill() {
         setConfig(normalized);
         setTheme(settings.theme);
         setUsage(cachedUsage);
-        if (
-          normalized.items.media ||
-          normalized.islandLyricsEnabled ||
-          normalized.panelSections.includes("media")
-        ) {
+        if (normalized.items.media || normalized.panelSections.includes("media")) {
           api
             .getPillMedia()
             .then((snap) => {
@@ -127,7 +136,7 @@ export function DesktopPill() {
       listen<PillConfig>("pill-config-updated", (e) => {
         const next = normalizePillConfig(e.payload);
         setConfig(next);
-        if (next.items.media || next.islandLyricsEnabled || next.panelSections.includes("media")) {
+        if (next.items.media || next.panelSections.includes("media")) {
           api
             .getPillMedia()
             .then((snap) => {
@@ -197,8 +206,7 @@ export function DesktopPill() {
   }, []);
 
   // Smooth playback position extrapolation only while actively playing
-  const shouldTickMedia =
-    Boolean(media?.active && media.isPlaying) && (panelOpen || config.islandLyricsEnabled);
+  const shouldTickMedia = Boolean(media?.active && media.isPlaying) && panelOpen;
   useEffect(() => {
     if (!shouldTickMedia || !media) return;
     const id = window.setInterval(() => {
@@ -210,51 +218,6 @@ export function DesktopPill() {
     }, 250);
     return () => window.clearInterval(id);
   }, [shouldTickMedia, media]);
-
-  // Fetch synced lyrics whenever track changes and lyrics are enabled
-  const wantsLyrics =
-    config.lyricsOnlineLookup && (config.mediaLyricsEnabled || config.islandLyricsEnabled);
-  const trackKey = media?.active
-    ? `${media.title.trim().toLowerCase()}|${media.artist.trim().toLowerCase()}|${Math.floor(media.durationMs / 2000)}`
-    : "";
-
-  useEffect(() => {
-    if (!trackKey || !media?.active || !wantsLyrics) {
-      if (!trackKey) {
-        lyricsTrackRef.current = "";
-        setLyrics(null);
-      }
-      setLyricsLoading(false);
-      return;
-    }
-    if (lyricsTrackRef.current === trackKey) return;
-    lyricsTrackRef.current = trackKey;
-    let cancelled = false;
-    setLyricsLoading(true);
-    api
-      .getPillLyrics(media.title, media.artist, media.durationMs)
-      .then((res) => {
-        if (!cancelled) {
-          setLyrics(res);
-          setLyricsLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLyrics(null);
-          setLyricsLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [trackKey, wantsLyrics, media]);
-
-  const activeLyric = useMemo(() => {
-    if (!lyrics || lyrics.synced.length === 0) return null;
-    const idx = findActiveLyricIndex(lyrics.synced, mediaPosMs);
-    return idx >= 0 ? (lyrics.synced[idx]?.text ?? null) : null;
-  }, [lyrics, mediaPosMs]);
 
   const lastSentSizeRef = useRef<{ w: number; h: number } | null>(null);
 
@@ -298,7 +261,6 @@ export function DesktopPill() {
     config.showDividers,
     config.showMiniBars,
     config.use24Hour,
-    config.islandLyricsEnabled,
   ]);
 
   const scheduleOpenPanel = () => {
@@ -432,24 +394,6 @@ export function DesktopPill() {
       .catch(() => undefined);
   };
 
-  const handleToggleMediaLyrics = () => {
-    const next = !config.mediaLyricsEnabled;
-    setConfig((prev) => ({ ...prev, mediaLyricsEnabled: next }));
-    void api
-      .setPillMediaPrefs({ mediaLyricsEnabled: next })
-      .then((saved) => setConfig(normalizePillConfig(saved)))
-      .catch(() => undefined);
-  };
-
-  const handleToggleIslandLyrics = () => {
-    const next = !config.islandLyricsEnabled;
-    setConfig((prev) => ({ ...prev, islandLyricsEnabled: next }));
-    void api
-      .setPillMediaPrefs({ islandLyricsEnabled: next })
-      .then((saved) => setConfig(normalizePillConfig(saved)))
-      .catch(() => undefined);
-  };
-
   return (
     <div
       ref={stageRef}
@@ -485,12 +429,8 @@ export function DesktopPill() {
           snapshot={snapshot}
           media={media}
           mediaPositionMs={mediaPosMs}
-          lyrics={lyrics}
-          lyricsLoading={lyricsLoading}
           onMediaControl={handleMediaControl}
           onMediaSeek={handleMediaSeek}
-          onToggleMediaLyrics={handleToggleMediaLyrics}
-          onToggleIslandLyrics={handleToggleIslandLyrics}
           now={now}
           onOpenView={openMainTarget}
         />
@@ -501,7 +441,6 @@ export function DesktopPill() {
         stats={stats}
         usage={usage}
         media={media}
-        activeLyric={activeLyric}
         notice={notice}
         now={now}
         pillRef={pillRef}

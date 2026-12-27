@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Columns2, Eye, FileText, FolderOpen, PencilLine, Save } from "lucide-react";
+import { Columns2, Eye, FileText, FolderOpen, PencilLine, Save, X } from "lucide-react";
 import { AppContextMenu } from "../Layout/AppContextMenu";
 import { NoteEditor } from "./NoteEditor";
 import {
@@ -12,7 +12,7 @@ import {
 import { useLook } from "../../lib/appearance";
 import { useAppOpacity } from "../../lib/opacity";
 import { findNoteByTarget } from "../../lib/noteDrag";
-import { createNoteSaves } from "../../lib/noteSaves";
+import { createNoteCloseHandler, createNoteSaves } from "../../lib/noteSaves";
 import { api } from "../../lib/tauri";
 import { resolveZoomAction, useAppZoom } from "../../lib/zoom";
 import type { EditorMode, OpenTab, ThemeMode, ToastMessage } from "../../types";
@@ -36,7 +36,6 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
   const toastTimersRef = useRef<Set<number>>(new Set());
   const revision = useRef(0);
-  const allowCloseRef = useRef(false);
 
   useEffect(() => {
     const timers = toastTimersRef.current;
@@ -159,17 +158,17 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
       }),
     );
     const win = getCurrentWindow();
+    const closeAfterSave = createNoteCloseHandler(
+      saves.flushAll,
+      async () => {
+        if (active) await win.destroy();
+      },
+      (message) => notify("error", message),
+    );
     register(
       win.onCloseRequested(async (event) => {
-        if (allowCloseRef.current) return;
         event.preventDefault();
-        const ok = await saves.flushAll();
-        if (!ok) {
-          notify("error", "Could not save note before closing. Fix the error and try again.");
-          return;
-        }
-        allowCloseRef.current = true;
-        await win.close();
+        if (active) await closeAfterSave();
       }),
     );
 
@@ -224,14 +223,19 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   );
 
   const isDirty = Boolean(tab && tab.content !== tab.savedContent);
+  const closeWindow = () => {
+    void getCurrentWindow()
+      .close()
+      .catch((err) => notify("error", `Could not close the note window: ${String(err)}`));
+  };
 
   return (
     <div className="detached-shell">
       <AppContextMenu
         zoom={zoom}
         onZoom={applyZoomAction}
-        actions={
-          tab
+        actions={[
+          ...(tab
             ? [
                 {
                   label: "Save note",
@@ -245,15 +249,16 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
                   run: () => api.revealNoteInOs(tab.path),
                 },
               ]
-            : []
-        }
+            : []),
+          { label: "Close", icon: X, run: closeWindow },
+        ]}
       />
-      <header
-        className="detached-header"
-        onMouseDown={handleTitleBarMouseDown}
-        onDoubleClick={handleTitleBarDoubleClick}
-      >
-        <div className="detached-title">
+      <header className="detached-header">
+        <div
+          className="detached-title"
+          onMouseDown={handleTitleBarMouseDown}
+          onDoubleClick={handleTitleBarDoubleClick}
+        >
           <FileText size={14} className="detached-icon" />
           <span className="detached-name">{tab?.name ?? notePath}</span>
           {isDirty && <span className="tab-dirty-dot" title="Unsaved changes" />}
@@ -270,28 +275,31 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
               type="button"
               className={`segmented-btn ${editorMode === "edit" ? "is-active" : ""}`}
               onClick={() => setEditorMode("edit")}
+              aria-label="Edit"
               title="Edit mode (Ctrl+E)"
             >
               <PencilLine size={12} />
-              Edit
+              <span>Edit</span>
             </button>
             <button
               type="button"
               className={`segmented-btn ${editorMode === "split" ? "is-active" : ""}`}
               onClick={() => setEditorMode("split")}
+              aria-label="Split"
               title="Split view (Ctrl+E)"
             >
               <Columns2 size={12} />
-              Split
+              <span>Split</span>
             </button>
             <button
               type="button"
               className={`segmented-btn ${editorMode === "preview" ? "is-active" : ""}`}
               onClick={() => setEditorMode("preview")}
+              aria-label="Read"
               title="Reading preview (Ctrl+E)"
             >
               <Eye size={12} />
-              Read
+              <span>Read</span>
             </button>
           </div>
           <WindowControls />
@@ -309,6 +317,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
           </div>
         ) : (
           <NoteEditor
+            onCloseWindow={closeWindow}
             tab={tab}
             editorMode={editorMode}
             fontSize={fontSize}

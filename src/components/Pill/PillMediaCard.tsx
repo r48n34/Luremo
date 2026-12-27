@@ -1,57 +1,29 @@
 import type { MouseEvent } from "react";
 import { Music2, Pause, Play, SkipBack, SkipForward } from "lucide-react";
-import { findActiveLyricIndex, formatMediaRemaining, formatMediaTime } from "../../lib/pill";
-import type {
-  PillLyricsResult,
-  PillMediaControlAction,
-  PillMediaSnapshot,
-} from "../../types";
+import { formatMediaRemaining, formatMediaTime } from "../../lib/pill";
+import type { PillMediaControlAction, PillMediaSnapshot } from "../../types";
+import { PillVolume } from "./PillVolume";
 
 export interface PillMediaCardProps {
   media: PillMediaSnapshot | null;
   positionMs: number;
-  lyrics: PillLyricsResult | null;
-  lyricsLoading: boolean;
-  lyricsEnabled: boolean;
-  islandLyricsEnabled: boolean;
-  onlineLookupEnabled: boolean;
   onControl?: (action: PillMediaControlAction) => void;
   onSeek?: (positionMs: number) => void;
-  onToggleLyrics?: () => void;
-  onToggleIslandLyrics?: () => void;
   isPreview?: boolean;
 }
 
 export function PillMediaCard({
   media,
   positionMs,
-  lyrics,
-  lyricsLoading,
-  lyricsEnabled,
-  islandLyricsEnabled,
-  onlineLookupEnabled,
   onControl,
   onSeek,
-  onToggleLyrics,
-  onToggleIslandLyrics,
   isPreview = false,
 }: PillMediaCardProps) {
   const hasTrack = Boolean(media?.active);
   const durationMs = hasTrack ? Math.max(0, media?.durationMs ?? 0) : 0;
-  const clampedPos = durationMs > 0 ? Math.min(durationMs, Math.max(0, positionMs)) : Math.max(0, positionMs);
+  const clampedPos =
+    durationMs > 0 ? Math.min(durationMs, Math.max(0, positionMs)) : Math.max(0, positionMs);
   const progressPct = durationMs > 0 ? (clampedPos / durationMs) * 100 : 0;
-
-  const syncedLines = lyrics?.synced ?? [];
-  const activeIdx = syncedLines.length > 0 ? findActiveLyricIndex(syncedLines, clampedPos) : -1;
-  const prevLine = activeIdx > 0 ? syncedLines[activeIdx - 1]?.text ?? "" : "";
-  const currLine =
-    activeIdx >= 0
-      ? syncedLines[activeIdx]?.text ?? ""
-      : syncedLines[0]?.text ?? "";
-  const nextLine =
-    activeIdx >= 0
-      ? syncedLines[activeIdx + 1]?.text ?? ""
-      : syncedLines[1]?.text ?? "";
 
   const handleSeekClick = (e: MouseEvent<HTMLDivElement>) => {
     if (isPreview || !media?.canSeek || durationMs <= 0 || !onSeek) return;
@@ -117,88 +89,42 @@ export function PillMediaCard({
         </div>
       </div>
 
-      <div className={`pill-media-lyrics ${lyricsEnabled ? "" : "is-collapsed"}`}>
-        {!hasTrack ? (
-          <div className="pill-media-lyrics-empty">Playback controls activate automatically when media plays.</div>
-        ) : !lyricsEnabled ? (
-          <div className="pill-media-lyrics-empty">Lyrics hidden. Toggle Lyrics below to display synced lines.</div>
-        ) : !onlineLookupEnabled ? (
-          <div className="pill-media-lyrics-empty">Online lyrics lookup is turned off in Pill settings.</div>
-        ) : lyricsLoading ? (
-          <div className="pill-media-lyrics-empty">Looking up synced lyrics…</div>
-        ) : syncedLines.length > 0 ? (
-          <div className="pill-media-lyrics-lines">
-            <div className="pill-lyric-line is-prev">{prevLine || "\u00a0"}</div>
-            <div className="pill-lyric-line is-active">{currLine || "\u00a0"}</div>
-            <div className="pill-lyric-line is-next">{nextLine || "\u00a0"}</div>
-          </div>
-        ) : lyrics?.plain ? (
-          <div className="pill-media-lyrics-plain">
-            {lyrics.plain.split("\n").slice(0, 3).join("\n")}
-          </div>
-        ) : (
-          <div className="pill-media-lyrics-empty">
-            {lyrics?.error ?? "No synced lyrics found for this track."}
-          </div>
-        )}
-      </div>
-
       <div className="pill-media-controls">
         <button
           type="button"
-          className={`pill-media-toggle ${lyricsEnabled ? "is-active" : ""}`}
-          aria-pressed={lyricsEnabled}
-          onClick={onToggleLyrics}
+          className="pill-media-btn"
+          aria-label="Previous track"
+          title="Previous track"
+          disabled={isPreview || !hasTrack || media?.canSkipPrev === false}
+          onClick={() => onControl?.("previous")}
         >
-          Lyrics
+          <SkipBack size={14} strokeWidth={2} />
         </button>
-
-        <div className="pill-media-transport">
-          <button
-            type="button"
-            className="pill-media-btn"
-            aria-label="Previous track"
-            title="Previous track"
-            disabled={isPreview || !hasTrack || media?.canSkipPrev === false}
-            onClick={() => onControl?.("previous")}
-          >
-            <SkipBack size={14} strokeWidth={2} />
-          </button>
-          <button
-            type="button"
-            className="pill-media-btn is-primary"
-            aria-label={media?.isPlaying ? "Pause" : "Play"}
-            title={media?.isPlaying ? "Pause" : "Play"}
-            disabled={isPreview || !hasTrack}
-            onClick={() => onControl?.("toggle")}
-          >
-            {media?.isPlaying ? (
-              <Pause size={15} strokeWidth={2.2} />
-            ) : (
-              <Play size={15} strokeWidth={2.2} style={{ marginLeft: 1 }} />
-            )}
-          </button>
-          <button
-            type="button"
-            className="pill-media-btn"
-            aria-label="Next track"
-            title="Next track"
-            disabled={isPreview || !hasTrack || media?.canSkipNext === false}
-            onClick={() => onControl?.("next")}
-          >
-            <SkipForward size={14} strokeWidth={2} />
-          </button>
-        </div>
-
         <button
           type="button"
-          className={`pill-media-toggle ${islandLyricsEnabled ? "is-active" : ""}`}
-          aria-pressed={islandLyricsEnabled}
-          title="Show active lyric line on the desktop pill"
-          onClick={onToggleIslandLyrics}
+          className="pill-media-btn is-primary"
+          aria-label={media?.isPlaying ? "Pause" : "Play"}
+          title={media?.isPlaying ? "Pause" : "Play"}
+          disabled={isPreview || !hasTrack}
+          onClick={() => onControl?.("toggle")}
         >
-          Island
+          {media?.isPlaying ? (
+            <Pause size={15} strokeWidth={2.2} />
+          ) : (
+            <Play size={15} strokeWidth={2.2} style={{ marginLeft: 1 }} />
+          )}
         </button>
+        <button
+          type="button"
+          className="pill-media-btn"
+          aria-label="Next track"
+          title="Next track"
+          disabled={isPreview || !hasTrack || media?.canSkipNext === false}
+          onClick={() => onControl?.("next")}
+        >
+          <SkipForward size={14} strokeWidth={2} />
+        </button>
+        <PillVolume isPreview={isPreview} />
       </div>
     </div>
   );

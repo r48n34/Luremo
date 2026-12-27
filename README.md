@@ -95,9 +95,9 @@ Turn on **Desktop Pill** in **Settings → Desktop Pill** (or from the tray icon
   <img src="./assets/desktop-pill.svg" alt="Luremo Floating Desktop Pill with 16 built-in styles, shapes, animations, live stats, and Now Playing media controls" width="100%" />
 </p>
 
-- **Show what matters to you:** clock, CPU, GPU, memory, upload/download speed, storage, uptime, AI usage, and **Now Playing** music with synced lyrics.
+- **Show what matters to you:** clock, CPU, GPU, memory, upload/download speed, storage, uptime, AI usage, and **Now Playing**.
 - **Make it look right at home:** **16 styles**, **6 shapes** (capsule, rounded, squircle, sharp, chamfer, or split chips), horizontal or vertical layout, 3 sizes, and subtle ambient animations.
-- **More on hover:** hover over the pill to flip through quick cards for PC stats, media controls & lyrics, AI usage, recent notes, bookmarks, apps, and sync status.
+- **More on hover:** browse PC stats, media controls, AI usage, and sync status. Launch pinned notes, bookmarks, apps, tools, terminal profiles, and project folders from their cards.
 - **Effortless to use:** drag anywhere, lock its position, double-click to open Luremo, or right-click for quick actions.
 
 ---

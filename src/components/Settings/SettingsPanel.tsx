@@ -77,7 +77,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { AiCliLauncher } from "../../lib/aiLaunchers";
-import { mergeDetectedIdes, type IdeEntry } from "../../lib/ides";
+import { mergeDetectedIdes, moveIde, type IdeEntry } from "../../lib/ides";
 import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
 import { formatZoomPercent, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "../../lib/zoom";
@@ -118,17 +118,7 @@ const PILL_PREVIEW_STATS = {
 const PILL_PREVIEW_DATE = new Date(2026, 11, 23, 20, 3);
 
 const PILL_PREVIEW_SNAPSHOT = {
-  noteCount: 14,
-  recentNotes: [
-    { path: "work/sprint-notes.md", title: "Sprint Notes", modifiedAt: "2026-12-23T06:00:00Z" },
-    {
-      path: "ideas/pill-carousel.md",
-      title: "Pill Carousel POC",
-      modifiedAt: "2026-12-22T15:00:00Z",
-    },
-    { path: "daily/standup.md", title: "Daily Standup", modifiedAt: "2026-12-21T09:00:00Z" },
-  ],
-  bookmarkCount: 6,
+  pinnedNotes: ["work/Sprint Notes.md", "daily/Standup.md"],
   bookmarks: [
     { id: "1", title: "GitHub", host: "github.com", url: "https://github.com", pinned: true },
     {
@@ -139,8 +129,6 @@ const PILL_PREVIEW_SNAPSHOT = {
       pinned: false,
     },
   ],
-  terminalProfileCount: 3,
-  terminalProfiles: ["PowerShell", "Claude Code", "Dev Server"],
   syncConnected: true,
   syncRepo: "user/luremo-vault",
   syncBranch: "main",
@@ -171,17 +159,6 @@ const PILL_PREVIEW_MEDIA = {
   canSeek: true,
   canSkipNext: true,
   canSkipPrev: true,
-};
-
-const PILL_PREVIEW_LYRICS = {
-  trackKey: "preview",
-  synced: [
-    { timeMs: 24_000, text: "Walking through the quiet morning light" },
-    { timeMs: 35_000, text: "Soft rain fades along the avenue" },
-    { timeMs: 46_000, text: "Coffee warming up the window pane" },
-  ],
-  plain: null,
-  error: null,
 };
 
 const PILL_ITEM_META = new Map(PILL_ITEMS.map((item) => [item.id, item]));
@@ -383,6 +360,7 @@ export function SettingsPanel({
     position: "before" | "after";
   } | null>(null);
   const [ideDetecting, setIdeDetecting] = useState(false);
+  const [ideDrag, setIdeDrag] = useState<{ from: number; to: number } | null>(null);
   const [ideNotice, setIdeNotice] = useState<string | null>(null);
   const [shortcutDraft, setShortcutDraft] = useState(scratchpadShortcut);
   const [shortcutStatus, setShortcutStatus] = useState<string | null>(null);
@@ -615,7 +593,8 @@ export function SettingsPanel({
                       App Opacity ({formatOpacityPercent(appOpacity)})
                     </div>
                     <div className="settings-row-desc">
-                      Lower the background opacity for a frosted glass effect. Text and controls stay solid.
+                      Lower the background opacity for a frosted glass effect. Text and controls
+                      stay solid.
                     </div>
                   </div>
                   <div className="opacity-controls">
@@ -1055,7 +1034,6 @@ export function SettingsPanel({
                           hasError: false,
                         }}
                         media={PILL_PREVIEW_MEDIA}
-                        activeLyric={PILL_PREVIEW_LYRICS.synced[1].text}
                         now={PILL_PREVIEW_DATE}
                       />
                     </div>
@@ -1669,17 +1647,6 @@ export function SettingsPanel({
                             snapshot={PILL_PREVIEW_SNAPSHOT}
                             media={PILL_PREVIEW_MEDIA}
                             mediaPositionMs={PILL_PREVIEW_MEDIA.positionMs}
-                            lyrics={PILL_PREVIEW_LYRICS}
-                            onToggleMediaLyrics={() =>
-                              void onUpdatePillConfig({
-                                mediaLyricsEnabled: !pillConfig.mediaLyricsEnabled,
-                              })
-                            }
-                            onToggleIslandLyrics={() =>
-                              void onUpdatePillConfig({
-                                islandLyricsEnabled: !pillConfig.islandLyricsEnabled,
-                              })
-                            }
                             now={PILL_PREVIEW_DATE}
                           />
                         </div>
@@ -1791,12 +1758,7 @@ export function SettingsPanel({
                                     : "before";
                                 if (rawId && PILL_ITEM_META.has(rawId)) {
                                   void onUpdatePillConfig({
-                                    itemOrder: reorderPillItems(
-                                      orderedItems,
-                                      rawId,
-                                      id,
-                                      position,
-                                    ),
+                                    itemOrder: reorderPillItems(orderedItems, rawId, id, position),
                                   });
                                 }
                                 setDraggingPillItemId(null);
@@ -1865,62 +1827,6 @@ export function SettingsPanel({
                       </div>
                     );
                   })()}
-                </div>
-
-                <div className="settings-row settings-row-stacked">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">Media & Synced Lyrics</div>
-                    <div className="settings-row-desc">
-                      Control synced lyrics inside the Media hover card and active line display on
-                      the compact desktop pill.
-                    </div>
-                  </div>
-                  <div
-                    className="pill-settings-chips"
-                    role="group"
-                    aria-label="Media and lyrics options"
-                  >
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={pillConfig.mediaLyricsEnabled}
-                      className={`monitor-toggle-chip ${pillConfig.mediaLyricsEnabled ? "is-on" : ""}`}
-                      onClick={() =>
-                        void onUpdatePillConfig({
-                          mediaLyricsEnabled: !pillConfig.mediaLyricsEnabled,
-                        })
-                      }
-                    >
-                      <span>Panel lyrics</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={pillConfig.islandLyricsEnabled}
-                      className={`monitor-toggle-chip ${pillConfig.islandLyricsEnabled ? "is-on" : ""}`}
-                      onClick={() =>
-                        void onUpdatePillConfig({
-                          islandLyricsEnabled: !pillConfig.islandLyricsEnabled,
-                        })
-                      }
-                    >
-                      <span>Island lyrics</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={pillConfig.lyricsOnlineLookup}
-                      title="Look up synced .lrc lyrics from lrclib.net using track title, artist, and duration"
-                      className={`monitor-toggle-chip ${pillConfig.lyricsOnlineLookup ? "is-on" : ""}`}
-                      onClick={() =>
-                        void onUpdatePillConfig({
-                          lyricsOnlineLookup: !pillConfig.lyricsOnlineLookup,
-                        })
-                      }
-                    >
-                      <span>Online lookup</span>
-                    </button>
-                  </div>
                 </div>
 
                 <div className="settings-row">
@@ -2138,8 +2044,8 @@ export function SettingsPanel({
                       Code IDEs
                     </div>
                     <div className="settings-row-desc">
-                      Configure editors shown when you right-click a directory in Terminals. Stored
-                      locally on this PC (not synced).
+                      Drag the handles to order editors in Terminal. The first configured editor
+                      appears on the file preview button. Saved locally on this PC.
                     </div>
                   </div>
                   <div className="ide-settings-actions">
@@ -2172,8 +2078,53 @@ export function SettingsPanel({
                   </div>
                 ) : (
                   <div className="ide-settings-list">
-                    {ides.map((ide) => (
-                      <div key={ide.id} className="ide-settings-row">
+                    {ides.map((ide, index) => (
+                      <div
+                        key={ide.id}
+                        className="ide-settings-row"
+                        data-ide-index={index}
+                        data-drop={
+                          ideDrag?.to === index && ideDrag.from !== index
+                            ? ideDrag.from < index
+                              ? "after"
+                              : "before"
+                            : undefined
+                        }
+                      >
+                        <button
+                          type="button"
+                          className="aui-icon-btn ide-drag-handle"
+                          title="Drag or use the up and down arrow keys to reorder"
+                          aria-label={`Reorder ${ide.name || "IDE"}, position ${index + 1} of ${ides.length}`}
+                          disabled={ides.length < 2}
+                          onKeyDown={(e) => {
+                            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+                            e.preventDefault();
+                            const to = index + (e.key === "ArrowUp" ? -1 : 1);
+                            onChangeIdes((prev) => moveIde(prev, index, to));
+                          }}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0 || !e.isPrimary) return;
+                            e.currentTarget.setPointerCapture(e.pointerId);
+                            setIdeDrag({ from: index, to: index });
+                          }}
+                          onPointerMove={(e) => {
+                            if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                            const row = document
+                              .elementFromPoint(e.clientX, e.clientY)
+                              ?.closest<HTMLElement>("[data-ide-index]");
+                            const to = Number(row?.dataset.ideIndex ?? index);
+                            if (to !== ideDrag?.to) setIdeDrag({ from: index, to });
+                          }}
+                          onPointerUp={(e) => {
+                            if (!ideDrag || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                            onChangeIdes((prev) => moveIde(prev, ideDrag.from, ideDrag.to));
+                            setIdeDrag(null);
+                          }}
+                          onLostPointerCapture={() => setIdeDrag(null)}
+                        >
+                          <GripVertical size={15} />
+                        </button>
                         <input
                           type="text"
                           className="aui-input ide-settings-name"

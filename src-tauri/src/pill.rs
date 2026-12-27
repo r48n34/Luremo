@@ -1,8 +1,7 @@
 use crate::desktop::Monitor;
 use crate::models::{
-    PillAiUsageSummary, PillConfig, PillDockPreset, PillLyricsResult, PillMediaSnapshot,
-    PillNoticeEvent, PillPanelBookmarkSummary, PillPanelNoteSummary, PillPanelSectionId,
-    PillPanelSnapshot, VaultEntry,
+    PillAiUsageSummary, PillConfig, PillDockPreset, PillMediaSnapshot, PillNoticeEvent,
+    PillPanelBookmarkSummary, PillPanelSectionId, PillPanelSnapshot,
 };
 use crate::now_playing::NowPlayingState;
 use crate::AppState;
@@ -125,9 +124,7 @@ impl PillRuntime {
 
 fn needs_media(config: &PillConfig) -> bool {
     config.enabled
-        && (config.items.media
-            || config.island_lyrics_enabled
-            || config.panel_sections.contains(&PillPanelSectionId::Media))
+        && (config.items.media || config.panel_sections.contains(&PillPanelSectionId::Media))
 }
 
 pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
@@ -968,62 +965,6 @@ pub async fn pill_media_seek(
 }
 
 #[tauri::command]
-pub async fn get_pill_lyrics(
-    window: tauri::WebviewWindow,
-    now_playing: State<'_, NowPlayingState>,
-    title: String,
-    artist: String,
-    duration_ms: u64,
-) -> Result<PillLyricsResult, String> {
-    crate::require_main_or_pill_window(&window)?;
-    Ok(now_playing.fetch_lyrics(&title, &artist, duration_ms).await)
-}
-
-#[tauri::command]
-pub async fn set_pill_media_prefs(
-    window: tauri::WebviewWindow,
-    app: AppHandle,
-    state: State<'_, AppState>,
-    media_lyrics_enabled: Option<bool>,
-    island_lyrics_enabled: Option<bool>,
-) -> Result<PillConfig, String> {
-    crate::require_main_or_pill_window(&window)?;
-    let storage = state.storage.clone();
-    let updated = tauri::async_runtime::spawn_blocking(move || {
-        storage
-            .update_pill_config(|cfg| {
-                let mut changed = false;
-                if let Some(v) = media_lyrics_enabled {
-                    if cfg.media_lyrics_enabled != v {
-                        cfg.media_lyrics_enabled = v;
-                        changed = true;
-                    }
-                }
-                if let Some(v) = island_lyrics_enabled {
-                    if cfg.island_lyrics_enabled != v {
-                        cfg.island_lyrics_enabled = v;
-                        changed = true;
-                    }
-                }
-                changed
-            })
-            .map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|_| "Failed updating media preferences.".to_string())??;
-
-    if let Some(saved) = updated {
-        let runtime = app.state::<PillRuntime>();
-        runtime.set_loop_flags(&saved);
-        runtime.wake_loops.notify_waiters();
-        let _ = app.emit("pill-config-updated", &saved);
-        Ok(saved)
-    } else {
-        state.storage.get_pill_config().map_err(|e| e.to_string())
-    }
-}
-
-#[tauri::command]
 pub fn publish_ai_usage_summary(
     window: tauri::WebviewWindow,
     app: AppHandle,
@@ -1078,18 +1019,9 @@ pub fn send_os_notification(
     Ok(())
 }
 
-fn collect_note_entries<'a>(entries: &'a [VaultEntry], out: &mut Vec<&'a VaultEntry>) {
-    for entry in entries {
-        if entry.is_dir {
-            collect_note_entries(&entry.children, out);
-        } else {
-            out.push(entry);
-        }
-    }
-}
-
 #[tauri::command]
 pub async fn get_pill_panel_snapshot(
+    pinned_notes: std::collections::HashMap<String, Vec<String>>,
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<PillPanelSnapshot, String> {
@@ -1098,26 +1030,23 @@ pub async fn get_pill_panel_snapshot(
     tauri::async_runtime::spawn_blocking(move || {
         let mut snap = PillPanelSnapshot::default();
 
-        if let Ok(tree) = storage.list_vault_tree() {
-            let mut notes = Vec::new();
-            collect_note_entries(&tree, &mut notes);
-            snap.note_count = notes.len();
-            notes.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
-            snap.recent_notes = notes
-                .into_iter()
-                .take(5)
-                .map(|n| PillPanelNoteSummary {
-                    path: n.path.clone(),
-                    title: n.name.clone(),
-                    modified_at: n.modified_at.clone(),
+        let vault = storage.active_vault_dir();
+        if let Some(paths) = pinned_notes.get(vault.to_string_lossy().as_ref()) {
+            snap.pinned_notes = paths
+                .iter()
+                .filter(|path| {
+                    storage
+                        .resolve_vault_path(path)
+                        .is_ok_and(|file| file.is_file())
                 })
+                .cloned()
                 .collect();
         }
 
         if let Ok(Some(serde_json::Value::Array(items))) = storage.get_bookmarks() {
-            snap.bookmark_count = items.len();
-            let mut parsed: Vec<PillPanelBookmarkSummary> = items
+            snap.bookmarks = items
                 .into_iter()
+                .filter(|item| item.get("pinned").and_then(|value| value.as_bool()) == Some(true))
                 .filter_map(|v| {
                     let obj = v.as_object()?;
                     let id = obj.get("id")?.as_str()?.to_string();
@@ -1132,33 +1061,14 @@ pub async fn get_pill_panel_snapshot(
                         .filter(|s| !s.trim().is_empty())
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| host.clone());
-                    let pinned = obj.get("pinned").and_then(|p| p.as_bool()).unwrap_or(false);
                     Some(PillPanelBookmarkSummary {
                         id,
                         title,
                         host,
                         url,
-                        pinned,
+                        pinned: true,
                     })
                 })
-                .collect();
-            parsed.sort_by_key(|bookmark| std::cmp::Reverse(bookmark.pinned));
-            snap.bookmarks = parsed.into_iter().take(5).collect();
-        }
-
-        if let Ok(Some(serde_json::Value::Array(profiles))) = storage.get_terminal_profiles() {
-            snap.terminal_profile_count = profiles.len();
-            snap.terminal_profiles = profiles
-                .into_iter()
-                .filter_map(|p| {
-                    let name = p.get("name")?.as_str()?.trim();
-                    if name.is_empty() {
-                        None
-                    } else {
-                        Some(name.to_string())
-                    }
-                })
-                .take(4)
                 .collect();
         }
 

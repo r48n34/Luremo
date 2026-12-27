@@ -13,7 +13,7 @@ pub fn launch_app(
     app: tauri::AppHandle,
     path: String,
 ) -> Result<(), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_pill_panel(&window)?;
     if !crate::app_icons::is_allowed_app_path(Path::new(&path)) {
         return Err("Choose an existing local application or shortcut.".into());
     }

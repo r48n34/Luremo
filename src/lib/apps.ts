@@ -13,6 +13,15 @@ export interface AppShortcutLike {
 }
 
 export const APP_CATALOG_TTL_MS = 5 * 60 * 1000;
+export const PINNED_APPS_KEY = "rbox.apps";
+
+export function readPinnedApps(): AppShortcutLike[] {
+  try {
+    return normalizeShortcuts(JSON.parse(localStorage.getItem(PINNED_APPS_KEY) ?? "[]"));
+  } catch {
+    return [];
+  }
+}
 
 let cachedAppCatalog: { items: [string, string][]; updatedAt: number } | null = null;
 
@@ -42,7 +51,9 @@ export function normalizeAppPathKey(path: string): string {
   const isWin = /^[a-zA-Z]:/.test(trimmed) || trimmed.startsWith("\\\\");
   if (isWin) {
     const normalized = trimmed.replace(/\//g, "\\");
-    return normalized.length > 3 ? normalized.replace(/\\+$/, "").toLowerCase() : normalized.toLowerCase();
+    return normalized.length > 3
+      ? normalized.replace(/\\+$/, "").toLowerCase()
+      : normalized.toLowerCase();
   }
   if (/^\/+$/.test(trimmed)) return "/";
   return trimmed.replace(/\/+$/, "").toLowerCase();
@@ -73,8 +84,7 @@ export function normalizeShortcuts(raw: unknown): AppShortcutLike[] {
     seen.add(key);
     const name =
       typeof rec.name === "string" && rec.name.trim() ? rec.name.trim() : deriveAppName(path);
-    const id =
-      typeof rec.id === "string" && rec.id.trim() ? rec.id : crypto.randomUUID();
+    const id = typeof rec.id === "string" && rec.id.trim() ? rec.id : crypto.randomUUID();
     out.push({ id, name, path });
   }
   return out;

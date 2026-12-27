@@ -851,8 +851,7 @@ html.is-pill-window .pill-stage {
   border-left: none;
 }
 
-.pill-stage[data-pill-orientation="vertical"] .pill-media-chip,
-.pill-stage[data-pill-orientation="vertical"] .pill-island-lyric {
+.pill-stage[data-pill-orientation="vertical"] .pill-media-chip {
   max-width: 100%;
   justify-content: center;
 }
@@ -1042,29 +1041,6 @@ html.is-pill-window .pill-stage {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.pill-island-lyric {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 180px;
-  min-width: 0;
-  color: var(--pill-muted);
-}
-
-.pill-island-lyric > svg {
-  flex-shrink: 0;
-}
-
-.pill-island-lyric-text {
-  font-size: var(--p-val-fs);
-  font-weight: 500;
-  color: var(--pill-ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  animation: aui-fade 220ms var(--aui-ease);
 }
 
 .pill-empty-dot {
@@ -1409,27 +1385,11 @@ html.is-pill-window .pill-stage {
 .pill-panel-icon-btn:focus-visible,
 .pill-carousel-arrow:focus-visible,
 .pill-carousel-dot:focus-visible,
-.pill-sq-list-row:focus-visible,
 .pill-carousel-cta:focus-visible,
-.pill-media-btn:focus-visible,
-.pill-media-toggle:focus-visible {
+.pill-media-btn:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1px var(--pill-border);
   background: var(--pill-inset-hover);
-}
-
-.pill-panel-link {
-  border: none;
-  background: none;
-  color: var(--pill-down);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  padding: 0;
-}
-
-.pill-panel-link:hover {
-  text-decoration: underline;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1437,7 +1397,6 @@ html.is-pill-window .pill-stage {
   .pill-media-fill,
   .pill-hover-panel,
   .pill-carousel-body,
-  .pill-island-lyric-text,
   .desktop-pill-shell,
   .desktop-pill-shell::before,
   .pill-fx-layer::before,
@@ -1706,51 +1665,6 @@ html.is-pill-window .pill-stage {
   background: rgba(15, 23, 42, 0.24);
 }
 
-.pill-sq-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--pill-muted);
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--pill-divider);
-}
-
-.pill-sq-list {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.pill-sq-list-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 6px;
-  border: none;
-  border-bottom: 1px solid var(--pill-divider);
-  border-radius: 0;
-  background: transparent;
-  color: var(--pill-ink);
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-  transition: background-color 140ms var(--aui-ease);
-}
-
-.pill-sq-list-row:last-child {
-  border-bottom: none;
-}
-
-.pill-sq-list-row:hover {
-  background: var(--pill-inset-hover);
-}
-
 .pill-carousel-kpi-row {
   display: flex;
   align-items: center;
@@ -1758,27 +1672,55 @@ html.is-pill-window .pill-stage {
   gap: 8px;
 }
 
-.pill-carousel-item-title {
-  font-weight: 600;
-  min-width: 0;
+.pill-pins-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-content: start;
+  gap: 6px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.pill-pin-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 70px;
+  padding: 6px;
+  background: var(--pill-inset-bg);
+  border: 1px solid var(--pill-border);
+  border-radius: 8px;
+  color: var(--pill-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pill-pin-tile:hover:not(:disabled),
+.pill-pin-tile:focus-visible {
+  background: var(--pill-inset-hover);
+  border-color: var(--pill-cpu);
+}
+
+.pill-pin-tile:disabled {
+  cursor: default;
+}
+
+.pill-pin-name,
+.pill-pin-error {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.pill-carousel-item-meta {
   font-size: 11px;
-  color: var(--pill-muted);
-  white-space: nowrap;
-  flex-shrink: 0;
+  font-weight: 600;
 }
 
-.pill-carousel-empty {
-  padding: 20px 10px;
-  font-size: 11.5px;
-  color: var(--pill-muted);
-  text-align: center;
-  line-height: 1.45;
+.pill-pin-error {
+  color: var(--pill-error);
 }
 
 .pill-carousel-cta {
@@ -1802,14 +1744,52 @@ html.is-pill-window .pill-stage {
   border-color: var(--pill-cpu);
 }
 
-/* ---- Media Card (Square Layout + Synced Lyrics) ---- */
+/* ---- Media Card ---- */
 .pill-media-card {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 11px 14px 10px;
-  gap: 8px;
+  padding: 8px 18px;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pill-volume {
+  position: absolute;
+  right: 0;
+  display: flex;
+}
+
+.pill-volume-popover:not([hidden]) {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 46px;
+  padding: 9px 0;
+  background: var(--pill-panel-bg);
+  border: 1px solid var(--pill-border);
+  border-radius: 9px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 25%);
+  color: var(--pill-ink);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pill-volume input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 24px;
+  height: 100px;
+  margin: 0;
+  accent-color: var(--pill-cpu);
+  cursor: pointer;
 }
 
 .pill-media-top {
@@ -1824,8 +1804,8 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-media-art {
-  width: 48px;
-  height: 48px;
+  width: 72px;
+  height: 72px;
   border-radius: 6px;
   object-fit: cover;
   display: block;
@@ -1915,85 +1895,18 @@ html.is-pill-window .pill-stage {
   color: var(--pill-muted);
 }
 
-.pill-media-lyrics {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 6px 0;
-  border-top: 1px solid var(--pill-divider);
-  border-bottom: 1px solid var(--pill-divider);
-  overflow: hidden;
-}
-
-.pill-media-lyrics.is-collapsed {
-  opacity: 0.75;
-}
-
-.pill-media-lyrics-lines {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.pill-lyric-line {
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: var(--pill-muted);
-  opacity: 0.56;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition:
-    opacity 180ms var(--aui-ease),
-    color 180ms var(--aui-ease);
-}
-
-.pill-lyric-line.is-active {
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--pill-ink);
-  opacity: 1;
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.pill-media-lyrics-plain {
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: var(--pill-muted);
-  white-space: pre-line;
-  overflow: hidden;
-}
-
-.pill-media-lyrics-empty {
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--pill-muted);
-  text-align: center;
-  padding: 0 8px;
-}
-
 .pill-media-controls {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 14px;
   flex-shrink: 0;
 }
 
-.pill-media-transport {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
 .pill-media-btn {
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   border-radius: 5px;
   border: 1px solid transparent;
   background: transparent;
@@ -2021,32 +1934,6 @@ html.is-pill-window .pill-stage {
 .pill-media-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
-}
-
-.pill-media-toggle {
-  padding: 4px 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--pill-muted);
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background-color 140ms var(--aui-ease),
-    border-color 140ms var(--aui-ease),
-    color 140ms var(--aui-ease);
-}
-
-.pill-media-toggle:hover {
-  background: var(--pill-inset-hover);
-  color: var(--pill-ink);
-}
-
-.pill-media-toggle.is-active {
-  background: var(--pill-inset-hover);
-  border-color: var(--pill-border);
-  color: var(--pill-ink);
 }
 
 /* ---- Bottom Navigation Bar (Sharp Segment Indicators) ---- */

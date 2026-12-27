@@ -832,6 +832,25 @@ function normalizeStoredRoots(raw: unknown): string[] {
   return Array.isArray(raw) ? uniquePaths(raw.filter((x) => typeof x === "string")) : [];
 }
 
+function readTerminalList(key: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? "[]");
+  } catch {
+    return [];
+  }
+}
+
+export function readPinnedProfiles() {
+  return normalizeProfiles(readTerminalList("rbox.profiles"))
+    .filter((profile) => profile.pinned)
+    .map(({ id, name, icon, color }) => ({ id, name, icon, color }));
+}
+
+export function readPinnedRoots() {
+  const pinned = normalizeStoredRoots(readTerminalList("rbox.terminalPinnedRoots"));
+  return loadInitialRoots().filter((root) => isRootPinned(pinned, root));
+}
+
 function loadInitialRoots(): string[] {
   try {
     const raw = localStorage.getItem("rbox.terminalRoots");

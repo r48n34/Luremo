@@ -29,7 +29,6 @@ export interface PillSurfaceProps {
   stats: MachineStats | null;
   usage: PillAiUsageSummary | null;
   media?: PillMediaSnapshot | null;
-  activeLyric?: string | null;
   notice?: PillNoticeEvent | null;
   now: Date;
   pillRef?: Ref<HTMLDivElement>;
@@ -56,7 +55,6 @@ export function PillSurface({
   stats,
   usage,
   media = null,
-  activeLyric = null,
   notice = null,
   now,
   pillRef,
@@ -84,9 +82,7 @@ export function PillSurface({
           <span key="cpu" className="pill-metric-wrap">
             <span className="pill-metric-line">
               <span className="pill-label is-cpu">CPU</span>
-              <span className="pill-value is-pct">
-                {stats ? `${Math.round(stats.cpu)}%` : "—"}
-              </span>
+              <span className="pill-value is-pct">{stats ? `${Math.round(stats.cpu)}%` : "—"}</span>
             </span>
             {config.showMiniBars && (
               <span className="pill-mini-track" aria-hidden="true">
@@ -259,23 +255,6 @@ export function PillSurface({
         node: renderSingleItem(slot.id),
       });
     }
-  }
-
-  const trimmedLyric = activeLyric?.trim() ?? "";
-  const showIslandLyric =
-    config.islandLyricsEnabled && media?.active && media.isPlaying && trimmedLyric.length > 0;
-  if (showIslandLyric) {
-    segments.push({
-      key: "island-lyric",
-      node: (
-        <span className="pill-island-lyric" title={trimmedLyric}>
-          <Music2 size={11} strokeWidth={2} aria-hidden="true" />
-          <span key={trimmedLyric} className="pill-island-lyric-text">
-            {trimmedLyric}
-          </span>
-        </span>
-      ),
-    });
   }
 
   if (segments.length === 0) {

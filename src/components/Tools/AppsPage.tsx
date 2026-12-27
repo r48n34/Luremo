@@ -1,4 +1,13 @@
-import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -30,6 +39,7 @@ import {
   normalizeAppPathKey,
   setCachedAppCatalog,
 } from "../../lib/apps";
+import { AppTile } from "./AppTile";
 import { clearAppIconCache, useAppIcons } from "../../lib/appIcons";
 import type { Shortcut, Workbench } from "../../lib/workbench";
 
@@ -42,55 +52,6 @@ type LastAction = {
   app: Shortcut;
   index?: number;
 };
-
-function tileHue(name: string): number {
-  let hash = 0;
-  for (let i = 0; i < name.length; i++) {
-    hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  }
-  return hash % 360;
-}
-
-const AppTile = memo(function AppTile({
-  name,
-  initials,
-  icon,
-}: {
-  name: string;
-  initials: string;
-  icon?: string;
-}) {
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const showIcon = Boolean(icon && icon !== failedSrc);
-  if (showIcon) {
-    return (
-      <span className="app-tile has-icon" aria-hidden="true">
-        <img
-          className="app-tile-img"
-          src={icon}
-          alt=""
-          draggable={false}
-          decoding="async"
-          onError={() => setFailedSrc(icon ?? null)}
-        />
-      </span>
-    );
-  }
-  const hue = tileHue(name);
-  return (
-    <span
-      className="app-tile"
-      aria-hidden="true"
-      style={
-        {
-          "--app-hue": String(hue),
-        } as React.CSSProperties
-      }
-    >
-      {initials}
-    </span>
-  );
-});
 
 const AppCard = memo(function AppCard({
   id,
@@ -577,7 +538,11 @@ export function Apps({ work }: { work: Workbench }) {
                   title={refreshTitle}
                   aria-label="Refresh installed applications"
                 >
-                  <RefreshCw size={14} aria-hidden="true" className={loading ? "spin" : undefined} />
+                  <RefreshCw
+                    size={14}
+                    aria-hidden="true"
+                    className={loading ? "spin" : undefined}
+                  />
                 </button>
                 <button
                   type="button"

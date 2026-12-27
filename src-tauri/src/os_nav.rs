@@ -176,6 +176,27 @@ pub fn open_folder_in_ide(folder: &str, command: &str, args: Option<&str>) -> Re
         return Err(format!("Path is not a directory: {}", target));
     }
 
+    launch_ide(target, command, args)
+}
+
+fn project_file_target(root: &str, rel_path: &str) -> Result<String, String> {
+    let (_, target, _) = crate::project_fs::resolve_contained_path(root, rel_path)?;
+    if !target.is_file() {
+        return Err("Target path is not a file.".to_string());
+    }
+    Ok(crate::project_fs::strip_windows_extended_prefix(&target))
+}
+
+pub fn open_project_file_in_ide(
+    root: &str,
+    rel_path: &str,
+    command: &str,
+    args: Option<&str>,
+) -> Result<(), String> {
+    launch_ide(project_file_target(root, rel_path)?, command, args)
+}
+
+fn launch_ide(target: String, command: &str, args: Option<&str>) -> Result<(), String> {
     let cleaned_cmd = strip_outer_quotes(command.trim());
     if cleaned_cmd.is_empty() {
         return Err("IDE command or executable path is empty.".to_string());
@@ -636,6 +657,23 @@ mod tests {
         assert_eq!(strip_outer_quotes("\"C:\\Code.exe\""), "C:\\Code.exe");
         assert_eq!(strip_outer_quotes("'code'"), "code");
         assert_eq!(strip_outer_quotes("\"mismatch'"), "\"mismatch'");
+    }
+
+    #[test]
+    fn ide_file_target_resolves_only_project_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let file = dir.path().join("src").join("my script.sh");
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(&file, "echo hello").unwrap();
+        let target = project_file_target(root, "src/my script.sh").unwrap();
+        assert_eq!(
+            std::fs::canonicalize(target).unwrap(),
+            file.canonicalize().unwrap()
+        );
+        for invalid in ["", "src", "missing.txt", "../outside.txt"] {
+            assert!(project_file_target(root, invalid).is_err());
+        }
     }
 
     #[test]

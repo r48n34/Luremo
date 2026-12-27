@@ -8,6 +8,7 @@ import {
   useWorkbench,
   blankPane,
   normalizeProfiles,
+  isRootPinned,
   pathBaseName,
   sortProfilesPinnedFirst,
   uniquePaths,
@@ -60,7 +61,7 @@ import { dispatchNotice } from "./lib/notify";
 import type { ProjectFileViewRequest } from "./components/Tools/ProjectFileViewer";
 import type { PdfTab } from "./components/Tools/PdfStudioTool";
 import type { UtilitiesTab, UtilityToolId } from "./components/Tools/UtilitiesPage";
-import type { MediaToolId } from "./lib/mediaTools";
+import { MEDIA_TOOLS, type MediaToolId } from "./lib/mediaTools";
 import { ActivityRibbon } from "./components/Layout/ActivityRibbon";
 import { AppContextMenu } from "./components/Layout/AppContextMenu";
 import { AppBackdrop } from "./components/Layout/AppBackdrop";
@@ -91,6 +92,13 @@ import { NoteEditor } from "./components/Notes/NoteEditor";
 import { NoteTree } from "./components/Notes/NoteTree";
 import { TabBar } from "./components/Notes/TabBar";
 import { createNoteSaves, renamedPath } from "./lib/noteSaves";
+import {
+  NOTE_PINS_KEY,
+  normalizeNotePins,
+  toggleNotePin,
+  updateNotePins,
+  type NotePins,
+} from "./lib/notePins";
 import { findNoteByTarget, reorderTabs } from "./lib/noteDrag";
 import { stripNoteExtension } from "./lib/noteFormat";
 import { countWords } from "./lib/markdown";
@@ -212,6 +220,11 @@ export function App() {
   const [openNewProfile, setOpenNewProfile] = useState(false);
   const consumeNewProfile = useCallback(() => setOpenNewProfile(false), []);
   const [openIdeSettings, setOpenIdeSettings] = useState(false);
+  const showIdeSettings = () => {
+    setFileViewReq(null);
+    setMainView("settings");
+    setOpenIdeSettings(true);
+  };
   const consumeOpenIdeSettings = useCallback(() => setOpenIdeSettings(false), []);
   const { ides, setIdes } = useIdeEntries();
   const { launchers: aiLaunchers, setLaunchers: setAiLaunchers } = useAiLaunchers();
@@ -226,6 +239,7 @@ export function App() {
     "CmdOrCtrl+Shift+Space",
   );
   const [fileViewReq, setFileViewReq] = useState<ProjectFileViewRequest | null>(null);
+  const [terminalFile, setTerminalFile] = useState<ProjectFileViewRequest | null>(null);
   const [utilRoute, setUtilRoute] = useState<{ tab: UtilitiesTab; tool: UtilityToolId }>({
     tab: "transforms",
     tool: "json",
@@ -499,6 +513,10 @@ export function App() {
   };
 
   const work = useWorkbench(setMainView, notify);
+  const hasActiveSession = work.sessions.some((s) => s.id === work.active);
+  useEffect(() => {
+    setTerminalFile(null);
+  }, [mainView, work.active, work.selectedRoot, terminalFocusReq]);
   const [rawBookmarks, setRawBookmarks] = useLocal<Bookmark[]>("bookmarks", []);
   const bookmarks = useMemo(() => normalizeBookmarks(rawBookmarks), [rawBookmarks]);
   const setBookmarks = useCallback(
@@ -511,6 +529,14 @@ export function App() {
     [setRawBookmarks],
   );
   const [vault, setVault] = useState("");
+  const [notePins, setNotePins] = useLocal<NotePins>(NOTE_PINS_KEY, {}, normalizeNotePins);
+  const pinnedNotes = useMemo(() => new Set(notePins[vault]), [notePins, vault]);
+  const toggleNote = useCallback(
+    (path: string) => {
+      setNotePins((pins) => toggleNotePin(pins, vault, path));
+    },
+    [vault, setNotePins],
+  );
   const profilesHydratedRef = useRef(false);
   const skipNextProfileSaveRef = useRef(false);
   const profilesRef = useRef(work.profiles);
@@ -1354,6 +1380,8 @@ export function App() {
   );
   const focusTerminalRootRef = useRef(focusTerminalRoot);
   focusTerminalRootRef.current = focusTerminalRoot;
+  const pillTargets = useRef({ work, openNote, pinnedNotes });
+  pillTargets.current = { work, openNote, pinnedNotes };
 
   useEffect(() => {
     let active = true;
@@ -1386,6 +1414,29 @@ export function App() {
     register(
       listen<string>("rbox-navigate", (e) => {
         const target = e.payload;
+        const current = pillTargets.current;
+        if (target.startsWith("note:")) {
+          const path = target.slice(5);
+          if (current.pinnedNotes.has(path)) void current.openNote(path);
+          return;
+        }
+        if (target.startsWith("profile:")) {
+          const { profiles, selectedRoot, roots, startOnRoot } = current.work;
+          const profile = profiles.find((p) => p.pinned && p.id === target.slice(8));
+          if (profile) startOnRoot(profile, selectedRoot || roots[0] || "");
+          return;
+        }
+        if (target.startsWith("root:")) {
+          const path = target.slice(5);
+          if (isRootPinned(current.work.pinnedRoots, path)) focusTerminalRootRef.current(path);
+          return;
+        }
+        const tool = MEDIA_TOOLS.find(({ id }) => target === `media:${id}`);
+        if (tool || target === "tools") {
+          setMediaTool(tool?.id ?? null);
+          setMainView("tools");
+          return;
+        }
         const valid: readonly MainView[] = [
           "notes",
           "apps",
@@ -1394,7 +1445,6 @@ export function App() {
           "jobs",
           "usage",
           "monitor",
-          "tools",
           "sync",
           "settings",
         ];
@@ -1741,6 +1791,7 @@ export function App() {
     (oldPath: string, newPath: string) =>
       withSavedNotes(async () => {
         const updated = await api.renameNoteEntry(oldPath, newPath);
+        setNotePins((pins) => updateNotePins(pins, vault, oldPath, updated));
         setTabs((prev) =>
           prev.map((tab) => {
             const path = renamedPath(tab.path, oldPath, updated);
@@ -1752,13 +1803,14 @@ export function App() {
         await refreshVault();
         void refreshSyncStatus();
       }),
-    [withSavedNotes, refreshSyncStatus, refreshVault],
+    [withSavedNotes, refreshSyncStatus, refreshVault, vault, setNotePins],
   );
 
   const handleDeleteEntry = useCallback(
     (path: string) =>
       withSavedNotes(async () => {
         await api.deleteNoteEntry(path);
+        setNotePins((pins) => updateNotePins(pins, vault, path));
         const keep = (t: OpenTab) => t.path !== path && !t.path.startsWith(path + "/");
         let remaining: OpenTab[] = [];
         setTabs((prev) => {
@@ -1771,7 +1823,7 @@ export function App() {
         await refreshVault();
         void refreshSyncStatus();
       }),
-    [withSavedNotes, refreshSyncStatus, refreshVault],
+    [withSavedNotes, refreshSyncStatus, refreshVault, vault, setNotePins],
   );
 
   const closeTab = useCallback(
@@ -2154,6 +2206,8 @@ export function App() {
           <aside className="sidebar" style={{ width: sidebarWidth }}>
             {mainView === "notes" ? (
               <NoteTree
+                pinnedNotes={pinnedNotes}
+                onTogglePin={toggleNote}
                 entries={vaultTree}
                 onSearchMode={setSearchingNotes}
                 dirtyTabs={dirtyTabs}
@@ -2197,10 +2251,7 @@ export function App() {
                       .openFolderInIde(path, ide.command, ide.args)
                       .catch((err) => notify("error", String(err)));
                   }}
-                  onOpenIdeSettings={() => {
-                    setMainView("settings");
-                    setOpenIdeSettings(true);
-                  }}
+                  onOpenIdeSettings={showIdeSettings}
                   onCopyPath={(path) => {
                     void navigator.clipboard
                       .writeText(path)
@@ -2208,9 +2259,9 @@ export function App() {
                       .catch(() => notify("error", "Could not copy path"));
                   }}
                   onNewProfile={() => setOpenNewProfile(true)}
-                  onOpenFilePreview={(root, relPath) =>
-                    setFileViewReq({ root, relPath, mode: "file" })
-                  }
+                  activeRelPath={terminalFile?.relPath}
+                  onOpenFilePreview={(root, relPath) => setTerminalFile({ root, relPath })}
+                  onCloseFilePreview={() => setTerminalFile(null)}
                   onCompareEnv={(root) => setFileViewReq({ root, relPath: ".env", mode: "env" })}
                   onLaunchAiCli={launchAiCli}
                 />
@@ -2336,7 +2387,7 @@ export function App() {
             {work.sessions.length > 0 && (
               <Console
                 work={work}
-                visible={mainView === "terminal" && work.sessions.some((s) => s.id === work.active)}
+                visible={mainView === "terminal" && !terminalFile && hasActiveSession}
                 theme={settings.theme}
                 look={appearance.look}
                 onCloseSession={closeTerminalSession}
@@ -2346,7 +2397,20 @@ export function App() {
                 onSessionComplete={handleSessionComplete}
               />
             )}
-            {mainView === "terminal" && !work.sessions.some((s) => s.id === work.active) && (
+            {mainView === "terminal" && terminalFile && (
+              <Suspense fallback={null}>
+                <ProjectFileViewer
+                  onIdeSettings={showIdeSettings}
+                  key={terminalFile.relPath}
+                  inline
+                  request={terminalFile}
+                  ides={ides}
+                  onClose={() => setTerminalFile(null)}
+                  onNotify={notify}
+                />
+              </Suspense>
+            )}
+            {mainView === "terminal" && !terminalFile && !hasActiveSession && (
               <Projects
                 work={work}
                 vault={vault}
@@ -2481,6 +2545,7 @@ export function App() {
       {fileViewReq && (
         <Suspense fallback={null}>
           <ProjectFileViewer
+            onIdeSettings={showIdeSettings}
             request={fileViewReq}
             ides={ides}
             onClose={() => setFileViewReq(null)}
@@ -2513,7 +2578,10 @@ export function App() {
             targetName={pendingCloseSession.name}
             targetDetail={
               pendingCloseSession.root ||
-              pendingCloseSession.panes.map((p) => p.cwd).filter(Boolean).join(" · ") ||
+              pendingCloseSession.panes
+                .map((p) => p.cwd)
+                .filter(Boolean)
+                .join(" · ") ||
               "Running terminal"
             }
             targetIcon={<SquareTerminal size={15} />}

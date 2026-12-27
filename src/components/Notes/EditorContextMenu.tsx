@@ -19,6 +19,7 @@ import {
   Strikethrough,
   Underline,
   Waypoints,
+  X,
 } from "lucide-react";
 import {
   computeContextMenuPosition,
@@ -41,6 +42,7 @@ interface EditorContextMenuProps {
   selectionStart: number;
   selectionEnd: number;
   onClose: () => void;
+  onCloseWindow?: () => void;
   onToggleInline: (kind: InlineFormatKind) => void;
   onClearFormatting: () => void;
   onToggleLineBlock: (kind: LineBlockKind) => void;
@@ -64,6 +66,7 @@ export function EditorContextMenu({
   selectionStart,
   selectionEnd,
   onClose,
+  onCloseWindow,
   onToggleInline,
   onClearFormatting,
   onToggleLineBlock,
@@ -146,7 +149,10 @@ export function EditorContextMenu({
         onClose();
       }
     };
-    const onScrollOrResize = () => onClose();
+    const onScrollOrResize = (event: Event) => {
+      if (event.target instanceof Node && panelRef.current?.contains(event.target)) return;
+      onClose();
+    };
 
     document.addEventListener("mousedown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
@@ -515,6 +521,24 @@ export function EditorContextMenu({
                 <span>Paste</span>
                 <span className="editor-ctx-hint">Ctrl+V</span>
               </button>
+              {onCloseWindow && (
+                <>
+                  <div role="separator" className="editor-ctx-hsep" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item editor-ctx-item"
+                    onMouseDown={keepSelection}
+                    onClick={() => {
+                      onClose();
+                      onCloseWindow();
+                    }}
+                  >
+                    <X size={13} />
+                    <span>Close</span>
+                  </button>
+                </>
+              )}
             </div>
 
             {wordCount > 0 && (

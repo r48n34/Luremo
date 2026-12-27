@@ -331,18 +331,6 @@ export interface PillMediaSnapshot {
   canSkipPrev: boolean;
 }
 
-export interface PillLyricLine {
-  timeMs: number;
-  text: string;
-}
-
-export interface PillLyricsResult {
-  trackKey: string;
-  synced: PillLyricLine[];
-  plain: string | null;
-  error: string | null;
-}
-
 export interface PillConfig {
   enabled: boolean;
   items: PillItems;
@@ -361,18 +349,9 @@ export interface PillConfig {
   showDividers: boolean;
   showMiniBars: boolean;
   panelSections: PillPanelSectionId[];
-  mediaLyricsEnabled: boolean;
-  islandLyricsEnabled: boolean;
-  lyricsOnlineLookup: boolean;
   locked: boolean;
   x: number | null;
   y: number | null;
-}
-
-export interface PillPanelNoteSummary {
-  path: string;
-  title: string;
-  modifiedAt: string;
 }
 
 export interface PillPanelBookmarkSummary {
@@ -384,12 +363,8 @@ export interface PillPanelBookmarkSummary {
 }
 
 export interface PillPanelSnapshot {
-  noteCount: number;
-  recentNotes: PillPanelNoteSummary[];
-  bookmarkCount: number;
+  pinnedNotes: string[];
   bookmarks: PillPanelBookmarkSummary[];
-  terminalProfileCount: number;
-  terminalProfiles: string[];
   syncConnected: boolean;
   syncRepo: string | null;
   syncBranch: string | null;

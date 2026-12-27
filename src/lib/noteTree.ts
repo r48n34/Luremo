@@ -279,6 +279,7 @@ export function filterAndSortTree(
   format: NoteTreeFormat,
   sort: NoteTreeSort,
   customOrder: NoteTreeCustomOrder = {},
+  pinned?: ReadonlySet<string>,
 ): VaultEntry[] {
   const q = query.trim().toLowerCase();
 
@@ -300,9 +301,13 @@ export function filterAndSortTree(
         }
       }
     }
-    return sort === "custom"
-      ? sortWithCustomOrder(out, parentDir, customOrder)
-      : out.sort((a, b) => compareEntries(a, b, sort));
+    const sorted =
+      sort === "custom"
+        ? sortWithCustomOrder(out, parentDir, customOrder)
+        : out.sort((a, b) => compareEntries(a, b, sort));
+    return pinned?.size
+      ? sorted.sort((a, b) => Number(pinned.has(b.path)) - Number(pinned.has(a.path)))
+      : sorted;
   };
 
   return walk(entries, "");

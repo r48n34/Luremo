@@ -23,19 +23,26 @@ import {
   formatPillTime,
   formatPillUptime,
   normalizePillPanelSections,
+  pillPanelSectionIndex,
   PILL_PANEL_SECTIONS,
 } from "../../lib/pill";
 import type { MachineStats } from "../../lib/preferences";
 import type {
   PillAiUsageSummary,
   PillConfig,
-  PillLyricsResult,
   PillMediaControlAction,
   PillMediaSnapshot,
   PillPanelSectionId,
   PillPanelSnapshot,
 } from "../../types";
 import { PillMediaCard } from "./PillMediaCard";
+import {
+  PillAppsGrid,
+  PillBookmarksGrid,
+  PillToolsGrid,
+  PillNotesGrid,
+  PillTerminalGrid,
+} from "./PillPinnedGrid";
 
 const SECTION_ICON: Record<PillPanelSectionId, LucideIcon> = {
   monitor: Activity,
@@ -60,79 +67,78 @@ function formatShortTimestamp(iso: string | null | undefined): string {
 }
 
 export interface PillHoverCarouselProps {
+  initialSection?: PillPanelSectionId | null;
+  onSectionChange?: (section: PillPanelSectionId) => void;
   config: PillConfig;
   stats: MachineStats | null;
   usage: PillAiUsageSummary | null;
   snapshot: PillPanelSnapshot | null;
   media?: PillMediaSnapshot | null;
   mediaPositionMs?: number;
-  lyrics?: PillLyricsResult | null;
-  lyricsLoading?: boolean;
   onMediaControl?: (action: PillMediaControlAction) => void;
   onMediaSeek?: (positionMs: number) => void;
-  onToggleMediaLyrics?: () => void;
-  onToggleIslandLyrics?: () => void;
   now: Date;
   onOpenView?: (view: string) => void;
   isPreview?: boolean;
 }
 
 export function PillHoverCarousel({
+  initialSection,
+  onSectionChange,
   config,
   stats,
   usage,
   snapshot,
   media = null,
   mediaPositionMs = 0,
-  lyrics = null,
-  lyricsLoading = false,
   onMediaControl,
   onMediaSeek,
-  onToggleMediaLyrics,
-  onToggleIslandLyrics,
   now,
   onOpenView,
   isPreview = false,
 }: PillHoverCarouselProps) {
   const sections = normalizePillPanelSections(config.panelSections);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [selected, setSelected] = useState(initialSection);
   const [slideDir, setSlideDir] = useState<"next" | "prev">("next");
   const panelRef = useRef<HTMLElement>(null);
   const wheelLockRef = useRef(0);
-  const countRef = useRef(sections.length);
-  countRef.current = sections.length;
+  const sectionsRef = useRef(sections);
+  sectionsRef.current = sections;
 
-  const safeIndex = activeIndex < sections.length ? activeIndex : 0;
+  const safeIndex = pillPanelSectionIndex(sections, selected);
   const activeId = sections[safeIndex] ?? "monitor";
   const activeMeta = SECTION_META.get(activeId) ?? PILL_PANEL_SECTIONS[0];
   const ActiveIcon = SECTION_ICON[activeId];
 
   useEffect(() => {
-    if (activeIndex >= sections.length) {
-      setActiveIndex(0);
-    }
-  }, [activeIndex, sections.length]);
+    onSectionChange?.(activeId);
+  }, [activeId, onSectionChange]);
 
   const stepPage = (delta: -1 | 1) => {
-    if (countRef.current <= 1) return;
+    const pages = sectionsRef.current;
+    if (pages.length <= 1) return;
     setSlideDir(delta > 0 ? "next" : "prev");
-    setActiveIndex((prev) => {
-      const len = countRef.current;
-      return (prev + delta + len) % len;
+    setSelected((prev) => {
+      const index = pillPanelSectionIndex(pages, prev);
+      return pages[(index + delta + pages.length) % pages.length];
     });
   };
 
   const jumpToPage = (targetIdx: number) => {
     if (targetIdx === safeIndex || targetIdx < 0 || targetIdx >= sections.length) return;
     setSlideDir(targetIdx > safeIndex ? "next" : "prev");
-    setActiveIndex(targetIdx);
+    setSelected(sections[targetIdx]);
   };
 
   useEffect(() => {
     const el = panelRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (countRef.current <= 1) return;
+      if (e.target instanceof Element && e.target.closest(".pill-volume")) return;
+      if (sectionsRef.current.length <= 1) return;
+      const grid = e.target instanceof Element && e.target.closest(".pill-pins-grid");
+      if (grid && grid.scrollHeight > grid.clientHeight && Math.abs(e.deltaY) > Math.abs(e.deltaX))
+        return;
       const dominant = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
       if (Math.abs(dominant) < 6) return;
       e.preventDefault();
@@ -324,15 +330,8 @@ export function PillHoverCarousel({
           <PillMediaCard
             media={media}
             positionMs={mediaPositionMs}
-            lyrics={lyrics}
-            lyricsLoading={lyricsLoading}
-            lyricsEnabled={config.mediaLyricsEnabled}
-            islandLyricsEnabled={config.islandLyricsEnabled}
-            onlineLookupEnabled={config.lyricsOnlineLookup}
             onControl={onMediaControl}
             onSeek={onMediaSeek}
-            onToggleLyrics={onToggleMediaLyrics}
-            onToggleIslandLyrics={onToggleIslandLyrics}
             isPreview={isPreview}
           />
         )}
@@ -379,112 +378,33 @@ export function PillHoverCarousel({
 
         {activeId === "notes" && (
           <div className="pill-sq-stack">
-            <div className="pill-sq-section-head">
-              <span>{snapshot ? `${snapshot.noteCount} notes in vault` : "Loading vault…"}</span>
-              <button type="button" className="pill-panel-link" onClick={() => openTarget("notes")}>
-                Open Vault
-              </button>
-            </div>
-            <div className="pill-sq-list">
-              {snapshot && snapshot.recentNotes.length > 0 ? (
-                snapshot.recentNotes.slice(0, 5).map((note) => (
-                  <button
-                    key={note.path}
-                    type="button"
-                    className="pill-sq-list-row"
-                    title={note.path}
-                    onClick={() => openTarget("notes")}
-                  >
-                    <span className="pill-carousel-item-title">{note.title}</span>
-                    <span className="pill-carousel-item-meta">
-                      {formatShortTimestamp(note.modifiedAt)}
-                    </span>
-                  </button>
-                ))
-              ) : (
-                <div className="pill-carousel-empty">
-                  No recent notes found yet. Open Vault to create one.
-                </div>
-              )}
-            </div>
+            <PillNotesGrid
+              paths={snapshot?.pinnedNotes}
+              isPreview={isPreview}
+              onOpen={openTarget}
+            />
+            <button type="button" className="pill-carousel-cta" onClick={() => openTarget("notes")}>
+              Open Note Vault
+            </button>
           </div>
         )}
 
         {activeId === "bookmarks" && (
           <div className="pill-sq-stack">
-            <div className="pill-sq-section-head">
-              <span>
-                {snapshot ? `${snapshot.bookmarkCount} saved bookmarks` : "Loading bookmarks…"}
-              </span>
-              <button
-                type="button"
-                className="pill-panel-link"
-                onClick={() => openTarget("bookmarks")}
-              >
-                Open
-              </button>
-            </div>
-            <div className="pill-sq-list">
-              {snapshot && snapshot.bookmarks.length > 0 ? (
-                snapshot.bookmarks.slice(0, 5).map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className="pill-sq-list-row"
-                    title={b.url}
-                    onClick={() => openTarget("bookmarks")}
-                  >
-                    <span className="pill-carousel-item-title">
-                      {b.pinned ? "★ " : ""}
-                      {b.title}
-                    </span>
-                    <span className="pill-carousel-item-meta">{b.host}</span>
-                  </button>
-                ))
-              ) : (
-                <div className="pill-carousel-empty">
-                  No bookmarks saved yet. Add favorites inside Luremo.
-                </div>
-              )}
-            </div>
+            <PillBookmarksGrid bookmarks={snapshot?.bookmarks} isPreview={isPreview} />
+            <button
+              type="button"
+              className="pill-carousel-cta"
+              onClick={() => openTarget("bookmarks")}
+            >
+              Open Bookmarks
+            </button>
           </div>
         )}
 
         {activeId === "terminal" && (
           <div className="pill-sq-stack">
-            <div className="pill-sq-section-head">
-              <span>
-                {snapshot
-                  ? `${snapshot.terminalProfileCount} saved profile${snapshot.terminalProfileCount === 1 ? "" : "s"}`
-                  : "Terminals"}
-              </span>
-              <button
-                type="button"
-                className="pill-panel-link"
-                onClick={() => openTarget("terminal")}
-              >
-                Open
-              </button>
-            </div>
-            <div className="pill-sq-list">
-              {snapshot && snapshot.terminalProfiles.length > 0 ? (
-                snapshot.terminalProfiles.map((name) => (
-                  <button
-                    key={name}
-                    type="button"
-                    className="pill-sq-list-row"
-                    onClick={() => openTarget("terminal")}
-                  >
-                    <span className="pill-carousel-item-title">{name}</span>
-                    <span className="pill-carousel-item-meta">Launch</span>
-                  </button>
-                ))
-              ) : (
-                <div className="pill-carousel-empty">
-                  Launch multi-pane shells and snippets directly in Terminals.
-                </div>
-              )}
-            </div>
+            <PillTerminalGrid isPreview={isPreview} onOpen={openTarget} />
             <button
               type="button"
               className="pill-carousel-cta"
@@ -497,14 +417,7 @@ export function PillHoverCarousel({
 
         {activeId === "apps" && (
           <div className="pill-sq-stack">
-            <div className="pill-sq-feature">
-              <span className="pill-sq-label" style={{ color: "var(--pill-cpu)" }}>
-                Applications
-              </span>
-              <p className="pill-sq-copy">
-                Quick-launch your pinned desktop applications and shortcuts from Luremo.
-              </p>
-            </div>
+            <PillAppsGrid isPreview={isPreview} />
             <button type="button" className="pill-carousel-cta" onClick={() => openTarget("apps")}>
               Open Applications
             </button>
@@ -529,24 +442,10 @@ export function PillHoverCarousel({
 
         {activeId === "tools" && (
           <div className="pill-sq-stack">
-            <div className="pill-sq-section-head">
-              <span>Built-in utilities</span>
-            </div>
-            <div className="pill-sq-list">
-              {["Media Converter", "Audio Extractor", "PDF Studio", "Dev Utilities"].map(
-                (label) => (
-                  <button
-                    key={label}
-                    type="button"
-                    className="pill-sq-list-row"
-                    onClick={() => openTarget("tools")}
-                  >
-                    <span className="pill-carousel-item-title">{label}</span>
-                    <span className="pill-carousel-item-meta">Open</span>
-                  </button>
-                ),
-              )}
-            </div>
+            <PillToolsGrid isPreview={isPreview} onOpen={openTarget} />
+            <button type="button" className="pill-carousel-cta" onClick={() => openTarget("tools")}>
+              Open Tools
+            </button>
           </div>
         )}
 

@@ -49,6 +49,17 @@ export type MediaCategory = "all" | "image" | "pdf" | "everyday" | "audio" | "de
 export type MediaCategoryId = Exclude<MediaCategory, "all">;
 export type ToolsNavSelection = MediaCategory | "pinned";
 
+export const PINNED_TOOLS_KEY = "rbox.tools.pinned";
+
+export function readPinnedTools() {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(PINNED_TOOLS_KEY) ?? "[]");
+    return Array.isArray(ids) ? MEDIA_TOOLS.filter((tool) => ids.includes(tool.id)) : [];
+  } catch {
+    return [];
+  }
+}
+
 export interface MediaCategoryMeta {
   id: MediaCategoryId;
   label: string;
@@ -65,39 +76,48 @@ export const MEDIA_CATEGORIES: readonly MediaCategoryMeta[] = [
     summary: "Convert, edit & optimize",
     description: "Batch-convert, crop, annotate, compress, and scrub metadata from images locally.",
     searchPlaceholder: "Search within Images (png, webp, crop, exif, resize)...",
-    keywords: "image images photo picture graphic screenshot png jpg jpeg webp gif bmp tiff ico exif crop edit compress optimize",
+    keywords:
+      "image images photo picture graphic screenshot png jpg jpeg webp gif bmp tiff ico exif crop edit compress optimize",
   },
   {
     id: "pdf",
     label: "PDF",
     summary: "Merge, split, sign & lock",
-    description: "Organize pages, export to images or text, sign, watermark, compress, and encrypt PDFs offline.",
+    description:
+      "Organize pages, export to images or text, sign, watermark, compress, and encrypt PDFs offline.",
     searchPlaceholder: "Search within PDF (merge, split, sign, watermark, lock)...",
-    keywords: "pdf document doc merge split extract reorder rotate export sign watermark compress encrypt decrypt password",
+    keywords:
+      "pdf document doc merge split extract reorder rotate export sign watermark compress encrypt decrypt password",
   },
   {
     id: "audio",
     label: "Audio & video",
     summary: "Extract tracks & record",
-    description: "Extract stereo audio from videos, re-encode formats, or record directly from your microphone.",
+    description:
+      "Extract stereo audio from videos, re-encode formats, or record directly from your microphone.",
     searchPlaceholder: "Search within Audio & video (mp3, wav, mkv, mic, record)...",
-    keywords: "audio video sound music track voice mic microphone record mp4 mov webm mkv mp3 m4a aac wav ogg flac",
+    keywords:
+      "audio video sound music track voice mic microphone record mp4 mov webm mkv mp3 m4a aac wav ogg flac",
   },
   {
     id: "everyday",
     label: "Everyday",
     summary: "Colors, archives & QR",
-    description: "Handy desktop essentials for picking colors, inspecting or encrypting archives, and scanning QR codes.",
+    description:
+      "Handy desktop essentials for picking colors, inspecting or encrypting archives, and scanning QR codes.",
     searchPlaceholder: "Search within Everyday (qr, color, oklch, zip, encrypt)...",
-    keywords: "everyday utility color palette eyedropper wcag oklch archive zip tar gz vault encrypt decrypt lenc qr wifi vcard",
+    keywords:
+      "everyday utility color palette eyedropper wcag oklch archive zip tar gz vault encrypt decrypt lenc qr wifi vcard",
   },
   {
     id: "dev",
     label: "Developer",
     summary: "API client & transforms",
-    description: "Send local HTTP/REST requests, format JSON, decode JWTs, test regex, and search clipboard history.",
+    description:
+      "Send local HTTP/REST requests, format JSON, decode JWTs, test regex, and search clipboard history.",
     searchPlaceholder: "Search within Developer (http, curl, json, jwt, regex)...",
-    keywords: "developer dev code api http rest postman curl json jwt base64 url timestamp regex uuid sha256 hash clipboard",
+    keywords:
+      "developer dev code api http rest postman curl json jwt base64 url timestamp regex uuid sha256 hash clipboard",
   },
 ];
 

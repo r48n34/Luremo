@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronUp,
-  Code2,
   Copy,
   ExternalLink,
   FileCode2,
@@ -12,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { tokenizeCodeLine } from "../../lib/codeHighlight";
+import { ProjectIdeMenu } from "./ProjectIdeMenu";
 import type { IdeEntry } from "../../lib/ides";
 import { api } from "../../lib/tauri";
 import type { EnvComparison, ProjectFilePreview } from "../../types";
@@ -25,6 +25,8 @@ export interface ProjectFileViewRequest {
 }
 
 interface ProjectFileViewerProps {
+  inline?: boolean;
+  onIdeSettings: () => void;
   request: ProjectFileViewRequest;
   ides: IdeEntry[];
   onClose: () => void;
@@ -37,7 +39,15 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
-export function ProjectFileViewer({ request, ides, onClose, onNotify }: ProjectFileViewerProps) {
+export function ProjectFileViewer({
+  inline = false,
+  onIdeSettings,
+  request,
+  ides,
+  onClose,
+  onNotify,
+}: ProjectFileViewerProps) {
+  const viewerRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState<"file" | "env">(request.mode ?? "file");
   const [preview, setPreview] = useState<ProjectFilePreview | null>(null);
   const [envDiff, setEnvDiff] = useState<EnvComparison | null>(null);
@@ -141,11 +151,17 @@ export function ProjectFileViewer({ request, ides, onClose, onNotify }: ProjectF
   }, [activeMatchIdx, lines, matchLines, mode, request.line]);
 
   useEffect(() => {
+    if (inline) viewerRef.current?.focus({ preventScroll: true });
+  }, [inline, request]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (inline && !viewerRef.current?.contains(e.target as Node)) return;
       if (e.key === "Escape") {
         if (findOpen) {
           e.preventDefault();
           setFindOpen(false);
+          if (inline) viewerRef.current?.focus({ preventScroll: true });
         } else {
           e.preventDefault();
           onClose();
@@ -158,13 +174,12 @@ export function ProjectFileViewer({ request, ides, onClose, onNotify }: ProjectF
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [findOpen, mode, onClose]);
+  }, [findOpen, inline, mode, onClose]);
 
   const fullPath = `${request.root.replace(/[/\\]+$/, "")}/${request.relPath}`.replace(
     /\//g,
     navigator.userAgent.includes("Windows") ? "\\" : "/",
   );
-  const preferredIde = ides.find((i) => i.command.trim().length > 0);
   const isEnvFile = request.relPath.endsWith(".env") || request.relPath.includes(".env.");
 
   const copyText = (text: string, label: string) => {
@@ -178,8 +193,15 @@ export function ProjectFileViewer({ request, ides, onClose, onNotify }: ProjectF
     matchLines.length > 0 ? matchLines[activeMatchIdx % matchLines.length] : request.line;
 
   return (
-    <div className="pfv-backdrop" role="dialog" aria-modal="true" aria-label="Project file preview">
-      <div className="pfv-modal">
+    <div
+      ref={viewerRef}
+      className={inline ? "pfv-inline" : "pfv-backdrop"}
+      role={inline ? "region" : "dialog"}
+      tabIndex={inline ? -1 : undefined}
+      aria-modal={inline ? undefined : true}
+      aria-label="Project file preview"
+    >
+      <div className={inline ? "pfv-panel" : "pfv-modal"}>
         <header className="pfv-header">
           <div className="pfv-title">
             <FileCode2 size={15} />
@@ -240,21 +262,20 @@ export function ProjectFileViewer({ request, ides, onClose, onNotify }: ProjectF
                 )}
               </>
             )}
-            {preferredIde && (
-              <button
-                type="button"
-                className="aui-btn aui-btn-sm"
-                title={`Open project in ${preferredIde.name}`}
-                onClick={() =>
-                  void api
-                    .openFolderInIde(request.root, preferredIde.command, preferredIde.args)
-                    .catch((err) => onNotify("error", String(err)))
-                }
-              >
-                <Code2 size={13} />
-                {preferredIde.name}
-              </button>
-            )}
+            <ProjectIdeMenu
+              ides={ides}
+              onSettings={onIdeSettings}
+              onOpen={(ide) =>
+                void api
+                  .openProjectFileInIde(
+                    request.root,
+                    mode === "env" ? envRel : request.relPath,
+                    ide.command,
+                    ide.args,
+                  )
+                  .catch((err) => onNotify("error", String(err)))
+              }
+            />
             <button
               type="button"
               className="aui-icon-btn"

@@ -75,6 +75,13 @@ pub(crate) fn require_main_or_note_window(window: &tauri::WebviewWindow) -> Resu
     }
 }
 
+pub(crate) fn require_main_or_pill_panel(window: &tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() == pill::panel::LABEL {
+        return Ok(());
+    }
+    require_main_window(window)
+}
+
 pub(crate) fn require_main_or_pill_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
     if label == "main" || label == pill::PILL_LABEL {
@@ -411,6 +418,13 @@ async fn open_note_window(
         .transparent(true)
         .decorations(false)
         .initialization_script(&init_script);
+
+    // Let WebView2 compose the transparent note directly, without a second
+    // backing bitmap or the frameless DWM shadow retaining the old bounds.
+    #[cfg(windows)]
+    {
+        builder = builder.no_redirection_bitmap(true).shadow(false);
+    }
 
     if let Some(args) = app
         .config()
@@ -824,6 +838,22 @@ async fn open_folder_in_ide(
     require_main_or_editor_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         os_nav::open_folder_in_ide(&folder, &command, args.as_deref())
+    })
+    .await
+    .map_err(|_| "Failed to launch IDE".to_string())?
+}
+
+#[tauri::command]
+async fn open_project_file_in_ide(
+    window: tauri::WebviewWindow,
+    root: String,
+    rel_path: String,
+    command: String,
+    args: Option<String>,
+) -> Result<(), String> {
+    require_main_or_editor_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        os_nav::open_project_file_in_ide(&root, &rel_path, &command, args.as_deref())
     })
     .await
     .map_err(|_| "Failed to launch IDE".to_string())?
@@ -1449,8 +1479,7 @@ pub fn run() {
             pill::get_pill_media,
             pill::pill_media_control,
             pill::pill_media_seek,
-            pill::get_pill_lyrics,
-            pill::set_pill_media_prefs,
+            now_playing::pill_output_volume,
             pill::publish_ai_usage_summary,
             pill::get_ai_usage_summary,
             pill::get_pill_panel_snapshot,
@@ -1613,6 +1642,7 @@ pub fn run() {
             open_folder_in_explorer,
             detect_installed_ides,
             open_folder_in_ide,
+            open_project_file_in_ide,
             open_external_terminal,
             github_device_flow_start,
             github_device_flow_poll,

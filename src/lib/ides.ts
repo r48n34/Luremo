@@ -13,6 +13,17 @@ export interface DetectedIde {
   command: string;
 }
 
+export function configuredIdes(entries: readonly IdeEntry[]) {
+  return entries.filter((ide) => ide.command.trim().length > 0);
+}
+
+export function moveIde(entries: IdeEntry[], from: number, to: number): IdeEntry[] {
+  if (from === to || !entries[from] || !entries[to]) return entries;
+  const next = [...entries];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
+}
+
 function commandKey(raw: string): string {
   return raw
     .trim()

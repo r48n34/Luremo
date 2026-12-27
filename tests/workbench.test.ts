@@ -48,7 +48,13 @@ import {
   type Job,
   type Profile,
 } from "../src/lib/workbench";
-import { mergeDetectedIdes, normalizeIdeEntries, splitIdeArgs } from "../src/lib/ides";
+import {
+  configuredIdes,
+  moveIde,
+  mergeDetectedIdes,
+  normalizeIdeEntries,
+  splitIdeArgs,
+} from "../src/lib/ides";
 import { findMatches, findRanges, replaceMatches, replaceRanges } from "../src/lib/search";
 import { fuzzyScore } from "../src/lib/fuzzy";
 import {
@@ -893,6 +899,19 @@ test("profiles support pinning to top, preserving pinned in normalization, and f
   expect(filterProfiles(toggled, "psql").map((p) => p.id)).toEqual(["p3"]);
   expect(filterProfiles(toggled, "cargo").map((p) => p.id)).toEqual(["p1"]);
   expect(filterProfiles(toggled, "nonexistent")).toEqual([]);
+});
+
+test("IDE order survives normalization and skips unfinished launchers in menus", () => {
+  const first = { id: "1", name: "Code", command: "code" };
+  const draft = { id: "2", name: "Draft", command: " " };
+  const last = { id: "3", name: "Zed", command: "zed", args: "--new" };
+  const original = [first, draft, last];
+  const moved = moveIde(original, 0, 2);
+  expect(moved).toEqual([draft, last, first]);
+  expect(configuredIdes(normalizeIdeEntries(moved))).toEqual([last, first]);
+  expect(moveIde(moved, 2, 0)).toEqual(original);
+  expect(moveIde(original, 0, -1)).toBe(original);
+  expect(moveIde(original, 2, 3)).toBe(original);
 });
 
 test("IDE config helpers normalize, deduplicate detected IDEs, and split args safely", () => {

@@ -651,7 +651,7 @@ pub async fn app_icons(
     window: tauri::WebviewWindow,
     paths: Vec<String>,
 ) -> Result<HashMap<String, String>, String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_pill_panel(&window)?;
     Ok(tauri::async_runtime::spawn_blocking(move || {
         let extractor = IconExtractor::new();
         let mut out = HashMap::new();

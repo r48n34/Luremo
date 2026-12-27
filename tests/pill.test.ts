@@ -6,7 +6,6 @@ import {
   clampPillOpacity,
   DEFAULT_PILL_ITEM_ORDER,
   defaultPillConfig,
-  findActiveLyricIndex,
   formatMediaRemaining,
   formatMediaTime,
   formatPillDate,
@@ -27,6 +26,7 @@ import {
   normalizePillItemOrder,
   normalizePillOrientation,
   normalizePillPanelSections,
+  pillPanelSectionIndex,
   normalizePillShape,
   normalizePillSize,
   normalizePillStyle,
@@ -59,9 +59,6 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   expect(defaults.items.uptime).toBe(false);
   expect(defaults.items.aiUsage).toBe(false);
   expect(defaults.items.media).toBe(false);
-  expect(defaults.mediaLyricsEnabled).toBe(true);
-  expect(defaults.islandLyricsEnabled).toBe(false);
-  expect(defaults.lyricsOnlineLookup).toBe(true);
   expect(defaults.itemOrder).toEqual([...DEFAULT_PILL_ITEM_ORDER]);
   expect(PILL_ITEMS.length).toBe(10);
   expect("visualizer" in defaults.items).toBe(false);
@@ -76,9 +73,6 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
     y: Number.NaN,
     items: { storage: true, cpu: false, visualizer: true, media: true, bogus: true },
     itemOrder: ["media", "clock", "bogus", "media"],
-    mediaLyricsEnabled: false,
-    islandLyricsEnabled: true,
-    lyricsOnlineLookup: false,
   });
   expect(partial.enabled).toBe(true);
   expect(partial.use24Hour).toBe(false);
@@ -89,9 +83,6 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   expect(partial.items.cpu).toBe(false);
   expect(partial.items.gpu).toBe(true);
   expect(partial.items.media).toBe(true);
-  expect(partial.mediaLyricsEnabled).toBe(false);
-  expect(partial.islandLyricsEnabled).toBe(true);
-  expect(partial.lyricsOnlineLookup).toBe(false);
   expect(partial.itemOrder.slice(0, 2)).toEqual(["media", "clock"]);
   expect(partial.itemOrder.length).toBe(DEFAULT_PILL_ITEM_ORDER.length);
 
@@ -192,6 +183,15 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   expect(normalizePillConfig({ locked: "yes" }).locked).toBe(false);
 });
 
+test("hover panel restores the last section by ID and falls back when disabled", () => {
+  const sections = normalizePillPanelSections(["monitor", "media", "usage"]);
+  expect(pillPanelSectionIndex(sections, null)).toBe(0);
+  expect(pillPanelSectionIndex(sections, "usage")).toBe(2);
+  const reordered = movePillPanelSection(sections, "usage", -1);
+  expect(pillPanelSectionIndex(reordered, "usage")).toBe(1);
+  expect(pillPanelSectionIndex(togglePillPanelSection(reordered, "usage"), "usage")).toBe(0);
+});
+
 test("item ordering helpers support presets, drag reorder, and auto-pairing", () => {
   const mediaFirst = PILL_ORDER_PRESETS.find((p) => p.id === "media-first");
   expect(mediaFirst).toBeDefined();
@@ -235,7 +235,7 @@ test("item ordering helpers support presets, drag reorder, and auto-pairing", ()
   ]);
 });
 
-test("media time formatting and synced lyric lookup stay accurate and bounded", () => {
+test("media time formatting stays accurate and bounded", () => {
   expect(formatMediaTime(0)).toBe("00:00");
   expect(formatMediaTime(-500)).toBe("00:00");
   expect(formatMediaTime(Number.NaN)).toBe("00:00");
@@ -245,18 +245,6 @@ test("media time formatting and synced lyric lookup stay accurate and bounded", 
   expect(formatMediaRemaining(38_000, 209_000)).toBe("-02:51");
   expect(formatMediaRemaining(250_000, 209_000)).toBe("-00:00");
   expect(formatMediaRemaining(0, 0)).toBe("00:00");
-
-  const lines = [
-    { timeMs: 5_000, text: "Line 1" },
-    { timeMs: 12_000, text: "Line 2" },
-    { timeMs: 25_000, text: "Line 3" },
-  ];
-  expect(findActiveLyricIndex([], 10_000)).toBe(-1);
-  expect(findActiveLyricIndex(lines, 1_000)).toBe(-1);
-  expect(findActiveLyricIndex(lines, 5_000)).toBe(0);
-  expect(findActiveLyricIndex(lines, 18_500)).toBe(1);
-  expect(findActiveLyricIndex(lines, 90_000)).toBe(2);
-  expect(findActiveLyricIndex(lines, Number.NaN)).toBe(-1);
 });
 
 test("time, speed, uptime, and disk formatters produce crisp readouts", () => {

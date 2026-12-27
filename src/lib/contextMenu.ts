@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from "react";
 import { ClipboardPaste, Copy, Scissors, SquareDashed, type LucideIcon } from "lucide-react";
 
 export interface MenuAction {
@@ -78,4 +79,35 @@ export function textMenuActions(target: Element): MenuAction[] {
     });
   }
   return actions;
+}
+
+export function handleMenuKey(event: KeyboardEvent<HTMLDivElement>) {
+  if (event.key === "Tab") {
+    event.currentTarget.hidePopover();
+    return;
+  }
+  const items = Array.from(
+    event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"),
+  );
+  const index = items.findIndex((item) => item === document.activeElement);
+  const last = items.length - 1;
+  let next: number;
+  switch (event.key) {
+    case "ArrowDown":
+      next = index === last ? 0 : index + 1;
+      break;
+    case "ArrowUp":
+      next = index <= 0 ? last : index - 1;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = last;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  items[next]?.focus();
 }

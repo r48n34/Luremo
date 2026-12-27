@@ -645,12 +645,6 @@ pub struct PillConfig {
     pub show_mini_bars: bool,
     #[serde(default = "default_pill_panel_sections")]
     pub panel_sections: Vec<PillPanelSectionId>,
-    #[serde(default = "default_true")]
-    pub media_lyrics_enabled: bool,
-    #[serde(default)]
-    pub island_lyrics_enabled: bool,
-    #[serde(default = "default_true")]
-    pub lyrics_online_lookup: bool,
     #[serde(default)]
     pub locked: bool,
     #[serde(default)]
@@ -679,9 +673,6 @@ impl Default for PillConfig {
             show_dividers: false,
             show_mini_bars: false,
             panel_sections: default_pill_panel_sections(),
-            media_lyrics_enabled: true,
-            island_lyrics_enabled: false,
-            lyrics_online_lookup: true,
             locked: false,
             x: None,
             y: None,
@@ -707,30 +698,6 @@ pub struct PillMediaSnapshot {
     pub can_skip_prev: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PillLyricLine {
-    pub time_ms: u64,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PillLyricsResult {
-    pub track_key: String,
-    pub synced: Vec<PillLyricLine>,
-    pub plain: Option<String>,
-    pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PillPanelNoteSummary {
-    pub path: String,
-    pub title: String,
-    pub modified_at: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PillPanelBookmarkSummary {
@@ -744,12 +711,8 @@ pub struct PillPanelBookmarkSummary {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PillPanelSnapshot {
-    pub note_count: usize,
-    pub recent_notes: Vec<PillPanelNoteSummary>,
-    pub bookmark_count: usize,
+    pub pinned_notes: Vec<String>,
     pub bookmarks: Vec<PillPanelBookmarkSummary>,
-    pub terminal_profile_count: usize,
-    pub terminal_profiles: Vec<String>,
     pub sync_connected: bool,
     pub sync_repo: Option<String>,
     pub sync_branch: Option<String>,

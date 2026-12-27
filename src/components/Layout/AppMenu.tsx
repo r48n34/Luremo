@@ -1,5 +1,6 @@
 import { Check, Menu } from "lucide-react";
-import { useRef, type KeyboardEvent } from "react";
+import { useRef } from "react";
+import { handleMenuKey } from "../../lib/contextMenu";
 import { APP_MENU_PAGES, type TopBarConfig } from "../../lib/preferences";
 import type { MainView } from "../../types";
 import { SystemMenu, type SystemMenuProps } from "./SystemMenu";
@@ -16,37 +17,6 @@ const toolbarOptions = [
   { key: "showAiUsage", label: "Show AI usage" },
   { key: "showAiRefreshButton", label: "Show refresh button" },
 ] as const;
-
-function handleMenuKey(event: KeyboardEvent<HTMLDivElement>) {
-  if (event.key === "Tab") {
-    event.currentTarget.hidePopover();
-    return;
-  }
-  const items = Array.from(
-    event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"),
-  );
-  const index = items.findIndex((item) => item === document.activeElement);
-  const last = items.length - 1;
-  let next: number;
-  switch (event.key) {
-    case "ArrowDown":
-      next = index === last ? 0 : index + 1;
-      break;
-    case "ArrowUp":
-      next = index <= 0 ? last : index - 1;
-      break;
-    case "Home":
-      next = 0;
-      break;
-    case "End":
-      next = last;
-      break;
-    default:
-      return;
-  }
-  event.preventDefault();
-  items[next]?.focus();
-}
 
 export function AppMenu({
   systemMenu,

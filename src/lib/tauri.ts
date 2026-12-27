@@ -173,22 +173,13 @@ export const api = {
     invoke<import("../types").PillMediaSnapshot>("pill_media_control", { action }),
   pillMediaSeek: (positionMs: number) =>
     invoke<import("../types").PillMediaSnapshot>("pill_media_seek", { positionMs }),
-  getPillLyrics: (title: string, artist: string, durationMs: number) =>
-    invoke<import("../types").PillLyricsResult>("get_pill_lyrics", {
-      title,
-      artist,
-      durationMs,
-    }),
-  setPillMediaPrefs: (prefs: { mediaLyricsEnabled?: boolean; islandLyricsEnabled?: boolean }) =>
-    invoke<PillConfig>("set_pill_media_prefs", {
-      mediaLyricsEnabled: prefs.mediaLyricsEnabled ?? null,
-      islandLyricsEnabled: prefs.islandLyricsEnabled ?? null,
-    }),
+  pillOutputVolume: ({ level, muted }: { level?: number; muted?: boolean }) =>
+    invoke<[number, boolean]>("pill_output_volume", { level: level ?? null, muted: muted ?? null }),
   publishAiUsageSummary: (summary: PillAiUsageSummary | null) =>
     invoke<void>("publish_ai_usage_summary", { summary }),
   getAiUsageSummary: () => invoke<PillAiUsageSummary | null>("get_ai_usage_summary"),
-  getPillPanelSnapshot: () =>
-    invoke<import("../types").PillPanelSnapshot>("get_pill_panel_snapshot"),
+  getPillPanelSnapshot: (pinnedNotes: Record<string, string[]>) =>
+    invoke<import("../types").PillPanelSnapshot>("get_pill_panel_snapshot", { pinnedNotes }),
   emitPillNotice: (notice: PillNoticeEvent) => invoke<void>("emit_pill_notice", { notice }),
   sendOsNotification: (title: string, body: string) =>
     invoke<void>("send_os_notification", { title, body }),
@@ -417,6 +408,13 @@ export const api = {
   openFolderInIde: (folder: string, command: string, args?: string) =>
     invoke<void>("open_folder_in_ide", {
       folder,
+      command,
+      args: args?.trim() ? args : null,
+    }),
+  openProjectFileInIde: (root: string, relPath: string, command: string, args?: string) =>
+    invoke<void>("open_project_file_in_ide", {
+      root,
+      relPath,
       command,
       args: args?.trim() ? args : null,
     }),

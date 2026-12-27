@@ -1,23 +1,17 @@
+import { renderToolIcon } from "./toolIcons";
 import { onDemand } from "../../lib/onDemand";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
-  Archive,
   ArrowLeft,
   ArrowRight,
   ChevronDown,
-  Crop,
   FileText,
   Image as ImageIcon,
   Layers,
   LayoutGrid,
-  Mic,
-  Minimize2,
   Music,
   Pin,
-  Pipette,
-  QrCode,
   Search,
-  Send,
   Wrench,
   X,
 } from "lucide-react";
@@ -88,33 +82,6 @@ function renderCategoryIcon(id: MediaCategoryId, size = 16) {
   }
 }
 
-function renderToolIcon(id: MediaToolId, size = 20) {
-  switch (id) {
-    case "image-converter":
-      return <ImageIcon size={size} strokeWidth={1.65} />;
-    case "image-editor":
-      return <Crop size={size} strokeWidth={1.65} />;
-    case "image-optimizer":
-      return <Minimize2 size={size} strokeWidth={1.65} />;
-    case "pdf-studio":
-      return <FileText size={size} strokeWidth={1.65} />;
-    case "qr-studio":
-      return <QrCode size={size} strokeWidth={1.65} />;
-    case "color-studio":
-      return <Pipette size={size} strokeWidth={1.65} />;
-    case "archive-studio":
-      return <Archive size={size} strokeWidth={1.65} />;
-    case "audio-extractor":
-      return <Music size={size} strokeWidth={1.65} />;
-    case "sound-recorder":
-      return <Mic size={size} strokeWidth={1.65} />;
-    case "api-client":
-      return <Send size={size} strokeWidth={1.65} />;
-    default:
-      return <Wrench size={size} strokeWidth={1.65} />;
-  }
-}
-
 function formatPreviewLine(formats: readonly string[]): string {
   const limit = 4;
   if (formats.length <= limit) return formats.join(" · ");
@@ -138,10 +105,7 @@ export function MediaPage({
   const [busyTools, setBusyTools] = useState<Partial<Record<MediaToolId, boolean>>>({});
   const [groupQuery, setGroupQuery] = useState("");
   const [query, setQuery] = useState("");
-  const [rawSelectedNav, setRawSelectedNav] = useLocal<ToolsNavSelection>(
-    "tools.category",
-    "all",
-  );
+  const [rawSelectedNav, setRawSelectedNav] = useLocal<ToolsNavSelection>("tools.category", "all");
   const [isDragOver, setIsDragOver] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherQuery, setSwitcherQuery] = useState("");
@@ -374,10 +338,7 @@ export function MediaPage({
     return filterMediaTools(query, selectedNav);
   }, [query, selectedNav, pinnedSet]);
 
-  const groupedTools = useMemo(
-    () => groupMediaToolsByCategory(filteredTools),
-    [filteredTools],
-  );
+  const groupedTools = useMemo(() => groupMediaToolsByCategory(filteredTools), [filteredTools]);
 
   const crossCategoryGroups = useMemo(() => {
     if (selectedNav === "all" || !query.trim() || filteredTools.length > 0) return [];
@@ -427,15 +388,8 @@ export function MediaPage({
     const isRunning = Boolean(busyTools[tool.id]);
     const isPinned = pinnedSet.has(tool.id);
     return (
-      <div
-        key={tool.id}
-        className={`tools-item-card-wrap ${isPinned ? "is-pinned" : ""}`}
-      >
-        <button
-          type="button"
-          className="tools-item-card"
-          onClick={() => selectTool(tool.id)}
-        >
+      <div key={tool.id} className={`tools-item-card-wrap ${isPinned ? "is-pinned" : ""}`}>
+        <button type="button" className="tools-item-card" onClick={() => selectTool(tool.id)}>
           <span className="tools-item-icon" aria-hidden="true">
             {renderToolIcon(tool.id, 20)}
           </span>
@@ -451,9 +405,7 @@ export function MediaPage({
             </span>
             <span className="tools-item-desc">{tool.subtitle}</span>
             <span className="tools-item-meta-row">
-              <span className="tools-item-formats">
-                {formatPreviewLine(tool.outputFormats)}
-              </span>
+              <span className="tools-item-formats">{formatPreviewLine(tool.outputFormats)}</span>
               {isRunning && (
                 <span className="tools-item-running">
                   <span className="media-tab-dot" aria-hidden="true" />
@@ -568,11 +520,7 @@ export function MediaPage({
             {visibleCategories.length === 0 ? (
               <div className="tools-nav-empty">
                 <p>No categories match &ldquo;{groupQuery.trim()}&rdquo;.</p>
-                <button
-                  type="button"
-                  className="media-text-btn"
-                  onClick={() => setGroupQuery("")}
-                >
+                <button type="button" className="media-text-btn" onClick={() => setGroupQuery("")}>
                   Clear filter
                 </button>
               </div>
@@ -612,10 +560,7 @@ export function MediaPage({
           </div>
         </nav>
 
-        <div
-          ref={contentRef}
-          className={`tools-content ${isDragOver ? "is-drag-over" : ""}`}
-        >
+        <div ref={contentRef} className={`tools-content ${isDragOver ? "is-drag-over" : ""}`}>
           <div className="tools-content-inner">
             <header className="tools-content-header">
               <div className="tools-content-heading">

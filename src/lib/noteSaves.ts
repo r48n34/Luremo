@@ -69,6 +69,29 @@ export function createNoteSaves(
   };
 }
 
+export function createNoteCloseHandler(
+  flush: () => Promise<boolean>,
+  destroy: () => Promise<void>,
+  report: (message: string) => void,
+) {
+  let closing = false;
+  return async () => {
+    if (closing) return;
+    closing = true;
+    try {
+      if (!(await flush())) {
+        report("Could not save note before closing. Fix the error and try again.");
+        return;
+      }
+      await destroy();
+    } catch (err) {
+      report(`Could not close the note window: ${String(err)}`);
+    } finally {
+      closing = false;
+    }
+  };
+}
+
 export function renamedPath(path: string, from: string, to: string) {
   const normPath = path.replace(/\\/g, "/");
   const normFrom = from.replace(/\\/g, "/").replace(/\/+$/, "");

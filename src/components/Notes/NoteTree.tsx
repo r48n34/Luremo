@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ChevronDown,
   ChevronRight,
@@ -15,6 +16,8 @@ import {
   FolderUp,
   MoreHorizontal,
   Pencil,
+  Pin,
+  PinOff,
   Search,
   SlidersHorizontal,
   Trash2,
@@ -114,6 +117,8 @@ function getChildrenByDir(tree: VaultEntry[], dirPath: string): VaultEntry[] {
 }
 
 interface NoteTreeProps {
+  pinnedNotes: ReadonlySet<string>;
+  onTogglePin: (path: string) => void;
   entries: VaultEntry[];
   onSearchMode: (searching: boolean) => void;
   dirtyTabs: Pick<OpenTab, "path" | "content">[];
@@ -130,6 +135,8 @@ interface NoteTreeProps {
 }
 
 export const NoteTree = memo(function NoteTree({
+  pinnedNotes,
+  onTogglePin,
   onSearchMode,
   entries,
   dirtyTabs,
@@ -150,6 +157,7 @@ export const NoteTree = memo(function NoteTree({
   const [searchScopeSeed, setSearchScopeSeed] = useState<NoteSearchScopeSelection | null>(null);
   const [searchFocusSeq, setSearchFocusSeq] = useState(0);
   const [query, setQuery] = useState("");
+  const [pinnedOnly, setPinnedOnly] = useState(false);
   const [rawPrefs, setRawPrefs] = useLocal<NoteTreePrefs>("noteTreePrefs", DEFAULT_NOTE_TREE_PREFS);
   const prefs = useMemo(() => normalizeNoteTreePrefs(rawPrefs), [rawPrefs]);
   const [rawCustomOrder, setRawCustomOrder] = useLocal<NoteTreeCustomOrder>(
@@ -289,7 +297,7 @@ export const NoteTree = memo(function NoteTree({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const menuWidth = 176;
-    const menuHeight = 156;
+    const menuHeight = entry.isDir ? 156 : 190;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const openUp = rect.bottom + menuHeight + 8 > window.innerHeight;
     const top = openUp ? Math.max(8, rect.top - menuHeight - 4) : rect.bottom + 4;
@@ -300,7 +308,7 @@ export const NoteTree = memo(function NoteTree({
     e.preventDefault();
     e.stopPropagation();
     const menuWidth = 176;
-    const menuHeight = 156;
+    const menuHeight = entry.isDir ? 156 : 190;
     const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
     const openUp = e.clientY + menuHeight + 8 > window.innerHeight;
     const top = openUp ? Math.max(8, e.clientY - menuHeight) : e.clientY;
@@ -308,25 +316,27 @@ export const NoteTree = memo(function NoteTree({
   };
 
   const filteredEntries = useMemo(
-    () => filterAndSortTree(entries, query, prefs.format, prefs.sort, customOrder),
-    [entries, query, prefs.format, prefs.sort, customOrder],
+    () => filterAndSortTree(entries, query, prefs.format, prefs.sort, customOrder, pinnedNotes),
+    [entries, query, prefs.format, prefs.sort, customOrder, pinnedNotes],
   );
   filteredEntriesRef.current = filteredEntries;
 
-  const flatNotes = useMemo(
-    () =>
-      prefs.display === "list"
-        ? flattenNotes(entries, query, prefs.format, prefs.sort, customOrder)
-        : [],
-    [entries, query, prefs.display, prefs.format, prefs.sort, customOrder],
-  );
+  const showList = pinnedOnly || prefs.display === "list";
+  const flatNotes = useMemo(() => {
+    if (!showList) return [];
+    const notes = flattenNotes(entries, query, prefs.format, prefs.sort, customOrder);
+    if (pinnedOnly) return notes.filter(({ entry }) => pinnedNotes.has(entry.path));
+    return notes.sort(
+      (a, b) => Number(pinnedNotes.has(b.entry.path)) - Number(pinnedNotes.has(a.entry.path)),
+    );
+  }, [entries, query, showList, pinnedOnly, prefs.format, prefs.sort, customOrder, pinnedNotes]);
 
   const visibleCount = useMemo(
-    () => (prefs.display === "list" ? flatNotes.length : countAllNotes(filteredEntries)),
-    [prefs.display, flatNotes, filteredEntries],
+    () => (showList ? flatNotes.length : countAllNotes(filteredEntries)),
+    [showList, flatNotes, filteredEntries],
   );
 
-  const hasActiveFilter = prefs.format !== "all" || query.trim() !== "";
+  const hasActiveFilter = pinnedOnly || prefs.format !== "all" || query.trim() !== "";
 
   const toggleDir = (path: string) => {
     setExpandedDirs((prev) => ({ ...prev, [path]: !(prev[path] ?? true) }));
@@ -684,6 +694,8 @@ export const NoteTree = memo(function NoteTree({
   };
 
   const renderNoteRow = (entry: VaultEntry, depth: number, parentDir?: string) => {
+    const pinned = pinnedNotes.has(entry.path);
+    const pinLabel = `${pinned ? "Unpin" : "Pin"} ${entry.name}`;
     const isMdx = isMdxPath(entry.path);
     const metaParts: string[] = [];
     if (prefs.showMeta) {
@@ -743,6 +755,20 @@ export const NoteTree = memo(function NoteTree({
             {isMdx ? "MDX" : "MD"}
           </span>
         )}
+        <button
+          type="button"
+          className="aui-icon-btn tree-menu-btn"
+          aria-label={pinLabel}
+          title={pinLabel}
+          aria-pressed={pinned}
+          style={pinned ? { color: "var(--aui-accent)", opacity: 1 } : undefined}
+          onClick={(event) => {
+            event.stopPropagation();
+            onTogglePin(entry.path);
+          }}
+        >
+          <Pin size={13} fill={pinned ? "currentColor" : "none"} />
+        </button>
         <button
           type="button"
           className={`aui-icon-btn tree-menu-btn ${openMenu?.entry.path === entry.path ? "is-open" : ""}`}
@@ -1048,13 +1074,23 @@ export const NoteTree = memo(function NoteTree({
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
-            {(hasActiveFilter || prefs.showMeta) && (
+            {(hasActiveFilter || prefs.showMeta || pinnedNotes.size > 0) && (
               <div className="tree-filter-strip">
                 <span>
                   {prefs.format !== "all" ? `${prefs.format.toUpperCase()} · ` : ""}
                   {visibleCount} {visibleCount === 1 ? "note" : "notes"}
                 </span>
                 <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  {(pinnedNotes.size > 0 || pinnedOnly) && (
+                    <button
+                      type="button"
+                      className="tree-filter-clear"
+                      aria-pressed={pinnedOnly}
+                      onClick={() => setPinnedOnly((prev) => !prev)}
+                    >
+                      {pinnedOnly ? "All notes" : "Pinned only"}
+                    </button>
+                  )}
                   {query.trim() && (
                     <button
                       type="button"
@@ -1070,6 +1106,7 @@ export const NoteTree = memo(function NoteTree({
                       className="tree-filter-clear"
                       onClick={() => {
                         setQuery("");
+                        setPinnedOnly(false);
                         updatePrefs({ format: "all" });
                       }}
                     >
@@ -1129,7 +1166,7 @@ export const NoteTree = memo(function NoteTree({
               </form>
             )}
 
-            {prefs.display === "list" ? (
+            {showList ? (
               flatNotes.length === 0 ? (
                 <div
                   style={{
@@ -1223,111 +1260,134 @@ export const NoteTree = memo(function NoteTree({
             </div>
           )}
 
-          {openMenu && (
-            <div
-              ref={menuRef}
-              className="tree-menu"
-              role="menu"
-              aria-label={`Actions for ${openMenu.entry.name}`}
-              style={{ top: openMenu.top, left: openMenu.left }}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              {openMenu.entry.isDir ? (
-                <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="tree-menu-item"
-                    onClick={() => {
-                      const path = openMenu.entry.path;
-                      setOpenMenu(null);
-                      startCreate("note", path);
-                    }}
-                  >
-                    <FilePlus size={13} />
-                    <span>New note inside</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="tree-menu-item"
-                    onClick={() => {
-                      const path = openMenu.entry.path;
-                      setOpenMenu(null);
-                      openContentSearch({
-                        scope: { mode: "folders", folders: [path], files: [] },
-                      });
-                    }}
-                  >
-                    <FileSearch size={13} />
-                    <span>Search in folder</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="tree-menu-item"
-                    onClick={() => {
-                      const path = openMenu.entry.path;
-                      setOpenMenu(null);
-                      openContentSearch({
-                        scope: { mode: "files", folders: [], files: [path] },
-                      });
-                    }}
-                  >
-                    <FileSearch size={13} />
-                    <span>Search in note</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="tree-menu-item"
-                    onClick={() => {
-                      const path = openMenu.entry.path;
-                      setOpenMenu(null);
-                      void onRevealInOs(path);
-                    }}
-                  >
-                    <ExternalLink size={13} />
-                    <span>Reveal in OS</span>
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                className="tree-menu-item"
-                onClick={() => {
-                  const target = openMenu.entry;
-                  setOpenMenu(null);
-                  startRename(target);
-                }}
+          {openMenu &&
+            createPortal(
+              <div
+                ref={menuRef}
+                className="tree-menu"
+                role="menu"
+                aria-label={`Actions for ${openMenu.entry.name}`}
+                style={{ top: openMenu.top, left: openMenu.left }}
+                onContextMenu={(e) => e.preventDefault()}
               >
-                <Pencil size={13} />
-                <span>Rename</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="tree-menu-item danger"
-                onClick={() => {
-                  const target = openMenu.entry;
-                  setOpenMenu(null);
-                  const prompt = target.isDir
-                    ? `Delete folder "${target.name}" and all notes inside?`
-                    : `Delete note "${target.name}"?`;
-                  if (window.confirm(prompt)) {
-                    void onDeleteEntry(target.path);
-                  }
-                }}
-              >
-                <Trash2 size={13} />
-                <span>Delete</span>
-              </button>
-            </div>
-          )}
+                {openMenu.entry.isDir ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tree-menu-item"
+                      onClick={() => {
+                        const path = openMenu.entry.path;
+                        setOpenMenu(null);
+                        startCreate("note", path);
+                      }}
+                    >
+                      <FilePlus size={13} />
+                      <span>New note inside</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tree-menu-item"
+                      onClick={() => {
+                        const path = openMenu.entry.path;
+                        setOpenMenu(null);
+                        openContentSearch({
+                          scope: { mode: "folders", folders: [path], files: [] },
+                        });
+                      }}
+                    >
+                      <FileSearch size={13} />
+                      <span>Search in folder</span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tree-menu-item"
+                      onClick={() => {
+                        const path = openMenu.entry.path;
+                        setOpenMenu(null);
+                        openContentSearch({
+                          scope: { mode: "files", folders: [], files: [path] },
+                        });
+                      }}
+                    >
+                      <FileSearch size={13} />
+                      <span>Search in note</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tree-menu-item"
+                      onClick={() => {
+                        onTogglePin(openMenu.entry.path);
+                        setOpenMenu(null);
+                      }}
+                    >
+                      {pinnedNotes.has(openMenu.entry.path) ? (
+                        <>
+                          <PinOff size={13} />
+                          Unpin note
+                        </>
+                      ) : (
+                        <>
+                          <Pin size={13} />
+                          Pin note
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="tree-menu-item"
+                      onClick={() => {
+                        const path = openMenu.entry.path;
+                        setOpenMenu(null);
+                        void onRevealInOs(path);
+                      }}
+                    >
+                      <ExternalLink size={13} />
+                      <span>Reveal in OS</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tree-menu-item"
+                  onClick={() => {
+                    const target = openMenu.entry;
+                    setOpenMenu(null);
+                    startRename(target);
+                  }}
+                >
+                  <Pencil size={13} />
+                  <span>Rename</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tree-menu-item danger"
+                  onClick={() => {
+                    const target = openMenu.entry;
+                    setOpenMenu(null);
+                    const prompt = target.isDir
+                      ? `Delete folder "${target.name}" and all notes inside?`
+                      : `Delete note "${target.name}"?`;
+                    if (window.confirm(prompt)) {
+                      void onDeleteEntry(target.path);
+                    }
+                  }}
+                >
+                  <Trash2 size={13} />
+                  <span>Delete</span>
+                </button>
+              </div>,
+              document.body,
+            )}
         </>
       )}
     </>

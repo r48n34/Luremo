@@ -2079,8 +2079,7 @@ button.tool-card:hover,
   text-decoration: underline;
 }
 .bm-toolbar {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 10px;
 }
 .bm-filter-row {
@@ -3744,13 +3743,33 @@ body.is-term-root-dragging * {
 }
 .ide-settings-row {
   display: grid;
-  grid-template-columns: minmax(120px, 165px) minmax(0, 1fr) minmax(110px, 150px) auto;
+  grid-template-columns: auto minmax(120px, 165px) minmax(0, 1fr) minmax(110px, 150px) auto;
   gap: 8px;
   align-items: center;
 }
+.ide-drag-handle {
+  cursor: grab;
+  touch-action: none;
+}
+.ide-drag-handle:active {
+  cursor: grabbing;
+}
+.ide-settings-row[data-drop="before"] {
+  box-shadow: 0 -2px var(--aui-accent);
+}
+.ide-settings-row[data-drop="after"] {
+  box-shadow: 0 2px var(--aui-accent);
+}
 @media (max-width: 780px) {
   .ide-settings-row {
-    grid-template-columns: 1fr;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .ide-settings-row > .ide-drag-handle {
+    grid-row: 1 / 4;
+  }
+  .ide-settings-row > .danger {
+    grid-column: 3;
+    grid-row: 1 / 4;
   }
 }
 .ide-settings-cmd-wrap {
@@ -4055,6 +4074,11 @@ body.is-term-root-dragging * {
   color: var(--aui-ink);
 }
 
+.proj-tree-row.is-active {
+  background: var(--aui-accent-soft);
+  color: var(--aui-ink);
+}
+
 .proj-tree-chevron,
 .proj-tree-chevron-spacer {
   width: 12px;
@@ -4079,6 +4103,25 @@ body.is-term-root-dragging * {
   align-items: center;
   justify-content: center;
   padding: 28px;
+}
+
+.pfv-inline,
+.pfv-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pfv-panel .pfv-header,
+.pfv-panel .pfv-actions {
+  flex-wrap: wrap;
+}
+
+.pfv-panel .pfv-actions {
+  max-width: 100%;
 }
 
 .pfv-modal {
@@ -4122,6 +4165,17 @@ body.is-term-root-dragging * {
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+
+.pfv-ide-trigger span {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pfv-ide-menu .tree-menu-item {
+  overflow-wrap: anywhere;
 }
 
 .pfv-find-bar {

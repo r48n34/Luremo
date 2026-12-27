@@ -89,7 +89,7 @@
     <rect width="1200" height="330" fill="url(#bgPill)"/>
 
     <!-- Heading -->
-    <text x="600" y="34" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600" letter-spacing="1.2">FLOATING DESKTOP PILL — 16 STYLES · 6 SHAPES · NOW PLAYING &amp; LYRICS</text>
+    <text x="600" y="34" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600" letter-spacing="1.2">FLOATING DESKTOP PILL — 16 STYLES · 6 SHAPES · NOW PLAYING</text>
 
     <!-- Main Hero Pill Preview -->
     <g transform="translate(190 56)">
@@ -107,7 +107,7 @@
       <circle cx="236" cy="30" r="11" fill="rgba(94,234,212,0.16)" stroke="rgba(94,234,212,0.4)"/>
       <polygon points="233,25 233,35 241,30" fill="#5eead4"/>
       <text x="256" y="27" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">Sunday Morning</text>
-      <text x="256" y="41" fill="#94a3b8" font-family="Segoe UI, Inter, sans-serif" font-size="10">Synced lyrics on hover</text>
+      <text x="256" y="41" fill="#94a3b8" font-family="Segoe UI, Inter, sans-serif" font-size="10">Controls on hover</text>
       <line x1="382" y1="16" x2="382" y2="44" stroke="rgba(255,255,255,0.16)"/>
 
       <!-- Stats -->
@@ -133,7 +133,7 @@
     </g>
 
     <!-- Caption hints under pill -->
-    <text x="600" y="140" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">Horizontal or Vertical  ·  Drag anywhere &amp; lock position  ·  Hover for quick cards &amp; lyrics  ·  Double-click to open Luremo</text>
+    <text x="600" y="140" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">Horizontal or Vertical  ·  Drag anywhere &amp; lock position  ·  Hover for quick cards  ·  Double-click to open Luremo</text>
 
     <!-- Row 1 of 16 Styles -->
     <g transform="translate(56 172)">

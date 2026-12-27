@@ -4002,12 +4002,15 @@ body.is-note-dragging * {
 .detached-shell {
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  width: 100vw;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
   background: var(--aui-canvas);
 }
 
 .detached-header {
+  position: relative;
+  z-index: 1;
   height: 40px;
   flex-shrink: 0;
   display: flex;
@@ -4031,6 +4034,8 @@ body.is-note-dragging * {
 
 .detached-title {
   display: inline-flex;
+  flex: 1;
+  height: 100%;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -4054,6 +4059,31 @@ body.is-note-dragging * {
   font-size: 11.5px;
   color: var(--aui-ink-muted);
   flex-shrink: 0;
+}
+
+@media (max-width: 520px) {
+  .detached-header .segmented-btn span {
+    display: none;
+  }
+
+  .detached-header .win-btn {
+    width: 34px;
+  }
+}
+
+@media (max-width: 340px) {
+  .detached-header .detached-status {
+    display: none;
+  }
+
+  .detached-header .segmented-btn {
+    padding-inline: 4px;
+  }
+
+  .detached-header {
+    gap: 4px;
+    padding-left: 4px;
+  }
 }
 
 /* ---- Sync Options, Branch Browser & Commit Restore ---- */
@@ -4276,6 +4306,8 @@ body.is-note-dragging * {
 
 .editor-ctx-panel {
   position: fixed;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   inset: auto;
   margin: 0;
   z-index: 220;
@@ -4291,6 +4323,10 @@ body.is-note-dragging * {
   gap: 2px;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.editor-ctx-panel > * {
+  flex-shrink: 0;
 }
 
 .editor-ctx-panel:is(:popover-open, .\:popover-open),

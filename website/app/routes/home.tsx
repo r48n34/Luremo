@@ -247,8 +247,8 @@ export default function HomePage() {
             <div className="asymmetric-caption">
               <h3 className="asymmetric-title">Floating system pills</h3>
               <p className="asymmetric-desc">
-                Dock live CPU, GPU, memory, network speed, clock, AI usage, and Now Playing lyrics
-                anywhere on screen in 16 styles and 6 shapes.
+                Dock live CPU, GPU, memory, network speed, clock, AI usage, and Now Playing anywhere
+                on screen in 16 styles and 6 shapes.
               </p>
             </div>
           </article>

@@ -2,7 +2,8 @@ import "../../styles/pill.css";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../lib/tauri";
-import type { PillMediaControlAction, ThemeMode } from "../../types";
+import { useLocal } from "../../lib/workbench";
+import type { PillMediaControlAction, PillPanelSectionId, ThemeMode } from "../../types";
 import { PillHoverCarousel, type PillHoverCarouselProps } from "./PillHoverCarousel";
 import { pillStageStyleVars } from "./PillSurface";
 
@@ -14,10 +15,10 @@ type BridgeProps = PillHoverCarouselProps & {
 };
 type PanelData = Pick<
   BridgeProps,
-  "theme" | "config" | "stats" | "usage" | "snapshot" | "media" | "lyrics" | "lyricsLoading"
+  "theme" | "config" | "stats" | "usage" | "snapshot" | "media"
 > & { now: number };
 type Action =
-  | { type: "ready" | "enter" | "leave" | "context" | "lyrics" | "island" }
+  | { type: "ready" | "enter" | "leave" | "context" }
   | { type: "media"; action: PillMediaControlAction }
   | { type: "seek"; position: number }
   | { type: "open"; view: string };
@@ -33,18 +34,7 @@ export function PillPanelBridge(props: BridgeProps) {
     latest.current = props;
   });
   const [revision, setRevision] = useState(0);
-  const {
-    config,
-    theme,
-    stats,
-    usage,
-    snapshot,
-    media,
-    lyrics,
-    lyricsLoading,
-    now,
-    mediaPositionMs,
-  } = props;
+  const { config, theme, stats, usage, snapshot, media, now, mediaPositionMs } = props;
   const vertical = config.orientation === "vertical";
 
   useEffect(() => {
@@ -66,12 +56,6 @@ export function PillPanelBridge(props: BridgeProps) {
             break;
           case "context":
             p.onContext();
-            break;
-          case "lyrics":
-            p.onToggleMediaLyrics?.();
-            break;
-          case "island":
-            p.onToggleIslandLyrics?.();
             break;
           case "media":
             p.onMediaControl?.(payload.action);
@@ -105,26 +89,12 @@ export function PillPanelBridge(props: BridgeProps) {
       usage,
       snapshot,
       media,
-      lyrics,
-      lyricsLoading,
       now: now.getTime(),
     };
     void emitTo("pill-panel", "pill-panel-data", data);
-  }, [
-    config,
-    theme,
-    stats,
-    usage,
-    snapshot,
-    media,
-    lyrics,
-    lyricsLoading,
-    now,
-    revision,
-    vertical,
-  ]);
+  }, [config, theme, stats, usage, snapshot, media, now, revision, vertical]);
 
-  // Playback ticks should not resend lyrics or the entire dashboard.
+  // Playback ticks should not resend the entire dashboard.
   useEffect(() => {
     void emitTo("pill-panel", "pill-panel-time", mediaPositionMs ?? 0);
   }, [mediaPositionMs, revision]);
@@ -132,6 +102,10 @@ export function PillPanelBridge(props: BridgeProps) {
 }
 
 export function PillPanelWindow() {
+  const [lastSection, setLastSection] = useLocal<PillPanelSectionId | null>(
+    "pill.lastSection",
+    null,
+  );
   const [data, setData] = useState<PanelData | null>(null);
   const [position, setPosition] = useState(0);
   useEffect(() => {
@@ -175,14 +149,14 @@ export function PillPanelWindow() {
     >
       <PillHoverCarousel
         {...rest}
+        initialSection={lastSection}
+        onSectionChange={setLastSection}
         config={config}
         stats={stats}
         now={new Date(now)}
         mediaPositionMs={position}
         onMediaControl={(action) => send({ type: "media", action })}
         onMediaSeek={(position) => send({ type: "seek", position })}
-        onToggleMediaLyrics={() => send({ type: "lyrics" })}
-        onToggleIslandLyrics={() => send({ type: "island" })}
         onOpenView={(view) => send({ type: "open", view })}
       />
     </div>

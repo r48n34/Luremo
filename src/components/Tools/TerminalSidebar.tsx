@@ -27,7 +27,7 @@ import {
   X,
 } from "lucide-react";
 import type { AiCliLauncher } from "../../lib/aiLaunchers";
-import type { IdeEntry } from "../../lib/ides";
+import { configuredIdes, type IdeEntry } from "../../lib/ides";
 import { ProjectFileTree } from "./ProjectFileTree";
 import { api } from "../../lib/tauri";
 import {
@@ -65,6 +65,8 @@ interface TerminalSidebarProps {
   onCopyPath: (path: string) => void;
   onNewProfile: () => void;
   onOpenFilePreview: (root: string, relPath: string) => void;
+  activeRelPath?: string;
+  onCloseFilePreview: () => void;
   onCompareEnv: (root: string) => void;
   onLaunchAiCli: (root: string, launcher: AiCliLauncher) => void;
 }
@@ -146,6 +148,8 @@ export function TerminalSidebar({
   onCopyPath,
   onNewProfile,
   onOpenFilePreview,
+  activeRelPath,
+  onCloseFilePreview,
   onCompareEnv,
   onLaunchAiCli,
 }: TerminalSidebarProps) {
@@ -450,7 +454,7 @@ export function TerminalSidebar({
     setSubmenu({ id, top, left });
   };
 
-  const validIdes = useMemo(() => ides.filter((ide) => ide.command.trim().length > 0), [ides]);
+  const validIdes = useMemo(() => configuredIdes(ides), [ides]);
 
   const isFiltering = query.trim().length > 0;
   const filteredRoots = useMemo(() => {
@@ -1181,7 +1185,10 @@ export function TerminalSidebar({
             role="tab"
             aria-selected={sidebarTab === "roots"}
             className={`segmented-btn ${sidebarTab === "roots" ? "is-active" : ""}`}
-            onClick={() => setSidebarTab("roots")}
+            onClick={() => {
+              setSidebarTab("roots");
+              onCloseFilePreview();
+            }}
           >
             Directories
           </button>
@@ -1235,6 +1242,7 @@ export function TerminalSidebar({
       {sidebarTab === "files" ? (
         <ProjectFileTree
           root={selectedRoot}
+          activeRelPath={activeRelPath}
           onOpenFile={onOpenFilePreview}
           onCompareEnv={onCompareEnv}
         />
