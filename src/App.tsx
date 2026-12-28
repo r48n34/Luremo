@@ -1,4 +1,7 @@
 import { onDemand } from "./lib/onDemand";
+import { DialogHost } from "./components/Layout/DialogHost";
+import { confirmDialog } from "./lib/dialogs";
+import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "./lib/featureFlags";
 import { latestRefresh } from "./lib/refresh";
 import { useLook, nextTheme } from "./lib/appearance";
 import { lazy, Suspense } from "react";
@@ -253,6 +256,14 @@ export function App() {
   const [sidebarWidth, setSidebarWidth] = useState(264);
   const [mainView, setMainView] = useState<MainView>("notes");
   useEffect(() => {
+    if (
+      (mainView === "usage" && !AI_USAGE_ENABLED) ||
+      (mainView === "jobs" && !SCHEDULED_JOBS_ENABLED)
+    ) {
+      setMainView("notes");
+    }
+  }, [mainView]);
+  useEffect(() => {
     if (mainView === "terminal") void Console.preload().catch(() => undefined);
   }, [mainView]);
 
@@ -341,7 +352,7 @@ export function App() {
     toggleField: toggleUsageField,
     reset: resetUsagePrefs,
   } = useAiUsagePrefs();
-  const usageConnections = useUsageConnections(mainView === "usage");
+  const usageConnections = useUsageConnections(AI_USAGE_ENABLED && mainView === "usage");
   const {
     visibility: monitorVisibility,
     toggle: toggleMonitorItem,
@@ -367,6 +378,10 @@ export function App() {
 
   // Keep desktop pill AI usage summary in sync with the active top-bar provider
   useEffect(() => {
+    if (!AI_USAGE_ENABLED) {
+      void api.publishAiUsageSummary(null).catch(() => undefined);
+      return;
+    }
     const provider = topBarConfig.aiUsageProvider;
     const meta = getAiProviderMeta(provider);
     const metrics = usageSnapshots[provider];
@@ -472,7 +487,7 @@ export function App() {
 
   const refreshUsageProvider = useCallback(
     async (provider: AiProviderId) => {
-      if (usageInFlightRef.current.has(provider)) return;
+      if (!AI_USAGE_ENABLED || usageInFlightRef.current.has(provider)) return;
       setUsageBusy(provider, true);
       try {
         const metrics = await invoke<UsageMetric[]>("read_usage", { provider });
@@ -488,6 +503,7 @@ export function App() {
 
   const refreshConnectedUsage = useCallback(
     async (providers: AiProviderId[]) => {
+      if (!AI_USAGE_ENABLED) return;
       const unique = Array.from(new Set(providers));
       await Promise.allSettled(unique.map((provider) => refreshUsageProvider(provider)));
     },
@@ -495,7 +511,7 @@ export function App() {
   );
 
   async function changeUsageConnection(provider: AiProviderId, connected: boolean, key?: string) {
-    if (usageInFlightRef.current.has(provider)) return;
+    if (!AI_USAGE_ENABLED || usageInFlightRef.current.has(provider)) return;
     setUsageBusy(provider, true);
     try {
       await usageConnections.setConnection(provider, connected, key);
@@ -893,18 +909,20 @@ export function App() {
             run: () => work.startOnRoot(p, targetRoot),
           };
         }),
-        ...work.jobs.map((j) => ({
-          id: `job:${j.id}`,
-          section: "Sync & App" as const,
-          title: "Run job " + j.name,
-          subtitle: j.pane.command,
-          icon: <Clock3 size={15} />,
-          searchText: "run job " + j.name,
-          run: () => {
-            const id = work.run(j);
-            if (id) work.showOutput(id);
-          },
-        })),
+        ...(SCHEDULED_JOBS_ENABLED
+          ? work.jobs.map((j) => ({
+              id: `job:${j.id}`,
+              section: "Sync & App" as const,
+              title: "Run job " + j.name,
+              subtitle: j.pane.command,
+              icon: <Clock3 size={15} />,
+              searchText: "run job " + j.name,
+              run: () => {
+                const id = work.run(j);
+                if (id) work.showOutput(id);
+              },
+            }))
+          : []),
       ]
     : [];
 
@@ -1239,14 +1257,15 @@ export function App() {
     setSettingsSaveFailed(false);
   }, []);
 
-  const reloadWindow = () => {
+  const reloadWindow = async () => {
     if (syncRunning.current) return;
-    if (
-      !window.confirm(
-        "Reload Luremo? Notes and settings will be saved. Active terminals and unsaved tool work may be lost.",
-      )
-    )
-      return;
+    const ok = await confirmDialog({
+      title: "Reload Luremo?",
+      message: "Notes and settings will be saved. Active terminals and unsaved tool work may be lost.",
+      confirmLabel: "Reload",
+      tone: "warning",
+    });
+    if (!ok) return;
     return withSavedNotes(async () => {
       await flushSettings();
       window.location.reload();
@@ -1442,8 +1461,8 @@ export function App() {
           "apps",
           "bookmarks",
           "terminal",
-          "jobs",
-          "usage",
+          ...(SCHEDULED_JOBS_ENABLED ? (["jobs"] as const) : []),
+          ...(AI_USAGE_ENABLED ? (["usage"] as const) : []),
           "monitor",
           "sync",
           "settings",
@@ -2173,7 +2192,7 @@ export function App() {
         usageError={usageErrors[topBarConfig.aiUsageProvider]}
         onOpenCommandPalette={commandPalette.run}
         onRefreshUsage={
-          usageConnections.canRefresh(topBarConfig.aiUsageProvider)
+          AI_USAGE_ENABLED && usageConnections.canRefresh(topBarConfig.aiUsageProvider)
             ? () => void refreshUsageProvider(topBarConfig.aiUsageProvider)
             : undefined
         }
@@ -2357,7 +2376,7 @@ export function App() {
                 onNotify={notify}
               />
             )}
-            {mainView === "usage" && (
+            {AI_USAGE_ENABLED && mainView === "usage" && (
               <Usage
                 prefs={usagePrefs}
                 keys={usageConnections.keys}
@@ -2383,7 +2402,7 @@ export function App() {
                 }
               />
             )}
-            {mainView === "jobs" && <Jobs work={work} vault={vault} />}
+            {SCHEDULED_JOBS_ENABLED && mainView === "jobs" && <Jobs work={work} vault={vault} />}
             {work.sessions.length > 0 && (
               <Console
                 work={work}
@@ -2596,6 +2615,7 @@ export function App() {
         </Suspense>
       )}
 
+      <DialogHost />
       {exitPrompt && (
         <Suspense fallback={null}>
           <ExitConfirmModal

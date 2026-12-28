@@ -1,3 +1,4 @@
+import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "./featureFlags";
 import type { MachineStats } from "./preferences";
 import type {
   PillAnimation,
@@ -250,7 +251,7 @@ export const PILL_DOCK_PRESETS: readonly PillOptionMeta<PillDockPreset>[] = [
   { id: "bottom-right", label: "Bottom Right", description: "Lower-right corner" },
 ] as const;
 
-export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] = [
+const ALL_PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] = [
   {
     id: "monitor",
     label: "System monitor",
@@ -267,12 +268,16 @@ export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] 
   { id: "sync", label: "GitHub Sync", description: "Repo status & last backup time" },
 ] as const;
 
-export const DEFAULT_PILL_PANEL_SECTIONS: readonly PillPanelSectionId[] = [
-  "monitor",
-  "media",
-  "usage",
-  "notes",
-] as const;
+export const PILL_PANEL_SECTIONS: readonly PillOptionMeta<PillPanelSectionId>[] =
+  ALL_PILL_PANEL_SECTIONS.filter(
+    (s) => (s.id !== "usage" || AI_USAGE_ENABLED) && (s.id !== "jobs" || SCHEDULED_JOBS_ENABLED),
+  );
+
+export const DEFAULT_PILL_PANEL_SECTIONS: readonly PillPanelSectionId[] = (
+  ["monitor", "media", "usage", "notes"] as readonly PillPanelSectionId[]
+).filter(
+  (id) => (id !== "usage" || AI_USAGE_ENABLED) && (id !== "jobs" || SCHEDULED_JOBS_ENABLED),
+);
 
 const PILL_PANEL_SECTION_IDS = new Set<string>(PILL_PANEL_SECTIONS.map((s) => s.id));
 
@@ -394,7 +399,7 @@ export interface PillItemMeta {
   description: string;
 }
 
-export const PILL_ITEMS: readonly PillItemMeta[] = [
+const ALL_PILL_ITEMS: readonly PillItemMeta[] = [
   { id: "clock", label: "Clock", description: "Local time readout" },
   { id: "cpu", label: "CPU", description: "Processor utilization %" },
   { id: "gpu", label: "GPU", description: "Busiest GPU engine %" },
@@ -407,9 +412,16 @@ export const PILL_ITEMS: readonly PillItemMeta[] = [
   { id: "media", label: "Media", description: "Currently playing track" },
 ] as const;
 
+export const PILL_ITEMS: readonly PillItemMeta[] = ALL_PILL_ITEMS.filter(
+  (item) => item.id !== "aiUsage" || AI_USAGE_ENABLED,
+);
+
 const PILL_ITEM_IDS = new Set<string>(PILL_ITEMS.map((item) => item.id));
 
-export const DEFAULT_PILL_ITEM_ORDER: readonly PillItemId[] = [
+const filterPillOrder = (order: readonly PillItemId[]): readonly PillItemId[] =>
+  order.filter((id) => id !== "aiUsage" || AI_USAGE_ENABLED);
+
+export const DEFAULT_PILL_ITEM_ORDER: readonly PillItemId[] = filterPillOrder([
   "clock",
   "cpu",
   "gpu",
@@ -420,7 +432,7 @@ export const DEFAULT_PILL_ITEM_ORDER: readonly PillItemId[] = [
   "uptime",
   "aiUsage",
   "media",
-] as const;
+]);
 
 export interface PillOrderPresetMeta {
   id: string;
@@ -440,7 +452,7 @@ export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
     id: "perf-first",
     label: "Performance first",
     description: "PC metrics first, then clock",
-    order: [
+    order: filterPillOrder([
       "cpu",
       "gpu",
       "memory",
@@ -451,13 +463,13 @@ export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
       "clock",
       "aiUsage",
       "media",
-    ],
+    ]),
   },
   {
     id: "media-first",
     label: "Media first",
     description: "Now playing first, then clock and stats",
-    order: [
+    order: filterPillOrder([
       "media",
       "clock",
       "cpu",
@@ -468,7 +480,7 @@ export const PILL_ORDER_PRESETS: readonly PillOrderPresetMeta[] = [
       "storage",
       "uptime",
       "aiUsage",
-    ],
+    ]),
   },
 ] as const;
 
@@ -609,6 +621,9 @@ export function normalizePillConfig(raw: unknown): PillConfig {
       }
     }
   }
+  if (!AI_USAGE_ENABLED) {
+    base.items.aiUsage = false;
+  }
   return base;
 }
 
@@ -747,7 +762,7 @@ export function buildPillLayout(items: PillItems): PillStackLayout {
     items.networkDown ||
     items.storage ||
     items.uptime ||
-    items.aiUsage ||
+    (AI_USAGE_ENABLED && items.aiUsage) ||
     items.media;
   return { showLeftStack, showRightStack, hasAnyVisible };
 }

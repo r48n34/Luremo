@@ -2,6 +2,7 @@ import "../../styles/pill.css";
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
 import { defaultPillConfig, normalizePillConfig } from "../../lib/pill";
 import type { MachineStats } from "../../lib/preferences";
 import { api } from "../../lib/tauri";
@@ -102,7 +103,7 @@ export function DesktopPill() {
         const [cfg, settings, cachedUsage] = await Promise.all([
           api.getPillConfig(),
           api.getSettings(),
-          api.getAiUsageSummary(),
+          AI_USAGE_ENABLED ? api.getAiUsageSummary() : Promise.resolve(null),
         ]);
         if (!active) return;
         const normalized = normalizePillConfig(cfg);
@@ -165,11 +166,13 @@ export function DesktopPill() {
       }),
     );
 
-    register(
-      listen<PillAiUsageSummary | null>("pill-ai-usage-updated", (e) => {
-        setUsage(e.payload);
-      }),
-    );
+    if (AI_USAGE_ENABLED) {
+      register(
+        listen<PillAiUsageSummary | null>("pill-ai-usage-updated", (e) => {
+          setUsage(e.payload);
+        }),
+      );
+    }
 
     register(
       listen<PillNoticeEvent>("rbox-pill-notice", (e) => {
@@ -454,13 +457,18 @@ export function DesktopPill() {
           void api.openMainWindow("monitor");
         }}
         onNoticeClick={(n) => {
-          const view = n.kind.startsWith("quota-") ? "usage" : "terminal";
+          const isQuota = n.kind.startsWith("quota-");
+          if (isQuota && !AI_USAGE_ENABLED) {
+            setNotice(null);
+            return;
+          }
+          const view = isQuota ? "usage" : "terminal";
           setNotice(null);
           void api.openMainWindow(view);
         }}
         onAiDoubleClick={(e) => {
           e.stopPropagation();
-          openMainTarget("usage");
+          if (AI_USAGE_ENABLED) openMainTarget("usage");
         }}
       />
     </div>

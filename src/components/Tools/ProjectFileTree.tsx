@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { api, pendingProjectIndex } from "../../lib/tauri";
+import { confirmDialog } from "../../lib/dialogs";
 import type { ProjectFileEntry } from "../../types";
 
 interface ProjectFileTreeProps {
@@ -240,7 +241,13 @@ export function ProjectFileTree({
     const label = isDir
       ? `Move folder "${name}" and its contents to the Recycle Bin?`
       : `Move "${name}" to the Recycle Bin?`;
-    if (!window.confirm(label)) return;
+    const ok = await confirmDialog({
+      title: isDir ? "Delete folder?" : "Delete file?",
+      message: label,
+      confirmLabel: "Move to Recycle Bin",
+      tone: "danger",
+    });
+    if (!ok) return;
     try {
       await api.deleteProjectEntry(root, relPath);
       if (isDir) {

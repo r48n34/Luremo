@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "../src/lib/featureFlags";
 import {
   buildOrderedPillSlots,
   buildPillLayout,
@@ -60,7 +61,7 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   expect(defaults.items.aiUsage).toBe(false);
   expect(defaults.items.media).toBe(false);
   expect(defaults.itemOrder).toEqual([...DEFAULT_PILL_ITEM_ORDER]);
-  expect(PILL_ITEMS.length).toBe(10);
+  expect(PILL_ITEMS.length).toBe(AI_USAGE_ENABLED ? 10 : 9);
   expect("visualizer" in defaults.items).toBe(false);
 
   expect(normalizePillConfig(null)).toEqual(defaults);
@@ -153,28 +154,33 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
     }),
   ).toBe(0.75);
 
-  expect(PILL_PANEL_SECTIONS.length).toBe(10);
-  expect(normalizePillPanelSections(undefined)).toEqual(["monitor", "media", "usage", "notes"]);
+  const expectedSections =
+    8 + (AI_USAGE_ENABLED ? 1 : 0) + (SCHEDULED_JOBS_ENABLED ? 1 : 0);
+  const defaultSections = AI_USAGE_ENABLED
+    ? ["monitor", "media", "usage", "notes"]
+    : ["monitor", "media", "notes"];
+  expect(PILL_PANEL_SECTIONS.length).toBe(expectedSections);
+  expect(normalizePillPanelSections(undefined)).toEqual(defaultSections);
   expect(normalizePillPanelSections([])).toEqual(["monitor"]);
   expect(normalizePillPanelSections(["notes", "bogus", "notes", "sync"])).toEqual([
     "notes",
     "sync",
   ]);
   expect(togglePillPanelSection(["monitor"], "monitor")).toEqual(["monitor"]);
-  expect(togglePillPanelSection(["monitor", "usage"], "bookmarks")).toEqual([
-    "monitor",
-    "usage",
-    "bookmarks",
-  ]);
-  expect(togglePillPanelSection(["monitor", "usage"], "usage")).toEqual(["monitor"]);
-  expect(movePillPanelSection(["monitor", "usage", "notes"], "notes", -1)).toEqual([
+  expect(togglePillPanelSection(["monitor", "notes"], "bookmarks")).toEqual([
     "monitor",
     "notes",
-    "usage",
+    "bookmarks",
   ]);
-  expect(movePillPanelSection(["monitor", "usage", "notes"], "monitor", -1)).toEqual([
+  expect(togglePillPanelSection(["monitor", "notes"], "notes")).toEqual(["monitor"]);
+  expect(movePillPanelSection(["monitor", "media", "notes"], "notes", -1)).toEqual([
     "monitor",
-    "usage",
+    "notes",
+    "media",
+  ]);
+  expect(movePillPanelSection(["monitor", "media", "notes"], "monitor", -1)).toEqual([
+    "monitor",
+    "media",
     "notes",
   ]);
 
@@ -184,12 +190,12 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
 });
 
 test("hover panel restores the last section by ID and falls back when disabled", () => {
-  const sections = normalizePillPanelSections(["monitor", "media", "usage"]);
+  const sections = normalizePillPanelSections(["monitor", "media", "notes"]);
   expect(pillPanelSectionIndex(sections, null)).toBe(0);
-  expect(pillPanelSectionIndex(sections, "usage")).toBe(2);
-  const reordered = movePillPanelSection(sections, "usage", -1);
-  expect(pillPanelSectionIndex(reordered, "usage")).toBe(1);
-  expect(pillPanelSectionIndex(togglePillPanelSection(reordered, "usage"), "usage")).toBe(0);
+  expect(pillPanelSectionIndex(sections, "notes")).toBe(2);
+  const reordered = movePillPanelSection(sections, "notes", -1);
+  expect(pillPanelSectionIndex(reordered, "notes")).toBe(1);
+  expect(pillPanelSectionIndex(togglePillPanelSection(reordered, "notes"), "notes")).toBe(0);
 });
 
 test("item ordering helpers support presets, drag reorder, and auto-pairing", () => {

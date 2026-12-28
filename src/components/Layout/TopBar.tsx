@@ -1,4 +1,5 @@
 import { Gauge, RefreshCw, Search } from "lucide-react";
+import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
 import { AppMenu, type AppMenuProps } from "./AppMenu";
 import type { SystemMenuProps } from "./SystemMenu";
 import {
@@ -72,7 +73,7 @@ export function TopBar({
       </button>
 
       <div className="top-bar-slot top-bar-right">
-        {config.showAiUsage && (
+        {AI_USAGE_ENABLED && config.showAiUsage && (
           <div className="top-usage-group" inert={busy}>
             <button
               type="button"

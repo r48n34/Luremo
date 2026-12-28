@@ -32,6 +32,7 @@ import {
   type NoteDropActionHit,
 } from "../../lib/noteDrag";
 import { isMdxPath, stripNoteExtension } from "../../lib/noteFormat";
+import { confirmDialog } from "../../lib/dialogs";
 import {
   cleanTemplateTitle,
   collectDirPaths,
@@ -1374,12 +1375,18 @@ export const NoteTree = memo(function NoteTree({
                   onClick={() => {
                     const target = openMenu.entry;
                     setOpenMenu(null);
-                    const prompt = target.isDir
+                    const message = target.isDir
                       ? `Delete folder "${target.name}" and all notes inside?`
                       : `Delete note "${target.name}"?`;
-                    if (window.confirm(prompt)) {
-                      void onDeleteEntry(target.path);
-                    }
+                    void (async () => {
+                      const ok = await confirmDialog({
+                        title: target.isDir ? "Delete folder?" : "Delete note?",
+                        message,
+                        confirmLabel: "Delete",
+                        tone: "danger",
+                      });
+                      if (ok) void onDeleteEntry(target.path);
+                    })();
                   }}
                 >
                   <Trash2 size={13} />

@@ -2753,6 +2753,54 @@ body.is-note-dragging * {
   border-color: var(--aui-danger);
 }
 
+.dialog-backdrop {
+  z-index: 1200;
+}
+
+.dialog-message {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.dialog-icon-warning {
+  color: var(--aui-warning, #e5a93c);
+  background: color-mix(in srgb, var(--aui-warning, #e5a93c) 14%, transparent);
+  border-color: color-mix(in srgb, var(--aui-warning, #e5a93c) 40%, transparent);
+}
+
+.dialog-icon-default {
+  color: var(--aui-accent);
+  background: var(--aui-accent-soft);
+  border-color: var(--aui-accent-border);
+}
+
+.dialog-prompt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dialog-prompt-label {
+  font-size: 12px;
+  color: var(--aui-ink-secondary);
+}
+
+.dialog-prompt-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--aui-radius-sm);
+  border: 1px solid var(--aui-border-strong);
+  background: var(--aui-canvas);
+  color: var(--aui-ink);
+  font-size: 13px;
+}
+
+.dialog-prompt-input:focus {
+  border-color: var(--aui-accent);
+  outline: none;
+}
+
 .sync-interval-controls {
   display: inline-flex;
   align-items: center;

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { SCHEDULED_JOBS_ENABLED } from "../../lib/featureFlags";
 import {
   AppWindow,
   Check,
@@ -1638,7 +1639,7 @@ export function TerminalSidebar({
               </div>
             )}
 
-            {jobSessions.length > 0 && (
+            {SCHEDULED_JOBS_ENABLED && jobSessions.length > 0 && (
               <div className="term-sidebar-section">
                 <div className="term-sidebar-section-label">
                   <Clock3 size={11} /> Scheduled jobs

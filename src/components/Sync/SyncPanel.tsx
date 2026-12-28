@@ -18,6 +18,7 @@ import { BranchHistoryCard } from "./BranchHistoryCard";
 import { SyncGuide } from "./SyncGuide";
 import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
+import { confirmDialog } from "../../lib/dialogs";
 import type {
   AppSettings,
   ConflictItem,
@@ -233,13 +234,15 @@ export function SyncPanel({
   const handleCreateRepo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRepoName.trim()) return;
-    if (
-      !newRepoPrivate &&
-      !window.confirm(
-        "Create a PUBLIC sync repository?\n\nAnyone on the internet will be able to read your synced notes, settings, terminal commands, and environment variables (including deleted items in Git history).",
-      )
-    ) {
-      return;
+    if (!newRepoPrivate) {
+      const ok = await confirmDialog({
+        title: "Create public sync repository?",
+        message:
+          "Anyone on the internet will be able to read your synced notes, settings, terminal commands, and environment variables (including deleted items in Git history).",
+        confirmLabel: "Create public repo",
+        tone: "warning",
+      });
+      if (!ok) return;
     }
     setCreatingRepo(true);
     try {
@@ -275,7 +278,13 @@ export function SyncPanel({
           `This repository is owned by @${repo.ownerLogin} rather than your account. Collaborators with write access can read your synced data and propose changes to synced terminal profiles.`,
         );
       }
-      if (!window.confirm(`${reasons.join("\n\n")}\n\nConnect ${repo.fullName} anyway?`)) {
+      const ok = await confirmDialog({
+        title: `Connect ${repo.fullName}?`,
+        message: `${reasons.join("\n\n")}\n\nConnect ${repo.fullName} anyway?`,
+        confirmLabel: "Connect anyway",
+        tone: "warning",
+      });
+      if (!ok) {
         return;
       }
     }

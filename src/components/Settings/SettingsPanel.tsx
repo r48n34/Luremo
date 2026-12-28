@@ -78,7 +78,11 @@ import {
 import type { LucideIcon } from "lucide-react";
 import type { AiCliLauncher } from "../../lib/aiLaunchers";
 import { mergeDetectedIdes, moveIde, type IdeEntry } from "../../lib/ides";
-import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
+import {
+  AI_USAGE_ENABLED,
+  GITHUB_BROWSER_SIGN_IN_ENABLED,
+  SCHEDULED_JOBS_ENABLED,
+} from "../../lib/featureFlags";
 import { api } from "../../lib/tauri";
 import { formatZoomPercent, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "../../lib/zoom";
 import {
@@ -181,7 +185,7 @@ interface SettingsSectionMeta {
   scope: string;
 }
 
-const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
+const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
   {
     id: "appearance",
     label: "Appearance & Editor",
@@ -244,6 +248,10 @@ const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     scope: "Checked directly from GitHub Releases.",
   },
 ] as const;
+
+const SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = ALL_SETTINGS_SECTIONS.filter(
+  (s) => s.id !== "toolbar" || AI_USAGE_ENABLED,
+);
 
 const VALID_SECTIONS = new Set<string>(SETTINGS_SECTIONS.map((s) => s.id));
 
@@ -797,7 +805,7 @@ export function SettingsPanel({
             </>
           )}
 
-          {activeSection === "toolbar" && (
+          {AI_USAGE_ENABLED && activeSection === "toolbar" && (
             <div className="aui-card">
               <div className="settings-row">
                 <div className="settings-row-info">
@@ -1026,13 +1034,17 @@ export function SettingsPanel({
                         config={pillConfig}
                         interactive={false}
                         stats={PILL_PREVIEW_STATS}
-                        usage={{
-                          providerId: "claude",
-                          providerLabel: "AI",
-                          text: "74%",
-                          title: "Preview quota",
-                          hasError: false,
-                        }}
+                        usage={
+                          AI_USAGE_ENABLED
+                            ? {
+                                providerId: "claude",
+                                providerLabel: "AI",
+                                text: "74%",
+                                title: "Preview quota",
+                                hasError: false,
+                              }
+                            : null
+                        }
                         media={PILL_PREVIEW_MEDIA}
                         now={PILL_PREVIEW_DATE}
                       />
@@ -1643,7 +1655,7 @@ export function SettingsPanel({
                             isPreview
                             config={pillConfig}
                             stats={PILL_PREVIEW_STATS}
-                            usage={PILL_PREVIEW_USAGE}
+                            usage={AI_USAGE_ENABLED ? PILL_PREVIEW_USAGE : null}
                             snapshot={PILL_PREVIEW_SNAPSHOT}
                             media={PILL_PREVIEW_MEDIA}
                             mediaPositionMs={PILL_PREVIEW_MEDIA.positionMs}
@@ -2270,8 +2282,13 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Background OS Notifications</div>
                     <div className="settings-row-desc">
-                      Send native OS notifications for AI quota alerts and finished terminal jobs
-                      when Luremo is unfocused.
+                      {AI_USAGE_ENABLED && SCHEDULED_JOBS_ENABLED
+                        ? "Send native OS notifications for AI quota alerts and finished terminal jobs when Luremo is unfocused."
+                        : AI_USAGE_ENABLED
+                          ? "Send native OS notifications for AI quota alerts and finished terminal commands when Luremo is unfocused."
+                          : SCHEDULED_JOBS_ENABLED
+                            ? "Send native OS notifications for finished terminal and scheduled jobs when Luremo is unfocused."
+                            : "Send native OS notifications for finished terminal commands when Luremo is unfocused."}
                     </div>
                   </div>
                   <button

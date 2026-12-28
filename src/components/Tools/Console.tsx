@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import type { Look } from "../../lib/appearance";
 import { openTerminalUrl, registerTerminalLinks } from "../../lib/terminalLinkProvider";
+import { confirmDialog } from "../../lib/dialogs";
 import { getXtermTheme, resolveTerminalFontFamily } from "../../lib/terminalTheme";
 import { snippetInput, useTerminalSnippets } from "../../lib/terminalSnippets";
 import {
@@ -561,10 +562,23 @@ export default function Console({
       onCloseSession(s);
       return;
     }
-    if (!s.ended && !window.confirm("Close this session and stop its terminals?")) return;
-    if (!s.ended) finish(s.id, s.jobId, -1);
-    setSessions((prev) => prev.filter((x) => x.id !== s.id));
-    if (active === s.id) setActive("");
+    const performClose = () => {
+      if (!s.ended) finish(s.id, s.jobId, -1);
+      setSessions((prev) => prev.filter((x) => x.id !== s.id));
+      if (active === s.id) setActive("");
+    };
+    if (!s.ended) {
+      void confirmDialog({
+        title: "Close terminal session?",
+        message: "This session is still running. Closing it will stop its terminals.",
+        confirmLabel: "Stop & close",
+        tone: "danger",
+      }).then((ok) => {
+        if (ok) performClose();
+      });
+      return;
+    }
+    performClose();
   }
 
   const toggleRunMenu = (e: React.MouseEvent<HTMLButtonElement>) => {

@@ -7,6 +7,7 @@ import {
   type Ref,
 } from "react";
 import { Music2 } from "lucide-react";
+import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
 import {
   buildOrderedPillSlots,
   busiestDiskPercent,
@@ -197,6 +198,7 @@ export function PillSurface({
           </span>
         );
       case "aiUsage":
+        if (!AI_USAGE_ENABLED) return null;
         return (
           <span
             className={`pill-ai-chip ${usage?.alertLevel === "critical" ? "is-critical" : usage?.alertLevel === "warning" ? "is-warning" : ""}`}

@@ -684,6 +684,10 @@ pub fn handle_menu_event(app: &AppHandle, id: &str) {
 }
 
 pub fn focus_main_window(app: &AppHandle, view: Option<String>) -> Result<(), String> {
+    let view = view.filter(|v| {
+        !((v == "usage" && !crate::usage::AI_USAGE_ENABLED)
+            || (v == "jobs" && !crate::usage::SCHEDULED_JOBS_ENABLED))
+    });
     crate::mark_main_shown();
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
@@ -972,6 +976,12 @@ pub fn publish_ai_usage_summary(
     summary: Option<PillAiUsageSummary>,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
+    if !crate::usage::AI_USAGE_ENABLED {
+        if let Ok(mut guard) = runtime.usage_summary.lock() {
+            *guard = None;
+        }
+        return Ok(());
+    }
     if let Ok(mut guard) = runtime.usage_summary.lock() {
         *guard = summary.clone();
     }
@@ -985,6 +995,9 @@ pub fn get_ai_usage_summary(
     runtime: State<'_, PillRuntime>,
 ) -> Result<Option<PillAiUsageSummary>, String> {
     crate::require_main_or_pill_window(&window)?;
+    if !crate::usage::AI_USAGE_ENABLED {
+        return Ok(None);
+    }
     Ok(runtime.usage_summary.lock().ok().and_then(|g| g.clone()))
 }
 

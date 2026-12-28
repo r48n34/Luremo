@@ -27,6 +27,7 @@ import {
 } from "../../lib/apiClient";
 import { formatBytes } from "../../lib/mediaTools";
 import { api } from "../../lib/tauri";
+import { promptDialog } from "../../lib/dialogs";
 import type {
   ApiCollection,
   ApiEnvironment,
@@ -237,8 +238,14 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
     onNotify("success", `Saved "${request.name}"`);
   }, [activeCollectionId, onNotify, request, updateWorkspace]);
 
-  const handleRenameCollection = (colId: string, currentName: string) => {
-    const nextName = window.prompt("Rename collection:", currentName)?.trim();
+  const handleRenameCollection = async (colId: string, currentName: string) => {
+    const raw = await promptDialog({
+      title: "Rename collection",
+      label: "Collection name",
+      defaultValue: currentName,
+      confirmLabel: "Rename",
+    });
+    const nextName = raw?.trim();
     if (!nextName || nextName === currentName) return;
     updateWorkspace((prev) => ({
       ...prev,
@@ -246,8 +253,14 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
     }));
   };
 
-  const handleRenameEnv = (envId: string, currentName: string) => {
-    const nextName = window.prompt("Rename environment:", currentName)?.trim();
+  const handleRenameEnv = async (envId: string, currentName: string) => {
+    const raw = await promptDialog({
+      title: "Rename environment",
+      label: "Environment name",
+      defaultValue: currentName,
+      confirmLabel: "Rename",
+    });
+    const nextName = raw?.trim();
     if (!nextName || nextName === currentName) return;
     updateWorkspace((prev) => ({
       ...prev,

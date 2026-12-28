@@ -8,6 +8,13 @@ use tokio::{
     process::Command,
 };
 
+// Temporarily disable AI usage tracking.
+pub(crate) const AI_USAGE_ENABLED: bool = false;
+const AI_USAGE_DISABLED_MSG: &str = "AI usage is temporarily disabled.";
+
+// Temporarily disable Scheduled jobs navigation target from the desktop pill.
+pub(crate) const SCHEDULED_JOBS_ENABLED: bool = false;
+
 const PROVIDERS: [&str; 5] = ["go", "command", "claude", "openai", "router"];
 fn entry(provider: &str) -> Result<keyring::Entry, String> {
     if !PROVIDERS.contains(&provider) {
@@ -24,6 +31,9 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
 #[tauri::command]
 pub async fn usage_keys(window: tauri::WebviewWindow) -> Result<Vec<String>, String> {
     crate::require_main_window(&window)?;
+    if !AI_USAGE_ENABLED {
+        return Err(AI_USAGE_DISABLED_MSG.to_string());
+    }
     Ok(usage_keys_inner().await)
 }
 
@@ -46,6 +56,9 @@ pub async fn set_usage_key(
     key: Option<String>,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
+    if !AI_USAGE_ENABLED {
+        return Err(AI_USAGE_DISABLED_MSG.to_string());
+    }
     set_usage_key_inner(provider, key).await
 }
 
@@ -831,6 +844,9 @@ pub async fn read_usage(
     provider: String,
 ) -> Result<Vec<Value>, String> {
     crate::require_main_window(&window)?;
+    if !AI_USAGE_ENABLED {
+        return Err(AI_USAGE_DISABLED_MSG.to_string());
+    }
     read_usage_inner(provider).await
 }
 

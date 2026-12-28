@@ -16,6 +16,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "../../lib/featureFlags";
 import {
   formatPillDate,
   formatPillGiB,
@@ -336,7 +337,7 @@ export function PillHoverCarousel({
           />
         )}
 
-        {activeId === "usage" && (
+        {AI_USAGE_ENABLED && activeId === "usage" && (
           <div className="pill-sq-stack">
             <div className="pill-sq-feature">
               <div className="pill-carousel-kpi-row">
@@ -424,7 +425,7 @@ export function PillHoverCarousel({
           </div>
         )}
 
-        {activeId === "jobs" && (
+        {SCHEDULED_JOBS_ENABLED && activeId === "jobs" && (
           <div className="pill-sq-stack">
             <div className="pill-sq-feature">
               <span className="pill-sq-label" style={{ color: "var(--pill-uptime)" }}>

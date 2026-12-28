@@ -13,6 +13,7 @@ import {
   Wrench,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "./featureFlags";
 import { useLocal } from "./workbench";
 
 export type RibbonItemId =
@@ -38,7 +39,7 @@ export interface RibbonMenuItem {
   visible: boolean;
 }
 
-export const RIBBON_ITEMS: readonly RibbonItemMeta[] = [
+const ALL_RIBBON_ITEMS: readonly RibbonItemMeta[] = [
   {
     id: "notes",
     label: "Notes Vault",
@@ -84,6 +85,11 @@ export const RIBBON_ITEMS: readonly RibbonItemMeta[] = [
     icon: Wrench,
   },
 ] as const;
+
+export const RIBBON_ITEMS: readonly RibbonItemMeta[] = ALL_RIBBON_ITEMS.filter(
+  (item) =>
+    (item.id !== "jobs" || SCHEDULED_JOBS_ENABLED) && (item.id !== "usage" || AI_USAGE_ENABLED),
+);
 
 const RIBBON_IDS = new Set<string>(RIBBON_ITEMS.map((item) => item.id));
 

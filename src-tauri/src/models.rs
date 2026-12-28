@@ -528,12 +528,12 @@ fn default_pill_opacity() -> u8 {
 }
 
 fn default_pill_panel_sections() -> Vec<PillPanelSectionId> {
-    vec![
-        PillPanelSectionId::Monitor,
-        PillPanelSectionId::Media,
-        PillPanelSectionId::Usage,
-        PillPanelSectionId::Notes,
-    ]
+    let mut sections = vec![PillPanelSectionId::Monitor, PillPanelSectionId::Media];
+    if crate::usage::AI_USAGE_ENABLED {
+        sections.push(PillPanelSectionId::Usage);
+    }
+    sections.push(PillPanelSectionId::Notes);
+    sections
 }
 
 // Older configurations can include retired items in an otherwise valid order.
@@ -549,7 +549,7 @@ where
 }
 
 fn default_pill_item_order() -> Vec<PillItemId> {
-    vec![
+    let mut order = vec![
         PillItemId::Clock,
         PillItemId::Cpu,
         PillItemId::Gpu,
@@ -558,9 +558,12 @@ fn default_pill_item_order() -> Vec<PillItemId> {
         PillItemId::NetworkDown,
         PillItemId::Storage,
         PillItemId::Uptime,
-        PillItemId::AiUsage,
-        PillItemId::Media,
-    ]
+    ];
+    if crate::usage::AI_USAGE_ENABLED {
+        order.push(PillItemId::AiUsage);
+    }
+    order.push(PillItemId::Media);
+    order
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

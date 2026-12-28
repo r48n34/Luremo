@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { AI_USAGE_ENABLED } from "./featureFlags";
 import {
   AI_PROVIDERS,
   getAiProviderMeta,
@@ -24,7 +25,7 @@ export function useUsageConnections(active: boolean) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!active) {
+    if (!AI_USAGE_ENABLED || !active) {
       setLoaded(false);
       return;
     }
@@ -45,6 +46,7 @@ export function useUsageConnections(active: boolean) {
   }, [active]);
 
   async function setConnection(provider: AiProviderId, connected: boolean, key = "") {
+    if (!AI_USAGE_ENABLED) return;
     if (getAiProviderMeta(provider).cli) {
       // Usage access is local to this app. The CLI owns its sign-in.
       setDisconnectedCli((prev) =>
@@ -60,6 +62,7 @@ export function useUsageConnections(active: boolean) {
   }
 
   function canRefresh(provider: AiProviderId) {
+    if (!AI_USAGE_ENABLED) return false;
     const item = getAiProviderMeta(provider);
     // The toolbar can be used before the usage page first loads the key list.
     if (!item.cli && keys === null) return true;

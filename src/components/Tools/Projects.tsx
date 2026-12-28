@@ -1,12 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowLeft,
+  Check,
   ChevronDown,
   ChevronRight,
   Clock3,
   Copy,
+  Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
+  Folders,
+  GripVertical,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -18,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../../lib/tauri";
+import { confirmDialog } from "../../lib/dialogs";
 import {
   blankPane,
   blankStep,
@@ -25,11 +32,15 @@ import {
   filterProfiles,
   findBlockedEnvKeys,
   getPaneSteps,
-  isAbsolutePath,
+  hasProfileGroupName,
   isLegacyAbsoluteCwd,
   mergeEnv,
   parseEnvText,
+  partitionProfilesByGroup,
+  profileGroupKey,
   profileHasLegacyAbsoluteCwd,
+  resolveProfileDropSlot,
+  resolveProfileGroup,
   stepsToCommandText,
   uniquePaths,
   type CommandAction,
@@ -38,9 +49,11 @@ import {
   type Job,
   type Pane,
   type Profile,
+  type ProfileGroup,
   type Workbench,
 } from "../../lib/workbench";
 import { ColorSwatches, IconPicker, TermIcon, termColorHex } from "./ProfileMetaControls";
+import { TerminalRemoveConfirmModal } from "./TerminalRemoveConfirmModal";
 
 type Props = {
   work: Workbench;
@@ -67,6 +80,7 @@ function makeEditableProfile(profile: Profile): Profile {
     description: profile.description ?? "",
     icon: profile.icon ?? "terminal",
     color: profile.color ?? "",
+    group: profile.group ?? "",
     defaultCwd: profile.defaultCwd ?? "",
     env: profile.env ?? "",
     askBeforeRunOnStartup: Boolean(profile.askBeforeRunOnStartup),
@@ -76,12 +90,15 @@ function makeEditableProfile(profile: Profile): Profile {
 }
 
 function finalizeProfileForSave(draft: Profile): Profile {
+  const group = (draft.group ?? "").trim();
+  const { group: _discardGroup, ...restDraft } = draft;
   return {
-    ...draft,
+    ...restDraft,
     name: draft.name.trim(),
     description: (draft.description ?? "").trim(),
     icon: draft.icon || "terminal",
     color: draft.color ?? "",
+    ...(group ? { group } : {}),
     defaultCwd: (draft.defaultCwd ?? "").trim(),
     env: (draft.env ?? "").replace(/\r\n/g, "\n").trimEnd(),
     askBeforeRunOnStartup: Boolean(draft.askBeforeRunOnStartup),
@@ -110,13 +127,15 @@ function finalizeProfileForSave(draft: Profile): Profile {
   };
 }
 
-function freshProfile(): Profile {
+function freshProfile(groupName?: string): Profile {
+  const trimmedGroup = (groupName ?? "").trim();
   return {
     id: crypto.randomUUID(),
     name: "",
     description: "",
     icon: "terminal",
     color: "blue",
+    ...(trimmedGroup ? { group: trimmedGroup } : {}),
     split: true,
     defaultCwd: "",
     env: "",
@@ -480,8 +499,86 @@ function JobPaneFields({
   );
 }
 
+type ProfileDropTargetState =
+  | {
+      kind: "card";
+      id: string;
+      groupId: string | null;
+      groupName: string | null;
+      position: "before" | "after";
+    }
+  | {
+      kind: "group";
+      groupId: string;
+      groupName: string;
+    }
+  | {
+      kind: "ungroup";
+    };
+
+interface ProfileDragState {
+  id: string;
+  name: string;
+  pinned: boolean;
+  groupId: string | null;
+  x: number;
+  y: number;
+}
+
+interface PendingProfileDrag {
+  id: string;
+  name: string;
+  pinned: boolean;
+  groupId: string | null;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  active: boolean;
+}
+
+interface GroupDragState {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+interface GroupDropTargetState {
+  id: string;
+  position: "before" | "after";
+}
+
+interface PendingGroupDrag {
+  id: string;
+  name: string;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  active: boolean;
+}
+
+const PROFILE_DRAG_THRESHOLD_PX = 4;
+
 export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile }: Props) {
-  const { startOnRoot, profiles, setProfiles, togglePinProfile, selectedRoot, addRoot } = work;
+  const {
+    startOnRoot,
+    profiles,
+    setProfiles,
+    togglePinProfile,
+    profileGroups,
+    addProfileGroup,
+    renameProfileGroup,
+    removeProfileGroup,
+    toggleProfileGroup,
+    setProfileGroup,
+    reorderProfiles,
+    moveProfileToGroup,
+    moveProfile,
+    reorderProfileGroups,
+    moveProfileGroup,
+    selectedRoot,
+    addRoot,
+  } = work;
   const [draft, set] = useState<Profile | null>(null);
   const [inlineRoot, setInlineRoot] = useState("");
   const [profileQuery, setProfileQuery] = useState("");
@@ -490,13 +587,90 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     top: number;
     left: number;
   } | null>(null);
+  const [groupSubmenu, setGroupSubmenu] = useState<{ top: number; left: number } | null>(null);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [draftGroupName, setDraftGroupName] = useState("");
+  const [pendingAssignProfileId, setPendingAssignProfileId] = useState<string | null>(null);
+  const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [groupMenu, setGroupMenu] = useState<{
+    group: ProfileGroup;
+    top: number;
+    left: number;
+  } | null>(null);
+  const [pendingGroupRemoval, setPendingGroupRemoval] = useState<{
+    group: ProfileGroup;
+    profileCount: number;
+  } | null>(null);
+  const [pendingProfileRemoval, setPendingProfileRemoval] = useState<Profile | null>(null);
+  const [removalReturnFocus, setRemovalReturnFocus] = useState<HTMLElement | null>(null);
+  const [dragState, setDragState] = useState<ProfileDragState | null>(null);
+  const [dropTarget, setDropTarget] = useState<ProfileDropTargetState | null>(null);
+  const [groupDragState, setGroupDragState] = useState<GroupDragState | null>(null);
+  const [groupDropTarget, setGroupDropTarget] = useState<GroupDropTargetState | null>(null);
+
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const groupSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const groupSubmenuTimerRef = useRef<number | undefined>(undefined);
+  const groupMenuRef = useRef<HTMLDivElement | null>(null);
+  const newGroupInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const cancelRenameRef = useRef(false);
+  const panelScrollRef = useRef<HTMLDivElement | null>(null);
+  const profilesListRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLDivElement | null>(null);
+  const pendingDragRef = useRef<PendingProfileDrag | null>(null);
+  const dropTargetRef = useRef<ProfileDropTargetState | null>(null);
+  const pendingGroupDragRef = useRef<PendingGroupDrag | null>(null);
+  const groupDropTargetRef = useRef<GroupDropTargetState | null>(null);
+  const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | undefined>(undefined);
+  const cleanupDragRef = useRef<(() => void) | null>(null);
+  const reorderProfilesRef = useRef(reorderProfiles);
+  const moveProfileToGroupRef = useRef(moveProfileToGroup);
+  const reorderProfileGroupsRef = useRef(reorderProfileGroups);
+  reorderProfilesRef.current = reorderProfiles;
+  moveProfileToGroupRef.current = moveProfileToGroup;
+  reorderProfileGroupsRef.current = reorderProfileGroups;
+
+  useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+      window.clearTimeout(suppressClickTimerRef.current);
+      window.clearTimeout(groupSubmenuTimerRef.current);
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!profileMenu) return;
+    if (creatingGroup) {
+      requestAnimationFrame(() => newGroupInputRef.current?.focus());
+    }
+  }, [creatingGroup]);
+
+  useEffect(() => {
+    if (renamingGroupId) {
+      cancelRenameRef.current = false;
+      requestAnimationFrame(() => {
+        renameInputRef.current?.focus();
+        renameInputRef.current?.select();
+      });
+    }
+  }, [renamingGroupId]);
+
+  useEffect(() => {
+    if (!profileMenu) {
+      setGroupSubmenu(null);
+      window.clearTimeout(groupSubmenuTimerRef.current);
+      return;
+    }
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (profileMenuRef.current?.contains(target) || target?.closest(".term-profile-menu-btn")) {
+      if (
+        profileMenuRef.current?.contains(target) ||
+        groupSubmenuRef.current?.contains(target) ||
+        target?.closest(".term-profile-menu-btn")
+      ) {
         return;
       }
       setProfileMenu(null);
@@ -513,6 +687,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     window.addEventListener("blur", onClose);
     window.addEventListener("scroll", onClose, true);
     return () => {
+      window.clearTimeout(groupSubmenuTimerRef.current);
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onClose);
@@ -520,20 +695,105 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     };
   }, [profileMenu]);
 
+  useEffect(() => {
+    if (!groupMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (groupMenuRef.current?.contains(target)) return;
+      setGroupMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setGroupMenu(null);
+      }
+    };
+    const onClose = () => setGroupMenu(null);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("scroll", onClose, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("scroll", onClose, true);
+    };
+  }, [groupMenu]);
+
+  useLayoutEffect(() => {
+    const el = profileMenuRef.current;
+    if (!profileMenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    el.style.top = `${Math.max(8, Math.min(profileMenu.top, maxTop))}px`;
+    el.style.left = `${Math.max(8, Math.min(profileMenu.left, maxLeft))}px`;
+  }, [profileMenu]);
+
+  useLayoutEffect(() => {
+    const el = groupSubmenuRef.current;
+    if (!groupSubmenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    el.style.top = `${Math.max(8, Math.min(groupSubmenu.top, maxTop))}px`;
+    const parentRect = profileMenuRef.current?.getBoundingClientRect();
+    if (parentRect && rect.right > window.innerWidth - 8) {
+      el.style.left = `${Math.max(8, parentRect.left - rect.width - 4)}px`;
+    } else if (rect.left < 8) {
+      el.style.left = "8px";
+    }
+  }, [groupSubmenu]);
+
+  useLayoutEffect(() => {
+    const el = groupMenuRef.current;
+    if (!groupMenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    el.style.top = `${Math.max(8, Math.min(groupMenu.top, maxTop))}px`;
+    el.style.left = `${Math.max(8, Math.min(groupMenu.left, maxLeft))}px`;
+  }, [groupMenu]);
+
+  const cancelGroupSubmenuClose = () => {
+    window.clearTimeout(groupSubmenuTimerRef.current);
+  };
+
+  const scheduleGroupSubmenuClose = () => {
+    window.clearTimeout(groupSubmenuTimerRef.current);
+    groupSubmenuTimerRef.current = window.setTimeout(() => {
+      setGroupSubmenu(null);
+    }, 140);
+  };
+
+  const openGroupSubmenuFromItem = (el: HTMLElement, itemCount: number) => {
+    cancelGroupSubmenuClose();
+    const rect = el.getBoundingClientRect();
+    const subWidth = 220;
+    const estHeight = Math.min(320, 20 + itemCount * 34);
+    const fitsRight = rect.right + 4 + subWidth <= window.innerWidth - 8;
+    const left = fitsRight ? rect.right + 4 : Math.max(8, rect.left - subWidth - 4);
+    const top = Math.max(8, Math.min(rect.top - 5, window.innerHeight - estHeight - 8));
+    setGroupSubmenu({ top, left });
+  };
+
   const toggleProfileMenu = (profileId: string, button: HTMLButtonElement) => {
     if (profileMenu?.id === profileId) {
       setProfileMenu(null);
       return;
     }
     const rect = button.getBoundingClientRect();
-    const menuWidth = 176;
-    const estHeight = 160;
+    const menuWidth = 196;
+    const estHeight = 200;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const fitsBelow = rect.bottom + 6 + estHeight <= window.innerHeight - 8;
     const top = fitsBelow ? rect.bottom + 6 : Math.max(8, rect.top - estHeight - 6);
+    setGroupMenu(null);
+    setGroupSubmenu(null);
     setProfileMenu({ id: profileId, top, left });
   };
 
+  const isFiltering = profileQuery.trim().length > 0;
   const filteredProfiles = useMemo(
     () => filterProfiles(profiles, profileQuery),
     [profiles, profileQuery],
@@ -545,6 +805,37 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   const unpinnedProfiles = useMemo(
     () => filteredProfiles.filter((p) => !p.pinned),
     [filteredProfiles],
+  );
+  const { grouped: groupedUnpinned, ungrouped: ungroupedUnpinned } = useMemo(
+    () => partitionProfilesByGroup(unpinnedProfiles, profileGroups),
+    [profileGroups, unpinnedProfiles],
+  );
+  const visibleGroups = useMemo(
+    () =>
+      isFiltering
+        ? groupedUnpinned.filter((entry) => entry.profiles.length > 0)
+        : groupedUnpinned,
+    [groupedUnpinned, isFiltering],
+  );
+  const newGroupDuplicate = useMemo(
+    () => creatingGroup && hasProfileGroupName(profileGroups, draftGroupName),
+    [creatingGroup, draftGroupName, profileGroups],
+  );
+  const renameDuplicate = useMemo(
+    () =>
+      Boolean(
+        renamingGroupId &&
+        renameDraft.trim() &&
+        hasProfileGroupName(profileGroups, renameDraft, renamingGroupId),
+      ),
+    [profileGroups, renameDraft, renamingGroupId],
+  );
+  const pendingAssignProfile = useMemo(
+    () =>
+      pendingAssignProfileId
+        ? (profiles.find((p) => p.id === pendingAssignProfileId) ?? null)
+        : null,
+    [pendingAssignProfileId, profiles],
   );
 
   useEffect(() => {
@@ -560,6 +851,94 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     setInlineRoot("");
   };
 
+  const openNewGroupForm = (assignProfileId: string | null = null) => {
+    setGroupMenu(null);
+    setProfileMenu(null);
+    setPendingAssignProfileId(assignProfileId);
+    setDraftGroupName("");
+    setCreatingGroup(true);
+  };
+
+  const submitNewGroup = () => {
+    if (newGroupDuplicate) return;
+    const created = addProfileGroup(draftGroupName);
+    if (!created) return;
+    if (pendingAssignProfileId) {
+      setProfileGroup(pendingAssignProfileId, created.name);
+    }
+    setDraftGroupName("");
+    setPendingAssignProfileId(null);
+    setCreatingGroup(false);
+  };
+
+  const startRenameGroup = (group: ProfileGroup) => {
+    setGroupMenu(null);
+    cancelRenameRef.current = false;
+    setRenamingGroupId(group.id);
+    setRenameDraft(group.name);
+  };
+
+  const commitRenameGroup = (keepOpenOnDuplicate = false) => {
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      setRenamingGroupId(null);
+      return;
+    }
+    if (renamingGroupId && renameDraft.trim()) {
+      if (hasProfileGroupName(profileGroups, renameDraft, renamingGroupId)) {
+        if (keepOpenOnDuplicate) return;
+        setRenamingGroupId(null);
+        return;
+      }
+      renameProfileGroup(renamingGroupId, renameDraft);
+    }
+    setRenamingGroupId(null);
+  };
+
+  const groupToggleButtonFor = (groupId: string) =>
+    profilesListRef.current?.querySelector<HTMLElement>(
+      `.term-profile-group-header[data-group-id="${CSS.escape(groupId)}"] .term-group-toggle`,
+    ) ?? null;
+
+  const openRemoveGroupConfirm = (
+    group: ProfileGroup,
+    trigger: HTMLElement | null = groupToggleButtonFor(group.id),
+  ) => {
+    const groupKey = profileGroupKey(group.name);
+    const profileCount = profiles.filter(
+      (p) => !p.pinned && profileGroupKey(p.group) === groupKey,
+    ).length;
+    setGroupMenu(null);
+    setProfileMenu(null);
+    setRemovalReturnFocus(trigger);
+    setPendingGroupRemoval({ group, profileCount });
+  };
+
+  const closeRemoveGroupConfirm = () => {
+    setPendingGroupRemoval(null);
+    setRemovalReturnFocus(null);
+  };
+
+  const confirmRemoveGroup = () => {
+    const pending = pendingGroupRemoval;
+    if (!pending) return;
+    setPendingGroupRemoval(null);
+    setRemovalReturnFocus(null);
+    removeProfileGroup(pending.group.id);
+  };
+
+  const openGroupContextMenu = (e: React.MouseEvent<HTMLDivElement>, group: ProfileGroup) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const menuWidth = 208;
+    const estHeight = 132;
+    const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
+    const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
+    setProfileMenu(null);
+    setGroupSubmenu(null);
+    setGroupMenu({ group, top, left });
+  };
+
   const duplicateProfile = (profile: Profile) => {
     const copy: Profile = {
       ...profile,
@@ -571,10 +950,377 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
         steps: pane.steps?.map((s) => ({ ...s, id: crypto.randomUUID() })),
       })),
     };
-    setProfiles((prev) => [copy, ...prev]);
+    setProfiles((prev) => {
+      const idx = prev.findIndex((x) => x.id === profile.id);
+      if (idx === -1) return [copy, ...prev];
+      const next = [...prev];
+      next.splice(idx + 1, 0, copy);
+      return next;
+    });
   };
 
-  const renderProfileCard = (p: Profile) => {
+  const startProfileDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    profile: Profile,
+    groupId: string | null,
+    canDrag: boolean,
+  ) => {
+    if (!canDrag || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, input, a, select, textarea")) return;
+
+    cleanupDragRef.current?.();
+    const pending: PendingProfileDrag = {
+      id: profile.id,
+      name: profile.name,
+      pinned: Boolean(profile.pinned),
+      groupId,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      active: false,
+    };
+    pendingDragRef.current = pending;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onCancel);
+      document.body.classList.remove("is-term-profile-dragging");
+      pendingDragRef.current = null;
+      dropTargetRef.current = null;
+      cleanupDragRef.current = null;
+      setDragState(null);
+      setDropTarget(null);
+    };
+
+    const finish = (commit: boolean) => {
+      const wasActive = pending.active;
+      const drop = dropTargetRef.current;
+      cleanup();
+      if (wasActive) {
+        suppressClickRef.current = true;
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        if (commit && drop) {
+          if (drop.kind === "group") {
+            moveProfileToGroupRef.current(pending.id, drop.groupName);
+          } else if (drop.kind === "ungroup") {
+            moveProfileToGroupRef.current(pending.id, null);
+          } else if (pending.pinned) {
+            reorderProfilesRef.current(pending.id, drop.id, drop.position);
+          } else {
+            moveProfileToGroupRef.current(pending.id, drop.groupName, drop.id, drop.position);
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      if (!pending.active) {
+        if (
+          Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) <
+          PROFILE_DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        pending.active = true;
+        setProfileMenu(null);
+        setGroupMenu(null);
+        setGroupSubmenu(null);
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-term-profile-dragging");
+        setDragState({
+          id: pending.id,
+          name: pending.name,
+          pinned: pending.pinned,
+          groupId: pending.groupId,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
+      } else if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${ev.clientX + 12}px, ${ev.clientY - 14}px, 0)`;
+      }
+
+      let nextTarget: ProfileDropTargetState | null = null;
+      const container = profilesListRef.current;
+
+      if (!pending.pinned && container) {
+        const groupHeaders = Array.from(
+          container.querySelectorAll<HTMLElement>(".term-profile-group-header"),
+        );
+        for (const header of groupHeaders) {
+          const rect = header.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            const gid = header.dataset.groupId ?? "";
+            const gname = header.dataset.groupName ?? "";
+            if (gid && gname && gid !== pending.groupId) {
+              nextTarget = { kind: "group", groupId: gid, groupName: gname };
+            }
+            break;
+          }
+        }
+        if (!nextTarget) {
+          const emptyHints = Array.from(
+            container.querySelectorAll<HTMLElement>(".term-profile-group-empty-hint"),
+          );
+          for (const hint of emptyHints) {
+            const rect = hint.getBoundingClientRect();
+            if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+              const folder = hint.closest<HTMLElement>(".term-profile-group-folder");
+              const gid = folder?.dataset.groupId ?? "";
+              const gname = folder?.dataset.groupName ?? "";
+              if (gid && gname && gid !== pending.groupId) {
+                nextTarget = { kind: "group", groupId: gid, groupName: gname };
+              }
+              break;
+            }
+          }
+        }
+        if (!nextTarget && pending.groupId !== null) {
+          const ungroupZone = container.querySelector<HTMLElement>(
+            ".term-profiles-ungrouped-drop-zone",
+          );
+          if (ungroupZone) {
+            const rect = ungroupZone.getBoundingClientRect();
+            if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+              nextTarget = { kind: "ungroup" };
+            }
+          }
+        }
+      }
+
+      if (!nextTarget && container) {
+        const cardEls = Array.from(
+          container.querySelectorAll<HTMLElement>(".term-profile-card"),
+        ).filter((el) => el.dataset.profilePinned === String(pending.pinned));
+
+        if (pending.pinned) {
+          const rows = cardEls
+            .map((el) => {
+              const rect = el.getBoundingClientRect();
+              return { id: el.dataset.profileId ?? "", midY: rect.top + rect.height / 2 };
+            })
+            .filter((row) => Boolean(row.id));
+          const slot = resolveProfileDropSlot(rows, pending.id, ev.clientY);
+          if (slot) {
+            nextTarget = { kind: "card", ...slot, groupId: null, groupName: null };
+          }
+        } else {
+          let hoveredEl: HTMLElement | null = null;
+          let bestDist = Number.POSITIVE_INFINITY;
+          for (const el of cardEls) {
+            const rect = el.getBoundingClientRect();
+            const mid = rect.top + rect.height / 2;
+            const dist = Math.abs(ev.clientY - mid);
+            if (dist < bestDist) {
+              bestDist = dist;
+              hoveredEl = el;
+            }
+          }
+          if (hoveredEl) {
+            const targetGroupId = hoveredEl.dataset.profileGroupId || null;
+            const targetGroupName = hoveredEl.dataset.profileGroupName || null;
+            if (targetGroupId === pending.groupId) {
+              const sameGroupRows = cardEls
+                .filter((el) => (el.dataset.profileGroupId || null) === pending.groupId)
+                .map((el) => {
+                  const rect = el.getBoundingClientRect();
+                  return { id: el.dataset.profileId ?? "", midY: rect.top + rect.height / 2 };
+                })
+                .filter((row) => Boolean(row.id));
+              const slot = resolveProfileDropSlot(sameGroupRows, pending.id, ev.clientY);
+              if (slot) {
+                nextTarget = {
+                  kind: "card",
+                  ...slot,
+                  groupId: pending.groupId,
+                  groupName: targetGroupName,
+                };
+              }
+            } else {
+              const targetId = hoveredEl.dataset.profileId ?? "";
+              if (targetId && targetId !== pending.id) {
+                const rect = hoveredEl.getBoundingClientRect();
+                const position = ev.clientY < rect.top + rect.height / 2 ? "before" : "after";
+                nextTarget = {
+                  kind: "card",
+                  id: targetId,
+                  groupId: targetGroupId,
+                  groupName: targetGroupName,
+                  position,
+                };
+              }
+            }
+          }
+        }
+      }
+
+      const prev = dropTargetRef.current;
+      const changed =
+        prev?.kind !== nextTarget?.kind ||
+        (prev?.kind === "card" &&
+          nextTarget?.kind === "card" &&
+          (prev.id !== nextTarget.id ||
+            prev.position !== nextTarget.position ||
+            prev.groupId !== nextTarget.groupId)) ||
+        (prev?.kind === "group" &&
+          nextTarget?.kind === "group" &&
+          prev.groupId !== nextTarget.groupId);
+      if (changed) {
+        dropTargetRef.current = nextTarget;
+        setDropTarget(nextTarget);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      finish(true);
+    };
+
+    const onCancel = () => {
+      finish(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onCancel);
+  };
+
+  const startGroupDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    group: ProfileGroup,
+    canDrag: boolean,
+  ) => {
+    if (!canDrag || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".term-group-actions, input, a, select, textarea")) return;
+
+    cleanupDragRef.current?.();
+    const pending: PendingGroupDrag = {
+      id: group.id,
+      name: group.name,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      active: false,
+    };
+    pendingGroupDragRef.current = pending;
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onCancel);
+      document.body.classList.remove("is-term-profile-dragging");
+      pendingGroupDragRef.current = null;
+      groupDropTargetRef.current = null;
+      cleanupDragRef.current = null;
+      setGroupDragState(null);
+      setGroupDropTarget(null);
+    };
+
+    const finish = (commit: boolean) => {
+      const wasActive = pending.active;
+      const drop = groupDropTargetRef.current;
+      cleanup();
+      if (wasActive) {
+        suppressClickRef.current = true;
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        if (commit && drop) {
+          reorderProfileGroupsRef.current(pending.id, drop.id, drop.position);
+        }
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      if (!pending.active) {
+        if (
+          Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) <
+          PROFILE_DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        pending.active = true;
+        setProfileMenu(null);
+        setGroupMenu(null);
+        setGroupSubmenu(null);
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-term-profile-dragging");
+        setGroupDragState({
+          id: pending.id,
+          name: pending.name,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
+      } else if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${ev.clientX + 12}px, ${ev.clientY - 14}px, 0)`;
+      }
+
+      const container = profilesListRef.current;
+      const folderEls = Array.from(
+        container?.querySelectorAll<HTMLElement>(".term-profile-group-folder") ?? [],
+      );
+      const rows = folderEls
+        .map((el) => {
+          const rect = el.getBoundingClientRect();
+          return { id: el.dataset.groupId ?? "", midY: rect.top + rect.height / 2 };
+        })
+        .filter((row) => Boolean(row.id));
+      const nextTarget = resolveProfileDropSlot(rows, pending.id, ev.clientY);
+
+      const prev = groupDropTargetRef.current;
+      if (prev?.id !== nextTarget?.id || prev?.position !== nextTarget?.position) {
+        groupDropTargetRef.current = nextTarget;
+        setGroupDropTarget(nextTarget);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      finish(true);
+    };
+
+    const onCancel = () => {
+      finish(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onCancel);
+  };
+
+  const renderProfileCard = (p: Profile, groupId: string | null = null) => {
     const hasLegacy = profileHasLegacyAbsoluteCwd(p);
     const colorHex = termColorHex(p.color);
     const allEnv = p.panes.reduce<Record<string, string>>(
@@ -587,16 +1333,56 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
       (sum, t) => sum + getPaneSteps(t).filter((s) => s.command.trim().length > 0).length,
       0,
     );
-    const subpaths = p.panes
-      .map((t) => t.cwd.trim())
-      .filter((cwd) => cwd && (cwd.includes("${workspaceFolder}") || !isAbsolutePath(cwd)));
     const isPinned = Boolean(p.pinned);
+    const resolvedGroup = resolveProfileGroup(profileGroups, p.group);
+    const canDrag =
+      !isFiltering &&
+      (isPinned
+        ? pinnedProfiles.length > 1
+        : unpinnedProfiles.length > 1 || profileGroups.length > 0);
+    const isDragging = dragState !== null && dragState.id === p.id;
+    const dropPos =
+      dropTarget?.kind === "card" && dropTarget.id === p.id ? dropTarget.position : null;
     return (
       <div
-        className={`tool-card tool-row term-profile-card ${isPinned ? "is-pinned" : ""}`}
+        className={[
+          "tool-card",
+          "tool-row",
+          "term-profile-card",
+          isPinned ? "is-pinned" : "",
+          canDrag ? "is-draggable" : "",
+          isDragging ? "is-dragging" : "",
+          dropPos === "before" ? "is-drop-before" : "",
+          dropPos === "after" ? "is-drop-after" : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         key={p.id}
+        data-profile-id={p.id}
+        data-profile-pinned={String(isPinned)}
+        data-profile-group-id={isPinned ? "" : (groupId ?? "")}
+        data-profile-group-name={isPinned ? "" : (resolvedGroup?.name ?? "")}
         style={colorHex ? { borderLeftWidth: 3, borderLeftColor: colorHex } : undefined}
+        tabIndex={canDrag ? 0 : undefined}
+        title={canDrag ? "Drag or press Alt+↑/↓ to reorder" : undefined}
+        onPointerDown={(e) => startProfileDrag(e, p, groupId, canDrag)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+            e.preventDefault();
+            moveProfile(p.id, e.key === "ArrowUp" ? -1 : 1);
+          }
+        }}
       >
+        {canDrag && (
+          <span
+            className="term-profile-drag-handle"
+            aria-hidden="true"
+            title="Drag to reorder"
+          >
+            <GripVertical size={14} />
+          </span>
+        )}
         <span
           className="term-profile-badge-icon"
           style={
@@ -617,6 +1403,12 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
             {isPinned && (
               <span className="term-profile-pinned-badge" title="Pinned to top" aria-label="Pinned">
                 <Pin size={12} aria-hidden="true" />
+              </span>
+            )}
+            {isPinned && resolvedGroup && (
+              <span className="term-badge term-profile-group-chip" title={`Group: ${resolvedGroup.name}`}>
+                <Folder size={10} aria-hidden="true" />
+                {resolvedGroup.name}
               </span>
             )}
             {hasLegacy && (
@@ -655,14 +1447,6 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
             )}
           </div>
           {p.description && <small className="term-profile-desc">{p.description}</small>}
-          <small>
-            {p.panes.map((t) => t.name).join(" · ")} · {p.split ? "Split" : "Tabs"}
-            {subpaths.length > 0
-              ? ` · ${subpaths.join(", ")}`
-              : p.defaultCwd?.trim()
-                ? ` · ${p.defaultCwd.trim()}`
-                : " · Runs at root"}
-          </small>
         </div>
         <button
           type="button"
@@ -671,7 +1455,13 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           aria-label={`More actions for ${p.name}`}
           aria-haspopup="menu"
           aria-expanded={profileMenu?.id === p.id}
-          onClick={(e) => toggleProfileMenu(p.id, e.currentTarget)}
+          onClick={(e) => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            toggleProfileMenu(p.id, e.currentTarget);
+          }}
         >
           <MoreHorizontal size={16} />
         </button>
@@ -681,7 +1471,13 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           title={
             selectedRoot ? `Run in ${selectedRoot}` : "Add or select a directory on the left first"
           }
-          onClick={() => startOnRoot(p, selectedRoot)}
+          onClick={() => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              return;
+            }
+            startOnRoot(p, selectedRoot);
+          }}
         >
           <Play size={14} />
           Run
@@ -690,85 +1486,56 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     );
   };
 
+  const isEditingExisting = Boolean(draft && profiles.some((p) => p.id === draft.id));
+  const draftModeKey = draft ? (isEditingExisting ? `edit:${draft.id}` : `new:${draft.id}`) : "list";
+
+  useEffect(() => {
+    panelScrollRef.current?.scrollTo({ top: 0 });
+    if (draft) {
+      setProfileMenu(null);
+      setGroupMenu(null);
+      setGroupSubmenu(null);
+    }
+  }, [draftModeKey]);
+
   const draftHasLegacyDefaultCwd = Boolean(draft && isLegacyAbsoluteCwd(draft.defaultCwd));
   const activeMenuProfile = profileMenu
     ? (profiles.find((x) => x.id === profileMenu.id) ?? null)
     : null;
+  const activeMenuGroup = activeMenuProfile
+    ? resolveProfileGroup(profileGroups, activeMenuProfile.group)
+    : null;
+  const draftGroupValue = useMemo(() => {
+    if (!draft?.group) return "";
+    return resolveProfileGroup(profileGroups, draft.group)?.name ?? draft.group;
+  }, [draft?.group, profileGroups]);
 
-  return (
-    <div className="tools panel-scroll">
-      <div className="tool-page">
-        <header>
-          <div>
-            <h1>Terminals</h1>
-            <p>
-              Save reusable terminal profiles (synced via GitHub), then pick a local directory on
-              the left to run them inside that root.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="aui-btn aui-btn-primary tool-header-icon-btn"
-            title="New profile"
-            aria-label="New profile"
-            onClick={() => set(freshProfile())}
-          >
-            <Plus size={15} aria-hidden="true" />
-          </button>
-        </header>
-
-        {!selectedRoot && (
-          <div className="tool-card term-root-banner is-empty">
-            <div className="term-root-banner-head">
-              <span className="term-root-banner-icon" aria-hidden="true">
-                <FolderPlus size={18} />
-              </span>
-              <div className="term-root-banner-copy">
-                <strong>No target directory selected</strong>
-                <small>
-                  Add a local project root here or from the left panel (directories are never synced
-                  between PCs).
-                </small>
+  if (draft) {
+    return (
+      <div className="tools panel-scroll" ref={panelScrollRef}>
+        <div className="tool-page term-editor-page">
+          <header className="term-editor-page-head">
+            <div className="term-editor-page-title">
+              <button
+                type="button"
+                className="aui-btn aui-btn-sm term-editor-back-btn"
+                title="Back to profiles"
+                aria-label="Back to profiles"
+                onClick={() => set(null)}
+              >
+                <ArrowLeft size={14} aria-hidden="true" />
+                Back
+              </button>
+              <div>
+                <h1>{isEditingExisting ? "Edit profile" : "New profile"}</h1>
+                <p>
+                  Configure commands, layout, group, icon, and environment variables (synced via
+                  GitHub).
+                </p>
               </div>
             </div>
-            <form className="term-root-inline-form" onSubmit={submitInlineRoot}>
-              <input
-                type="text"
-                aria-label="Project root directory path"
-                placeholder="D:\path\to\project"
-                value={inlineRoot}
-                onChange={(e) => setInlineRoot(e.target.value)}
-              />
-              <div className="term-root-inline-actions">
-                <button
-                  type="submit"
-                  className="aui-btn aui-btn-primary"
-                  disabled={!inlineRoot.trim()}
-                >
-                  Add
-                </button>
-                <button
-                  type="button"
-                  className="aui-btn"
-                  onClick={async () => {
-                    const picked = await api.pickFolder("Add project root directory");
-                    if (picked) addRoot(picked);
-                  }}
-                >
-                  <FolderOpen size={14} />
-                  Browse
-                </button>
-                {vault && (
-                  <button type="button" className="aui-btn" onClick={() => addRoot(vault)}>
-                    Add Vault
-                  </button>
-                )}
-              </div>
-            </form>
-          </div>
-        )}
+          </header>
 
-        {draft && (
           <form
             className="term-editor-form"
             onSubmit={(e) => {
@@ -838,31 +1605,48 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                   <small>How terminals open when this profile runs.</small>
                 </label>
                 <label>
-                  Working directory
-                  <input
-                    placeholder="${workspaceFolder}"
-                    value={draft.defaultCwd ?? ""}
-                    onChange={(e) => set({ ...draft, defaultCwd: e.target.value })}
-                  />
-                  {draftHasLegacyDefaultCwd ? (
-                    <div className="term-legacy-hint">
-                      <span>Legacy absolute path is overridden by the selected root.</span>
-                      <button
-                        type="button"
-                        className="aui-btn aui-btn-sm"
-                        onClick={() => set({ ...draft, defaultCwd: "" })}
-                      >
-                        Clear path
-                      </button>
-                    </div>
-                  ) : (
-                    <small>
-                      Default folder for every terminal. Supports{" "}
-                      <code>{"${workspaceFolder}"}</code>.
-                    </small>
-                  )}
+                  Group
+                  <select
+                    aria-label="Profile group"
+                    value={draftGroupValue}
+                    onChange={(e) => set({ ...draft, group: e.target.value })}
+                  >
+                    <option value="">No group</option>
+                    {profileGroups.map((group) => (
+                      <option key={group.id} value={group.name}>
+                        {group.name}
+                      </option>
+                    ))}
+                  </select>
+                  <small>Organize profiles into collapsible groups.</small>
                 </label>
               </div>
+
+              <label>
+                Working directory
+                <input
+                  placeholder="${workspaceFolder}"
+                  value={draft.defaultCwd ?? ""}
+                  onChange={(e) => set({ ...draft, defaultCwd: e.target.value })}
+                />
+                {draftHasLegacyDefaultCwd ? (
+                  <div className="term-legacy-hint">
+                    <span>Legacy absolute path is overridden by the selected root.</span>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      onClick={() => set({ ...draft, defaultCwd: "" })}
+                    >
+                      Clear path
+                    </button>
+                  </div>
+                ) : (
+                  <small>
+                    Default folder for every terminal. Supports{" "}
+                    <code>{"${workspaceFolder}"}</code>.
+                  </small>
+                )}
+              </label>
 
               <label>
                 Environment
@@ -1010,6 +1794,82 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               </button>
             </div>
           </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="tools panel-scroll" ref={panelScrollRef}>
+      <div className="tool-page">
+        <header>
+          <div>
+            <h1>Terminals</h1>
+            <p>
+              Save reusable terminal profiles (synced via GitHub), then pick a local directory on
+              the left to run them inside that root.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="aui-btn aui-btn-primary tool-header-icon-btn"
+            title="New profile"
+            aria-label="New profile"
+            onClick={() => set(freshProfile())}
+          >
+            <Plus size={15} aria-hidden="true" />
+          </button>
+        </header>
+
+        {!selectedRoot && (
+          <div className="tool-card term-root-banner is-empty">
+            <div className="term-root-banner-head">
+              <span className="term-root-banner-icon" aria-hidden="true">
+                <FolderPlus size={18} />
+              </span>
+              <div className="term-root-banner-copy">
+                <strong>No target directory selected</strong>
+                <small>
+                  Add a local project root here or from the left panel (directories are never synced
+                  between PCs).
+                </small>
+              </div>
+            </div>
+            <form className="term-root-inline-form" onSubmit={submitInlineRoot}>
+              <input
+                type="text"
+                aria-label="Project root directory path"
+                placeholder="D:\path\to\project"
+                value={inlineRoot}
+                onChange={(e) => setInlineRoot(e.target.value)}
+              />
+              <div className="term-root-inline-actions">
+                <button
+                  type="submit"
+                  className="aui-btn aui-btn-primary"
+                  disabled={!inlineRoot.trim()}
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  className="aui-btn"
+                  onClick={async () => {
+                    const picked = await api.pickFolder("Add project root directory");
+                    if (picked) addRoot(picked);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                  Browse
+                </button>
+                {vault && (
+                  <button type="button" className="aui-btn" onClick={() => addRoot(vault)}>
+                    Add Vault
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
         )}
 
         <div className="term-profiles-head">
@@ -1023,31 +1883,109 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               </span>
             )}
           </div>
-          <div className="term-profiles-search">
-            <Search size={13} className="term-profiles-search-icon" aria-hidden="true" />
-            <input
-              type="text"
-              className="aui-input"
-              aria-label="Search saved profiles"
-              placeholder="Search profiles…"
-              value={profileQuery}
-              onChange={(e) => setProfileQuery(e.target.value)}
-            />
-            {profileQuery && (
-              <button
-                type="button"
-                className="aui-icon-btn term-profiles-search-clear"
-                title="Clear search"
-                aria-label="Clear profile search"
-                onClick={() => setProfileQuery("")}
-              >
-                <X size={13} />
-              </button>
-            )}
+          <div className="term-profiles-head-actions">
+            <div className="term-profiles-search">
+              <Search size={13} className="term-profiles-search-icon" aria-hidden="true" />
+              <input
+                type="text"
+                className="aui-input"
+                aria-label="Search saved profiles"
+                placeholder="Search profiles…"
+                value={profileQuery}
+                onChange={(e) => setProfileQuery(e.target.value)}
+              />
+              {profileQuery && (
+                <button
+                  type="button"
+                  className="aui-icon-btn term-profiles-search-clear"
+                  title="Clear search"
+                  aria-label="Clear profile search"
+                  onClick={() => setProfileQuery("")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="aui-btn aui-btn-sm term-profiles-new-group-btn"
+              title="New group"
+              aria-label="New group"
+              aria-expanded={creatingGroup && !pendingAssignProfileId}
+              onClick={() => {
+                if (creatingGroup && !pendingAssignProfileId) {
+                  setCreatingGroup(false);
+                  setDraftGroupName("");
+                } else {
+                  openNewGroupForm(null);
+                }
+              }}
+            >
+              <Folders size={14} aria-hidden="true" />
+            </button>
           </div>
         </div>
 
-        {profiles.length === 0 && !draft && (
+        {creatingGroup && (
+          <form
+            className="tool-card term-profile-group-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitNewGroup();
+            }}
+          >
+            {pendingAssignProfile && (
+              <div className="term-sidebar-add-target">
+                <FolderInput size={13} />
+                <span>Move "{pendingAssignProfile.name}" into new group</span>
+              </div>
+            )}
+            <div className="term-profile-group-form-row">
+              <input
+                ref={newGroupInputRef}
+                className={`aui-input ${newGroupDuplicate ? "is-invalid" : ""}`}
+                placeholder="Group name…"
+                aria-label="New profile group name"
+                aria-invalid={newGroupDuplicate || undefined}
+                value={draftGroupName}
+                onChange={(e) => setDraftGroupName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setCreatingGroup(false);
+                    setDraftGroupName("");
+                    setPendingAssignProfileId(null);
+                  }
+                }}
+              />
+              <button
+                type="submit"
+                className="aui-btn aui-btn-primary aui-btn-sm"
+                disabled={!draftGroupName.trim() || newGroupDuplicate}
+              >
+                Create
+              </button>
+              <button
+                type="button"
+                className="aui-btn aui-btn-sm"
+                onClick={() => {
+                  setCreatingGroup(false);
+                  setDraftGroupName("");
+                  setPendingAssignProfileId(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+            {newGroupDuplicate && (
+              <div className="term-sidebar-add-error" role="alert">
+                A group with this name already exists.
+              </div>
+            )}
+          </form>
+        )}
+
+        {profiles.length === 0 && profileGroups.length === 0 && !draft && (
           <div className="tool-card term-empty-profiles">
             <SquareTerminal size={20} />
             <strong>No saved profiles yet</strong>
@@ -1081,20 +2019,236 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
           </div>
         )}
 
-        {pinnedProfiles.length > 0 && (
-          <>
-            <div className="term-profiles-section-label">
-              <Pin size={11} /> Pinned
-            </div>
-            {pinnedProfiles.map(renderProfileCard)}
-            {unpinnedProfiles.length > 0 && (
-              <div className="term-profiles-section-label term-profiles-section-spaced">
-                Profiles
+        {(pinnedProfiles.length > 0 ||
+          visibleGroups.length > 0 ||
+          ungroupedUnpinned.length > 0) && (
+          <div ref={profilesListRef} className="term-profiles-list">
+            {pinnedProfiles.length > 0 && (
+              <>
+                <div className="term-profiles-section-label">
+                  <Pin size={11} /> Pinned
+                </div>
+                {pinnedProfiles.map((p) => renderProfileCard(p, null))}
+              </>
+            )}
+
+            {visibleGroups.length > 0 && (
+              <div
+                className={`term-profile-groups-section ${pinnedProfiles.length > 0 ? "term-profiles-section-spaced" : ""}`}
+              >
+                {visibleGroups.map(({ group, profiles: groupProfiles }) => {
+                  const isExpanded = isFiltering || !group.collapsed;
+                  const isDropTarget =
+                    dropTarget?.kind === "group" && dropTarget.groupId === group.id;
+                  const isRenaming = renamingGroupId === group.id;
+                  const canDragGroup = !isFiltering && !isRenaming && visibleGroups.length > 1;
+                  const isGroupDragging = groupDragState !== null && groupDragState.id === group.id;
+                  const groupDropPos =
+                    groupDropTarget?.id === group.id ? groupDropTarget.position : null;
+                  return (
+                    <div
+                      key={group.id}
+                      className={[
+                        "term-profile-group-folder",
+                        isGroupDragging ? "is-dragging" : "",
+                        groupDropPos === "before" ? "is-drop-before" : "",
+                        groupDropPos === "after" ? "is-drop-after" : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" ")}
+                      data-group-id={group.id}
+                      data-group-name={group.name}
+                    >
+                      <div
+                        className={[
+                          "term-profile-group-header",
+                          isDropTarget ? "is-drop-target" : "",
+                          canDragGroup ? "is-draggable" : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ")}
+                        data-group-id={group.id}
+                        data-group-name={group.name}
+                        onPointerDown={(e) => startGroupDrag(e, group, canDragGroup)}
+                        onContextMenu={(e) => openGroupContextMenu(e, group)}
+                        title={
+                          canDragGroup
+                            ? `${group.name} (${groupProfiles.length}) — Drag or Alt+↑/↓ to reorder · Right-click for options`
+                            : `${group.name} (${groupProfiles.length}) — Right-click for options`
+                        }
+                      >
+                        {isRenaming ? (
+                          <div className="term-group-toggle-wrap">
+                            <span className="term-group-chevron" aria-hidden="true">
+                              {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                            </span>
+                            <span className="term-group-icon" aria-hidden="true">
+                              {isExpanded ? <FolderOpen size={15} /> : <Folder size={15} />}
+                            </span>
+                            <input
+                              ref={renameInputRef}
+                              className={`term-group-rename-input term-profile-group-rename-input ${renameDuplicate ? "is-invalid" : ""}`}
+                              aria-label={`Rename group ${group.name}`}
+                              aria-invalid={renameDuplicate || undefined}
+                              title={
+                                renameDuplicate
+                                  ? "A group with this name already exists"
+                                  : undefined
+                              }
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onClick={(e) => e.stopPropagation()}
+                              onBlur={() => commitRenameGroup(false)}
+                              onKeyDown={(e) => {
+                                e.stopPropagation();
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  commitRenameGroup(true);
+                                } else if (e.key === "Escape") {
+                                  e.preventDefault();
+                                  cancelRenameRef.current = true;
+                                  setRenamingGroupId(null);
+                                }
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          <>
+                            {canDragGroup && (
+                              <span
+                                className="term-profile-group-drag-handle"
+                                aria-hidden="true"
+                                title="Drag to reorder group"
+                              >
+                                <GripVertical size={13} />
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              className="term-group-toggle"
+                              aria-expanded={isExpanded}
+                              onClick={() => {
+                                if (suppressClickRef.current) {
+                                  suppressClickRef.current = false;
+                                  return;
+                                }
+                                toggleProfileGroup(group.id);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                                  e.preventDefault();
+                                  moveProfileGroup(group.id, e.key === "ArrowUp" ? -1 : 1);
+                                }
+                              }}
+                            >
+                              <span className="term-group-chevron" aria-hidden="true">
+                                {isExpanded ? (
+                                  <ChevronDown size={14} />
+                                ) : (
+                                  <ChevronRight size={14} />
+                                )}
+                              </span>
+                              <span className="term-group-icon" aria-hidden="true">
+                                {isExpanded ? <FolderOpen size={15} /> : <Folder size={15} />}
+                              </span>
+                              <span className="term-profile-group-name">{group.name}</span>
+                            </button>
+                            <span className="term-group-count">{groupProfiles.length}</span>
+                            <div className="term-group-actions">
+                              <button
+                                type="button"
+                                className="aui-icon-btn"
+                                title="New profile in group"
+                                aria-label={`New profile in ${group.name}`}
+                                onClick={() => set(freshProfile(group.name))}
+                              >
+                                <Plus size={13} />
+                              </button>
+                              <button
+                                type="button"
+                                className="aui-icon-btn"
+                                title="Rename group"
+                                aria-label={`Rename ${group.name}`}
+                                onClick={() => startRenameGroup(group)}
+                              >
+                                <Pencil size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="aui-icon-btn danger"
+                                title="Delete group (profiles are kept)"
+                                aria-label={`Delete ${group.name}`}
+                                onClick={() => openRemoveGroupConfirm(group)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      {isExpanded && (
+                        <div className="term-profile-group-children">
+                          {groupProfiles.length === 0 ? (
+                            <button
+                              type="button"
+                              className="term-profile-group-empty-hint"
+                              onClick={() => set(freshProfile(group.name))}
+                            >
+                              Empty group — drop a profile here or click to add a new profile
+                            </button>
+                          ) : (
+                            groupProfiles.map((p) => renderProfileCard(p, group.id))
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
-          </>
+
+            {(ungroupedUnpinned.length > 0 ||
+              (dragState !== null && !dragState.pinned && dragState.groupId !== null)) && (
+              <>
+                {(pinnedProfiles.length > 0 || visibleGroups.length > 0) && (
+                  <div
+                    className={[
+                      "term-profiles-section-label",
+                      "term-profiles-section-spaced",
+                      visibleGroups.length > 0 ? "term-profiles-ungrouped-drop-zone" : "",
+                      dropTarget?.kind === "ungroup" ? "is-drop-target" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <span>Profiles</span>
+                    {dropTarget?.kind === "ungroup" && (
+                      <span className="term-ungroup-hint">Drop to remove from group</span>
+                    )}
+                  </div>
+                )}
+                {ungroupedUnpinned.map((p) => renderProfileCard(p, null))}
+              </>
+            )}
+          </div>
         )}
-        {unpinnedProfiles.map(renderProfileCard)}
+
+        {(dragState || groupDragState) &&
+          createPortal(
+            <div
+              ref={ghostRef}
+              className="term-profile-drag-ghost"
+              aria-hidden="true"
+              style={{
+                transform: `translate3d(${(dragState ?? groupDragState)!.x + 12}px, ${(dragState ?? groupDragState)!.y - 14}px, 0)`,
+              }}
+            >
+              {groupDragState ? <Folder size={13} /> : <SquareTerminal size={13} />}
+              <span>{(dragState ?? groupDragState)!.name}</span>
+            </div>,
+            document.body,
+          )}
+
         {activeMenuProfile &&
           profileMenu &&
           createPortal(
@@ -1109,56 +2263,278 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                 type="button"
                 className="term-menu-item"
                 role="menuitem"
+                onMouseEnter={scheduleGroupSubmenuClose}
                 onClick={() => {
                   togglePinProfile(activeMenuProfile.id);
                   setProfileMenu(null);
                 }}
               >
                 <Pin size={14} aria-hidden="true" />
-                <span>{activeMenuProfile.pinned ? "Unpin profile" : "Pin to top"}</span>
+                <span className="term-menu-item-body">
+                  <strong>{activeMenuProfile.pinned ? "Unpin profile" : "Pin to top"}</strong>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={`term-menu-item ${groupSubmenu ? "is-sub-open" : ""}`}
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(groupSubmenu)}
+                onMouseEnter={(e) => {
+                  const count = profileGroups.length + (activeMenuGroup ? 2 : 1);
+                  openGroupSubmenuFromItem(e.currentTarget, count);
+                }}
+                onMouseLeave={scheduleGroupSubmenuClose}
+                onClick={(e) => {
+                  const count = profileGroups.length + (activeMenuGroup ? 2 : 1);
+                  openGroupSubmenuFromItem(e.currentTarget, count);
+                }}
+              >
+                <FolderInput size={14} aria-hidden="true" />
+                <span className="term-menu-item-body">
+                  <strong>Move to group</strong>
+                </span>
+                {activeMenuGroup && <span className="term-menu-meta">{activeMenuGroup.name}</span>}
+                <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 className="term-menu-item"
                 role="menuitem"
+                onMouseEnter={scheduleGroupSubmenuClose}
                 onClick={() => {
                   duplicateProfile(activeMenuProfile);
                   setProfileMenu(null);
                 }}
               >
                 <Copy size={14} aria-hidden="true" />
-                <span>Copy / Duplicate</span>
+                <span className="term-menu-item-body">
+                  <strong>Copy / Duplicate</strong>
+                </span>
               </button>
               <button
                 type="button"
                 className="term-menu-item"
                 role="menuitem"
+                onMouseEnter={scheduleGroupSubmenuClose}
                 onClick={() => {
                   set(makeEditableProfile(activeMenuProfile));
                   setProfileMenu(null);
                 }}
               >
                 <Pencil size={14} aria-hidden="true" />
-                <span>Edit</span>
+                <span className="term-menu-item-body">
+                  <strong>Edit</strong>
+                </span>
               </button>
               <div className="term-menu-divider" role="separator" />
               <button
                 type="button"
                 className="term-menu-item danger"
                 role="menuitem"
+                onMouseEnter={scheduleGroupSubmenuClose}
                 onClick={() => {
                   const target = activeMenuProfile;
+                  const trigger =
+                    profilesListRef.current?.querySelector<HTMLElement>(
+                      `.term-profile-card[data-profile-id="${CSS.escape(target.id)}"] .term-profile-menu-btn`,
+                    ) ?? null;
                   setProfileMenu(null);
-                  if (confirm("Delete profile " + target.name + "?"))
-                    setProfiles((prev) => prev.filter((x) => x.id !== target.id));
+                  setRemovalReturnFocus(trigger);
+                  setPendingProfileRemoval(target);
                 }}
               >
                 <Trash2 size={14} aria-hidden="true" />
-                <span>Delete</span>
+                <span className="term-menu-item-body">
+                  <strong>Delete</strong>
+                </span>
               </button>
             </div>,
             document.body,
           )}
+
+        {activeMenuProfile &&
+          profileMenu &&
+          groupSubmenu &&
+          createPortal(
+            <div
+              ref={groupSubmenuRef}
+              className="term-menu-popover term-submenu-popover"
+              role="menu"
+              style={{ top: groupSubmenu.top, left: groupSubmenu.left }}
+              onMouseEnter={cancelGroupSubmenuClose}
+              onMouseLeave={scheduleGroupSubmenuClose}
+            >
+              {profileGroups.map((group) => {
+                const isMember = activeMenuGroup?.id === group.id;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    className="term-menu-item"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileGroup(activeMenuProfile.id, isMember ? null : group.name);
+                      setProfileMenu(null);
+                    }}
+                  >
+                    <Folder size={14} />
+                    <span className="term-menu-item-body">
+                      <strong>{group.name}</strong>
+                    </span>
+                    {isMember && (
+                      <Check size={13} className="term-menu-pin" aria-label="In group" />
+                    )}
+                  </button>
+                );
+              })}
+              {activeMenuGroup && (
+                <button
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setProfileGroup(activeMenuProfile.id, null);
+                    setProfileMenu(null);
+                  }}
+                >
+                  <X size={14} />
+                  <span className="term-menu-item-body">
+                    <strong>Remove from group</strong>
+                  </span>
+                </button>
+              )}
+              {(profileGroups.length > 0 || activeMenuGroup) && (
+                <div className="term-menu-divider" />
+              )}
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => openNewGroupForm(activeMenuProfile.id)}
+              >
+                <Plus size={14} />
+                <span className="term-menu-item-body">
+                  <strong>New group…</strong>
+                </span>
+              </button>
+            </div>,
+            document.body,
+          )}
+
+        {groupMenu &&
+          createPortal(
+            <div
+              ref={groupMenuRef}
+              className="term-menu-popover term-group-context-menu"
+              role="menu"
+              aria-label={`Actions for group ${groupMenu.group.name}`}
+              style={{ top: groupMenu.top, left: groupMenu.left }}
+            >
+              <div className="term-menu-header" title={groupMenu.group.name}>
+                {groupMenu.group.name}
+              </div>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const name = groupMenu.group.name;
+                  setGroupMenu(null);
+                  set(freshProfile(name));
+                }}
+              >
+                <Plus size={14} />
+                <span className="term-menu-item-body">
+                  <strong>New profile…</strong>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => startRenameGroup(groupMenu.group)}
+              >
+                <Pencil size={14} />
+                <span className="term-menu-item-body">
+                  <strong>Rename group</strong>
+                </span>
+              </button>
+              <div className="term-menu-divider" />
+              <button
+                type="button"
+                className="term-menu-item danger"
+                role="menuitem"
+                onClick={() => {
+                  const group = groupMenu.group;
+                  openRemoveGroupConfirm(group, groupToggleButtonFor(group.id));
+                }}
+              >
+                <Trash2 size={14} />
+                <span className="term-menu-item-body">
+                  <strong>Delete group</strong>
+                </span>
+              </button>
+            </div>,
+            document.body,
+          )}
+
+        {pendingProfileRemoval && (
+          <TerminalRemoveConfirmModal
+            title="Delete profile?"
+            description="This permanently removes this saved terminal profile from your list (and from GitHub sync when synced). Active terminal sessions are unaffected."
+            targetName={pendingProfileRemoval.name}
+            targetDetail={
+              pendingProfileRemoval.description ||
+              `${pendingProfileRemoval.panes.map((t) => t.name).join(" · ")} · ${pendingProfileRemoval.split ? "Split" : "Tabs"}`
+            }
+            targetIcon={
+              <TermIcon
+                name={pendingProfileRemoval.icon}
+                size={16}
+                color={pendingProfileRemoval.color}
+              />
+            }
+            confirmLabel="Delete profile"
+            returnFocus={removalReturnFocus}
+            onCancel={() => {
+              setPendingProfileRemoval(null);
+              setRemovalReturnFocus(null);
+            }}
+            onConfirm={() => {
+              const target = pendingProfileRemoval;
+              setPendingProfileRemoval(null);
+              setRemovalReturnFocus(null);
+              setProfiles((prev) => prev.filter((x) => x.id !== target.id));
+            }}
+          />
+        )}
+
+        {pendingGroupRemoval && (
+          <TerminalRemoveConfirmModal
+            title="Delete group?"
+            description={
+              pendingGroupRemoval.profileCount === 0
+                ? "This deletes the empty group. No profiles will be deleted."
+                : `This deletes the group and moves its ${pendingGroupRemoval.profileCount} ${
+                    pendingGroupRemoval.profileCount === 1 ? "profile" : "profiles"
+                  } back to the ungrouped list. Profiles are never deleted.`
+            }
+            targetName={pendingGroupRemoval.group.name}
+            targetDetail={
+              pendingGroupRemoval.profileCount === 0
+                ? "Empty group"
+                : `${pendingGroupRemoval.profileCount} ${
+                    pendingGroupRemoval.profileCount === 1 ? "profile" : "profiles"
+                  }`
+            }
+            targetIcon={<Folders size={16} />}
+            confirmLabel="Delete group"
+            returnFocus={removalReturnFocus}
+            onCancel={closeRemoveGroupConfirm}
+            onConfirm={confirmRemoveGroup}
+          />
+        )}
       </div>
     </div>
   );
@@ -1333,8 +2709,15 @@ export function Jobs({ work, vault }: Props) {
                   title="Delete"
                   disabled={running}
                   onClick={() => {
-                    if (confirm("Remove job " + j.name + "?"))
-                      setJobs((prev) => prev.filter((x) => x.id !== j.id));
+                    void (async () => {
+                      const ok = await confirmDialog({
+                        title: "Remove scheduled job?",
+                        message: `Remove job "${j.name}"?`,
+                        confirmLabel: "Remove job",
+                        tone: "danger",
+                      });
+                      if (ok) setJobs((prev) => prev.filter((x) => x.id !== j.id));
+                    })();
                   }}
                 >
                   <Trash2 size={14} />

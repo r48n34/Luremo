@@ -1,6 +1,7 @@
 import { Check, Menu } from "lucide-react";
 import { useRef } from "react";
 import { handleMenuKey } from "../../lib/contextMenu";
+import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
 import { APP_MENU_PAGES, type TopBarConfig } from "../../lib/preferences";
 import type { MainView } from "../../types";
 import { SystemMenu, type SystemMenuProps } from "./SystemMenu";
@@ -103,24 +104,26 @@ export function AppMenu({
                   </button>
                 ))}
               </div>
-              <div role="group" aria-label="Toolbar">
-                <div className="app-menu-heading">Toolbar</div>
-                {toolbarOptions.map(({ key, label }) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="menuitemcheckbox"
-                    className="tree-menu-item"
-                    tabIndex={-1}
-                    aria-checked={config[key]}
-                    disabled={key === "showAiRefreshButton" && !config.showAiUsage}
-                    onClick={() => onUpdateConfig({ [key]: !config[key] })}
-                  >
-                    {label}
-                    <span className={`aui-switch ${config[key] ? "is-on" : ""}`} aria-hidden />
-                  </button>
-                ))}
-              </div>
+              {AI_USAGE_ENABLED && (
+                <div role="group" aria-label="Toolbar">
+                  <div className="app-menu-heading">Toolbar</div>
+                  {toolbarOptions.map(({ key, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="menuitemcheckbox"
+                      className="tree-menu-item"
+                      tabIndex={-1}
+                      aria-checked={config[key]}
+                      disabled={key === "showAiRefreshButton" && !config.showAiUsage}
+                      onClick={() => onUpdateConfig({ [key]: !config[key] })}
+                    >
+                      {label}
+                      <span className={`aui-switch ${config[key] ? "is-on" : ""}`} aria-hidden />
+                    </button>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

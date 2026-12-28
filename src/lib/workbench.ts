@@ -11,8 +11,10 @@ import {
   Wrench,
 } from "lucide-react";
 import { normalizeShortcuts } from "./apps";
+import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "./featureFlags";
+import { confirmDialog } from "./dialogs";
 
-export const tools = [
+const ALL_TOOLS = [
   { id: "apps", name: "Applications", icon: AppWindow },
   { id: "bookmarks", name: "Bookmarks", icon: Bookmark },
   { id: "terminal", name: "Terminals", icon: SquareTerminal },
@@ -22,13 +24,18 @@ export const tools = [
   { id: "screenshot", name: "Screenshots", icon: Camera },
   { id: "tools", name: "Tools", icon: Wrench },
 ] as const;
-export type Tool = (typeof tools)[number]["id"];
+export type Tool = (typeof ALL_TOOLS)[number]["id"];
+export const tools: readonly (typeof ALL_TOOLS)[number][] = ALL_TOOLS.filter(
+  (item) =>
+    (item.id !== "jobs" || SCHEDULED_JOBS_ENABLED) && (item.id !== "usage" || AI_USAGE_ENABLED),
+);
 export type Shortcut = { id: string; name: string; path: string };
 export type RootGroup = {
   id: string;
   name: string;
   collapsed?: boolean;
 };
+export type ProfileGroup = RootGroup;
 export type CommandAction = "run" | "type";
 export type ExecutionMode = "sequential" | "continue";
 export type StartProfileOptions = {
@@ -64,6 +71,7 @@ export type Profile = {
   icon?: string;
   color?: string;
   pinned?: boolean;
+  group?: string;
   split: boolean;
   defaultCwd?: string;
   env?: string;
@@ -282,6 +290,7 @@ export function normalizeProfiles(raw: unknown): Profile[] {
       ...(typeof p.icon === "string" ? { icon: p.icon } : {}),
       ...(typeof p.color === "string" ? { color: p.color } : {}),
       ...(typeof p.pinned === "boolean" ? { pinned: p.pinned } : {}),
+      ...(typeof p.group === "string" && p.group.trim() ? { group: p.group.trim() } : {}),
       split: Boolean(p.split),
       ...(typeof p.defaultCwd === "string" ? { defaultCwd: p.defaultCwd } : {}),
       ...(typeof p.env === "string" ? { env: p.env } : {}),
@@ -309,6 +318,269 @@ export function toggleProfilePinned(profiles: readonly Profile[], id: string): P
   return profiles.map((p) => (p.id === id ? { ...p, pinned: !p.pinned } : p));
 }
 
+export function profileGroupKey(rawName?: string): string {
+  return (rawName ?? "").trim().toLowerCase();
+}
+
+export function hasProfileGroupName(
+  groups: readonly ProfileGroup[],
+  rawName: string,
+  excludeId?: string,
+): boolean {
+  return hasRootGroupName(groups, rawName, excludeId);
+}
+
+export function mergeProfileGroups(
+  stored: readonly ProfileGroup[],
+  profiles: readonly Profile[],
+): ProfileGroup[] {
+  const seenKeys = new Set<string>();
+  const out: ProfileGroup[] = [];
+  for (const g of stored) {
+    const key = profileGroupKey(g.name);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push(g);
+  }
+  for (const p of profiles) {
+    const name = (p.group ?? "").trim();
+    const key = profileGroupKey(name);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push({ id: `synced:${key}`, name });
+  }
+  return out;
+}
+
+export function resolveProfileGroup(
+  groups: readonly ProfileGroup[],
+  rawGroupName?: string,
+): ProfileGroup | null {
+  const key = profileGroupKey(rawGroupName);
+  if (!key) return null;
+  return groups.find((g) => profileGroupKey(g.name) === key) ?? null;
+}
+
+export function partitionProfilesByGroup(
+  profiles: readonly Profile[],
+  groups: readonly ProfileGroup[],
+): {
+  grouped: { group: ProfileGroup; profiles: Profile[] }[];
+  ungrouped: Profile[];
+} {
+  const buckets = new Map<string, Profile[]>();
+  const idByKey = new Map<string, string>();
+  for (const g of groups) {
+    buckets.set(g.id, []);
+    const key = profileGroupKey(g.name);
+    if (key && !idByKey.has(key)) idByKey.set(key, g.id);
+  }
+  const ungrouped: Profile[] = [];
+  for (const profile of profiles) {
+    const key = profileGroupKey(profile.group);
+    const gid = key ? idByKey.get(key) : undefined;
+    if (gid && buckets.has(gid)) {
+      buckets.get(gid)!.push(profile);
+    } else {
+      ungrouped.push(profile);
+    }
+  }
+  return {
+    grouped: groups.map((group) => ({ group, profiles: buckets.get(group.id) ?? [] })),
+    ungrouped,
+  };
+}
+
+export function assignProfileGroup(
+  profiles: readonly Profile[],
+  profileId: string,
+  rawGroupName: string | null,
+): Profile[] {
+  const idx = profiles.findIndex((p) => p.id === profileId);
+  if (idx === -1) return profiles as Profile[];
+  const nextGroup = rawGroupName?.trim() || "";
+  const currentGroup = (profiles[idx].group ?? "").trim();
+  if (currentGroup === nextGroup) return profiles as Profile[];
+  return profiles.map((p, i) => {
+    if (i !== idx) return p;
+    if (nextGroup) return { ...p, group: nextGroup };
+    const { group: _, ...rest } = p;
+    return rest;
+  });
+}
+
+export function reorderProfilesList(
+  profiles: readonly Profile[],
+  fromId: string,
+  toId: string,
+  position: "before" | "after" = "before",
+): Profile[] {
+  if (!fromId || !toId || fromId === toId) return profiles as Profile[];
+  const fromIdx = profiles.findIndex((p) => p.id === fromId);
+  const toIdx = profiles.findIndex((p) => p.id === toId);
+  if (fromIdx === -1 || toIdx === -1) return profiles as Profile[];
+  const next = [...profiles];
+  const [moved] = next.splice(fromIdx, 1);
+  let targetIdx = next.findIndex((p) => p.id === toId);
+  if (position === "after") targetIdx += 1;
+  next.splice(targetIdx, 0, moved);
+  const unchanged = next.every((p, i) => p === profiles[i]);
+  return unchanged ? (profiles as Profile[]) : next;
+}
+
+export function moveProfileToGroupInList(
+  profiles: readonly Profile[],
+  fromId: string,
+  rawGroupName: string | null,
+  toId?: string,
+  position: "before" | "after" = "before",
+): Profile[] {
+  const assigned = assignProfileGroup(profiles, fromId, rawGroupName);
+  if (!toId || fromId === toId) return assigned;
+  return reorderProfilesList(assigned, fromId, toId, position);
+}
+
+export function moveProfileInSection(
+  profiles: readonly Profile[],
+  profileId: string,
+  delta: -1 | 1,
+  groups?: readonly ProfileGroup[],
+): Profile[] {
+  const ordered = sortProfilesPinnedFirst(profiles);
+  const target = ordered.find((p) => p.id === profileId);
+  if (!target) return profiles as Profile[];
+  const inPinned = Boolean(target.pinned);
+  let section: Profile[];
+  if (inPinned || !groups) {
+    section = ordered.filter((p) => Boolean(p.pinned) === inPinned);
+  } else {
+    const groupId = resolveProfileGroup(groups, target.group)?.id ?? null;
+    section = ordered.filter(
+      (p) => !p.pinned && (resolveProfileGroup(groups, p.group)?.id ?? null) === groupId,
+    );
+  }
+  const idx = section.findIndex((p) => p.id === profileId);
+  const targetIdx = idx + delta;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= section.length) return profiles as Profile[];
+  const neighbor = section[targetIdx];
+  return reorderProfilesList(ordered, profileId, neighbor.id, delta < 0 ? "before" : "after");
+}
+
+export function reorderProfileGroupsList(
+  groups: readonly ProfileGroup[],
+  fromId: string,
+  toId: string,
+  position: "before" | "after" = "before",
+): ProfileGroup[] {
+  if (!fromId || !toId || fromId === toId) return groups as ProfileGroup[];
+  const fromIdx = groups.findIndex((g) => g.id === fromId);
+  const toIdx = groups.findIndex((g) => g.id === toId);
+  if (fromIdx === -1 || toIdx === -1) return groups as ProfileGroup[];
+  const next = [...groups];
+  const [moved] = next.splice(fromIdx, 1);
+  let targetIdx = next.findIndex((g) => g.id === toId);
+  if (position === "after") targetIdx += 1;
+  next.splice(targetIdx, 0, moved);
+  const unchanged = next.every((g, i) => g === groups[i]);
+  return unchanged ? (groups as ProfileGroup[]) : next;
+}
+
+export function moveProfileGroupInList(
+  groups: readonly ProfileGroup[],
+  groupId: string,
+  delta: -1 | 1,
+): ProfileGroup[] {
+  const idx = groups.findIndex((g) => g.id === groupId);
+  const targetIdx = idx + delta;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= groups.length) return groups as ProfileGroup[];
+  const neighbor = groups[targetIdx];
+  return reorderProfileGroupsList(groups, groupId, neighbor.id, delta < 0 ? "before" : "after");
+}
+
+export function resolveProfileDropSlot(
+  rows: readonly { id: string; midY: number }[],
+  draggingId: string,
+  clientY: number,
+): { id: string; position: "before" | "after" } | null {
+  const draggingIdx = rows.findIndex((r) => r.id === draggingId);
+  if (draggingIdx === -1 || rows.length < 2) return null;
+  let insertIdx = rows.length;
+  for (let i = 0; i < rows.length; i += 1) {
+    if (clientY < rows[i].midY) {
+      insertIdx = i;
+      break;
+    }
+  }
+  if (insertIdx === draggingIdx || insertIdx === draggingIdx + 1) return null;
+  if (insertIdx < rows.length) {
+    return { id: rows[insertIdx].id, position: "before" };
+  }
+  return { id: rows[rows.length - 1].id, position: "after" };
+}
+
+export function renameProfileGroupInState(
+  storedGroups: readonly ProfileGroup[],
+  effectiveGroups: readonly ProfileGroup[],
+  profiles: readonly Profile[],
+  id: string,
+  rawName: string,
+): { groups: ProfileGroup[]; profiles: Profile[] } {
+  const nextName = rawName.trim();
+  const existing = effectiveGroups.find((g) => g.id === id);
+  if (!nextName || !existing) {
+    return { groups: storedGroups as ProfileGroup[], profiles: profiles as Profile[] };
+  }
+  if (existing.name === nextName) {
+    return { groups: storedGroups as ProfileGroup[], profiles: profiles as Profile[] };
+  }
+  if (hasProfileGroupName(effectiveGroups, nextName, id)) {
+    return { groups: storedGroups as ProfileGroup[], profiles: profiles as Profile[] };
+  }
+  const oldKey = profileGroupKey(existing.name);
+  const inStored = storedGroups.some((g) => g.id === id);
+  const nextGroups = inStored
+    ? storedGroups.map((g) => (g.id === id ? { ...g, name: nextName } : g))
+    : [...storedGroups, { ...existing, name: nextName }];
+  let changedProfiles = false;
+  const nextProfiles = profiles.map((p) => {
+    if (profileGroupKey(p.group) !== oldKey) return p;
+    if (p.group === nextName) return p;
+    changedProfiles = true;
+    return { ...p, group: nextName };
+  });
+  return {
+    groups: nextGroups,
+    profiles: changedProfiles ? nextProfiles : (profiles as Profile[]),
+  };
+}
+
+export function removeProfileGroupInState(
+  storedGroups: readonly ProfileGroup[],
+  effectiveGroups: readonly ProfileGroup[],
+  profiles: readonly Profile[],
+  id: string,
+): { groups: ProfileGroup[]; profiles: Profile[] } {
+  const existing = effectiveGroups.find((g) => g.id === id);
+  const targetKey = existing ? profileGroupKey(existing.name) : "";
+  const hasStored = storedGroups.some((g) => g.id === id);
+  let changedProfiles = false;
+  const nextProfiles = targetKey
+    ? profiles.map((p) => {
+        if (profileGroupKey(p.group) !== targetKey) return p;
+        changedProfiles = true;
+        const { group: _, ...rest } = p;
+        return rest;
+      })
+    : (profiles as Profile[]);
+  if (!hasStored && !changedProfiles) {
+    return { groups: storedGroups as ProfileGroup[], profiles: profiles as Profile[] };
+  }
+  return {
+    groups: hasStored ? storedGroups.filter((g) => g.id !== id) : (storedGroups as ProfileGroup[]),
+    profiles: changedProfiles ? nextProfiles : (profiles as Profile[]),
+  };
+}
+
 export function filterProfiles(profiles: readonly Profile[], query: string): Profile[] {
   const sorted = sortProfilesPinnedFirst(profiles);
   const q = query.trim().toLowerCase();
@@ -316,6 +588,7 @@ export function filterProfiles(profiles: readonly Profile[], query: string): Pro
   return sorted.filter((profile) => {
     if (profile.name.toLowerCase().includes(q)) return true;
     if (profile.description?.toLowerCase().includes(q)) return true;
+    if (profile.group?.toLowerCase().includes(q)) return true;
     if (profile.defaultCwd?.toLowerCase().includes(q)) return true;
     if (profile.icon?.toLowerCase().includes(q)) return true;
     return profile.panes.some((pane) => {
@@ -941,12 +1214,186 @@ export function useWorkbench(
 ) {
   const [apps, setApps] = useLocal<Shortcut[]>("apps", [], normalizeShortcuts);
   const [profiles, setProfiles] = useLocal<Profile[]>("profiles", [], normalizeProfiles);
+  const [profileGroups, setProfileGroups] = useLocal<ProfileGroup[]>(
+    "terminalProfileGroups",
+    [],
+    normalizeRootGroups,
+  );
   const orderedProfiles = useMemo(() => sortProfilesPinnedFirst(profiles), [profiles]);
+  const effectiveProfileGroups = useMemo(
+    () => mergeProfileGroups(profileGroups, orderedProfiles),
+    [profileGroups, orderedProfiles],
+  );
+  const profilesRef = useRef(orderedProfiles);
+  const profileGroupsRef = useRef(profileGroups);
+  const effectiveProfileGroupsRef = useRef(effectiveProfileGroups);
+  profilesRef.current = orderedProfiles;
+  profileGroupsRef.current = profileGroups;
+  effectiveProfileGroupsRef.current = effectiveProfileGroups;
   const togglePinProfile = useCallback(
     (id: string) => {
       setProfiles((prev) => toggleProfilePinned(prev, id));
     },
     [setProfiles],
+  );
+  const addProfileGroup = useCallback(
+    (rawName: string) => {
+      const trimmed = rawName.trim();
+      if (!trimmed || hasProfileGroupName(effectiveProfileGroupsRef.current, trimmed)) return null;
+      const group: ProfileGroup = { id: crypto.randomUUID(), name: trimmed };
+      const next = [...profileGroupsRef.current, group];
+      profileGroupsRef.current = next;
+      setProfileGroups(next);
+      return group;
+    },
+    [setProfileGroups],
+  );
+  const renameProfileGroup = useCallback(
+    (id: string, rawName: string) => {
+      const res = renameProfileGroupInState(
+        profileGroupsRef.current,
+        effectiveProfileGroupsRef.current,
+        profilesRef.current,
+        id,
+        rawName,
+      );
+      if (res.groups !== profileGroupsRef.current) {
+        profileGroupsRef.current = res.groups;
+        setProfileGroups(res.groups);
+      }
+      if (res.profiles !== profilesRef.current) {
+        profilesRef.current = res.profiles;
+        setProfiles(res.profiles);
+      }
+    },
+    [setProfileGroups, setProfiles],
+  );
+  const removeProfileGroup = useCallback(
+    (id: string) => {
+      const res = removeProfileGroupInState(
+        profileGroupsRef.current,
+        effectiveProfileGroupsRef.current,
+        profilesRef.current,
+        id,
+      );
+      if (res.groups !== profileGroupsRef.current) {
+        profileGroupsRef.current = res.groups;
+        setProfileGroups(res.groups);
+      }
+      if (res.profiles !== profilesRef.current) {
+        profilesRef.current = res.profiles;
+        setProfiles(res.profiles);
+      }
+    },
+    [setProfileGroups, setProfiles],
+  );
+  const toggleProfileGroup = useCallback(
+    (id: string) => {
+      setProfileGroups((prev) => {
+        const hasStored = prev.some((g) => g.id === id);
+        const base = hasStored
+          ? prev
+          : (() => {
+              const found = effectiveProfileGroupsRef.current.find((g) => g.id === id);
+              return found ? [...prev, found] : prev;
+            })();
+        const next = toggleRootGroupCollapsedById(base, id);
+        profileGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setProfileGroups],
+  );
+  const expandProfileGroup = useCallback(
+    (idOrName: string) => {
+      const group =
+        effectiveProfileGroupsRef.current.find((g) => g.id === idOrName) ??
+        resolveProfileGroup(effectiveProfileGroupsRef.current, idOrName);
+      if (!group || !group.collapsed) return;
+      setProfileGroups((prev) => {
+        const next = setRootGroupCollapsedById(prev, group.id, false);
+        profileGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setProfileGroups],
+  );
+  const setProfileGroup = useCallback(
+    (profileId: string, groupName: string | null) => {
+      const trimmed = groupName?.trim() || null;
+      const canonical = trimmed
+        ? (resolveProfileGroup(effectiveProfileGroupsRef.current, trimmed)?.name ?? trimmed)
+        : null;
+      setProfiles((prev) => assignProfileGroup(prev, profileId, canonical));
+      if (canonical) expandProfileGroup(canonical);
+    },
+    [expandProfileGroup, setProfiles],
+  );
+  const reorderProfiles = useCallback(
+    (fromId: string, toId: string, position: "before" | "after" = "before") => {
+      setProfiles((prev) => {
+        const ordered = sortProfilesPinnedFirst(prev);
+        const from = ordered.find((p) => p.id === fromId);
+        const to = ordered.find((p) => p.id === toId);
+        if (!from || !to || Boolean(from.pinned) !== Boolean(to.pinned)) return prev;
+        return reorderProfilesList(ordered, fromId, toId, position);
+      });
+    },
+    [setProfiles],
+  );
+  const moveProfileToGroup = useCallback(
+    (
+      fromId: string,
+      targetGroupName: string | null,
+      toId?: string,
+      position: "before" | "after" = "before",
+    ) => {
+      const trimmed = targetGroupName?.trim() || null;
+      const canonical = trimmed
+        ? (resolveProfileGroup(effectiveProfileGroupsRef.current, trimmed)?.name ?? trimmed)
+        : null;
+      setProfiles((prev) => {
+        const ordered = sortProfilesPinnedFirst(prev);
+        if (toId) {
+          const from = ordered.find((p) => p.id === fromId);
+          const to = ordered.find((p) => p.id === toId);
+          if (!from || !to || Boolean(from.pinned) !== Boolean(to.pinned)) return prev;
+        }
+        return moveProfileToGroupInList(ordered, fromId, canonical, toId, position);
+      });
+      if (canonical) expandProfileGroup(canonical);
+    },
+    [expandProfileGroup, setProfiles],
+  );
+  const moveProfile = useCallback(
+    (profileId: string, delta: -1 | 1) => {
+      setProfiles((prev) =>
+        moveProfileInSection(prev, profileId, delta, effectiveProfileGroupsRef.current),
+      );
+    },
+    [setProfiles],
+  );
+  const reorderProfileGroups = useCallback(
+    (fromId: string, toId: string, position: "before" | "after" = "before") => {
+      const base = effectiveProfileGroupsRef.current;
+      const next = reorderProfileGroupsList(base, fromId, toId, position);
+      if (next !== base) {
+        profileGroupsRef.current = next;
+        setProfileGroups(next);
+      }
+    },
+    [setProfileGroups],
+  );
+  const moveProfileGroup = useCallback(
+    (groupId: string, delta: -1 | 1) => {
+      const base = effectiveProfileGroupsRef.current;
+      const next = moveProfileGroupInList(base, groupId, delta);
+      if (next !== base) {
+        profileGroupsRef.current = next;
+        setProfileGroups(next);
+      }
+    },
+    [setProfileGroups],
   );
   const [rawJobs, setRawJobs] = useLocal<Job[]>("jobs", []);
   const jobs = useMemo(() => normalizeJobs(rawJobs), [rawJobs]);
@@ -1252,21 +1699,31 @@ export function useWorkbench(
                 .map((s) => `  [${s.action}] ${s.command.trim()}`),
             )
             .slice(0, 8);
-          const lines = [
-            opts?.isStartup
-              ? `Run "${profile.name}" in ${target} on startup?`
-              : `Run "${profile.name}" in ${target}?`,
-          ];
+          const detailLines: string[] = [];
           if (cmdLines.length > 0) {
-            lines.push("", "Commands:", ...cmdLines);
+            detailLines.push("Commands:", ...cmdLines);
           }
           if (envKeys.length > 0) {
-            lines.push("", `Env vars: ${envKeys.join(", ")}`);
+            if (detailLines.length > 0) detailLines.push("");
+            detailLines.push(`Env vars: ${envKeys.join(", ")}`);
           }
           if (blockedKeys.length > 0) {
-            lines.push("", `Blocked env vars detected: ${blockedKeys.join(", ")}`);
+            if (detailLines.length > 0) detailLines.push("");
+            detailLines.push(`Blocked env vars detected: ${blockedKeys.join(", ")}`);
           }
-          if (!window.confirm(lines.join("\n"))) return null;
+          void confirmDialog({
+            title: opts?.isStartup
+              ? `Run "${profile.name}" on startup?`
+              : `Run "${profile.name}"?`,
+            message: [`Directory: ${target}`, ...(detailLines.length > 0 ? ["", ...detailLines] : [])].join(
+              "\n",
+            ),
+            confirmLabel: "Run profile",
+            tone: blockedKeys.length > 0 ? "warning" : "default",
+          }).then((ok) => {
+            if (ok) start(materializeProfile(profile, target));
+          });
+          return null;
         }
       }
 
@@ -1276,6 +1733,7 @@ export function useWorkbench(
   );
   const run = useCallback(
     (job: Job) => {
+      if (!SCHEDULED_JOBS_ENABLED) return;
       if (running.current.has(job.id)) {
         notify("info", job.name + " is still running");
         return;
@@ -1313,6 +1771,7 @@ export function useWorkbench(
     [setJobs, notify],
   );
   useEffect(() => {
+    if (!SCHEDULED_JOBS_ENABLED) return;
     const due = jobs.reduce<Job | undefined>(
       (first, job) =>
         job.enabled &&
@@ -1355,6 +1814,18 @@ export function useWorkbench(
     profiles: orderedProfiles,
     setProfiles,
     togglePinProfile,
+    profileGroups: effectiveProfileGroups,
+    addProfileGroup,
+    renameProfileGroup,
+    removeProfileGroup,
+    toggleProfileGroup,
+    expandProfileGroup,
+    setProfileGroup,
+    reorderProfiles,
+    moveProfileToGroup,
+    moveProfile,
+    reorderProfileGroups,
+    moveProfileGroup,
     roots: orderedRoots,
     pinnedRoots,
     rootGroups,

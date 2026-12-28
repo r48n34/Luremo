@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirmDialog } from "../../lib/dialogs";
 import { KeyRound, Pin, RefreshCw, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { AiQuotaAlertConfig } from "../../lib/aiAlerts";
 import {
@@ -78,10 +78,12 @@ function ProviderCard({
         const detail = cli
           ? "Usage checks will stop. Your local CLI will stay signed in."
           : "This removes the saved API key from this device. You’ll need it to reconnect.";
-        const confirmed = await confirm(`Disconnect ${title}?\n\n${detail}`, {
-          kind: "warning",
-          okLabel: "Disconnect",
+        const confirmed = await confirmDialog({
+          title: `Disconnect ${title}?`,
+          message: detail,
+          confirmLabel: "Disconnect",
           cancelLabel: "Cancel",
+          tone: "warning",
         });
         if (!confirmed) return;
       }

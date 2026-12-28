@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   addProjectRoot,
+  assignProfileGroup,
   assignRootGroup,
   clampDelaySecs,
   createRootGroup,
@@ -9,6 +10,7 @@ import {
   findTerminalUrls,
   getPaneSteps,
   getRootGroupId,
+  hasProfileGroupName,
   hasRootGroupName,
   isAbsolutePath,
   isLegacyAbsoluteCwd,
@@ -17,6 +19,10 @@ import {
   isTerminalLinkClick,
   materializeProfile,
   mergeEnv,
+  mergeProfileGroups,
+  moveProfileGroupInList,
+  moveProfileInSection,
+  moveProfileToGroupInList,
   moveProjectRootInSection,
   nextRun,
   normalizeProfiles,
@@ -24,15 +30,22 @@ import {
   normalizeRootGroups,
   normalizeRootPath,
   parseEnvText,
+  partitionProfilesByGroup,
   partitionRootsByGroup,
   pathBaseName,
   pathParentLabel,
   profileHasLegacyAbsoluteCwd,
+  removeProfileGroupInState,
   removeProjectRoot,
   removeRootGroupById,
+  renameProfileGroupInState,
   renameRootGroupById,
+  reorderProfileGroupsList,
+  reorderProfilesList,
   reorderProjectRoots,
   resolvePaneCwd,
+  resolveProfileDropSlot,
+  resolveProfileGroup,
   resolveRootDropSlot,
   resolveShell,
   resolveWorkingDirectory,
@@ -47,6 +60,7 @@ import {
   uniquePaths,
   type Job,
   type Profile,
+  type ProfileGroup,
 } from "../src/lib/workbench";
 import {
   configuredIdes,
@@ -1282,4 +1296,174 @@ test("terminal directory groups normalize, manage membership, collapse, delete s
       gMap,
     ).ungrouped,
   ).toEqual(["D:\\U2", "D:\\U1"]);
+});
+
+test("terminal profiles support grouping, synced implicit groups, drag reordering, and safe group removal", () => {
+  const mkProfile = (id: string, name: string, extra?: Partial<Profile>): Profile => ({
+    id,
+    name,
+    split: false,
+    panes: [{ name: "Shell", cwd: "", shell: "powershell", command: "" }],
+    ...extra,
+  });
+
+  const normalized = normalizeProfiles([
+    mkProfile("a", "API", { group: "  Backend  " }),
+    mkProfile("b", "Worker", { group: "   " }),
+    mkProfile("c", "Web", { group: "Frontend" }),
+  ]);
+  expect(normalized.map((p) => p.group)).toEqual(["Backend", undefined, "Frontend"]);
+
+  const storedGroups: ProfileGroup[] = [
+    { id: "g-back", name: "Backend" },
+    { id: "g-empty", name: "Empty" },
+  ];
+  const merged = mergeProfileGroups(storedGroups, normalized);
+  expect(merged.map((g) => [g.id, g.name])).toEqual([
+    ["g-back", "Backend"],
+    ["g-empty", "Empty"],
+    ["synced:frontend", "Frontend"],
+  ]);
+
+  // Case-insensitive lookup and duplicate check
+  expect(resolveProfileGroup(merged, "backend")?.id).toBe("g-back");
+  expect(hasProfileGroupName(merged, "FRONTEND")).toBe(true);
+  expect(hasProfileGroupName(merged, "FRONTEND", "synced:frontend")).toBe(false);
+
+  // Filter matches group name
+  expect(filterProfiles(normalized, "frontend").map((p) => p.id)).toEqual(["c"]);
+
+  // Partition groups profiles accurately and preserves empty groups
+  const partitioned = partitionProfilesByGroup(
+    [
+      ...normalized,
+      mkProfile("d", "Admin", { group: "backend" }),
+    ],
+    merged,
+  );
+  expect(partitioned.grouped.map((e) => [e.group.name, e.profiles.map((p) => p.id)])).toEqual([
+    ["Backend", ["a", "d"]],
+    ["Empty", []],
+    ["Frontend", ["c"]],
+  ]);
+  expect(partitioned.ungrouped.map((p) => p.id)).toEqual(["b"]);
+
+  // Reorder profiles immutably and suppress no-ops
+  const reordered = reorderProfilesList(normalized, "c", "a", "before");
+  expect(reordered.map((p) => p.id)).toEqual(["c", "a", "b"]);
+  expect(normalized.map((p) => p.id)).toEqual(["a", "b", "c"]);
+  expect(reorderProfilesList(normalized, "a", "b", "before")).toBe(normalized);
+  expect(reorderProfilesList(normalized, "a", "a", "after")).toBe(normalized);
+
+  // Assign & atomic move-to-group + reorder
+  expect(assignProfileGroup(normalized, "a", "Backend")).toBe(normalized);
+  expect(assignProfileGroup(normalized, "b", null)).toBe(normalized);
+  const moved = moveProfileToGroupInList(normalized, "b", "Backend", "a", "before");
+  expect(moved.map((p) => [p.id, p.group])).toEqual([
+    ["b", "Backend"],
+    ["a", "Backend"],
+    ["c", "Frontend"],
+  ]);
+
+  // Section-scoped keyboard reordering stays inside pinned, group, or ungrouped
+  const sectioned: Profile[] = [
+    mkProfile("p1", "Pin1", { pinned: true }),
+    mkProfile("p2", "Pin2", { pinned: true }),
+    mkProfile("g1a", "G1A", { group: "Backend" }),
+    mkProfile("u1", "U1"),
+    mkProfile("g1b", "G1B", { group: "Backend" }),
+    mkProfile("u2", "U2"),
+    mkProfile("g2a", "G2A", { group: "Frontend" }),
+  ];
+  expect(moveProfileInSection(sectioned, "p2", -1, merged).map((p) => p.id).slice(0, 2)).toEqual([
+    "p2",
+    "p1",
+  ]);
+  expect(
+    partitionProfilesByGroup(
+      moveProfileInSection(sectioned, "g1a", 1, merged).filter((p) => !p.pinned),
+      merged,
+    ).grouped[0].profiles.map((p) => p.id),
+  ).toEqual(["g1b", "g1a"]);
+  expect(moveProfileInSection(sectioned, "g1b", 1, merged)).toBe(sectioned);
+  expect(
+    partitionProfilesByGroup(
+      moveProfileInSection(sectioned, "u2", -1, merged).filter((p) => !p.pinned),
+      merged,
+    ).ungrouped.map((p) => p.id),
+  ).toEqual(["u2", "u1"]);
+
+  // Drop slot calculation suppresses adjacent no-ops
+  const rows = [
+    { id: "a", midY: 100 },
+    { id: "b", midY: 200 },
+    { id: "c", midY: 300 },
+  ];
+  expect(resolveProfileDropSlot(rows, "a", 120)).toBeNull();
+  expect(resolveProfileDropSlot(rows, "a", 250)).toEqual({ id: "c", position: "before" });
+  expect(resolveProfileDropSlot(rows, "a", 350)).toEqual({ id: "c", position: "after" });
+  expect(resolveProfileDropSlot(rows, "c", 50)).toEqual({ id: "a", position: "before" });
+
+  // Rename stored group updates all matching profiles; duplicate rename is rejected
+  const renamed = renameProfileGroupInState(storedGroups, merged, moved, "g-back", "Services");
+  expect(renamed.groups.find((g) => g.id === "g-back")?.name).toBe("Services");
+  expect(renamed.profiles.map((p) => p.group)).toEqual(["Services", "Services", "Frontend"]);
+  const rejected = renameProfileGroupInState(
+    renamed.groups,
+    mergeProfileGroups(renamed.groups, renamed.profiles),
+    renamed.profiles,
+    "g-back",
+    "frontend",
+  );
+  expect(rejected.groups).toBe(renamed.groups);
+  expect(rejected.profiles).toBe(renamed.profiles);
+
+  // Rename implicit synced group materializes it in stored groups
+  const renamedImplicit = renameProfileGroupInState(
+    renamed.groups,
+    mergeProfileGroups(renamed.groups, renamed.profiles),
+    renamed.profiles,
+    "synced:frontend",
+    "Client Apps",
+  );
+  expect(renamedImplicit.groups.some((g) => g.name === "Client Apps")).toBe(true);
+  expect(renamedImplicit.profiles.find((p) => p.id === "c")?.group).toBe("Client Apps");
+
+  // Delete group removes group entry while keeping all profiles (unassigned)
+  const deleted = removeProfileGroupInState(
+    renamedImplicit.groups,
+    mergeProfileGroups(renamedImplicit.groups, renamedImplicit.profiles),
+    renamedImplicit.profiles,
+    "g-back",
+  );
+  expect(deleted.groups.some((g) => g.id === "g-back")).toBe(false);
+  expect(deleted.profiles.map((p) => [p.id, p.group])).toEqual([
+    ["b", undefined],
+    ["a", undefined],
+    ["c", "Client Apps"],
+  ]);
+
+  // Reordering profile groups immutably (drag-and-drop & keyboard Alt+Up/Down)
+  const groupList: ProfileGroup[] = [
+    { id: "g1", name: "First" },
+    { id: "g2", name: "Second" },
+    { id: "g3", name: "Third" },
+  ];
+  expect(reorderProfileGroupsList(groupList, "g3", "g1", "before").map((g) => g.id)).toEqual([
+    "g3",
+    "g1",
+    "g2",
+  ]);
+  expect(reorderProfileGroupsList(groupList, "g1", "g3", "after").map((g) => g.id)).toEqual([
+    "g2",
+    "g3",
+    "g1",
+  ]);
+  expect(groupList.map((g) => g.id)).toEqual(["g1", "g2", "g3"]);
+  expect(reorderProfileGroupsList(groupList, "g1", "g2", "before")).toBe(groupList);
+  expect(reorderProfileGroupsList(groupList, "g2", "g2", "after")).toBe(groupList);
+  expect(moveProfileGroupInList(groupList, "g1", -1)).toBe(groupList);
+  expect(moveProfileGroupInList(groupList, "g3", 1)).toBe(groupList);
+  expect(moveProfileGroupInList(groupList, "g2", -1).map((g) => g.id)).toEqual(["g2", "g1", "g3"]);
+  expect(moveProfileGroupInList(groupList, "g2", 1).map((g) => g.id)).toEqual(["g1", "g3", "g2"]);
 });
