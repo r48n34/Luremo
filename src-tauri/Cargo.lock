@@ -2827,6 +2827,7 @@ dependencies = [
  "arboard",
  "argon2",
  "base64 0.22.1",
+ "block2",
  "chrono",
  "clipboard-win",
  "exoquant",
@@ -2834,12 +2835,15 @@ dependencies = [
  "flacenc",
  "flate2",
  "gif",
+ "gtk",
  "hex",
  "hound",
  "image",
  "kamadak-exif",
  "keyring",
  "lopdf",
+ "objc2-foundation",
+ "objc2-web-kit",
  "oxideav-core",
  "oxideav-mp4",
  "oxideav-ogg",
@@ -2874,6 +2878,7 @@ dependencies = [
  "tokio",
  "uuid",
  "walkdir",
+ "webkit2gtk",
  "webview2-com",
  "windows 0.61.3",
  "windows-core 0.62.2",
@@ -3391,6 +3396,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-javascript-core"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2a1e6550c4caed348956ce3370c9ffeca70bb1dbed4fa96112e7c6170e074586"
+dependencies = [
+ "objc2",
+ "objc2-core-foundation",
+]
+
+[[package]]
 name = "objc2-quartz-core"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3479,6 +3494,8 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-javascript-core",
+ "objc2-security",
 ]
 
 [[package]]

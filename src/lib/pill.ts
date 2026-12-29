@@ -42,8 +42,8 @@ export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
     label: "Liquid Glass",
     description: "Spatial translucent frost with specular rim lighting",
     swatchBg:
-      "linear-gradient(150deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.14) 55%, rgba(56, 189, 248, 0.16) 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.42)",
+      "linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, transparent 50%), linear-gradient(150deg, rgba(28, 34, 48, 0.78) 0%, rgba(18, 22, 34, 0.82) 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.34)",
     swatchInk: "#ffffff",
     swatchAccent: "#7dd3fc",
   },

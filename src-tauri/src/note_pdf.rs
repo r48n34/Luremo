@@ -50,7 +50,43 @@ pub async fn export_note_pdf(
     Ok(output_path.to_string_lossy().into_owned())
 }
 
-#[cfg(windows)]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+type PdfResultSlot = std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+fn finish_pdf_slot(slot: &PdfResultSlot, res: Result<(), String>) {
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(sender) = guard.take() {
+            let _ = sender.send(res);
+        }
+    }
+}
+
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
 async fn render_html_to_pdf(
     app: &AppHandle,
     html: &str,
@@ -61,11 +97,6 @@ async fn render_html_to_pdf(
     use std::time::Duration;
     use tauri::webview::PageLoadEvent;
     use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Environment6, ICoreWebView2_7,
-    };
-    use webview2_com::PrintToPdfCompletedHandler;
-    use windows_core::{Interface, PCWSTR};
 
     let temp_html_path = std::env::temp_dir().join(format!(
         "luremo-note-pdf-{}.html",
@@ -86,23 +117,14 @@ async fn render_html_to_pdf(
         .map_err(|_| "Failed to construct file URL for PDF export.".to_string())?;
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
-    let tx = Arc::new(Mutex::new(Some(tx)));
+    let tx: PdfResultSlot = Arc::new(Mutex::new(Some(tx)));
     let started = Arc::new(AtomicBool::new(false));
-    let out_path_str = output_path.to_string_lossy().into_owned();
+    let out_path_buf = output_path.to_path_buf();
     let label = format!("note-pdf-export-{}", uuid::Uuid::new_v4().simple());
-
-    let send_result = |slot: &Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>,
-                       res: Result<(), String>| {
-        if let Ok(mut guard) = slot.lock() {
-            if let Some(sender) = guard.take() {
-                let _ = sender.send(res);
-            }
-        }
-    };
 
     let tx_load = Arc::clone(&tx);
     let started_load = Arc::clone(&started);
-    let out_path_load = out_path_str.clone();
+    let out_path_load = out_path_buf.clone();
 
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(file_url))
         .title("Export Note PDF")
@@ -122,76 +144,14 @@ async fn render_html_to_pdf(
             let out_wv = out_path_load.clone();
 
             let dispatch_res = win.with_webview(move |platform_webview| {
-                let tx_cb = Arc::clone(&tx_wv);
-                let result = (|| -> Result<(), String> {
-                    let core = unsafe {
-                        platform_webview
-                            .controller()
-                            .CoreWebView2()
-                            .map_err(|e| format!("Failed to access WebView2: {e}"))?
-                    };
-                    let core7: ICoreWebView2_7 = core
-                        .cast()
-                        .map_err(|e| format!("WebView2 PrintToPdf is unavailable: {e}"))?;
-
-                    let print_settings = platform_webview
-                        .environment()
-                        .cast::<ICoreWebView2Environment6>()
-                        .ok()
-                        .and_then(|env6| unsafe { env6.CreatePrintSettings().ok() });
-
-                    if let Some(ref settings) = print_settings {
-                        unsafe {
-                            let _ = settings.SetShouldPrintBackgrounds(true);
-                            let _ = settings.SetShouldPrintHeaderAndFooter(false);
-                            let _ = settings.SetScaleFactor(1.0);
-                        }
-                    }
-
-                    let mut wide_path: Vec<u16> = out_wv.encode_utf16().collect();
-                    wide_path.push(0);
-
-                    let handler = PrintToPdfCompletedHandler::create(Box::new(move |hr, is_ok| {
-                        let outcome = match hr {
-                            Ok(()) if is_ok => Ok(()),
-                            Ok(()) => Err("WebView2 did not complete PDF export.".to_string()),
-                            Err(err) => Err(format!("WebView2 PrintToPdf failed: {err}")),
-                        };
-                        if let Ok(mut guard) = tx_cb.lock() {
-                            if let Some(sender) = guard.take() {
-                                let _ = sender.send(outcome);
-                            }
-                        }
-                        Ok(())
-                    }));
-
-                    unsafe {
-                        core7
-                            .PrintToPdf(
-                                PCWSTR(wide_path.as_ptr()),
-                                print_settings.as_ref(),
-                                &handler,
-                            )
-                            .map_err(|e| format!("Failed to start PDF export: {e}"))?;
-                    }
-                    Ok(())
-                })();
-
-                if let Err(err) = result {
-                    if let Ok(mut guard) = tx_wv.lock() {
-                        if let Some(sender) = guard.take() {
-                            let _ = sender.send(Err(err));
-                        }
-                    }
-                }
+                trigger_platform_pdf_export(platform_webview, out_wv, tx_wv);
             });
 
             if let Err(err) = dispatch_res {
-                if let Ok(mut guard) = tx_load.lock() {
-                    if let Some(sender) = guard.take() {
-                        let _ = sender.send(Err(format!("Failed to access export webview: {err}")));
-                    }
-                }
+                finish_pdf_slot(
+                    &tx_load,
+                    Err(format!("Failed to access export webview: {err}")),
+                );
             }
         });
 
@@ -222,19 +182,197 @@ async fn render_html_to_pdf(
         Ok(Ok(res)) => res,
         Ok(Err(_)) => Err("PDF export was interrupted.".to_string()),
         Err(_) => {
-            send_result(&tx, Err("PDF export timed out.".to_string()));
+            finish_pdf_slot(&tx, Err("PDF export timed out.".to_string()));
             Err("PDF export timed out.".to_string())
         }
     }
 }
 
-#[cfg(not(windows))]
+/// Windows implementation using WebView2 `ICoreWebView2_7::PrintToPdf`.
+#[cfg(target_os = "windows")]
+fn trigger_platform_pdf_export(
+    platform_webview: tauri::webview::PlatformWebview,
+    output_path: PathBuf,
+    tx_wv: PdfResultSlot,
+) {
+    use std::sync::Arc;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment6, ICoreWebView2_7,
+    };
+    use webview2_com::PrintToPdfCompletedHandler;
+    use windows_core::{Interface, PCWSTR};
+
+    let tx_cb = Arc::clone(&tx_wv);
+    let result = (|| -> Result<(), String> {
+        let core = unsafe {
+            platform_webview
+                .controller()
+                .CoreWebView2()
+                .map_err(|e| format!("Failed to access WebView2: {e}"))?
+        };
+        let core7: ICoreWebView2_7 = core
+            .cast()
+            .map_err(|e| format!("WebView2 PrintToPdf is unavailable: {e}"))?;
+
+        let print_settings = platform_webview
+            .environment()
+            .cast::<ICoreWebView2Environment6>()
+            .ok()
+            .and_then(|env6| unsafe { env6.CreatePrintSettings().ok() });
+
+        if let Some(ref settings) = print_settings {
+            unsafe {
+                let _ = settings.SetShouldPrintBackgrounds(true);
+                let _ = settings.SetShouldPrintHeaderAndFooter(false);
+                let _ = settings.SetScaleFactor(1.0);
+            }
+        }
+
+        let out_str = output_path.to_string_lossy();
+        let mut wide_path: Vec<u16> = out_str.encode_utf16().collect();
+        wide_path.push(0);
+
+        let handler = PrintToPdfCompletedHandler::create(Box::new(move |hr, is_ok| {
+            let outcome = match hr {
+                Ok(()) if is_ok => Ok(()),
+                Ok(()) => Err("WebView2 did not complete PDF export.".to_string()),
+                Err(err) => Err(format!("WebView2 PrintToPdf failed: {err}")),
+            };
+            finish_pdf_slot(&tx_cb, outcome);
+            Ok(())
+        }));
+
+        unsafe {
+            core7
+                .PrintToPdf(
+                    PCWSTR(wide_path.as_ptr()),
+                    print_settings.as_ref(),
+                    &handler,
+                )
+                .map_err(|e| format!("Failed to start PDF export: {e}"))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = result {
+        finish_pdf_slot(&tx_wv, Err(err));
+    }
+}
+
+/// macOS implementation using `WKWebView::createPDFWithConfiguration:completionHandler:`.
+#[cfg(target_os = "macos")]
+fn trigger_platform_pdf_export(
+    platform_webview: tauri::webview::PlatformWebview,
+    output_path: PathBuf,
+    tx_wv: PdfResultSlot,
+) {
+    use block2::RcBlock;
+    use objc2_foundation::{NSData, NSError};
+    use objc2_web_kit::WKWebView;
+    use std::sync::Arc;
+
+    let raw_ptr = platform_webview.inner();
+    if raw_ptr.is_null() {
+        finish_pdf_slot(&tx_wv, Err("Failed to access macOS WKWebView.".to_string()));
+        return;
+    }
+
+    let tx_cb = Arc::clone(&tx_wv);
+    let handler = RcBlock::new(move |pdf_data: *mut NSData, error: *mut NSError| {
+        let outcome = if !error.is_null() {
+            let desc = unsafe { (&*error).localizedDescription().to_string() };
+            Err(format!("macOS WebKit PDF export failed: {desc}"))
+        } else if !pdf_data.is_null() {
+            let bytes = unsafe { (&*pdf_data).to_vec() };
+            fs::write(&output_path, &bytes)
+                .map_err(|e| format!("Failed to write PDF file: {e}"))
+        } else {
+            Err("macOS WebKit returned empty PDF data.".to_string())
+        };
+        finish_pdf_slot(&tx_cb, outcome);
+    });
+
+    unsafe {
+        let wk_webview: &WKWebView = &*(raw_ptr.cast::<WKWebView>());
+        wk_webview.createPDFWithConfiguration_completionHandler(None, &handler);
+    }
+}
+
+/// Linux / BSD implementation using WebKitGTK `PrintOperation` with GTK's "Print to File" PDF backend.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+fn trigger_platform_pdf_export(
+    platform_webview: tauri::webview::PlatformWebview,
+    output_path: PathBuf,
+    tx_wv: PdfResultSlot,
+) {
+    use std::sync::Arc;
+    use tauri::Url;
+    use webkit2gtk::{PrintOperationExt, SettingsExt, WebViewExt};
+
+    let output_uri = match Url::from_file_path(&output_path) {
+        Ok(uri) => uri,
+        Err(()) => {
+            finish_pdf_slot(
+                &tx_wv,
+                Err("Failed to build file URI for PDF export.".to_string()),
+            );
+            return;
+        }
+    };
+
+    let webview = platform_webview.inner();
+    if let Some(web_settings) = webview.settings() {
+        web_settings.set_print_backgrounds(true);
+    }
+    let print_op = webkit2gtk::PrintOperation::new(&webview);
+
+    let settings = gtk::PrintSettings::new();
+    settings.set_printer(Some("Print to File"));
+    settings.set("output-file-format", Some("pdf"));
+    settings.set("output-uri", Some(output_uri.as_str()));
+    print_op.set_print_settings(&settings);
+
+    let page_setup = gtk::PageSetup::new();
+    page_setup.set_paper_size(&gtk::PaperSize::new(Some("iso_a4")));
+    print_op.set_page_setup(&page_setup);
+
+    let tx_done = Arc::clone(&tx_wv);
+    print_op.connect_finished(move |_| {
+        finish_pdf_slot(&tx_done, Ok(()));
+    });
+
+    let tx_fail = Arc::clone(&tx_wv);
+    print_op.connect_failed(move |_, err| {
+        finish_pdf_slot(
+            &tx_fail,
+            Err(format!("WebKitGTK PDF export failed: {err}")),
+        );
+    });
+
+    print_op.print();
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+)))]
 async fn render_html_to_pdf(
     _app: &AppHandle,
     _html: &str,
     _output_path: &Path,
 ) -> Result<(), String> {
-    Err("Direct PDF export is currently supported on Windows only.".to_string())
+    Err("Direct PDF export is not supported on this platform.".to_string())
 }
 
 #[cfg(test)]

@@ -36,11 +36,11 @@ html.is-pill-window .pill-stage {
   --pill-anim-scale: 1;
 
   /* Default Design A: Obsidian Instrument */
-  --pill-bg: linear-gradient(180deg, rgba(24, 24, 29, 0.97) 0%, rgba(16, 16, 20, 0.98) 100%);
-  --pill-panel-bg: rgba(18, 18, 22, 0.97);
+  --pill-bg: linear-gradient(180deg, rgba(24, 24, 29, 0.98) 0%, rgba(16, 16, 20, 0.99) 100%);
+  --pill-panel-bg: rgba(18, 18, 22, 0.98);
   --pill-backdrop-filter: blur(18px);
-  --pill-border: rgba(255, 255, 255, 0.095);
-  --pill-border-outer: rgba(0, 0, 0, 0.55);
+  --pill-border: rgba(255, 255, 255, 0.1);
+  --pill-border-outer: rgba(0, 0, 0, 0.28);
   --pill-card-bg: rgba(255, 255, 255, 0.038);
   --pill-card-hover: rgba(255, 255, 255, 0.068);
   --pill-inset-bg: rgba(255, 255, 255, 0.045);
@@ -71,11 +71,11 @@ html.is-pill-window .pill-stage {
   --pill-warn: #f59e0b;
   --pill-crit: #f87171;
 
-  /* Geometry & shadows */
+  /* Geometry & shadows (kept strictly within 8px transparent window padding to avoid rectangular clipping) */
   --pill-panel-radius: 18px;
   --pill-card-radius: 11px;
-  --pill-shadow-panel: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28);
-  --pill-shadow-bar: 0 8px 24px rgba(0, 0, 0, 0.38), 0 2px 6px rgba(0, 0, 0, 0.24);
+  --pill-shadow-panel: 0 2px 6px rgba(0, 0, 0, 0.24);
+  --pill-shadow-bar: 0 2px 5px rgba(0, 0, 0, 0.22);
 
   /* Animation accent tokens */
   --pill-accent-glow: rgba(148, 163, 184, 0.32);
@@ -94,21 +94,35 @@ html.is-pill-window .pill-stage {
 
 /* ---- Design B: Liquid Glass (Spatial Frost & Specular Rim) ---- */
 .pill-stage[data-pill-style="liquid-glass"] {
-  --pill-bg: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.2) 0%,
-    rgba(255, 255, 255, 0.08) 52%,
-    rgba(255, 255, 255, 0.13) 100%
-  );
-  --pill-panel-bg: linear-gradient(
-    155deg,
-    rgba(28, 34, 48, 0.74) 0%,
-    rgba(18, 22, 34, 0.78) 56%,
-    rgba(24, 30, 44, 0.76) 100%
-  );
+  --pill-bg:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.04) 46%,
+      rgba(255, 255, 255, 0) 100%
+    ),
+    linear-gradient(
+      155deg,
+      rgba(28, 34, 48, 0.74) 0%,
+      rgba(18, 22, 34, 0.78) 56%,
+      rgba(24, 30, 44, 0.76) 100%
+    );
+  --pill-panel-bg:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.1) 0%,
+      rgba(255, 255, 255, 0.02) 32%,
+      rgba(255, 255, 255, 0) 100%
+    ),
+    linear-gradient(
+      155deg,
+      rgba(28, 34, 48, 0.76) 0%,
+      rgba(18, 22, 34, 0.8) 56%,
+      rgba(24, 30, 44, 0.78) 100%
+    );
   --pill-backdrop-filter: blur(26px) saturate(1.85);
-  --pill-border: rgba(255, 255, 255, 0.32);
-  --pill-border-outer: rgba(15, 23, 42, 0.28);
+  --pill-border: rgba(255, 255, 255, 0.28);
+  --pill-border-outer: rgba(15, 23, 42, 0.34);
   --pill-card-bg: rgba(255, 255, 255, 0.095);
   --pill-card-hover: rgba(255, 255, 255, 0.16);
   --pill-inset-bg: rgba(255, 255, 255, 0.1);
@@ -129,14 +143,18 @@ html.is-pill-window .pill-stage {
   --pill-crit: #fca5a5;
   --pill-panel-radius: 22px;
   --pill-card-radius: 13px;
-  --pill-shadow-panel: 0 18px 42px rgba(2, 6, 23, 0.38), 0 4px 12px rgba(2, 6, 23, 0.22);
-  --pill-shadow-bar: 0 10px 28px rgba(2, 6, 23, 0.34), 0 2px 8px rgba(2, 6, 23, 0.2);
+  --pill-shadow-panel: 0 2px 6px rgba(2, 6, 23, 0.22);
+  --pill-shadow-bar: 0 2px 5px rgba(2, 6, 23, 0.2);
   --pill-accent-glow: rgba(186, 230, 253, 0.45);
   --pill-beam-1: rgba(255, 255, 255, 0.95);
   --pill-beam-2: rgba(125, 211, 252, 0.78);
   --pill-aurora-1: rgba(125, 211, 252, 0.3);
   --pill-aurora-2: rgba(196, 181, 253, 0.26);
   --pill-aurora-3: rgba(255, 255, 255, 0.18);
+}
+
+.pill-stage[data-pill-style="liquid-glass"] .desktop-pill {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
 }
 
 /* ---- Design C: Adaptive Minimal (Adapts to Light Porcelain & Dark Obsidian) ---- */
@@ -175,8 +193,8 @@ html.is-pill-window .pill-stage {
   --pill-crit: var(--aui-danger);
   --pill-panel-radius: 20px;
   --pill-card-radius: 12px;
-  --pill-shadow-panel: 0 14px 34px rgba(15, 23, 42, 0.16), 0 3px 10px rgba(15, 23, 42, 0.08);
-  --pill-shadow-bar: 0 8px 22px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --pill-shadow-panel: 0 2px 6px rgba(15, 23, 42, 0.14);
+  --pill-shadow-bar: 0 2px 5px rgba(15, 23, 42, 0.12);
   --pill-accent-glow: var(--aui-accent-border);
   --pill-beam-1: var(--aui-accent);
   --pill-beam-2: var(--aui-focus);
@@ -190,8 +208,8 @@ html.is-pill-window .pill-stage {
   --pill-panel-bg: rgba(255, 255, 255, 0.95);
   --pill-card-bg: rgba(15, 23, 42, 0.038);
   --pill-card-hover: rgba(15, 23, 42, 0.07);
-  --pill-border: rgba(15, 23, 42, 0.11);
-  --pill-border-outer: rgba(15, 23, 42, 0.05);
+  --pill-border: rgba(255, 255, 255, 0.7);
+  --pill-border-outer: rgba(15, 23, 42, 0.14);
   --pill-highlight: rgba(255, 255, 255, 0.96);
   --pill-rail-bg: rgba(15, 23, 42, 0.045);
   --pill-rail-active: #ffffff;
@@ -400,14 +418,11 @@ html.is-pill-window .pill-stage {
   cursor: grab;
   overflow: hidden;
   isolation: isolate;
-  border: var(--pill-border-width) solid var(--pill-border-color);
+  border: var(--pill-border-width) solid var(--pill-border-outer);
   color: var(--pill-ink);
   backdrop-filter: var(--pill-backdrop-filter);
   -webkit-backdrop-filter: var(--pill-backdrop-filter);
-  box-shadow:
-    var(--pill-shadow-bar),
-    0 0 0 0.5px var(--pill-border-outer),
-    inset 0 1px 0 var(--pill-highlight);
+  box-shadow: var(--pill-shadow-bar);
 }
 
 .desktop-pill-shell[data-pill-shape="chamfer"] > .desktop-pill {
@@ -472,6 +487,9 @@ html.is-pill-window .pill-stage {
   border-radius: inherit;
   overflow: hidden;
   pointer-events: none;
+  box-shadow:
+    inset 0 0 0 1px var(--pill-border-color),
+    inset 0 1px 0 var(--pill-highlight);
 }
 
 .desktop-pill .pill-status-dot,
@@ -1002,7 +1020,7 @@ html.is-pill-window .pill-stage {
   height: 340px;
   padding: 0;
   border-radius: var(--pill-panel-radius);
-  border: 1px solid var(--pill-border);
+  border: 1px solid var(--pill-border-outer);
   background: var(--pill-panel-bg);
   backdrop-filter: var(--pill-backdrop-filter);
   -webkit-backdrop-filter: var(--pill-backdrop-filter);
@@ -1013,7 +1031,7 @@ html.is-pill-window .pill-stage {
   -webkit-user-select: none;
   box-shadow:
     var(--pill-shadow-panel),
-    0 0 0 0.5px var(--pill-border-outer),
+    inset 0 0 0 1px var(--pill-border),
     inset 0 1px 0 var(--pill-highlight);
   display: flex;
   flex-direction: column;
