@@ -1,8 +1,12 @@
 import { expect, test } from "bun:test";
 import {
+  applyRadiusToRoot,
+  BORDER_RADIUS_PRESETS,
   filterThemes,
   getThemeMeta,
+  isBorderRadiusPreset,
   isThemeMode,
+  normalizeLook,
   THEME_CATALOG,
   themes,
 } from "../src/lib/appearance";
@@ -210,4 +214,35 @@ test("formatFileSize formats bytes, KB, and MB cleanly", () => {
   expect(formatFileSize(512)).toBe("512 B");
   expect(formatFileSize(2048)).toBe("2.0 KB");
   expect(formatFileSize(3 * 1024 * 1024)).toBe("3.00 MB");
+});
+
+test("border radius presets validate, normalize in look, and apply to root dataset", () => {
+  expect(BORDER_RADIUS_PRESETS.map((p) => p.id)).toEqual([
+    "sharp",
+    "subtle",
+    "default",
+    "rounded",
+  ]);
+  for (const preset of BORDER_RADIUS_PRESETS) {
+    expect(isBorderRadiusPreset(preset.id)).toBe(true);
+    expect(normalizeLook({ radius: preset.id }).radius).toBe(preset.id);
+    expect(preset.radii.length).toBe(4);
+  }
+  expect(isBorderRadiusPreset("pill")).toBe(false);
+  expect(isBorderRadiusPreset(null)).toBe(false);
+  expect(normalizeLook(null).radius).toBe("default");
+  expect(normalizeLook({ radius: "invalid" }).radius).toBe("default");
+  expect(normalizeLook({ font: "Mono", density: "compact" })).toEqual({
+    font: "Mono",
+    leading: 1.72,
+    width: 74,
+    density: "compact",
+    radius: "default",
+  });
+
+  const fakeRoot = { dataset: {} as Record<string, string> } as unknown as HTMLElement;
+  applyRadiusToRoot(fakeRoot, "sharp");
+  expect(fakeRoot.dataset.radius).toBe("sharp");
+  applyRadiusToRoot(fakeRoot, "bad" as never);
+  expect(fakeRoot.dataset.radius).toBe("default");
 });

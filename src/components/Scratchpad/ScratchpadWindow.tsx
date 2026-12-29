@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";
 import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
-import { applyThemeToRoot } from "../../lib/appearance";
+import { applyRadiusToRoot, applyThemeToRoot, readStoredBorderRadius } from "../../lib/appearance";
 import { api } from "../../lib/tauri";
 import { AppContextMenu } from "../Layout/AppContextMenu";
 import { DialogHost } from "../Layout/DialogHost";
@@ -31,6 +31,13 @@ export function ScratchpadWindow() {
         .catch(() => undefined);
     };
     refreshShortcut();
+    applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "rbox.look") {
+        applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+      }
+    };
+    window.addEventListener("storage", onStorage);
     window.addEventListener("focus", refreshShortcut);
     void api
       .getSettings()
@@ -52,6 +59,7 @@ export function ScratchpadWindow() {
 
     return () => {
       active = false;
+      window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", refreshShortcut);
       window.clearTimeout(saveTimerRef.current);
     };

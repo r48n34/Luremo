@@ -332,6 +332,43 @@ export function applyThemeToRoot(root: HTMLElement, theme: ThemeMode): void {
   root.dataset.palette = meta.id;
 }
 
+export type BorderRadiusPreset = "sharp" | "subtle" | "default" | "rounded";
+
+export interface BorderRadiusMeta {
+  id: BorderRadiusPreset;
+  label: string;
+  /** Preview swatch border radius in px. */
+  previewPx: number;
+  /** Token values [xs, sm, md, lg] in px. */
+  radii: readonly [number, number, number, number];
+}
+
+export const BORDER_RADIUS_PRESETS: readonly BorderRadiusMeta[] = [
+  { id: "sharp", label: "Sharp", previewPx: 0, radii: [0, 0, 0, 0] },
+  { id: "subtle", label: "Subtle", previewPx: 3, radii: [3, 4, 6, 8] },
+  { id: "default", label: "Default", previewPx: 6, radii: [5, 7, 10, 14] },
+  { id: "rounded", label: "Rounded", previewPx: 9, radii: [8, 10, 14, 18] },
+] as const;
+
+const VALID_RADII = new Set<string>(BORDER_RADIUS_PRESETS.map((r) => r.id));
+
+export function isBorderRadiusPreset(value: unknown): value is BorderRadiusPreset {
+  return typeof value === "string" && VALID_RADII.has(value);
+}
+
+export function applyRadiusToRoot(root: HTMLElement, radius: BorderRadiusPreset): void {
+  root.dataset.radius = isBorderRadiusPreset(radius) ? radius : "default";
+}
+
+export function readStoredBorderRadius(): BorderRadiusPreset {
+  try {
+    const raw = JSON.parse(localStorage.getItem("rbox.look") ?? "null");
+    return normalizeLook(raw).radius;
+  } catch {
+    return "default";
+  }
+}
+
 const faces = {
   Default: "",
   Mono: "Consolas, monospace",
@@ -344,8 +381,15 @@ export type Look = {
   leading: number;
   width: number;
   density: "compact" | "normal";
+  radius: BorderRadiusPreset;
 };
-const defaults: Look = { font: "Default", leading: 1.72, width: 74, density: "normal" };
+const defaults: Look = {
+  font: "Default",
+  leading: 1.72,
+  width: 74,
+  density: "normal",
+  radius: "default",
+};
 const VALID_FONTS = new Set<string>(Object.keys(faces));
 
 export function normalizeLook(raw: unknown): Look {
@@ -364,7 +408,10 @@ export function normalizeLook(raw: unknown): Look {
       ? Math.min(140, Math.max(40, Math.round(obj.width)))
       : defaults.width;
   const density = obj.density === "compact" ? "compact" : "normal";
-  return { font, leading, width, density };
+  const radius: BorderRadiusPreset = isBorderRadiusPreset(obj.radius)
+    ? obj.radius
+    : defaults.radius;
+  return { font, leading, width, density, radius };
 }
 
 export function useLook(theme: ThemeMode) {
@@ -377,10 +424,36 @@ export function useLook(theme: ThemeMode) {
   useEffect(() => {
     const root = document.documentElement;
     applyThemeToRoot(root, theme);
+    applyRadiusToRoot(root, look.radius);
     root.dataset.density = look.density;
     root.style.setProperty("--writing-face", faces[look.font]);
     root.style.setProperty("--reading-leading", String(look.leading));
     root.style.setProperty("--reading-width", look.width + "ch");
   }, [theme, look]);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== "rbox.look" || event.newValue === null) return;
+      try {
+        const next = normalizeLook(JSON.parse(event.newValue));
+        setRawLook((prev) => {
+          const current = normalizeLook(prev);
+          if (
+            current.font === next.font &&
+            current.leading === next.leading &&
+            current.width === next.width &&
+            current.density === next.density &&
+            current.radius === next.radius
+          ) {
+            return prev;
+          }
+          return next;
+        });
+      } catch {
+        // Ignore malformed storage entries from other contexts.
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [setRawLook]);
   return { look, setLook };
 }

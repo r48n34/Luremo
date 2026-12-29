@@ -293,7 +293,7 @@ export function NoteEditor({
           style={{
             width: 44,
             height: 44,
-            borderRadius: 12,
+            borderRadius: "var(--aui-radius-lg)",
             background: "var(--aui-inset)",
             border: "1px solid var(--aui-border)",
             display: "flex",

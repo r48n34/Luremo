@@ -47,7 +47,7 @@
     "Inter", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   --aui-font-mono: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Consolas, monospace;
 
-  /* Radii primitives */
+  /* Radii primitives (overridden by [data-radius] presets) */
   --aui-radius-xs: 5px;
   --aui-radius-sm: 7px;
   --aui-radius-md: 10px;
@@ -101,6 +101,34 @@
   --aui-shadow-overlay: 0 20px 50px rgba(15, 15, 25, 0.16), 0 0 0 1px var(--aui-border-strong);
   --aui-shadow-popover: 0 12px 28px rgba(15, 15, 25, 0.14), 0 0 0 1px var(--aui-border-strong);
   --aui-shadow-card: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+[data-radius="sharp"] {
+  --aui-radius-xs: 0px;
+  --aui-radius-sm: 0px;
+  --aui-radius-md: 0px;
+  --aui-radius-lg: 0px;
+}
+
+[data-radius="subtle"] {
+  --aui-radius-xs: 3px;
+  --aui-radius-sm: 4px;
+  --aui-radius-md: 6px;
+  --aui-radius-lg: 8px;
+}
+
+[data-radius="default"] {
+  --aui-radius-xs: 5px;
+  --aui-radius-sm: 7px;
+  --aui-radius-md: 10px;
+  --aui-radius-lg: 14px;
+}
+
+[data-radius="rounded"] {
+  --aui-radius-xs: 8px;
+  --aui-radius-sm: 10px;
+  --aui-radius-md: 14px;
+  --aui-radius-lg: 18px;
 }
 
 /* Signature Affect UI calm motion keyframes */

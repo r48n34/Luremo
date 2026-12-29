@@ -192,8 +192,6 @@ pub fn set_pill_panel_visible(
     if panel.outer_size().ok() != Some(size) {
         panel.set_size(size).map_err(|e| e.to_string())?;
     }
-    let effect = app.state::<super::PillRuntime>().glass_effect();
-    super::apply_panel_glass(app, &panel, effect);
     panel.show().map_err(|e| e.to_string())?;
     start_watch(app.clone());
     Ok(())

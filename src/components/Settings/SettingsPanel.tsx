@@ -1,6 +1,6 @@
 import "../../styles/pill.css";
 import { useEffect, useRef, useState } from "react";
-import { type Look } from "../../lib/appearance";
+import { BORDER_RADIUS_PRESETS, type Look } from "../../lib/appearance";
 import type { BackdropConfig } from "../../lib/backdrop";
 import {
   DEFAULT_OPACITY,
@@ -192,9 +192,10 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: "Appearance & Editor",
     title: "Appearance & Editor",
     description:
-      "Themes, background image, ambient light animations, app opacity, typography, and interface zoom.",
+      "Themes, background image, ambient light animations, app opacity, border radius, typography, and interface zoom.",
     icon: Palette,
-    scope: "Theme, view & font size sync with GitHub; backdrop, opacity & zoom stay local.",
+    scope:
+      "Theme, view & font size sync with GitHub; backdrop, opacity, border radius & zoom stay local.",
   },
   {
     id: "toolbar",
@@ -635,6 +636,44 @@ export function SettingsPanel({
                       className="aui-btn aui-btn-sm"
                       disabled={appOpacity === DEFAULT_OPACITY}
                       onClick={onResetAppOpacity}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Border Radius</div>
+                    <div className="settings-row-desc">
+                      Preset corner rounding for cards, inputs, panels, and dialogs across the app.
+                      Desktop Pill keeps its own shape preset.
+                    </div>
+                  </div>
+                  <div className="opacity-controls">
+                    <div className="opacity-presets" role="group" aria-label="Border radius presets">
+                      {BORDER_RADIUS_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`opacity-preset-btn radius-preset-btn ${look.radius === preset.id ? "is-active" : ""}`}
+                          aria-pressed={look.radius === preset.id}
+                          onClick={() => setLook({ ...look, radius: preset.id })}
+                        >
+                          <span
+                            className="radius-preset-swatch"
+                            aria-hidden="true"
+                            style={{ borderRadius: preset.previewPx }}
+                          />
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-sm"
+                      disabled={look.radius === "default"}
+                      onClick={() => setLook({ ...look, radius: "default" })}
                     >
                       Reset
                     </button>
@@ -1328,8 +1367,8 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Glassmorphic Effect</div>
                     <div className="settings-row-desc">
-                      Layer a macOS-style translucent material with blur, specular rim lighting, and
-                      native OS blur where supported. Works with any pill style preset.
+                      Layer a translucent glass surface with smooth specular sheen and rim lighting
+                      across the pill and its panel. Works with any pill style preset.
                     </div>
                   </div>
                   <div
@@ -1373,14 +1412,6 @@ export function SettingsPanel({
                       );
                     })}
                   </div>
-                  {pillConfig.glassEffect !== "none" &&
-                    (pillConfig.shape === "split" || pillConfig.shape === "chamfer") && (
-                      <div className="pill-glass-hint">
-                        Note: On {pillConfig.shape === "split" ? "Split Chips" : "Chamfer"} shapes,
-                        specular CSS glass renders on each surface without rectangular OS backdrop
-                        blur.
-                      </div>
-                    )}
                 </div>
 
                 <div className="settings-row">
