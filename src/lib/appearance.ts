@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { ThemeMode } from "../types";
+import { api } from "./tauri";
 import { useLocal } from "./workbench";
 
 export interface ThemeMeta {
@@ -369,6 +370,55 @@ export function readStoredBorderRadius(): BorderRadiusPreset {
   }
 }
 
+export function syncNativeWindowRadius(radius: BorderRadiusPreset): void {
+  if (typeof document === "undefined") return;
+  const glass = document.documentElement.hasAttribute("data-glass");
+  void api.setWindowRadius(radius, glass).catch(() => undefined);
+}
+
+/**
+ * Keeps `document.documentElement.dataset.windowMaximized` in sync with the
+ * current Tauri window so outer window rounding drops to 0px when maximized or
+ * fullscreen.
+ */
+export function useWindowMaximizedAttr(): void {
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/window")
+      .then(({ getCurrentWindow }) => {
+        if (!active) return;
+        const win = getCurrentWindow();
+        const sync = () => {
+          void Promise.all([
+            win.isMaximized().catch(() => false),
+            win.isFullscreen().catch(() => false),
+          ]).then(([max, full]) => {
+            if (!active) return;
+            if (max || full) {
+              document.documentElement.dataset.windowMaximized = "true";
+            } else {
+              delete document.documentElement.dataset.windowMaximized;
+            }
+          });
+        };
+        sync();
+        void win
+          .onResized(sync)
+          .then((fn) => {
+            if (active) unlisten = fn;
+            else fn();
+          })
+          .catch(() => undefined);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+}
+
 const faces = {
   Default: "",
   Mono: "Consolas, monospace",
@@ -421,10 +471,12 @@ export function useLook(theme: ThemeMode) {
     setRawLook((prev) =>
       normalizeLook(typeof next === "function" ? next(normalizeLook(prev)) : next),
     );
+  useWindowMaximizedAttr();
   useEffect(() => {
     const root = document.documentElement;
     applyThemeToRoot(root, theme);
     applyRadiusToRoot(root, look.radius);
+    syncNativeWindowRadius(look.radius);
     root.dataset.density = look.density;
     root.style.setProperty("--writing-face", faces[look.font]);
     root.style.setProperty("--reading-leading", String(look.leading));

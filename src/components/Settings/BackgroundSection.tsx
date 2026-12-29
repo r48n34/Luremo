@@ -153,8 +153,8 @@ export function BackgroundSection({
         <div className="settings-row-info">
           <div className="settings-row-title">Background Image</div>
           <div className="settings-row-desc">
-            PNG, JPEG, WebP, GIF, or BMP up to 25 MB. Stored locally on this device and never
-            uploaded.
+            PNG, JPEG, WebP, GIF, or BMP up to 25 MB. Image file stays local on this device; fit,
+            visibility, blur, and animation settings sync per OS.
           </div>
         </div>
 

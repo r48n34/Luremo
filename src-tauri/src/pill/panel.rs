@@ -148,6 +148,7 @@ fn start_watch(app: AppHandle) {
                         .load(Ordering::SeqCst)
                         == watch_gen
                     {
+                        app.state::<super::PillRuntime>().set_panel_visible(false);
                         let _ = panel.hide();
                         let _ = app.emit_to(super::PILL_LABEL, "pill-panel-closed", ());
                     }
@@ -171,6 +172,7 @@ pub fn set_pill_panel_visible(
         .get_webview_window(LABEL)
         .ok_or("Pill panel unavailable")?;
     if !visible {
+        app.state::<super::PillRuntime>().set_panel_visible(false);
         stop_watch(app);
         return panel.hide().map_err(|e| e.to_string());
     }
@@ -193,6 +195,7 @@ pub fn set_pill_panel_visible(
         panel.set_size(size).map_err(|e| e.to_string())?;
     }
     panel.show().map_err(|e| e.to_string())?;
+    app.state::<super::PillRuntime>().set_panel_visible(true);
     start_watch(app.clone());
     Ok(())
 }

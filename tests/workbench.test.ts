@@ -129,6 +129,7 @@ import {
   mergeSelectedSettings,
   parseImportedSettings,
   resolveCloseBehavior,
+  resolveRestoreNoteTabs,
   resolveSyncStrategy,
   serializeExportableSettings,
   splitSyncInterval,
@@ -450,6 +451,27 @@ test("settings sync helpers merge selectively, preserve vaultPath, and validate 
     "closeWithoutSaving",
   );
   expect(resolveCloseBehavior({ minimizeToTray: false, closeBehavior: "tray" })).toBe("tray");
+  expect(resolveRestoreNoteTabs({})).toBe(true);
+  expect(resolveRestoreNoteTabs({ restoreNoteTabs: true })).toBe(true);
+  expect(resolveRestoreNoteTabs({ restoreNoteTabs: false })).toBe(false);
+  expect(parseImportedSettings(JSON.stringify({ theme: "dark" }))?.restoreNoteTabs).toBe(true);
+  expect(parseImportedSettings(JSON.stringify({ restoreNoteTabs: false }))?.restoreNoteTabs).toBe(
+    false,
+  );
+  expect(
+    mergeSelectedSettings(
+      { ...current, restoreNoteTabs: true },
+      { ...remote, restoreNoteTabs: false },
+      { appearance: false, workspace: true, syncOptions: false },
+    ).restoreNoteTabs,
+  ).toBe(false);
+  expect(
+    mergeSelectedSettings(
+      { ...current, restoreNoteTabs: true },
+      { ...remote, restoreNoteTabs: false },
+      { appearance: true, workspace: false, syncOptions: true },
+    ).restoreNoteTabs,
+  ).toBe(true);
 });
 
 test("normalizeMonitorBarPosition defaults to left and accepts right", () => {

@@ -52,6 +52,7 @@
   --aui-radius-sm: 7px;
   --aui-radius-md: 10px;
   --aui-radius-lg: 14px;
+  --aui-window-radius: var(--aui-radius-lg);
 
   /* Motion primitives */
   --aui-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -129,6 +130,10 @@
   --aui-radius-sm: 10px;
   --aui-radius-md: 14px;
   --aui-radius-lg: 18px;
+}
+
+html[data-window-maximized="true"] {
+  --aui-window-radius: 0px;
 }
 
 /* Signature Affect UI calm motion keyframes */

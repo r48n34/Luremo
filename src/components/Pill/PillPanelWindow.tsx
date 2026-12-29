@@ -16,13 +16,14 @@ type BridgeProps = PillHoverCarouselProps & {
 };
 type PanelData = Pick<
   BridgeProps,
-  "theme" | "config" | "stats" | "usage" | "snapshot" | "media"
+  "theme" | "config" | "stats" | "processes" | "usage" | "snapshot" | "media"
 > & { now: number };
 type Action =
   | { type: "ready" | "enter" | "leave" | "context" | "close" }
   | { type: "media"; action: PillMediaControlAction }
   | { type: "seek"; position: number }
-  | { type: "open"; view: string };
+  | { type: "open"; view: string }
+  | { type: "setTopApps"; show: boolean };
 
 function send(action: Action) {
   void emitTo("pill", "pill-panel-action", action);
@@ -35,7 +36,7 @@ export function PillPanelBridge(props: BridgeProps) {
     latest.current = props;
   });
   const [revision, setRevision] = useState(0);
-  const { config, theme, stats, usage, snapshot, media, now, mediaPositionMs } = props;
+  const { config, theme, stats, processes, usage, snapshot, media, now, mediaPositionMs } = props;
   const vertical = config.orientation === "vertical";
 
   useEffect(() => {
@@ -71,6 +72,9 @@ export function PillPanelBridge(props: BridgeProps) {
             case "open":
               p.onOpenView?.(payload.view);
               break;
+            case "setTopApps":
+              p.onToggleTopApps?.(payload.show);
+              break;
           }
         },
         { target: "pill" },
@@ -99,13 +103,14 @@ export function PillPanelBridge(props: BridgeProps) {
       config,
       theme,
       stats,
+      processes,
       usage,
       snapshot,
       media,
       now: now.getTime(),
     };
     void emitTo("pill-panel", "pill-panel-data", data);
-  }, [config, theme, stats, usage, snapshot, media, now, revision, vertical]);
+  }, [config, theme, stats, processes, usage, snapshot, media, now, revision, vertical]);
 
   // Playback ticks should not resend the entire dashboard.
   useEffect(() => {
@@ -158,7 +163,6 @@ export function PillPanelWindow() {
       data-pill-orientation={config.orientation}
       data-pill-size={config.size}
       data-pill-font={config.fontStyle}
-      data-pill-glass={config.glassEffect}
       data-pill-anim-speed={config.animationSpeed}
       style={pillStageStyleVars(config, stats)}
       onMouseEnter={() => send({ type: "enter" })}
@@ -179,6 +183,7 @@ export function PillPanelWindow() {
         onMediaControl={(action) => send({ type: "media", action })}
         onMediaSeek={(position) => send({ type: "seek", position })}
         onOpenView={(view) => send({ type: "open", view })}
+        onToggleTopApps={(show) => send({ type: "setTopApps", show })}
         onClose={() => send({ type: "close" })}
       />
     </div>

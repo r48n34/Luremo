@@ -35,6 +35,13 @@ export function PillMediaCard({
 
   return (
     <div className="pill-media-card">
+      {hasTrack && media?.thumbnailDataUrl && (
+        <div
+          className="pill-media-ambient"
+          style={{ backgroundImage: `url(${media.thumbnailDataUrl})` }}
+          aria-hidden="true"
+        />
+      )}
       <div className="pill-media-top">
         <div className="pill-media-art-wrap">
           {hasTrack && media?.thumbnailDataUrl ? (

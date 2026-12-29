@@ -15,13 +15,18 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background: var(--aui-canvas);
+  background: transparent;
   color: var(--aui-ink);
   font-family: var(--aui-font);
   font-size: 13.5px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+html:not(.is-pill-window):not(.is-screenshot-aux-window) #root {
+  border-radius: var(--aui-window-radius);
+  overflow: hidden;
 }
 
 button,
@@ -67,6 +72,13 @@ select:focus-visible {
   height: 100vh;
   width: 100vw;
   background: var(--aui-canvas);
+  border-radius: var(--aui-window-radius);
+  overflow: hidden;
+  border: 1px solid var(--aui-border-strong);
+}
+
+html[data-window-maximized="true"] :is(.app-shell, .ce-shell, .detached-shell, .scratchpad-shell) {
+  border: none;
 }
 
 .app-shell > .top-bar,
@@ -1130,6 +1142,29 @@ body.is-note-dragging * {
 .tree-menu-item.danger:hover {
   background: var(--aui-danger-soft);
   color: var(--aui-danger);
+}
+
+.tree-menu-item.has-submenu.is-open {
+  background: var(--aui-hover);
+  color: var(--aui-ink);
+}
+
+.tree-menu-submenu-arrow {
+  margin-left: auto;
+  opacity: 0.65;
+  flex-shrink: 0;
+}
+
+.tree-submenu {
+  z-index: 151;
+  width: 172px;
+}
+
+.tree-menu-ext {
+  margin-left: auto;
+  font-size: 10.5px;
+  opacity: 0.55;
+  font-family: var(--aui-font-mono);
 }
 
 .app-context-menu {
@@ -2616,6 +2651,7 @@ body.is-note-dragging * {
 .cmd-backdrop {
   position: fixed;
   inset: 0;
+  border-radius: var(--aui-window-radius);
   background: var(--aui-scrim);
   display: flex;
   align-items: flex-start;
@@ -2743,6 +2779,7 @@ body.is-note-dragging * {
 .modal-backdrop {
   position: fixed;
   inset: 0;
+  border-radius: var(--aui-window-radius);
   background: var(--aui-scrim);
   display: flex;
   align-items: center;
@@ -3355,11 +3392,11 @@ body.is-note-dragging * {
 }
 .pill-preset-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(116px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   grid-auto-rows: max-content;
-  align-items: start;
+  align-items: stretch;
   align-content: start;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pill-preset-card {
@@ -3437,12 +3474,19 @@ body.is-note-dragging * {
   justify-content: center;
   flex: 0 0 auto;
   max-width: 100%;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.pill-preset-desc {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--aui-ink-muted);
+  text-align: center;
 }
 
 .pill-glass-grid {
@@ -4262,6 +4306,8 @@ body.is-note-dragging * {
   width: 100%;
   overflow: hidden;
   background: var(--aui-canvas);
+  border-radius: var(--aui-window-radius);
+  border: 1px solid var(--aui-border-strong);
 }
 
 .detached-header {
@@ -4782,11 +4828,12 @@ body.is-note-dragging * {
    ========================================================================== */
 
 .app-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
+  border-radius: var(--aui-window-radius);
   background: var(--aui-canvas);
 }
 

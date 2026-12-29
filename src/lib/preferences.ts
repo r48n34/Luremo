@@ -594,6 +594,42 @@ export interface MachineStats {
   disks: { name: string; total: number; free: number }[];
 }
 
+export interface ProcessEntry {
+  pid: number;
+  name: string;
+  rawName: string;
+  processCount: number;
+  cpu: number;
+  memory: number;
+  memoryPercent: number;
+  gpu: number | null;
+  runTime: number;
+}
+
+export interface ProcessSnapshot {
+  timestamp: number;
+  os: string;
+  totalMemory: number;
+  usedMemory: number;
+  availableMemory: number;
+  swapUsed: number;
+  swapTotal: number;
+  cores: number;
+  processCount: number;
+  cpuUsage: number;
+  gpuUsage: number | null;
+  gpuSource: string;
+  gpuPerProcessAvailable: boolean;
+  gpuPerProcessNote: string | null;
+  warmingUp: boolean;
+  topMemory: ProcessEntry[];
+  topCpu: ProcessEntry[];
+  topGpu: ProcessEntry[];
+  topMemoryProcesses: ProcessEntry[];
+  topCpuProcesses: ProcessEntry[];
+  topGpuProcesses: ProcessEntry[];
+}
+
 export interface StatusBarStatItem {
   id: MonitorItemId;
   label: string;

@@ -44,11 +44,24 @@ export interface PillSurfaceProps {
   interactive?: boolean;
 }
 
-export function pillStageStyleVars(config: PillConfig, stats: MachineStats | null): CSSProperties {
+export function pillStageStyleVars(_config: PillConfig, stats: MachineStats | null): CSSProperties {
   return {
-    "--pill-opacity": (Math.max(55, Math.min(100, config.opacity)) / 100).toFixed(2),
+    "--pill-opacity": "1",
     "--pill-load": String(loadPulseLevel(stats)),
   } as CSSProperties;
+}
+
+function loadTone(pct: number | null): "" | "is-warn" | "is-crit" {
+  if (pct === null || !Number.isFinite(pct)) return "";
+  if (pct >= 85) return "is-crit";
+  if (pct >= 72) return "is-warn";
+  return "";
+}
+
+function loadBarColor(pct: number | null): string {
+  if (pct !== null && pct >= 85) return "var(--pill-crit)";
+  if (pct !== null && pct >= 72) return "var(--pill-warn)";
+  return "var(--pill-bar)";
 }
 
 export function PillSurface({
@@ -71,6 +84,8 @@ export function PillSurface({
 }: PillSurfaceProps) {
   const ramPct = stats && stats.total > 0 ? Math.round((stats.used / stats.total) * 100) : null;
   const diskPct = busiestDiskPercent(stats);
+  const peakLoad = Math.max(stats?.cpu ?? 0, ramPct ?? 0);
+  const statusTone = peakLoad >= 85 ? "is-crit" : peakLoad >= 72 ? "is-warn" : "is-ok";
 
   const iconSize = config.size === "compact" ? 14 : config.size === "large" ? 18 : 16;
   const slots = buildOrderedPillSlots(config.items, config.itemOrder);
@@ -79,17 +94,20 @@ export function PillSurface({
     switch (id) {
       case "cpu": {
         const cpuVal = stats ? Math.max(0, Math.min(100, stats.cpu)) : 0;
+        const tone = loadTone(stats ? stats.cpu : null);
         return (
           <span key="cpu" className="pill-metric-wrap">
             <span className="pill-metric-line">
               <span className="pill-label is-cpu">CPU</span>
-              <span className="pill-value is-pct">{stats ? `${Math.round(stats.cpu)}%` : "—"}</span>
+              <span className={`pill-value is-pct ${tone}`}>
+                {stats ? `${Math.round(stats.cpu)}%` : "—"}
+              </span>
             </span>
             {config.showMiniBars && (
               <span className="pill-mini-track" aria-hidden="true">
                 <span
                   className="pill-mini-fill"
-                  style={{ width: `${cpuVal}%`, background: "var(--pill-cpu)" }}
+                  style={{ width: `${cpuVal}%`, background: loadBarColor(stats ? stats.cpu : null) }}
                 />
               </span>
             )}
@@ -98,11 +116,12 @@ export function PillSurface({
       }
       case "gpu": {
         const gpuVal = stats && stats.gpu !== null ? Math.max(0, Math.min(100, stats.gpu)) : 0;
+        const tone = loadTone(stats ? stats.gpu : null);
         return (
           <span key="gpu" className="pill-metric-wrap">
             <span className="pill-metric-line">
               <span className="pill-label is-gpu">GPU</span>
-              <span className="pill-value is-pct">
+              <span className={`pill-value is-pct ${tone}`}>
                 {stats && stats.gpu !== null ? `${Math.round(stats.gpu)}%` : "—"}
               </span>
             </span>
@@ -110,19 +129,22 @@ export function PillSurface({
               <span className="pill-mini-track" aria-hidden="true">
                 <span
                   className="pill-mini-fill"
-                  style={{ width: `${gpuVal}%`, background: "var(--pill-gpu)" }}
+                  style={{ width: `${gpuVal}%`, background: loadBarColor(stats ? stats.gpu : null) }}
                 />
               </span>
             )}
           </span>
         );
       }
-      case "memory":
+      case "memory": {
+        const tone = loadTone(ramPct);
         return (
           <span key="memory" className="pill-metric-wrap">
             <span className="pill-metric-line">
               <span className="pill-label is-ram">RAM</span>
-              <span className="pill-value is-pct">{ramPct !== null ? `${ramPct}%` : "—"}</span>
+              <span className={`pill-value is-pct ${tone}`}>
+                {ramPct !== null ? `${ramPct}%` : "—"}
+              </span>
             </span>
             {config.showMiniBars && (
               <span className="pill-mini-track" aria-hidden="true">
@@ -130,13 +152,14 @@ export function PillSurface({
                   className="pill-mini-fill"
                   style={{
                     width: `${ramPct !== null ? Math.max(0, Math.min(100, ramPct)) : 0}%`,
-                    background: "var(--pill-ram)",
+                    background: loadBarColor(ramPct),
                   }}
                 />
               </span>
             )}
           </span>
         );
+      }
       case "networkUp":
         return (
           <span key="networkUp" className="pill-metric-line">
@@ -163,25 +186,30 @@ export function PillSurface({
       case "networkDown":
         return (
           <span className="pill-download-block">
-            <span className="pill-label is-down">Download</span>
-            <span className="pill-value is-speed-lg">
-              {stats ? formatPillSpeed(stats.down) : "—"}
+            <span className="pill-metric-line">
+              <span className="pill-label is-down" aria-label="Download">
+                ↓
+              </span>
+              <span className="pill-value is-speed-lg">
+                {stats ? formatPillSpeed(stats.down) : "—"}
+              </span>
             </span>
           </span>
         );
       case "storage": {
         const dVal = diskPct !== null ? Math.max(0, Math.min(100, diskPct)) : 0;
+        const tone = loadTone(diskPct);
         return (
           <span className="pill-single-metric">
             <span className="pill-label is-disk">Disk</span>
-            <span className="pill-value is-pct">
+            <span className={`pill-value is-pct ${tone}`}>
               {diskPct !== null ? `${Math.round(diskPct)}%` : "—"}
             </span>
             {config.showMiniBars && (
               <span className="pill-mini-track" aria-hidden="true">
                 <span
                   className="pill-mini-fill"
-                  style={{ width: `${dVal}%`, background: "var(--pill-disk)" }}
+                  style={{ width: `${dVal}%`, background: loadBarColor(diskPct) }}
                 />
               </span>
             )}
@@ -292,6 +320,9 @@ export function PillSurface({
       >
         <span className="pill-bg-layer" aria-hidden="true" />
         <span className="pill-fx-layer" aria-hidden="true" />
+        {config.shape !== "split" && (
+          <span className={`pill-status-dot ${statusTone}`} aria-hidden="true" />
+        )}
 
         {segments.map((seg, idx) => (
           <Fragment key={seg.key}>

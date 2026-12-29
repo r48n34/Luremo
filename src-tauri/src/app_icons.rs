@@ -625,13 +625,277 @@ mod win_extractor {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+mod mac_helpers {
+    use super::*;
+    use std::path::Component;
+
+    pub(super) fn png_bytes_to_data_url(bytes: &[u8]) -> Option<String> {
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let reader = decoder.read_info().ok()?;
+        let info = reader.info();
+        let (width, height) = (info.width, info.height);
+        if width == 0 || height == 0 || width > MAX_BITMAP_DIM || height > MAX_BITMAP_DIM {
+            return None;
+        }
+        if width <= ICON_SIZE && height <= ICON_SIZE {
+            let mut url = String::with_capacity(22 + bytes.len() * 4 / 3 + 4);
+            url.push_str("data:image/png;base64,");
+            BASE64_STANDARD.encode_string(bytes, &mut url);
+            return Some(url);
+        }
+        let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        rgba_to_png_data_url(rgba.into_raw(), w, h)
+    }
+
+    pub(super) fn parse_macos_icon_batch_output(
+        stdout: &str,
+        requested_paths: &[String],
+    ) -> HashMap<String, String> {
+        let trimmed = stdout.trim();
+        if trimmed.is_empty() {
+            return HashMap::new();
+        }
+        let Ok(raw_map) = serde_json::from_str::<HashMap<String, String>>(trimmed) else {
+            return HashMap::new();
+        };
+        let allowed: HashSet<&str> = requested_paths.iter().map(String::as_str).collect();
+        let mut out = HashMap::new();
+        for (path, b64) in raw_map {
+            if !allowed.contains(path.as_str()) {
+                continue;
+            }
+            let Ok(bytes) = BASE64_STANDARD.decode(b64.trim()) else {
+                continue;
+            };
+            if let Some(url) = png_bytes_to_data_url(&bytes) {
+                out.insert(path, url);
+            }
+        }
+        out
+    }
+
+    pub(super) fn sanitize_bundle_icon_candidates(json: &str) -> Vec<String> {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+            return Vec::new();
+        };
+        let mut candidates = Vec::new();
+        for key in ["CFBundleIconFile", "CFBundleIconName"] {
+            let Some(raw) = value.get(key).and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.contains('\\') {
+                continue;
+            }
+            let rel = Path::new(trimmed);
+            if rel.is_absolute()
+                || !rel
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_)))
+            {
+                continue;
+            }
+            if !candidates.iter().any(|c| c.as_str() == trimmed) {
+                candidates.push(trimmed.to_string());
+            }
+            if rel.extension().is_none() {
+                let with_ext = format!("{trimmed}.icns");
+                if !candidates.iter().any(|c| c.as_str() == with_ext.as_str()) {
+                    candidates.push(with_ext);
+                }
+            }
+        }
+        candidates
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac_extractor {
+    use super::mac_helpers::{
+        parse_macos_icon_batch_output, png_bytes_to_data_url, sanitize_bundle_icon_candidates,
+    };
+    use super::*;
+    use std::process::Command;
+
+    const JXA_EXTRACT_ICONS_SCRIPT: &str = r#"
+ObjC.import("AppKit");
+ObjC.import("Foundation");
+
+function renderIconBase64(path, size) {
+  var ws = $.NSWorkspace.sharedWorkspace;
+  var img = ws.iconForFile(path);
+  if (!img || img.isNil()) return null;
+
+  try {
+    var rep = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
+      null,
+      size,
+      size,
+      8,
+      4,
+      true,
+      false,
+      $.NSCalibratedRGBColorSpace,
+      0,
+      0
+    );
+    if (rep && !rep.isNil()) {
+      rep.setSize($.NSMakeSize(size, size));
+      $.NSGraphicsContext.saveGraphicsState();
+      var ctx = null;
+      try {
+        ctx = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(rep);
+        if (ctx && !ctx.isNil()) {
+          $.NSGraphicsContext.setCurrentContext(ctx);
+          ctx.setImageInterpolation($.NSImageInterpolationHigh);
+          img.drawInRectFromRectOperationFraction(
+            $.NSMakeRect(0, 0, size, size),
+            $.NSZeroRect,
+            $.NSCompositingOperationCopy,
+            1.0
+          );
+          ctx.flushGraphics();
+        }
+      } finally {
+        $.NSGraphicsContext.restoreGraphicsState();
+      }
+      if (ctx && !ctx.isNil()) {
+        var pngData = rep.representationUsingTypeProperties(
+          $.NSBitmapImageFileTypePNG,
+          $.NSDictionary.dictionary
+        );
+        if (pngData && !pngData.isNil()) {
+          var b64 = pngData.base64EncodedStringWithOptions(0);
+          if (b64 && !b64.isNil()) {
+            return ObjC.unwrap(b64);
+          }
+        }
+      }
+    }
+  } catch (_e) {}
+
+  try {
+    var tiff = img.TIFFRepresentation;
+    if (!tiff || tiff.isNil()) return null;
+    var fallbackRep = $.NSBitmapImageRep.imageRepWithData(tiff);
+    if (!fallbackRep || fallbackRep.isNil()) return null;
+    var fallbackPng = fallbackRep.representationUsingTypeProperties(
+      $.NSBitmapImageFileTypePNG,
+      $.NSDictionary.dictionary
+    );
+    if (!fallbackPng || fallbackPng.isNil()) return null;
+    var fallbackB64 = fallbackPng.base64EncodedStringWithOptions(0);
+    if (!fallbackB64 || fallbackB64.isNil()) return null;
+    return ObjC.unwrap(fallbackB64);
+  } catch (_e) {
+    return null;
+  }
+}
+
+function run(argv) {
+  var size = 64;
+  var out = {};
+  for (var i = 0; i < argv.length; i++) {
+    var p = argv[i];
+    if (!p) continue;
+    try {
+      var b64 = renderIconBase64(p, size);
+      if (b64) out[p] = b64;
+    } catch (_e) {}
+  }
+  return JSON.stringify(out);
+}
+"#;
+
+    pub fn extract_batch_data_urls(paths: &[String]) -> (HashMap<String, String>, bool) {
+        if paths.is_empty() {
+            return (HashMap::new(), true);
+        }
+        let mut cmd = Command::new("/usr/bin/osascript");
+        cmd.arg("-l")
+            .arg("JavaScript")
+            .arg("-e")
+            .arg(JXA_EXTRACT_ICONS_SCRIPT)
+            .arg("--")
+            .args(paths);
+        let Ok(output) = cmd.output() else {
+            return (HashMap::new(), false);
+        };
+        if !output.status.success() {
+            return (HashMap::new(), false);
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let parsed = parse_macos_icon_batch_output(&stdout, paths);
+        let ok = !stdout.trim().is_empty();
+        (parsed, ok)
+    }
+
+    pub fn extract_via_bundle_icns(app_path: &Path) -> Option<String> {
+        let plist_path = app_path.join("Contents").join("Info.plist");
+        if !plist_path.is_file() {
+            return None;
+        }
+        let output = Command::new("/usr/bin/plutil")
+            .args(["-convert", "json", "-o", "-"])
+            .arg(&plist_path)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let resources_dir = app_path.join("Contents").join("Resources");
+        let plist_json = String::from_utf8_lossy(&output.stdout);
+        let mut icon_path = None;
+        for rel in sanitize_bundle_icon_candidates(&plist_json) {
+            let candidate = resources_dir.join(rel);
+            if candidate.is_file() {
+                icon_path = Some(candidate);
+                break;
+            }
+        }
+        let icns_path = icon_path?;
+        let tmp = tempfile::Builder::new().suffix(".png").tempfile().ok()?;
+        let sips_status = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "png", "-Z"])
+            .arg(ICON_SIZE.to_string())
+            .arg(&icns_path)
+            .arg("--out")
+            .arg(tmp.path())
+            .output()
+            .ok()?;
+        if !sips_status.status.success() {
+            return None;
+        }
+        let bytes = std::fs::read(tmp.path()).ok()?;
+        png_bytes_to_data_url(&bytes)
+    }
+
+    pub struct IconExtractor;
+
+    impl IconExtractor {
+        pub fn new() -> Option<Self> {
+            Some(Self)
+        }
+
+        pub fn extract_rgba(&self, _path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+            None
+        }
+    }
+}
+
 #[cfg(windows)]
 use win_extractor::IconExtractor;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+use mac_extractor::IconExtractor;
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 struct IconExtractor;
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 impl IconExtractor {
     fn new() -> Option<Self> {
         Some(Self)
@@ -653,19 +917,87 @@ pub async fn app_icons(
 ) -> Result<HashMap<String, String>, String> {
     crate::require_main_or_pill_panel(&window)?;
     Ok(tauri::async_runtime::spawn_blocking(move || {
-        let extractor = IconExtractor::new();
-        let mut out = HashMap::new();
-        let mut seen = HashSet::new();
-        for raw in paths.into_iter().take(MAX_BATCH_PATHS) {
-            let key = cache_key(&raw);
-            if !seen.insert(key) {
-                continue;
+        #[cfg(target_os = "macos")]
+        {
+            let mut out = HashMap::new();
+            let mut seen = HashSet::new();
+            let mut uncached: Vec<(String, String, Option<u128>)> = Vec::new();
+
+            for raw in paths.into_iter().take(MAX_BATCH_PATHS) {
+                let path = Path::new(&raw);
+                if !is_allowed_app_path(path) {
+                    continue;
+                }
+                let key = cache_key(&raw);
+                if !seen.insert(key.clone()) {
+                    continue;
+                }
+                let modified = file_modified_nanos(path);
+                let mut cached_hit = false;
+                if let Ok(mut guard) = cache().lock() {
+                    if let Some(entry) = guard.get_mut(&key) {
+                        if entry.modified == modified {
+                            entry.last_used = next_access_seq();
+                            if let Some(url) = entry.data_url.clone() {
+                                out.insert(raw.clone(), url);
+                            }
+                            cached_hit = true;
+                        }
+                    }
+                }
+                if !cached_hit {
+                    uncached.push((raw, key, modified));
+                }
             }
-            if let Some(data_url) = extract_icon_cached(&raw, extractor.as_ref()) {
-                out.insert(raw, data_url);
+
+            if !uncached.is_empty() {
+                let batch_paths: Vec<String> = uncached.iter().map(|(raw, _, _)| raw.clone()).collect();
+                let (mut extracted, batch_ok) = mac_extractor::extract_batch_data_urls(&batch_paths);
+
+                for (raw, key, modified) in uncached {
+                    let data_url = extracted
+                        .remove(&raw)
+                        .or_else(|| mac_extractor::extract_via_bundle_icns(Path::new(&raw)));
+                    if let Some(ref url) = data_url {
+                        out.insert(raw, url.clone());
+                    }
+                    if batch_ok || data_url.is_some() {
+                        if let Ok(mut guard) = cache().lock() {
+                            insert_cache_entry(
+                                &mut guard,
+                                key,
+                                CacheEntry {
+                                    modified,
+                                    data_url,
+                                    last_used: next_access_seq(),
+                                },
+                                MAX_CACHE_ENTRIES,
+                                EVICT_BATCH,
+                            );
+                        }
+                    }
+                }
             }
+
+            return out;
         }
-        out
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let extractor = IconExtractor::new();
+            let mut out = HashMap::new();
+            let mut seen = HashSet::new();
+            for raw in paths.into_iter().take(MAX_BATCH_PATHS) {
+                let key = cache_key(&raw);
+                if !seen.insert(key) {
+                    continue;
+                }
+                if let Some(data_url) = extract_icon_cached(&raw, extractor.as_ref()) {
+                    out.insert(raw, data_url);
+                }
+            }
+            out
+        }
     })
     .await
     .unwrap_or_default())
@@ -790,6 +1122,65 @@ mod tests {
             extracted_count > 0,
             "Expected at least one local executable"
         );
+    }
+
+    #[test]
+    fn macos_batch_parser_validates_keys_and_png_payloads() {
+        let small_png = encode_png(&vec![255u8; 4 * 4 * 4], 4, 4).expect("small png");
+        let small_b64 = BASE64_STANDARD.encode(&small_png);
+        let large_png = encode_png(&vec![128u8; 128 * 128 * 4], 128, 128).expect("large png");
+        let large_b64 = BASE64_STANDARD.encode(&large_png);
+
+        let requested = vec![
+            "/Applications/Safari.app".to_string(),
+            "/Applications/Large.app".to_string(),
+            "/Applications/Bad.app".to_string(),
+        ];
+        let stdout = serde_json::json!({
+            "/Applications/Safari.app": small_b64,
+            "/Applications/Large.app": large_b64,
+            "/Applications/Bad.app": "not-a-valid-png",
+            "/Applications/Unexpected.app": small_b64,
+        })
+        .to_string();
+
+        let parsed = mac_helpers::parse_macos_icon_batch_output(&stdout, &requested);
+        assert_eq!(parsed.len(), 2);
+        assert!(!parsed.contains_key("/Applications/Bad.app"));
+        assert!(!parsed.contains_key("/Applications/Unexpected.app"));
+
+        let safari_url = &parsed["/Applications/Safari.app"];
+        assert!(safari_url.starts_with("data:image/png;base64,"));
+
+        let large_url = &parsed["/Applications/Large.app"];
+        let large_bytes = BASE64_STANDARD
+            .decode(&large_url["data:image/png;base64,".len()..])
+            .expect("valid base64");
+        let reader = png::Decoder::new(std::io::Cursor::new(&large_bytes))
+            .read_info()
+            .expect("valid png");
+        assert_eq!(reader.info().width, ICON_SIZE);
+        assert_eq!(reader.info().height, ICON_SIZE);
+
+        assert!(mac_helpers::parse_macos_icon_batch_output("not json", &requested).is_empty());
+    }
+
+    #[test]
+    fn macos_plist_icon_candidates_filter_traversal_and_add_extension() {
+        let plist = r#"{
+            "CFBundleIconFile": "AppIcon",
+            "CFBundleIconName": "AltIcon.icns"
+        }"#;
+        assert_eq!(
+            mac_helpers::sanitize_bundle_icon_candidates(plist),
+            vec!["AppIcon", "AppIcon.icns", "AltIcon.icns"]
+        );
+
+        let unsafe_plist = r#"{
+            "CFBundleIconFile": "../../etc/passwd",
+            "CFBundleIconName": "/System/icon.icns"
+        }"#;
+        assert!(mac_helpers::sanitize_bundle_icon_candidates(unsafe_plist).is_empty());
     }
 
     #[cfg(windows)]

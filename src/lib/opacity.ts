@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { readStoredBorderRadius } from "./appearance";
 import { api } from "./tauri";
 
 export const DEFAULT_OPACITY = 1;
@@ -98,6 +99,7 @@ export function useAppOpacity() {
     if (glassEnabled.current === glass) return;
     glassEnabled.current = glass;
     void api.setWindowGlass(glass).catch(() => undefined);
+    void api.setWindowRadius(readStoredBorderRadius(), glass).catch(() => undefined);
   }, [glass]);
 
   useEffect(() => {
@@ -128,5 +130,18 @@ export function useAppOpacity() {
     return DEFAULT_OPACITY;
   }, [schedulePersist]);
 
-  return { opacity, setOpacity, resetOpacity };
+  const applySyncedOpacity = useCallback((next: number) => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    dirtyPersistRef.current = false;
+    const clamped = clampOpacity(next);
+    opacityRef.current = clamped;
+    setOpacityState(clamped);
+    writeStoredOpacity(clamped);
+    return clamped;
+  }, []);
+
+  return { opacity, setOpacity, resetOpacity, applySyncedOpacity };
 }

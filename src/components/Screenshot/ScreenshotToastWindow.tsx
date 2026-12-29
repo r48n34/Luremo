@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { applyRadiusToRoot, readStoredBorderRadius } from "../../lib/appearance";
 import { formatBytes } from "../../lib/mediaTools";
 import { api, isSafeHttpUrl } from "../../lib/tauri";
 import { AppContextMenu } from "../Layout/AppContextMenu";
@@ -35,6 +36,17 @@ export function ScreenshotToastWindow() {
     hoveredRef.current = hovered;
     lastTickRef.current = Date.now();
   }, [hovered]);
+
+  useEffect(() => {
+    applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "rbox.look") {
+        applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const showStatus = useCallback((msg: string) => {
     setStatusMsg(msg);

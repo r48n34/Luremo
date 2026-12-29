@@ -26,10 +26,7 @@ import {
   PILL_BORDER_STYLES,
   PILL_DOCK_PRESETS,
   PILL_FONT_STYLES,
-  PILL_GLASS_EFFECTS,
   PILL_ITEMS,
-  PILL_MAX_OPACITY,
-  PILL_MIN_OPACITY,
   PILL_ORDER_PRESETS,
   PILL_ORIENTATIONS,
   PILL_PANEL_SECTIONS,
@@ -41,6 +38,7 @@ import {
 } from "../../lib/pill";
 import { PillHoverCarousel } from "../Pill/PillHoverCarousel";
 import { PillSurface, pillStageStyleVars } from "../Pill/PillSurface";
+import type { MachineStats, ProcessSnapshot } from "../../lib/preferences";
 import {
   AI_PROVIDERS,
   defaultRibbonMenu,
@@ -91,6 +89,7 @@ import {
   combineSyncInterval,
   formatSyncInterval,
   resolveCloseBehavior,
+  resolveRestoreNoteTabs,
   resolveSyncStrategy,
   splitSyncInterval,
   SYNC_STRATEGY_OPTIONS,
@@ -108,7 +107,7 @@ import type {
 
 const RIBBON_META = new Map(RIBBON_ITEMS.map((item) => [item.id, item]));
 
-const PILL_PREVIEW_STATS = {
+const PILL_PREVIEW_STATS: MachineStats = {
   cpu: 38,
   gpu: 24,
   used: 12 * 1073741824,
@@ -118,6 +117,98 @@ const PILL_PREVIEW_STATS = {
   down: 2.6 * 1024 * 1024,
   uptime: 12720,
   disks: [{ name: "C:\\", total: 512, free: 180 }],
+};
+
+const PILL_PREVIEW_PROCESSES: ProcessSnapshot = {
+  timestamp: Date.UTC(2026, 11, 23, 20, 3),
+  os: "windows",
+  totalMemory: 32 * 1073741824,
+  usedMemory: 12 * 1073741824,
+  availableMemory: 20 * 1073741824,
+  swapUsed: 0,
+  swapTotal: 4 * 1073741824,
+  cores: 16,
+  processCount: 214,
+  cpuUsage: 38,
+  gpuUsage: 24,
+  gpuSource: "Windows PDH",
+  gpuPerProcessAvailable: true,
+  gpuPerProcessNote: null,
+  warmingUp: false,
+  topCpu: [
+    {
+      pid: 4120,
+      name: "Google Chrome",
+      rawName: "chrome.exe",
+      processCount: 16,
+      cpu: 18.4,
+      memory: 4.2 * 1073741824,
+      memoryPercent: 13.1,
+      gpu: 12.0,
+      runTime: 9420,
+    },
+    {
+      pid: 8832,
+      name: "Code",
+      rawName: "Code.exe",
+      processCount: 9,
+      cpu: 9.6,
+      memory: 2.6 * 1073741824,
+      memoryPercent: 8.1,
+      gpu: 4.2,
+      runTime: 11200,
+    },
+    {
+      pid: 1204,
+      name: "rustc",
+      rawName: "rustc.exe",
+      processCount: 2,
+      cpu: 6.2,
+      memory: 1.1 * 1073741824,
+      memoryPercent: 3.4,
+      gpu: 0,
+      runTime: 48,
+    },
+  ],
+  topMemory: [
+    {
+      pid: 4120,
+      name: "Google Chrome",
+      rawName: "chrome.exe",
+      processCount: 16,
+      cpu: 18.4,
+      memory: 4.2 * 1073741824,
+      memoryPercent: 13.1,
+      gpu: 12.0,
+      runTime: 9420,
+    },
+    {
+      pid: 8832,
+      name: "Code",
+      rawName: "Code.exe",
+      processCount: 9,
+      cpu: 9.6,
+      memory: 2.6 * 1073741824,
+      memoryPercent: 8.1,
+      gpu: 4.2,
+      runTime: 11200,
+    },
+    {
+      pid: 5510,
+      name: "Discord",
+      rawName: "Discord.exe",
+      processCount: 6,
+      cpu: 2.1,
+      memory: 920 * 1048576,
+      memoryPercent: 2.8,
+      gpu: 1.5,
+      runTime: 18600,
+    },
+  ],
+  topGpu: [],
+  topCpuProcesses: [],
+  topMemoryProcesses: [],
+  topGpuProcesses: [],
 };
 
 const PILL_PREVIEW_DATE = new Date(2026, 11, 23, 20, 3);
@@ -195,7 +286,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
       "Themes, background image, ambient light animations, app opacity, border radius, typography, and interface zoom.",
     icon: Palette,
     scope:
-      "Theme, view & font size sync with GitHub; backdrop, opacity, border radius & zoom stay local.",
+      "Theme, editor, typography, border radius, opacity, zoom & backdrop settings sync with GitHub (per OS for desktop preferences). Background image file stays local.",
   },
   {
     id: "toolbar",
@@ -221,16 +312,17 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     description:
       "View live system stats in a floating pill. Drag to move it, double-click to open Luremo, or right-click for quick actions.",
     icon: Activity,
-    scope: "Saved on this device.",
+    scope: "Synced with GitHub separately for Windows, macOS, and Linux (monitor coordinates stay local).",
   },
   {
     id: "workspace",
     label: "Workspace & OS",
     title: "Workspace & OS Integration",
     description:
-      "Manage your local Markdown vault, default code editor, PC startup behavior, and what happens when closing the window.",
+      "Manage your local Markdown vault, default code editor, PC startup behavior, note tab restore, and what happens when closing the window.",
     icon: Laptop,
-    scope: "Vault path, code IDEs, startup & close behavior stay on this device.",
+    scope:
+      "Restore note tabs syncs with GitHub; vault path, code IDEs, startup & close behavior stay on this device.",
   },
   {
     id: "sync",
@@ -646,8 +738,8 @@ export function SettingsPanel({
                   <div className="settings-row-info">
                     <div className="settings-row-title">Border Radius</div>
                     <div className="settings-row-desc">
-                      Preset corner rounding for cards, inputs, panels, and dialogs across the app.
-                      Desktop Pill keeps its own shape preset.
+                      Preset corner rounding for the whole window frame as well as cards, inputs,
+                      panels, and dialogs. Desktop Pill keeps its own shape preset.
                     </div>
                   </div>
                   <div className="opacity-controls">
@@ -1067,7 +1159,6 @@ export function SettingsPanel({
                       data-pill-orientation={pillConfig.orientation}
                       data-pill-size={pillConfig.size}
                       data-pill-font={pillConfig.fontStyle}
-                      data-pill-glass={pillConfig.glassEffect}
                       data-pill-anim-speed={pillConfig.animationSpeed}
                       style={pillStageStyleVars(pillConfig, PILL_PREVIEW_STATS)}
                     >
@@ -1104,7 +1195,6 @@ export function SettingsPanel({
                       {PILL_ORIENTATIONS.find((o) => o.id === pillConfig.orientation)?.label} ·{" "}
                       {PILL_SHAPES.find((s) => s.id === pillConfig.shape)?.label} ·{" "}
                       {PILL_STYLE_PRESETS.find((p) => p.id === pillConfig.style)?.label} ·{" "}
-                      {PILL_GLASS_EFFECTS.find((g) => g.id === pillConfig.glassEffect)?.label} ·{" "}
                       {PILL_ANIMATIONS.find((a) => a.id === pillConfig.animation)?.label}
                     </span>
                   </div>
@@ -1308,16 +1398,16 @@ export function SettingsPanel({
 
                 <div className="settings-row settings-row-stacked">
                   <div className="settings-row-info">
-                    <div className="settings-row-title">Pill Style Preset</div>
+                    <div className="settings-row-title">UI Design</div>
                     <div className="settings-row-desc">
-                      Pick from 16 presets for the pill and its hover quick-info panel. Styles with
-                      a sparkle icon pair beautifully with animations.
+                      Choose between Obsidian Instrument, Liquid Glass, and Adaptive Minimal for the
+                      floating pill and its Bento hover panel.
                     </div>
                   </div>
                   <div
                     className="pill-preset-grid"
                     role="radiogroup"
-                    aria-label="Desktop pill style preset"
+                    aria-label="Desktop pill UI design"
                   >
                     {PILL_STYLE_PRESETS.map((preset) => {
                       const active = pillConfig.style === preset.id;
@@ -1332,7 +1422,7 @@ export function SettingsPanel({
                           onClick={() => void onUpdatePillConfig({ style: preset.id })}
                         >
                           <span
-                            className={`pill-preset-swatch ${preset.recommendedAnimation ? "is-animated" : ""}`}
+                            className="pill-preset-swatch"
                             style={{
                               background: preset.swatchBg,
                               borderColor: preset.swatchBorder,
@@ -1340,98 +1430,19 @@ export function SettingsPanel({
                             }}
                             aria-hidden="true"
                           >
-                            <span className="pill-preset-time">20:03</span>
                             <span
                               className="pill-preset-dot"
                               style={{ background: preset.swatchAccent }}
                             />
-                            <span className="pill-preset-stat">25%</span>
+                            <span className="pill-preset-time">14:32</span>
+                            <span className="pill-preset-stat">24%</span>
                           </span>
-                          <span className="pill-preset-label">
-                            {preset.label}
-                            {preset.recommendedAnimation && (
-                              <Sparkles
-                                size={10}
-                                aria-label="Pairs with animation"
-                                style={{ marginLeft: 4, opacity: 0.75 }}
-                              />
-                            )}
-                          </span>
+                          <span className="pill-preset-label">{preset.label}</span>
+                          <span className="pill-preset-desc">{preset.description}</span>
                         </button>
                       );
                     })}
                   </div>
-                </div>
-
-                <div className="settings-row settings-row-stacked">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">Glassmorphic Effect</div>
-                    <div className="settings-row-desc">
-                      Layer a translucent glass surface with smooth specular sheen and rim lighting
-                      across the pill and its panel. Works with any pill style preset.
-                    </div>
-                  </div>
-                  <div
-                    className="pill-glass-grid"
-                    role="radiogroup"
-                    aria-label="Desktop pill glassmorphic effect"
-                  >
-                    {PILL_GLASS_EFFECTS.map((effect) => {
-                      const active = pillConfig.glassEffect === effect.id;
-                      return (
-                        <button
-                          key={effect.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          title={effect.description}
-                          className={`pill-glass-card ${active ? "is-active" : ""}`}
-                          onClick={() => void onUpdatePillConfig({ glassEffect: effect.id })}
-                        >
-                          <span
-                            className={`pill-glass-preview is-${effect.id}`}
-                            aria-hidden="true"
-                          >
-                            <span
-                              className="pill-glass-chip"
-                              style={{
-                                background: effect.swatchBg,
-                                borderColor: effect.swatchBorder,
-                                boxShadow: `inset 0 1px 0 ${effect.swatchHighlight}`,
-                                backdropFilter: effect.swatchFilter,
-                                WebkitBackdropFilter: effect.swatchFilter,
-                                color: effect.swatchInk,
-                              }}
-                            >
-                              Glass
-                            </span>
-                          </span>
-                          <span className="pill-glass-label">{effect.label}</span>
-                          <span className="pill-glass-desc">{effect.description}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="settings-row">
-                  <div className="settings-row-info">
-                    <div className="settings-row-title">
-                      Surface Opacity ({pillConfig.opacity}%)
-                    </div>
-                    <div className="settings-row-desc">
-                      Dial backdrop translucency while keeping numbers and icons razor sharp.
-                    </div>
-                  </div>
-                  <input
-                    type="range"
-                    aria-label="Pill surface opacity"
-                    min={PILL_MIN_OPACITY}
-                    max={PILL_MAX_OPACITY}
-                    step={5}
-                    value={pillConfig.opacity}
-                    onChange={(e) => void onUpdatePillConfig({ opacity: Number(e.target.value) })}
-                  />
                 </div>
 
                 <div className="settings-row">
@@ -1622,6 +1633,26 @@ export function SettingsPanel({
                   </button>
                 </div>
 
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Top CPU & Memory apps</div>
+                    <div className="settings-row-desc">
+                      Show the top 3 CPU and top 3 memory consumption stacks inside the System
+                      monitor hover panel.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={pillConfig.showTopApps}
+                    aria-label="Show top 3 CPU and memory apps in desktop hover panel"
+                    className={`aui-switch ${pillConfig.showTopApps ? "is-on" : ""}`}
+                    onClick={() =>
+                      void onUpdatePillConfig({ showTopApps: !pillConfig.showTopApps })
+                    }
+                  />
+                </div>
+
                 {(() => {
                   const enabledSections = normalizePillPanelSections(pillConfig.panelSections);
                   const disabledSections = PILL_PANEL_SECTIONS.filter(
@@ -1733,7 +1764,7 @@ export function SettingsPanel({
 
                       <div className="pill-carousel-preview-col">
                         <div className="pill-carousel-settings-label">
-                          Interactive preview (try scrolling or clicking arrows)
+                          Interactive preview (try scrolling or clicking the icon rail)
                         </div>
                         <div
                           className="pill-stage is-preview"
@@ -1741,7 +1772,6 @@ export function SettingsPanel({
                           data-pill-orientation={pillConfig.orientation}
                           data-pill-size={pillConfig.size}
                           data-pill-font={pillConfig.fontStyle}
-                          data-pill-glass={pillConfig.glassEffect}
                           data-pill-anim-speed={pillConfig.animationSpeed}
                           style={pillStageStyleVars(pillConfig, PILL_PREVIEW_STATS)}
                         >
@@ -1749,6 +1779,8 @@ export function SettingsPanel({
                             isPreview
                             config={pillConfig}
                             stats={PILL_PREVIEW_STATS}
+                            processes={PILL_PREVIEW_PROCESSES}
+                            onToggleTopApps={(show) => void onUpdatePillConfig({ showTopApps: show })}
                             usage={AI_USAGE_ENABLED ? PILL_PREVIEW_USAGE : null}
                             snapshot={PILL_PREVIEW_SNAPSHOT}
                             media={PILL_PREVIEW_MEDIA}
@@ -2007,6 +2039,28 @@ export function SettingsPanel({
                       </button>
                     )}
                   </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Restore Open Note Tabs</div>
+                    <div className="settings-row-desc">
+                      Reopen the note tabs you left open the next time you launch Luremo. This
+                      on/off setting syncs with GitHub; open tab lists stay on this device.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={resolveRestoreNoteTabs(settings)}
+                    aria-label="Restore open note tabs on launch"
+                    className={`aui-switch ${resolveRestoreNoteTabs(settings) ? "is-on" : ""}`}
+                    onClick={() =>
+                      void onUpdateSettings({
+                        restoreNoteTabs: !resolveRestoreNoteTabs(settings),
+                      })
+                    }
+                  />
                 </div>
 
                 <div className="settings-row">

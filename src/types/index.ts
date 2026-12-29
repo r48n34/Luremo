@@ -66,6 +66,22 @@ export interface NoteDocument {
   modifiedAt: string;
 }
 
+export interface NoteDraftEvent {
+  path: string;
+  name: string;
+  content: string;
+  baseVersion: string;
+  dirty: boolean;
+  rev: number;
+  sourceWindow: string;
+}
+
+export interface NoteUpdatedEvent {
+  doc: NoteDocument;
+  rev: number;
+  sourceWindow: string;
+}
+
 export interface NoteSearchRequest {
   query: string;
   matchCase?: boolean;
@@ -104,6 +120,7 @@ export interface AppSettings {
   vaultPath: string | null;
   minimizeToTray: boolean;
   closeBehavior?: CloseBehavior;
+  restoreNoteTabs?: boolean;
   autoSyncOnStart: boolean;
   autoSyncIntervalSecs: number;
   syncConflictStrategy?: SyncConflictStrategy;
@@ -222,11 +239,55 @@ export interface GitCommitInfo {
   htmlUrl: string;
 }
 
+export interface BackdropPreferences {
+  imageEnabled: boolean;
+  imageFit: "cover" | "contain" | "tile";
+  imageOpacity: number;
+  imageBlur: number;
+  animation:
+    | "none"
+    | "aurora"
+    | "ambient-glow"
+    | "light-beams"
+    | "starlight"
+    | "mesh-wave"
+    | "spotlight"
+    | "horizon-pulse"
+    | "nebula-swirl"
+    | "water-caustics"
+    | "corner-wash"
+    | "grid-shimmer"
+    | "fireflies"
+    | "prism-arc"
+    | "sunset-curtain";
+  animationSpeed: "slow" | "normal" | "fast";
+  animationIntensity: number;
+}
+
+export interface LookPreferences {
+  font: "Default" | "Mono" | "Book" | "System" | "Modern";
+  leading: number;
+  width: number;
+  density: "compact" | "normal";
+  radius: "sharp" | "subtle" | "default" | "rounded";
+}
+
+export interface DesktopPreferences {
+  pill?: PillConfig;
+  opacity?: number;
+  backdrop?: BackdropPreferences;
+  look?: LookPreferences;
+  zoom?: number;
+}
+
 export interface CommitSettingsPreview {
   sha: string;
   hasSettings: boolean;
   settingsJson: string | null;
   settings: AppSettings | null;
+  hasDesktopPreferences?: boolean;
+  desktopPreferencesJson?: string | null;
+  desktopPreferences?: DesktopPreferences | null;
   noteCount: number;
 }
 
@@ -246,23 +307,7 @@ export interface ToastMessage {
   text: string;
 }
 
-export type PillStyle =
-  | "cosmic"
-  | "dark"
-  | "light"
-  | "sky"
-  | "ocean"
-  | "sunset"
-  | "forest"
-  | "aurora"
-  | "cyberpunk"
-  | "sakura"
-  | "glass"
-  | "terminal"
-  | "ember"
-  | "lavender"
-  | "minimal"
-  | "theme";
+export type PillStyle = "obsidian" | "liquid-glass" | "adaptive-minimal";
 export type PillShape = "capsule" | "rounded" | "squircle" | "sharp" | "chamfer" | "split";
 export type PillOrientation = "horizontal" | "vertical";
 export type PillDockPreset =
@@ -287,7 +332,6 @@ export type PillAnimation =
 export type PillAnimationSpeed = "slow" | "normal" | "fast";
 export type PillBorderStyle = "subtle" | "glow" | "accent" | "none";
 export type PillFontStyle = "sans" | "mono" | "display";
-export type PillGlassEffect = "none" | "frosted" | "liquid" | "clear" | "tinted" | "smoked";
 export type PillPanelSectionId =
   | "monitor"
   | "media"
@@ -346,10 +390,10 @@ export interface PillConfig {
   animationSpeed: PillAnimationSpeed;
   borderStyle: PillBorderStyle;
   fontStyle: PillFontStyle;
-  glassEffect: PillGlassEffect;
   opacity: number;
   showDividers: boolean;
   showMiniBars: boolean;
+  showTopApps: boolean;
   panelSections: PillPanelSectionId[];
   locked: boolean;
   x: number | null;

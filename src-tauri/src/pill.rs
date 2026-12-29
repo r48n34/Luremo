@@ -27,6 +27,7 @@ const MAX_PILL_HEIGHT: f64 = 760.0;
 struct PillLoopFlags {
     enabled: bool,
     needs_stats: bool,
+    needs_top_apps: bool,
     needs_media: bool,
 }
 
@@ -35,6 +36,7 @@ impl PillLoopFlags {
         Self {
             enabled: config.enabled,
             needs_stats: needs_stats(config),
+            needs_top_apps: needs_top_apps(config),
             needs_media: needs_media(config),
         }
     }
@@ -46,6 +48,7 @@ pub struct PillRuntime {
     panel_watch_gen: AtomicU64,
     move_seq: AtomicU64,
     opening: AtomicBool,
+    panel_visible: AtomicBool,
     wake_loops: Arc<Notify>,
     loop_flags: Mutex<PillLoopFlags>,
     usage_summary: Mutex<Option<PillAiUsageSummary>>,
@@ -117,9 +120,21 @@ impl PillRuntime {
             .unwrap_or_default()
     }
 
+    pub fn set_panel_visible(&self, visible: bool) {
+        let prev = self.panel_visible.swap(visible, Ordering::SeqCst);
+        if prev != visible {
+            self.wake_loops.notify_waiters();
+        }
+    }
+
+    pub fn is_panel_visible(&self) -> bool {
+        self.panel_visible.load(Ordering::SeqCst)
+    }
+
     pub fn stop_all(&self) {
         self.loop_gen.fetch_add(1, Ordering::SeqCst);
         self.panel_watch_gen.fetch_add(1, Ordering::SeqCst);
+        self.panel_visible.store(false, Ordering::SeqCst);
         self.wake_loops.notify_waiters();
     }
 }
@@ -127,6 +142,14 @@ impl PillRuntime {
 fn needs_media(config: &PillConfig) -> bool {
     config.enabled
         && (config.items.media || config.panel_sections.contains(&PillPanelSectionId::Media))
+}
+
+fn needs_top_apps(config: &PillConfig) -> bool {
+    config.enabled
+        && config.show_top_apps
+        && config
+            .panel_sections
+            .contains(&PillPanelSectionId::Monitor)
 }
 
 pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
@@ -277,6 +300,56 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {}
                 _ = wake_for_stats.notified() => {}
             }
+        }
+    });
+
+    let app_for_procs = app.clone();
+    let wake_for_procs = Arc::clone(&wake);
+    tauri::async_runtime::spawn(async move {
+        let mut primed = false;
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(550)) => {}
+            _ = wake_for_procs.notified() => {}
+        }
+        loop {
+            let rt = app_for_procs.state::<PillRuntime>();
+            if rt.loop_gen.load(Ordering::SeqCst) != gen {
+                break;
+            }
+            if app_for_procs.get_webview_window(PILL_LABEL).is_none() {
+                break;
+            }
+            let flags = rt.loop_flags();
+            if flags.enabled && flags.needs_top_apps {
+                let should_sample = !primed || rt.is_panel_visible();
+                if should_sample {
+                    let monitor = app_for_procs.state::<Monitor>().inner().clone();
+                    let sampled = tauri::async_runtime::spawn_blocking(move || {
+                        monitor.sample_processes(false).ok()
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    let mut delay = Duration::from_secs(2);
+                    if let Some(snapshot) = sampled {
+                        if snapshot.warming_up && rt.is_panel_visible() {
+                            delay = Duration::from_millis(600);
+                        }
+                        let _ = app_for_procs.emit_to(PILL_LABEL, "pill-processes", &snapshot);
+                        primed = true;
+                    }
+                    if rt.is_panel_visible() {
+                        tokio::select! {
+                            _ = tokio::time::sleep(delay) => {}
+                            _ = wake_for_procs.notified() => {}
+                        }
+                    } else {
+                        wake_for_procs.notified().await;
+                    }
+                    continue;
+                }
+            }
+            wake_for_procs.notified().await;
         }
     });
 
@@ -784,6 +857,39 @@ pub async fn save_pill_config(
     }
 
     apply_pill_config(&app, &saved)?;
+    let _ = app.emit("pill-config-updated", &saved);
+
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn set_pill_show_top_apps(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    show_top_apps: bool,
+) -> Result<PillConfig, String> {
+    crate::require_main_or_pill_window(&window)?;
+    let storage = state.storage.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        storage
+            .update_pill_config(|cfg| {
+                if cfg.show_top_apps == show_top_apps {
+                    return false;
+                }
+                cfg.show_top_apps = show_top_apps;
+                true
+            })
+            .map_err(|e| e.to_string())?
+            .unwrap_or_else(|| storage.get_pill_config().unwrap_or_default());
+        Ok::<_, String>(storage.get_pill_config().map_err(|e| e.to_string())?)
+    })
+    .await
+    .map_err(|_| "Failed updating pill top apps setting".to_string())??;
+
+    let runtime = app.state::<PillRuntime>();
+    runtime.set_loop_flags(&saved);
+    runtime.wake_loops.notify_waiters();
     let _ = app.emit("pill-config-updated", &saved);
 
     Ok(saved)

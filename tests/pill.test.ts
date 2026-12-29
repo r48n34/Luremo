@@ -9,6 +9,7 @@ import {
   defaultPillConfig,
   formatMediaRemaining,
   formatMediaTime,
+  formatPillCompactBytes,
   formatPillDate,
   formatPillGiB,
   formatPillSpeed,
@@ -24,7 +25,6 @@ import {
   normalizePillConfig,
   normalizePillDock,
   normalizePillFontStyle,
-  normalizePillGlassEffect,
   normalizePillItemOrder,
   normalizePillOrientation,
   normalizePillPanelSections,
@@ -37,7 +37,6 @@ import {
   PILL_BORDER_STYLES,
   PILL_DOCK_PRESETS,
   PILL_FONT_STYLES,
-  PILL_GLASS_EFFECTS,
   PILL_ITEMS,
   PILL_ORDER_PRESETS,
   PILL_ORIENTATIONS,
@@ -47,6 +46,7 @@ import {
   PILL_STYLE_PRESETS,
   reorderPillItems,
   togglePillPanelSection,
+  topAppBarWidth,
 } from "../src/lib/pill";
 
 test("pill config defaults without visualizer and normalizes legacy configs safely", () => {
@@ -62,6 +62,18 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   expect(defaults.items.uptime).toBe(false);
   expect(defaults.items.aiUsage).toBe(false);
   expect(defaults.items.media).toBe(false);
+  expect(defaults.showTopApps).toBe(true);
+  expect(normalizePillConfig({ showTopApps: false }).showTopApps).toBe(false);
+  expect(normalizePillConfig({ showTopApps: "invalid" }).showTopApps).toBe(true);
+  expect(formatPillCompactBytes(0)).toBe("0B");
+  expect(formatPillCompactBytes(512 * 1024)).toBe("512K");
+  expect(formatPillCompactBytes(640 * 1048576)).toBe("640M");
+  expect(formatPillCompactBytes(4.2 * 1073741824)).toBe("4.2G");
+  expect(formatPillCompactBytes(12.4 * 1073741824)).toBe("12G");
+  expect(topAppBarWidth(0, 100)).toBe(0);
+  expect(topAppBarWidth(1, 100)).toBe(4);
+  expect(topAppBarWidth(25, 50)).toBe(50);
+  expect(topAppBarWidth(90, 50)).toBe(100);
   expect(defaults.itemOrder).toEqual([...DEFAULT_PILL_ITEM_ORDER]);
   expect(PILL_ITEMS.length).toBe(AI_USAGE_ENABLED ? 10 : 9);
   expect("visualizer" in defaults.items).toBe(false);
@@ -79,7 +91,7 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   });
   expect(partial.enabled).toBe(true);
   expect(partial.use24Hour).toBe(false);
-  expect(partial.style).toBe("theme");
+  expect(partial.style).toBe("adaptive-minimal");
   expect(partial.x).toBe(1025);
   expect(partial.y).toBeNull();
   expect(partial.items.storage).toBe(true);
@@ -89,12 +101,15 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
   expect(partial.itemOrder.slice(0, 2)).toEqual(["media", "clock"]);
   expect(partial.itemOrder.length).toBe(DEFAULT_PILL_ITEM_ORDER.length);
 
-  expect(PILL_STYLE_PRESETS.length).toBe(16);
+  expect(PILL_STYLE_PRESETS.length).toBe(3);
   for (const preset of PILL_STYLE_PRESETS) {
     expect(normalizePillStyle(preset.id)).toBe(preset.id);
     expect(normalizePillConfig({ style: preset.id }).style).toBe(preset.id);
   }
-  expect(normalizePillStyle("nonexistent")).toBe("cosmic");
+  expect(normalizePillStyle("glass")).toBe("liquid-glass");
+  expect(normalizePillStyle("minimal")).toBe("adaptive-minimal");
+  expect(normalizePillStyle("cosmic")).toBe("obsidian");
+  expect(normalizePillStyle("nonexistent")).toBe("obsidian");
 
   for (const shape of PILL_SHAPES) {
     expect(normalizePillShape(shape.id)).toBe(shape.id);
@@ -135,15 +150,6 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
     expect(normalizePillFontStyle(font.id)).toBe(font.id);
   }
   expect(normalizePillFontStyle("comic")).toBe("sans");
-
-  expect(defaults.glassEffect).toBe("none");
-  expect(PILL_GLASS_EFFECTS.length).toBe(6);
-  for (const glass of PILL_GLASS_EFFECTS) {
-    expect(normalizePillGlassEffect(glass.id)).toBe(glass.id);
-    expect(normalizePillConfig({ glassEffect: glass.id }).glassEffect).toBe(glass.id);
-  }
-  expect(normalizePillGlassEffect("mirror")).toBe("none");
-  expect(normalizePillConfig({ glassEffect: "liquid" }).glassEffect).toBe("liquid");
 
   expect(clampPillOpacity(20)).toBe(55);
   expect(clampPillOpacity(140)).toBe(100);

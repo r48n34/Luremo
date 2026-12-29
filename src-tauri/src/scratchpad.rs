@@ -78,6 +78,7 @@ pub fn toggle_window_inner(app: &AppHandle) -> Result<bool, String> {
     .inner_size(560.0, 420.0)
     .min_inner_size(360.0, 240.0)
     .resizable(true)
+    .transparent(true)
     .decorations(false)
     .always_on_top(true)
     .center()

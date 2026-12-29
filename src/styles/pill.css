@@ -1,6 +1,9 @@
 /* ==========================================================================
-   Floating Desktop PC Info Pill Window & Shared Live Preview Styles
-   Preset theme variables power the capsule, split chips, preview, and panel
+   Luremo Desktop Pill & 340×340 Quick Panel — 2026 Redesign
+   3 Curated UI Designs:
+     1. obsidian         — Obsidian Instrument (matte charcoal, Bento precision)
+     2. liquid-glass     — Liquid Glass (spatial frosted translucency & specular rim)
+     3. adaptive-minimal — Adaptive Minimal (theme-adaptive porcelain / obsidian)
    ========================================================================== */
 
 html.is-pill-window,
@@ -31,43 +34,56 @@ html.is-pill-window .pill-stage {
   --pill-opacity: 1;
   --pill-load: 0.2;
   --pill-anim-scale: 1;
-  --pill-accent-glow: rgba(94, 234, 212, 0.45);
-  --pill-beam-1: #5eead4;
-  --pill-beam-2: #818cf8;
-  --pill-aurora-1: rgba(99, 102, 241, 0.5);
-  --pill-aurora-2: rgba(45, 212, 191, 0.42);
-  --pill-aurora-3: rgba(168, 85, 247, 0.44);
-  --pill-bg:
-    radial-gradient(circle at 12% 35%, rgba(129, 140, 248, 0.45) 0 1.4px, transparent 2px),
-    radial-gradient(circle at 22% 72%, rgba(96, 165, 250, 0.4) 0 1.6px, transparent 2.4px),
-    radial-gradient(circle at 38% 22%, rgba(167, 139, 250, 0.45) 0 1.5px, transparent 2.2px),
-    radial-gradient(circle at 51% 78%, rgba(139, 92, 246, 0.55) 0 3px, transparent 8px),
-    radial-gradient(circle at 67% 32%, rgba(129, 140, 248, 0.45) 0 1.8px, transparent 4px),
-    radial-gradient(circle at 80% 70%, rgba(147, 197, 253, 0.35) 0 1.6px, transparent 3px),
-    radial-gradient(circle at 90% 34%, rgba(167, 139, 250, 0.35) 0 2px, transparent 6px),
-    linear-gradient(105deg, #070a14 0%, #141436 42%, #1d1b4b 66%, #0c1022 100%);
-  --pill-panel-bg: linear-gradient(160deg, #0d1024 0%, #171538 100%);
-  --pill-border: rgba(255, 255, 255, 0.16);
-  --pill-inset-bg: rgba(255, 255, 255, 0.06);
-  --pill-inset-hover: rgba(255, 255, 255, 0.12);
-  --pill-divider: rgba(255, 255, 255, 0.14);
-  --pill-ink: #f8fafc;
-  --pill-muted: rgba(226, 232, 240, 0.72);
-  --pill-highlight: rgba(255, 255, 255, 0.14);
-  --pill-cpu: #5eead4;
-  --pill-gpu: #c4b5fd;
-  --pill-ram: #fbbf24;
-  --pill-up: #93c5fd;
-  --pill-down: #60a5fa;
-  --pill-disk: #a5b4fc;
-  --pill-uptime: #86efac;
-  --pill-ai: #f9a8d4;
-  --pill-bar: rgba(255, 255, 255, 0.92);
-  --pill-meter-track: rgba(255, 255, 255, 0.14);
-  --pill-error: #fca5a5;
-  --pill-ok: #4ade80;
-  --pill-warn: #fbbf24;
+
+  /* Default Design A: Obsidian Instrument */
+  --pill-bg: linear-gradient(180deg, rgba(24, 24, 29, 0.97) 0%, rgba(16, 16, 20, 0.98) 100%);
+  --pill-panel-bg: rgba(18, 18, 22, 0.97);
+  --pill-backdrop-filter: blur(18px);
+  --pill-border: rgba(255, 255, 255, 0.095);
+  --pill-border-outer: rgba(0, 0, 0, 0.55);
+  --pill-card-bg: rgba(255, 255, 255, 0.038);
+  --pill-card-hover: rgba(255, 255, 255, 0.068);
+  --pill-inset-bg: rgba(255, 255, 255, 0.045);
+  --pill-inset-hover: rgba(255, 255, 255, 0.09);
+  --pill-divider: rgba(255, 255, 255, 0.08);
+  --pill-highlight: rgba(255, 255, 255, 0.12);
+  --pill-ink: #f4f4f6;
+  --pill-muted: rgba(244, 244, 246, 0.52);
+  --pill-faint: rgba(244, 244, 246, 0.3);
+  --pill-rail-bg: rgba(255, 255, 255, 0.04);
+  --pill-rail-active: rgba(255, 255, 255, 0.11);
+  --pill-primary-btn-bg: #f4f4f6;
+  --pill-primary-btn-ink: #111114;
+
+  /* Restrained monochrome + semantic state tokens */
+  --pill-cpu: #e4e4e7;
+  --pill-gpu: #d4d4d8;
+  --pill-ram: #e4e4e7;
+  --pill-up: #a1a1aa;
+  --pill-down: #e4e4e7;
+  --pill-disk: #d4d4d8;
+  --pill-uptime: #a1a1aa;
+  --pill-ai: #e4e4e7;
+  --pill-bar: rgba(244, 244, 246, 0.84);
+  --pill-meter-track: rgba(255, 255, 255, 0.085);
+  --pill-error: #f87171;
+  --pill-ok: #34d399;
+  --pill-warn: #f59e0b;
   --pill-crit: #f87171;
+
+  /* Geometry & shadows */
+  --pill-panel-radius: 18px;
+  --pill-card-radius: 11px;
+  --pill-shadow-panel: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --pill-shadow-bar: 0 8px 24px rgba(0, 0, 0, 0.38), 0 2px 6px rgba(0, 0, 0, 0.24);
+
+  /* Animation accent tokens */
+  --pill-accent-glow: rgba(148, 163, 184, 0.32);
+  --pill-beam-1: rgba(244, 244, 246, 0.9);
+  --pill-beam-2: rgba(96, 165, 250, 0.72);
+  --pill-aurora-1: rgba(96, 165, 250, 0.24);
+  --pill-aurora-2: rgba(148, 163, 184, 0.18);
+  --pill-aurora-3: rgba(99, 102, 241, 0.2);
 }
 
 .pill-stage.is-preview {
@@ -76,387 +92,109 @@ html.is-pill-window .pill-stage {
   justify-content: center;
 }
 
-/* ---- 16 Color & Material Presets ---- */
-.pill-stage[data-pill-style="dark"] {
-  --pill-bg: linear-gradient(180deg, #1d2028 0%, #101217 100%);
-  --pill-panel-bg: #12141a;
-  --pill-border: rgba(255, 255, 255, 0.13);
-  --pill-ink: #f3f4f6;
-  --pill-muted: #9ca3af;
-  --pill-cpu: #38bdf8;
-  --pill-gpu: #a78bfa;
-  --pill-ram: #fbbf24;
-  --pill-up: #7dd3fc;
-  --pill-down: #60a5fa;
-  --pill-bar: #38bdf8;
-  --pill-accent-glow: rgba(56, 189, 248, 0.42);
-  --pill-beam-1: #38bdf8;
-  --pill-beam-2: #a78bfa;
-  --pill-aurora-1: rgba(56, 189, 248, 0.25);
-  --pill-aurora-2: rgba(129, 140, 248, 0.22);
-  --pill-aurora-3: rgba(15, 23, 42, 0.15);
-}
-
-.pill-stage[data-pill-style="light"] {
-  --pill-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(235, 241, 248, 0.98) 100%);
-  --pill-panel-bg: #fcfdff;
-  --pill-border: rgba(15, 23, 42, 0.15);
-  --pill-inset-bg: rgba(15, 23, 42, 0.05);
-  --pill-inset-hover: rgba(15, 23, 42, 0.1);
-  --pill-divider: rgba(15, 23, 42, 0.12);
-  --pill-ink: #0f172a;
-  --pill-muted: #475569;
-  --pill-highlight: rgba(255, 255, 255, 0.85);
-  --pill-cpu: #0d9488;
-  --pill-gpu: #7c3aed;
-  --pill-ram: #d97706;
-  --pill-up: #0284c7;
-  --pill-down: #2563eb;
-  --pill-disk: #4f46e5;
-  --pill-uptime: #16a34a;
-  --pill-ai: #db2777;
-  --pill-bar: #2563eb;
-  --pill-meter-track: rgba(15, 23, 42, 0.12);
-  --pill-error: #dc2626;
-  --pill-ok: #15803d;
-  --pill-warn: #b45309;
-  --pill-crit: #b91c1c;
-  --pill-accent-glow: rgba(37, 99, 235, 0.35);
-  --pill-beam-1: #2563eb;
-  --pill-beam-2: #06b6d4;
-  --pill-aurora-1: rgba(56, 189, 248, 0.24);
-  --pill-aurora-2: rgba(167, 139, 250, 0.2);
-  --pill-aurora-3: rgba(94, 234, 212, 0.22);
-}
-
-.pill-stage[data-pill-style="sky"] {
-  --pill-bg: linear-gradient(135deg, #0ea5e9 0%, #38bdf8 54%, #0284c7 100%);
-  --pill-panel-bg: linear-gradient(
-    160deg,
-    rgba(12, 132, 199, 0.96) 0%,
-    rgba(14, 165, 233, 0.95) 100%
-  );
-  --pill-border: rgba(255, 255, 255, 0.4);
-  --pill-inset-bg: rgba(255, 255, 255, 0.16);
-  --pill-inset-hover: rgba(255, 255, 255, 0.24);
-  --pill-divider: rgba(255, 255, 255, 0.28);
-  --pill-ink: #ffffff;
-  --pill-muted: rgba(240, 249, 255, 0.88);
-  --pill-highlight: rgba(255, 255, 255, 0.32);
-  --pill-cpu: #fef08a;
-  --pill-gpu: #e0f2fe;
-  --pill-ram: #fde68a;
-  --pill-up: #ecfeff;
-  --pill-down: #ffffff;
-  --pill-disk: #e0e7ff;
-  --pill-uptime: #bbf7d0;
-  --pill-ai: #fce7f3;
-  --pill-bar: #ffffff;
-  --pill-meter-track: rgba(255, 255, 255, 0.26);
-  --pill-ok: #ecfdf5;
-  --pill-warn: #fef9c3;
-  --pill-crit: #fee2e2;
-  --pill-accent-glow: rgba(125, 211, 252, 0.55);
-  --pill-beam-1: #ffffff;
-  --pill-beam-2: #fef08a;
-  --pill-aurora-1: rgba(255, 255, 255, 0.28);
-  --pill-aurora-2: rgba(186, 230, 253, 0.32);
-  --pill-aurora-3: rgba(56, 189, 248, 0.24);
-}
-
-.pill-stage[data-pill-style="ocean"] {
-  --pill-bg: linear-gradient(125deg, #071929 0%, #0c3550 58%, #0f4c6e 100%);
-  --pill-panel-bg: linear-gradient(160deg, #081c2e 0%, #0e3550 100%);
-  --pill-border: rgba(69, 184, 221, 0.38);
-  --pill-ink: #ecfeff;
-  --pill-muted: rgba(186, 230, 253, 0.8);
-  --pill-cpu: #67e8f9;
-  --pill-gpu: #7dd3fc;
-  --pill-ram: #fcd34d;
-  --pill-up: #a5f3fc;
-  --pill-down: #38bdf8;
-  --pill-disk: #60a5fa;
-  --pill-uptime: #5eead4;
-  --pill-bar: #67e8f9;
-  --pill-accent-glow: rgba(56, 189, 248, 0.45);
-  --pill-beam-1: #67e8f9;
-  --pill-beam-2: #0ea5e9;
-  --pill-aurora-1: rgba(14, 165, 233, 0.42);
-  --pill-aurora-2: rgba(45, 212, 191, 0.38);
-  --pill-aurora-3: rgba(3, 105, 161, 0.36);
-}
-
-.pill-stage[data-pill-style="sunset"] {
-  --pill-bg: linear-gradient(120deg, #2d142c 0%, #801336 52%, #c74b32 100%);
-  --pill-panel-bg: linear-gradient(160deg, #2d142c 0%, #801336 100%);
-  --pill-border: rgba(253, 186, 116, 0.38);
-  --pill-ink: #fff7ed;
-  --pill-muted: rgba(254, 215, 170, 0.82);
-  --pill-cpu: #fde047;
-  --pill-gpu: #f9a8d4;
-  --pill-ram: #fdba74;
-  --pill-up: #fecdd3;
-  --pill-down: #fde68a;
-  --pill-disk: #fca5a5;
-  --pill-uptime: #bbf7d0;
-  --pill-ai: #f5d0fe;
-  --pill-bar: #fde047;
-  --pill-meter-track: rgba(255, 255, 255, 0.18);
-  --pill-accent-glow: rgba(251, 146, 60, 0.48);
-  --pill-beam-1: #fde047;
-  --pill-beam-2: #f43f5e;
-  --pill-aurora-1: rgba(244, 63, 94, 0.44);
-  --pill-aurora-2: rgba(251, 146, 60, 0.42);
-  --pill-aurora-3: rgba(192, 38, 211, 0.35);
-}
-
-.pill-stage[data-pill-style="forest"] {
-  --pill-bg: linear-gradient(125deg, #091c16 0%, #11362a 58%, #184f3d 100%);
-  --pill-panel-bg: linear-gradient(160deg, #0a1d17 0%, #133a2d 100%);
-  --pill-border: rgba(99, 198, 155, 0.38);
-  --pill-ink: #ecfdf5;
-  --pill-muted: rgba(167, 243, 208, 0.8);
-  --pill-cpu: #6ee7b7;
-  --pill-gpu: #a7f3d0;
-  --pill-ram: #fcd34d;
-  --pill-up: #86efac;
-  --pill-down: #34d399;
-  --pill-disk: #99f6e4;
-  --pill-uptime: #bef264;
-  --pill-bar: #6ee7b7;
-  --pill-accent-glow: rgba(52, 211, 153, 0.42);
-  --pill-beam-1: #6ee7b7;
-  --pill-beam-2: #bef264;
-  --pill-aurora-1: rgba(16, 185, 129, 0.42);
-  --pill-aurora-2: rgba(132, 204, 22, 0.28);
-  --pill-aurora-3: rgba(20, 184, 166, 0.36);
-}
-
-.pill-stage[data-pill-style="aurora"] {
-  --pill-bg:
-    radial-gradient(circle at 18% 40%, rgba(45, 212, 191, 0.45) 0, transparent 48%),
-    radial-gradient(circle at 82% 55%, rgba(139, 92, 246, 0.5) 0, transparent 52%),
-    linear-gradient(120deg, #061821 0%, #0d4b4a 38%, #1e3a8a 72%, #3b0764 100%);
-  --pill-panel-bg: linear-gradient(155deg, #061a24 0%, #1e1b4b 100%);
-  --pill-border: rgba(94, 234, 212, 0.42);
-  --pill-ink: #ecfeff;
-  --pill-muted: rgba(207, 250, 254, 0.8);
-  --pill-cpu: #5eead4;
-  --pill-gpu: #c4b5fd;
-  --pill-ram: #fde047;
-  --pill-up: #67e8f9;
-  --pill-down: #34d399;
-  --pill-disk: #a78bfa;
-  --pill-uptime: #86efac;
-  --pill-ai: #f0abfc;
-  --pill-bar: #5eead4;
-  --pill-accent-glow: rgba(94, 234, 212, 0.5);
-  --pill-beam-1: #2dd4bf;
-  --pill-beam-2: #a855f7;
-  --pill-aurora-1: rgba(45, 212, 191, 0.56);
-  --pill-aurora-2: rgba(59, 130, 246, 0.48);
-  --pill-aurora-3: rgba(192, 132, 252, 0.52);
-}
-
-.pill-stage[data-pill-style="cyberpunk"] {
-  --pill-bg: linear-gradient(125deg, #090414 0%, #240736 48%, #0a1f3d 100%);
-  --pill-panel-bg: linear-gradient(155deg, #10061c 0%, #0a1830 100%);
-  --pill-border: rgba(244, 114, 182, 0.52);
-  --pill-divider: rgba(34, 211, 238, 0.28);
-  --pill-ink: #fdf4ff;
-  --pill-muted: rgba(245, 208, 254, 0.78);
-  --pill-cpu: #22d3ee;
-  --pill-gpu: #f472b6;
-  --pill-ram: #fde047;
-  --pill-up: #67e8f9;
-  --pill-down: #e879f9;
-  --pill-disk: #38bdf8;
-  --pill-uptime: #4ade80;
-  --pill-ai: #facc15;
-  --pill-bar: #22d3ee;
-  --pill-accent-glow: rgba(244, 114, 182, 0.55);
-  --pill-beam-1: #22d3ee;
-  --pill-beam-2: #f43f97;
-  --pill-aurora-1: rgba(236, 72, 153, 0.48);
-  --pill-aurora-2: rgba(34, 211, 238, 0.44);
-  --pill-aurora-3: rgba(168, 85, 247, 0.45);
-}
-
-.pill-stage[data-pill-style="sakura"] {
-  --pill-bg: linear-gradient(120deg, #271224 0%, #59203f 54%, #9d3b66 100%);
-  --pill-panel-bg: linear-gradient(155deg, #2a1024 0%, #5c203e 100%);
-  --pill-border: rgba(251, 207, 232, 0.44);
-  --pill-ink: #fff1f2;
-  --pill-muted: rgba(254, 205, 211, 0.84);
-  --pill-cpu: #fbcfe8;
-  --pill-gpu: #ddd6fe;
-  --pill-ram: #fde68a;
-  --pill-up: #fecdd3;
-  --pill-down: #f9a8d4;
-  --pill-disk: #e9d5ff;
-  --pill-uptime: #bbf7d0;
-  --pill-ai: #fef08a;
-  --pill-bar: #fbcfe8;
-  --pill-accent-glow: rgba(249, 168, 212, 0.48);
-  --pill-beam-1: #fbcfe8;
-  --pill-beam-2: #fb7185;
-  --pill-aurora-1: rgba(244, 114, 182, 0.42);
-  --pill-aurora-2: rgba(251, 207, 232, 0.3);
-  --pill-aurora-3: rgba(192, 132, 252, 0.34);
-}
-
-.pill-stage[data-pill-style="glass"] {
+/* ---- Design B: Liquid Glass (Spatial Frost & Specular Rim) ---- */
+.pill-stage[data-pill-style="liquid-glass"] {
   --pill-bg: linear-gradient(
-    135deg,
-    rgba(28, 34, 48, 0.68) 0%,
-    rgba(51, 65, 85, 0.56) 52%,
-    rgba(30, 41, 59, 0.66) 100%
+    155deg,
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0.08) 52%,
+    rgba(255, 255, 255, 0.13) 100%
   );
-  --pill-panel-bg: rgba(24, 30, 44, 0.92);
-  --pill-border: rgba(255, 255, 255, 0.34);
-  --pill-divider: rgba(255, 255, 255, 0.22);
-  --pill-highlight: rgba(255, 255, 255, 0.36);
-  --pill-ink: #f8fafc;
-  --pill-muted: rgba(226, 232, 240, 0.82);
-  --pill-cpu: #7dd3fc;
-  --pill-gpu: #c4b5fd;
-  --pill-ram: #fde68a;
-  --pill-up: #e0f2fe;
-  --pill-down: #bae6fd;
-  --pill-disk: #cbd5e1;
-  --pill-uptime: #bbf7d0;
-  --pill-ai: #f5d0fe;
-  --pill-bar: #f8fafc;
-  --pill-accent-glow: rgba(224, 242, 254, 0.42);
-  --pill-beam-1: rgba(255, 255, 255, 0.92);
-  --pill-beam-2: rgba(125, 211, 252, 0.72);
-  --pill-aurora-1: rgba(255, 255, 255, 0.22);
-  --pill-aurora-2: rgba(125, 211, 252, 0.24);
-  --pill-aurora-3: rgba(196, 181, 253, 0.22);
+  --pill-panel-bg: linear-gradient(
+    155deg,
+    rgba(28, 34, 48, 0.74) 0%,
+    rgba(18, 22, 34, 0.78) 56%,
+    rgba(24, 30, 44, 0.76) 100%
+  );
+  --pill-backdrop-filter: blur(26px) saturate(1.85);
+  --pill-border: rgba(255, 255, 255, 0.32);
+  --pill-border-outer: rgba(15, 23, 42, 0.28);
+  --pill-card-bg: rgba(255, 255, 255, 0.095);
+  --pill-card-hover: rgba(255, 255, 255, 0.16);
+  --pill-inset-bg: rgba(255, 255, 255, 0.1);
+  --pill-inset-hover: rgba(255, 255, 255, 0.18);
+  --pill-divider: rgba(255, 255, 255, 0.16);
+  --pill-highlight: rgba(255, 255, 255, 0.56);
+  --pill-ink: #ffffff;
+  --pill-muted: rgba(255, 255, 255, 0.68);
+  --pill-faint: rgba(255, 255, 255, 0.38);
+  --pill-rail-bg: rgba(255, 255, 255, 0.1);
+  --pill-rail-active: rgba(255, 255, 255, 0.26);
+  --pill-primary-btn-bg: rgba(255, 255, 255, 0.94);
+  --pill-primary-btn-ink: #0f172a;
+  --pill-bar: rgba(255, 255, 255, 0.92);
+  --pill-meter-track: rgba(255, 255, 255, 0.18);
+  --pill-ok: #6ee7b7;
+  --pill-warn: #fde047;
+  --pill-crit: #fca5a5;
+  --pill-panel-radius: 22px;
+  --pill-card-radius: 13px;
+  --pill-shadow-panel: 0 18px 42px rgba(2, 6, 23, 0.38), 0 4px 12px rgba(2, 6, 23, 0.22);
+  --pill-shadow-bar: 0 10px 28px rgba(2, 6, 23, 0.34), 0 2px 8px rgba(2, 6, 23, 0.2);
+  --pill-accent-glow: rgba(186, 230, 253, 0.45);
+  --pill-beam-1: rgba(255, 255, 255, 0.95);
+  --pill-beam-2: rgba(125, 211, 252, 0.78);
+  --pill-aurora-1: rgba(125, 211, 252, 0.3);
+  --pill-aurora-2: rgba(196, 181, 253, 0.26);
+  --pill-aurora-3: rgba(255, 255, 255, 0.18);
 }
 
-.pill-stage[data-pill-style="terminal"] {
-  --pill-bg: linear-gradient(180deg, #07120a 0%, #020804 100%);
-  --pill-panel-bg: #050e08;
-  --pill-border: rgba(74, 222, 128, 0.46);
-  --pill-divider: rgba(74, 222, 128, 0.26);
-  --pill-highlight: rgba(74, 222, 128, 0.16);
-  --pill-ink: #dcfce7;
-  --pill-muted: rgba(134, 239, 172, 0.72);
-  --pill-cpu: #4ade80;
-  --pill-gpu: #2dd4bf;
-  --pill-ram: #facc15;
-  --pill-up: #86efac;
-  --pill-down: #22c55e;
-  --pill-disk: #34d399;
-  --pill-uptime: #bef264;
-  --pill-ai: #6ee7b7;
-  --pill-bar: #4ade80;
-  --pill-accent-glow: rgba(34, 197, 94, 0.48);
-  --pill-beam-1: #4ade80;
-  --pill-beam-2: #14b8a6;
-  --pill-aurora-1: rgba(34, 197, 94, 0.34);
-  --pill-aurora-2: rgba(16, 185, 129, 0.26);
-  --pill-aurora-3: rgba(132, 204, 22, 0.22);
-}
-
-.pill-stage[data-pill-style="ember"] {
-  --pill-bg: linear-gradient(120deg, #160c0a 0%, #431407 52%, #8a2c12 100%);
-  --pill-panel-bg: linear-gradient(155deg, #1a0c08 0%, #431407 100%);
-  --pill-border: rgba(251, 146, 60, 0.44);
-  --pill-ink: #fff7ed;
-  --pill-muted: rgba(254, 215, 170, 0.78);
-  --pill-cpu: #fb923c;
-  --pill-gpu: #f87171;
-  --pill-ram: #fde047;
-  --pill-up: #fdba74;
-  --pill-down: #fbbf24;
-  --pill-disk: #fca5a5;
-  --pill-uptime: #fcd34d;
-  --pill-ai: #fed7aa;
-  --pill-bar: #fb923c;
-  --pill-accent-glow: rgba(249, 115, 22, 0.5);
-  --pill-beam-1: #fb923c;
-  --pill-beam-2: #ef4444;
-  --pill-aurora-1: rgba(249, 115, 22, 0.46);
-  --pill-aurora-2: rgba(239, 68, 68, 0.4);
-  --pill-aurora-3: rgba(250, 204, 21, 0.28);
-}
-
-.pill-stage[data-pill-style="lavender"] {
-  --pill-bg: linear-gradient(125deg, #1c1733 0%, #3730a3 54%, #6d28d9 100%);
-  --pill-panel-bg: linear-gradient(155deg, #1e183a 0%, #4c1d95 100%);
-  --pill-border: rgba(216, 180, 254, 0.44);
-  --pill-ink: #f5f3ff;
-  --pill-muted: rgba(221, 214, 254, 0.8);
-  --pill-cpu: #d8b4fe;
-  --pill-gpu: #a5b4fc;
-  --pill-ram: #fde68a;
-  --pill-up: #c4b5fd;
-  --pill-down: #93c5fd;
-  --pill-disk: #f0abfc;
-  --pill-uptime: #99f6e4;
-  --pill-ai: #fbcfe8;
-  --pill-bar: #e9d5ff;
-  --pill-accent-glow: rgba(192, 132, 252, 0.48);
-  --pill-beam-1: #d8b4fe;
-  --pill-beam-2: #818cf8;
-  --pill-aurora-1: rgba(167, 139, 250, 0.45);
-  --pill-aurora-2: rgba(129, 140, 248, 0.42);
-  --pill-aurora-3: rgba(232, 121, 249, 0.35);
-}
-
-.pill-stage[data-pill-style="minimal"] {
-  --pill-bg: linear-gradient(180deg, #21242b 0%, #171a20 100%);
-  --pill-panel-bg: #181b22;
-  --pill-border: rgba(226, 232, 240, 0.2);
-  --pill-divider: rgba(226, 232, 240, 0.14);
-  --pill-ink: #f1f5f9;
-  --pill-muted: #94a3b8;
-  --pill-cpu: #e2e8f0;
-  --pill-gpu: #cbd5e1;
-  --pill-ram: #e2e8f0;
-  --pill-up: #94a3b8;
-  --pill-down: #cbd5e1;
-  --pill-disk: #94a3b8;
-  --pill-uptime: #cbd5e1;
-  --pill-ai: #e2e8f0;
-  --pill-bar: #e2e8f0;
-  --pill-accent-glow: rgba(226, 232, 240, 0.28);
-  --pill-beam-1: #e2e8f0;
-  --pill-beam-2: #64748b;
-  --pill-aurora-1: rgba(148, 163, 184, 0.26);
-  --pill-aurora-2: rgba(226, 232, 240, 0.18);
-  --pill-aurora-3: rgba(100, 116, 139, 0.2);
-}
-
-.pill-stage[data-pill-style="theme"] {
+/* ---- Design C: Adaptive Minimal (Adapts to Light Porcelain & Dark Obsidian) ---- */
+.pill-stage[data-pill-style="adaptive-minimal"] {
   --pill-bg: var(--aui-surface);
   --pill-panel-bg: var(--aui-surface);
+  --pill-backdrop-filter: blur(20px) saturate(1.3);
   --pill-border: var(--aui-border-strong);
+  --pill-border-outer: rgba(0, 0, 0, 0.08);
+  --pill-card-bg: var(--aui-inset);
+  --pill-card-hover: var(--aui-active);
   --pill-inset-bg: var(--aui-inset);
   --pill-inset-hover: var(--aui-hover);
   --pill-divider: var(--aui-border);
+  --pill-highlight: rgba(255, 255, 255, 0.14);
   --pill-ink: var(--aui-ink);
   --pill-muted: var(--aui-ink-muted);
-  --pill-highlight: var(--aui-border-subtle);
-  --pill-cpu: var(--aui-accent);
+  --pill-faint: var(--aui-ink-faint);
+  --pill-rail-bg: var(--aui-inset);
+  --pill-rail-active: var(--aui-surface-elevated);
+  --pill-primary-btn-bg: var(--aui-ink);
+  --pill-primary-btn-ink: var(--aui-surface);
+  --pill-cpu: var(--aui-ink);
   --pill-gpu: var(--aui-ink-secondary);
-  --pill-ram: var(--aui-warning);
-  --pill-up: var(--aui-ink-secondary);
-  --pill-down: var(--aui-accent);
+  --pill-ram: var(--aui-ink);
+  --pill-up: var(--aui-ink-muted);
+  --pill-down: var(--aui-ink);
   --pill-disk: var(--aui-ink-secondary);
-  --pill-uptime: var(--aui-success);
+  --pill-uptime: var(--aui-ink-muted);
   --pill-ai: var(--aui-accent);
-  --pill-bar: var(--aui-accent);
+  --pill-bar: var(--aui-ink);
   --pill-meter-track: var(--aui-active);
   --pill-error: var(--aui-danger);
+  --pill-ok: var(--aui-success);
+  --pill-warn: var(--aui-warning);
+  --pill-crit: var(--aui-danger);
+  --pill-panel-radius: 20px;
+  --pill-card-radius: 12px;
+  --pill-shadow-panel: 0 14px 34px rgba(15, 23, 42, 0.16), 0 3px 10px rgba(15, 23, 42, 0.08);
+  --pill-shadow-bar: 0 8px 22px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
   --pill-accent-glow: var(--aui-accent-border);
   --pill-beam-1: var(--aui-accent);
   --pill-beam-2: var(--aui-focus);
   --pill-aurora-1: var(--aui-accent-soft);
-  --pill-aurora-2: rgba(99, 102, 241, 0.22);
+  --pill-aurora-2: rgba(99, 102, 241, 0.18);
   --pill-aurora-3: var(--aui-accent-soft);
+}
+
+[data-theme="light"] .pill-stage[data-pill-style="adaptive-minimal"] {
+  --pill-bg: rgba(255, 255, 255, 0.94);
+  --pill-panel-bg: rgba(255, 255, 255, 0.95);
+  --pill-card-bg: rgba(15, 23, 42, 0.038);
+  --pill-card-hover: rgba(15, 23, 42, 0.07);
+  --pill-border: rgba(15, 23, 42, 0.11);
+  --pill-border-outer: rgba(15, 23, 42, 0.05);
+  --pill-highlight: rgba(255, 255, 255, 0.96);
+  --pill-rail-bg: rgba(15, 23, 42, 0.045);
+  --pill-rail-active: #ffffff;
 }
 
 /* ---- Animation speed multipliers ---- */
@@ -491,28 +229,28 @@ html.is-pill-window .pill-stage {
 
 /* ---- Size Scale Tokens ---- */
 .pill-stage {
-  --p-h: 36px;
-  --p-px: 15px;
+  --p-h: 38px;
+  --p-px: 14px;
   --p-gap: 11px;
-  --p-clock-fs: 16px;
-  --p-label-fs: 10px;
+  --p-clock-fs: 15px;
+  --p-label-fs: 9.5px;
   --p-val-fs: 11.5px;
-  --p-dl-fs: 12.5px;
-  --p-v-width: 112px;
+  --p-dl-fs: 12px;
+  --p-v-width: 114px;
   --p-v-py: 11px;
   --p-v-px: 10px;
   --p-v-gap: 8px;
 }
 
 .pill-stage[data-pill-size="compact"] {
-  --p-h: 30px;
+  --p-h: 31px;
   --p-px: 11px;
   --p-gap: 8px;
-  --p-clock-fs: 13.5px;
-  --p-label-fs: 9px;
+  --p-clock-fs: 13px;
+  --p-label-fs: 8.5px;
   --p-val-fs: 10.5px;
   --p-dl-fs: 11px;
-  --p-v-width: 96px;
+  --p-v-width: 98px;
   --p-v-py: 8px;
   --p-v-px: 8px;
   --p-v-gap: 6px;
@@ -520,19 +258,19 @@ html.is-pill-window .pill-stage {
 
 .pill-stage[data-pill-size="large"] {
   --p-h: 44px;
-  --p-px: 19px;
+  --p-px: 18px;
   --p-gap: 14px;
-  --p-clock-fs: 19px;
+  --p-clock-fs: 18px;
   --p-label-fs: 10.5px;
   --p-val-fs: 13px;
-  --p-dl-fs: 14px;
+  --p-dl-fs: 13.5px;
   --p-v-width: 132px;
   --p-v-py: 14px;
   --p-v-px: 12px;
   --p-v-gap: 10px;
 }
 
-/* ---- Capsule Outer Shell (hosts border-beam & chamfer borders cleanly) ---- */
+/* ---- Capsule Outer Shell ---- */
 .desktop-pill-shell {
   position: relative;
   display: inline-flex;
@@ -544,13 +282,12 @@ html.is-pill-window .pill-stage {
   transition: filter 220ms var(--aui-ease);
 }
 
-/* Shape tokens */
 .desktop-pill-shell[data-pill-shape="capsule"] {
   --pill-radius: 9999px;
   border-radius: var(--pill-radius);
 }
 .desktop-pill-shell[data-pill-shape="rounded"] {
-  --pill-radius: 11px;
+  --pill-radius: 12px;
   border-radius: var(--pill-radius);
 }
 .desktop-pill-shell[data-pill-shape="squircle"] {
@@ -558,7 +295,7 @@ html.is-pill-window .pill-stage {
   border-radius: var(--pill-radius);
 }
 .desktop-pill-shell[data-pill-shape="sharp"] {
-  --pill-radius: 4px;
+  --pill-radius: 5px;
   border-radius: var(--pill-radius);
 }
 .desktop-pill-shell[data-pill-shape="chamfer"] {
@@ -586,7 +323,7 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-stage[data-pill-orientation="vertical"] .desktop-pill-shell[data-pill-shape="capsule"] {
-  --pill-radius: 26px;
+  --pill-radius: 24px;
   border-radius: var(--pill-radius);
 }
 .pill-stage[data-pill-orientation="vertical"] .desktop-pill-shell[data-pill-shape="split"] {
@@ -602,10 +339,10 @@ html.is-pill-window .pill-stage {
   --pill-border-color: var(--pill-border);
 }
 .desktop-pill-shell[data-pill-border="accent"] {
-  --pill-border-color: var(--pill-cpu);
+  --pill-border-color: var(--pill-beam-2);
 }
 .desktop-pill-shell[data-pill-border="glow"] {
-  --pill-border-color: var(--pill-cpu);
+  --pill-border-color: var(--pill-beam-2);
   filter: drop-shadow(0 0 6px var(--pill-accent-glow));
 }
 .desktop-pill-shell[data-pill-border="none"][data-pill-shape="chamfer"] {
@@ -613,7 +350,7 @@ html.is-pill-window .pill-stage {
   background: transparent;
 }
 
-/* Border beam outer ring (works on capsule, rounded, squircle, sharp, chamfer!) */
+/* Border beam outer ring */
 .desktop-pill-shell[data-pill-animation="border-beam"]:not([data-pill-shape="split"]) {
   padding: 1.5px;
   overflow: hidden;
@@ -665,7 +402,12 @@ html.is-pill-window .pill-stage {
   isolation: isolate;
   border: var(--pill-border-width) solid var(--pill-border-color);
   color: var(--pill-ink);
-  box-shadow: inset 0 1px 0 var(--pill-highlight);
+  backdrop-filter: var(--pill-backdrop-filter);
+  -webkit-backdrop-filter: var(--pill-backdrop-filter);
+  box-shadow:
+    var(--pill-shadow-bar),
+    0 0 0 0.5px var(--pill-border-outer),
+    inset 0 1px 0 var(--pill-highlight);
 }
 
 .desktop-pill-shell[data-pill-shape="chamfer"] > .desktop-pill {
@@ -687,6 +429,8 @@ html.is-pill-window .pill-stage {
   border: none;
   box-shadow: none;
   background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   padding: 0;
   gap: 5px;
   overflow: visible;
@@ -711,7 +455,6 @@ html.is-pill-window .pill-stage {
   cursor: default;
 }
 
-/* Backdrop & FX layers (fading backdrop preserves 100% crisp text!) */
 .pill-bg-layer {
   position: absolute;
   inset: 0;
@@ -720,284 +463,6 @@ html.is-pill-window .pill-stage {
   background: var(--pill-bg);
   opacity: var(--pill-opacity, 1);
   pointer-events: none;
-}
-
-.pill-stage[data-pill-style="glass"] .pill-bg-layer {
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-}
-
-.pill-stage[data-pill-style="glass"] .pill-hover-panel {
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-}
-
-/* ---- Glassmorphic Surface Effects (pure CSS inside transparent windows) ---- */
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) {
-  --pill-glass-sheen: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.04) 48%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  --pill-glass-panel-sheen: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.11) 0%,
-    rgba(255, 255, 255, 0.025) 28%,
-    rgba(255, 255, 255, 0) 64%
-  );
-  --pill-glass-rim:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08);
-  --pill-glass-filter: blur(18px) saturate(1.75);
-  --pill-glass-panel-filter: blur(22px) saturate(1.75);
-  --pill-glass-border: rgba(255, 255, 255, 0.28);
-  --pill-glass-bg-alpha: 0.64;
-  --pill-glass-panel-alpha: 0.72;
-  --pill-glass-tint: rgba(255, 255, 255, 0.04);
-  --pill-glass-spec: radial-gradient(
-    ellipse 80% 52% at 50% -18%,
-    rgba(255, 255, 255, 0.18) 0%,
-    transparent 68%
-  );
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .desktop-pill {
-  box-shadow: var(--pill-glass-rim);
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer {
-  background:
-    var(--pill-glass-sheen),
-    linear-gradient(135deg, var(--pill-glass-tint) 0%, transparent 100%);
-  opacity: 1;
-  backdrop-filter: var(--pill-glass-filter);
-  -webkit-backdrop-filter: var(--pill-glass-filter);
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--pill-bg);
-  opacity: calc(var(--pill-opacity, 1) * var(--pill-glass-bg-alpha, 1));
-  pointer-events: none;
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"])
-  .desktop-pill-shell[data-pill-border="subtle"] {
-  --pill-border-color: var(--pill-glass-border);
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"])
-  .desktop-pill-shell[data-pill-shape="split"]
-  .pill-segment {
-  box-shadow: var(--pill-glass-rim);
-  background:
-    var(--pill-glass-sheen),
-    linear-gradient(135deg, var(--pill-glass-tint) 0%, transparent 100%);
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"])
-  .desktop-pill-shell[data-pill-shape="split"]
-  .pill-segment::before {
-  background: var(--pill-bg);
-  opacity: calc(var(--pill-opacity, 1) * var(--pill-glass-bg-alpha, 1));
-  backdrop-filter: var(--pill-glass-filter);
-  -webkit-backdrop-filter: var(--pill-glass-filter);
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel {
-  position: relative;
-  isolation: isolate;
-  border-color: var(--pill-glass-border);
-  background:
-    var(--pill-glass-panel-sheen),
-    linear-gradient(135deg, var(--pill-glass-tint) 0%, transparent 100%);
-  backdrop-filter: var(--pill-glass-panel-filter);
-  -webkit-backdrop-filter: var(--pill-glass-panel-filter);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.28),
-    var(--pill-glass-rim);
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: var(--pill-panel-bg);
-  opacity: calc(var(--pill-opacity, 1) * var(--pill-glass-panel-alpha, 0.72));
-  pointer-events: none;
-}
-
-.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--pill-glass-spec);
-  pointer-events: none;
-}
-
-/* Frosted: silky translucent glass */
-.pill-stage[data-pill-glass="frosted"] {
-  --pill-glass-sheen: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.03) 50%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  --pill-glass-filter: blur(20px) saturate(1.75) brightness(1.04);
-  --pill-glass-panel-filter: blur(24px) saturate(1.75) brightness(1.03);
-  --pill-glass-bg-alpha: 0.62;
-  --pill-glass-panel-alpha: 0.72;
-  --pill-glass-tint: rgba(255, 255, 255, 0.06);
-  --pill-glass-border: rgba(255, 255, 255, 0.32);
-  --pill-glass-rim:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.1);
-}
-
-/* Liquid Glass: luminous specular edge & crystal clarity */
-.pill-stage[data-pill-glass="liquid"] {
-  --pill-glass-sheen: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(224, 242, 254, 0.06) 42%,
-    rgba(255, 255, 255, 0) 70%,
-    rgba(186, 230, 253, 0.08) 100%
-  );
-  --pill-glass-panel-sheen: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.15) 0%,
-    rgba(224, 242, 254, 0.04) 36%,
-    rgba(255, 255, 255, 0) 72%,
-    rgba(186, 230, 253, 0.05) 100%
-  );
-  --pill-glass-filter: blur(14px) saturate(2.0) contrast(1.06) brightness(1.06);
-  --pill-glass-panel-filter: blur(18px) saturate(1.95) contrast(1.05) brightness(1.05);
-  --pill-glass-bg-alpha: 0.44;
-  --pill-glass-panel-alpha: 0.58;
-  --pill-glass-tint: rgba(240, 249, 255, 0.07);
-  --pill-glass-border: rgba(255, 255, 255, 0.48);
-  --pill-glass-rim:
-    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.72),
-    inset 0 -1px 0.5px rgba(186, 230, 253, 0.34),
-    inset 1px 0 0 rgba(255, 255, 255, 0.18),
-    inset -1px 0 0 rgba(255, 255, 255, 0.18);
-  --pill-glass-spec:
-    radial-gradient(ellipse 82% 48% at 28% -16%, rgba(255, 255, 255, 0.28) 0%, transparent 64%),
-    radial-gradient(ellipse 60% 40% at 80% 118%, rgba(186, 230, 253, 0.18) 0%, transparent 68%);
-}
-.pill-stage[data-pill-glass="liquid"]:not([data-pill-style="light"]) .pill-segment {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
-}
-
-/* Clear: ultra-sheer crystal lens with crisp hairline rim */
-.pill-stage[data-pill-glass="clear"] {
-  --pill-glass-sheen: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.02) 48%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  --pill-glass-filter: blur(8px) saturate(1.45) brightness(1.03);
-  --pill-glass-panel-filter: blur(12px) saturate(1.5) brightness(1.02);
-  --pill-glass-bg-alpha: 0.28;
-  --pill-glass-panel-alpha: 0.46;
-  --pill-glass-tint: rgba(255, 255, 255, 0.03);
-  --pill-glass-border: rgba(255, 255, 255, 0.42);
-  --pill-glass-rim:
-    inset 0 1px 0 rgba(255, 255, 255, 0.56),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.14);
-  --pill-glass-spec: radial-gradient(
-    ellipse 76% 44% at 50% -20%,
-    rgba(255, 255, 255, 0.16) 0%,
-    transparent 65%
-  );
-}
-.pill-stage[data-pill-glass="clear"]:not([data-pill-style="light"]) .pill-segment {
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
-}
-
-/* Tinted: color-infused frosted glass blended with style accents */
-.pill-stage[data-pill-glass="tinted"] {
-  --pill-glass-sheen: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.15) 0%,
-    rgba(255, 255, 255, 0.02) 52%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  --pill-glass-filter: blur(20px) saturate(1.9) brightness(1.03);
-  --pill-glass-panel-filter: blur(24px) saturate(1.85) brightness(1.02);
-  --pill-glass-bg-alpha: 0.68;
-  --pill-glass-panel-alpha: 0.76;
-  --pill-glass-tint: color-mix(in srgb, var(--pill-accent-glow) 46%, rgba(255, 255, 255, 0.06));
-  --pill-glass-border: color-mix(in srgb, var(--pill-cpu) 44%, rgba(255, 255, 255, 0.3));
-  --pill-glass-rim:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -1px 0 color-mix(in srgb, var(--pill-cpu) 22%, transparent);
-}
-
-/* Smoked: deep obsidian satin glass */
-.pill-stage[data-pill-glass="smoked"] {
-  --pill-glass-sheen: linear-gradient(
-    180deg,
-    rgba(255, 255, 255, 0.1) 0%,
-    rgba(255, 255, 255, 0.02) 44%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  --pill-glass-filter: blur(24px) saturate(1.3) brightness(0.88);
-  --pill-glass-panel-filter: blur(28px) saturate(1.3) brightness(0.86);
-  --pill-glass-bg-alpha: 0.56;
-  --pill-glass-panel-alpha: 0.68;
-  --pill-glass-tint: rgba(8, 10, 16, 0.44);
-  --pill-glass-border: rgba(255, 255, 255, 0.2);
-  --pill-glass-rim:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.3);
-  --pill-glass-spec: radial-gradient(
-    ellipse 76% 48% at 50% -18%,
-    rgba(255, 255, 255, 0.11) 0%,
-    transparent 65%
-  );
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer,
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"])
-    .desktop-pill-shell[data-pill-shape="split"]
-    .pill-segment::before,
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer {
-    background: var(--pill-bg);
-    opacity: var(--pill-opacity, 1);
-  }
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::before,
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::after,
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel::before {
-    display: none;
-  }
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"])
-    .desktop-pill-shell[data-pill-shape="split"]
-    .pill-segment {
-    background: transparent;
-  }
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"])
-    .desktop-pill-shell[data-pill-shape="split"]
-    .pill-segment::before {
-    opacity: var(--pill-opacity, 1);
-  }
-  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel {
-    background: var(--pill-panel-bg);
-  }
 }
 
 .pill-fx-layer {
@@ -1009,13 +474,36 @@ html.is-pill-window .pill-stage {
   pointer-events: none;
 }
 
-/* Ensure content always stacks above backdrop & FX layers */
+.desktop-pill .pill-status-dot,
 .desktop-pill .pill-segment,
 .desktop-pill .pill-empty-dot,
 .desktop-pill .pill-notice-chip,
 .desktop-pill .pill-divider {
   position: relative;
   z-index: 2;
+}
+
+/* Live semantic status dot */
+.pill-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  background: var(--pill-ok);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pill-ok) 60%, transparent);
+  transition:
+    background-color 220ms var(--aui-ease),
+    box-shadow 220ms var(--aui-ease);
+}
+
+.pill-status-dot.is-warn {
+  background: var(--pill-warn);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pill-warn) 65%, transparent);
+}
+
+.pill-status-dot.is-crit {
+  background: var(--pill-crit);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--pill-crit) 72%, transparent);
 }
 
 .pill-segment {
@@ -1033,7 +521,11 @@ html.is-pill-window .pill-stage {
   border: var(--pill-border-width) solid var(--pill-border-color);
   overflow: hidden;
   isolation: isolate;
-  box-shadow: inset 0 1px 0 var(--pill-highlight);
+  backdrop-filter: var(--pill-backdrop-filter);
+  -webkit-backdrop-filter: var(--pill-backdrop-filter);
+  box-shadow:
+    var(--pill-shadow-bar),
+    inset 0 1px 0 var(--pill-highlight);
 }
 .desktop-pill-shell[data-pill-shape="split"] .pill-segment::before {
   content: "";
@@ -1044,12 +536,6 @@ html.is-pill-window .pill-stage {
   opacity: var(--pill-opacity, 1);
   border-radius: inherit;
 }
-.pill-stage[data-pill-style="glass"]
-  .desktop-pill-shell[data-pill-shape="split"]
-  .pill-segment::before {
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-}
 .desktop-pill-shell[data-pill-shape="split"] .pill-divider {
   display: none;
 }
@@ -1057,7 +543,7 @@ html.is-pill-window .pill-stage {
 /* ---- Optional Dividers ---- */
 .pill-divider {
   width: 1px;
-  height: 16px;
+  height: 14px;
   background: var(--pill-divider);
   flex-shrink: 0;
 }
@@ -1071,6 +557,10 @@ html.is-pill-window .pill-stage {
   height: auto;
   padding: var(--p-v-py) var(--p-v-px);
   gap: var(--p-v-gap);
+}
+
+.pill-stage[data-pill-orientation="vertical"] .pill-status-dot {
+  align-self: center;
 }
 
 .pill-stage[data-pill-orientation="vertical"]
@@ -1138,13 +628,13 @@ html.is-pill-window .pill-stage {
   line-height: 1.25;
 }
 
-/* ---- Core Readout Elements ---- */
+/* ---- Core Readout Elements (Monochrome Hierarchy + Semantic Load) ---- */
 .pill-clock {
   font-size: var(--p-clock-fs);
-  font-weight: 700;
+  font-weight: 650;
   letter-spacing: -0.025em;
   color: var(--pill-ink);
-  min-width: 40px;
+  min-width: 38px;
   text-align: center;
   flex-shrink: 0;
 }
@@ -1167,7 +657,7 @@ html.is-pill-window .pill-stage {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 7px;
+  gap: 6px;
   font-size: var(--p-val-fs);
   line-height: 1;
 }
@@ -1189,56 +679,41 @@ html.is-pill-window .pill-stage {
 .pill-label {
   font-size: var(--p-label-fs);
   font-weight: 600;
-  letter-spacing: 0.015em;
-}
-
-.pill-label.is-cpu {
-  color: var(--pill-cpu);
-}
-.pill-label.is-gpu {
-  color: var(--pill-gpu);
-}
-.pill-label.is-ram {
-  color: var(--pill-ram);
-}
-.pill-label.is-up {
-  color: var(--pill-up);
-}
-.pill-label.is-down {
-  color: var(--pill-down);
-}
-.pill-label.is-disk {
-  color: var(--pill-disk);
-}
-.pill-label.is-uptime {
-  color: var(--pill-uptime);
-}
-.pill-label.is-ai {
-  color: var(--pill-ai);
+  letter-spacing: 0.03em;
+  color: var(--pill-muted);
 }
 
 .pill-value {
   font-size: var(--p-val-fs);
-  font-weight: 700;
+  font-weight: 650;
   color: var(--pill-ink);
   text-align: right;
   font-variant-numeric: tabular-nums;
+  transition: color 200ms var(--aui-ease);
+}
+
+.pill-value.is-warn {
+  color: var(--pill-warn);
+}
+
+.pill-value.is-crit {
+  color: var(--pill-crit);
 }
 
 .pill-value.is-pct {
-  min-width: 31px;
+  min-width: 29px;
 }
 .pill-value.is-speed {
-  min-width: 68px;
+  min-width: 64px;
 }
 .pill-value.is-speed-lg {
-  min-width: 74px;
+  min-width: 68px;
 }
 .pill-value.is-uptime {
-  min-width: 44px;
+  min-width: 42px;
 }
 .pill-value.is-ai {
-  min-width: 42px;
+  min-width: 40px;
 }
 
 .pill-download-block,
@@ -1251,15 +726,9 @@ html.is-pill-window .pill-stage {
   flex-shrink: 0;
 }
 
-.pill-download-block .pill-label,
-.pill-single-metric .pill-label {
-  font-size: calc(var(--p-label-fs) - 0.5px);
-  font-weight: 600;
-}
-
 .pill-download-block .pill-value {
   font-size: var(--p-dl-fs);
-  font-weight: 700;
+  font-weight: 650;
 }
 
 .pill-single-metric .pill-value {
@@ -1282,14 +751,14 @@ html.is-pill-window .pill-stage {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: 148px;
+  max-width: 140px;
   min-width: 0;
 }
 
 .pill-media-chip-art {
   width: 18px;
   height: 18px;
-  border-radius: 4px;
+  border-radius: 5px;
   object-fit: cover;
   flex-shrink: 0;
 }
@@ -1298,13 +767,13 @@ html.is-pill-window .pill-stage {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--pill-cpu);
+  color: var(--pill-muted);
   flex-shrink: 0;
 }
 
 .pill-media-chip-title {
   font-size: var(--p-val-fs);
-  font-weight: 600;
+  font-weight: 550;
   color: var(--pill-ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1320,15 +789,7 @@ html.is-pill-window .pill-stage {
   color: var(--pill-ink);
 }
 
-.pill-empty-dot::before {
-  content: "";
-  width: 7px;
-  height: 7px;
-  border-radius: 99px;
-  background: var(--pill-down);
-}
-
-/* ---- Animations (GPU-composited transforms & opacity!) ---- */
+/* ---- Animations (GPU-composited) ---- */
 @keyframes pill-beam-spin {
   to {
     transform: translate(-50%, -50%) rotate(360deg);
@@ -1406,7 +867,6 @@ html.is-pill-window .pill-stage {
   }
 }
 
-/* 1. Aurora Flow */
 .desktop-pill-shell[data-pill-animation="aurora"] .pill-fx-layer::before {
   content: "";
   position: absolute;
@@ -1427,7 +887,6 @@ html.is-pill-window .pill-stage {
   animation: pill-aurora-drift calc(6.5s * var(--pill-anim-scale)) ease-in-out infinite;
 }
 
-/* 2. Shimmer Sweep */
 .desktop-pill-shell[data-pill-animation="shimmer"] .pill-fx-layer::before {
   content: "";
   position: absolute;
@@ -1438,8 +897,8 @@ html.is-pill-window .pill-stage {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.28) 48%,
-    rgba(255, 255, 255, 0.08) 70%,
+    rgba(255, 255, 255, 0.24) 48%,
+    rgba(255, 255, 255, 0.06) 70%,
     transparent 100%
   );
   animation: pill-shimmer-sweep calc(4.2s * var(--pill-anim-scale)) ease-in-out infinite;
@@ -1452,24 +911,21 @@ html.is-pill-window .pill-stage {
   bottom: -20%;
   left: 0;
   width: 55%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.26), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
   animation: pill-shimmer-sweep calc(4.2s * var(--pill-anim-scale)) ease-in-out infinite;
   pointer-events: none;
   z-index: -1;
 }
 
-/* 3. Breathe Glow */
 .desktop-pill-shell[data-pill-animation="breathe"] {
   animation: pill-breathe-glow calc(3.8s * var(--pill-anim-scale)) ease-in-out infinite;
 }
 
-/* 4. Border Beam on Split Chips */
 .desktop-pill-shell[data-pill-shape="split"][data-pill-animation="border-beam"] .pill-segment {
   border-color: var(--pill-beam-1);
   animation: pill-breathe-glow calc(2.4s * var(--pill-anim-scale)) ease-in-out infinite;
 }
 
-/* 5. Starlight Sparkle */
 .desktop-pill-shell[data-pill-animation="starlight"] .pill-fx-layer::before,
 .desktop-pill-shell[data-pill-animation="starlight"] .pill-fx-layer::after {
   content: "";
@@ -1507,7 +963,6 @@ html.is-pill-window .pill-stage {
   animation: pill-star-twinkle-a calc(3.2s * var(--pill-anim-scale)) ease-in-out infinite;
 }
 
-/* 6. Load Pulse (reacts to live CPU %) */
 .desktop-pill-shell[data-pill-animation="pulse-sync"] .pill-fx-layer::before {
   content: "";
   position: absolute;
@@ -1529,55 +984,41 @@ html.is-pill-window .pill-stage {
   animation-duration: calc(max(0.85s, (2.6s - var(--pill-load) * 1.6s)) * var(--pill-anim-scale));
 }
 
-/* Subtle live animation on Settings style preset cards */
-@keyframes pill-swatch-drift {
-  0% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-  100% {
-    background-position: 0% 50%;
-  }
-}
-
-.pill-preset-swatch.is-animated {
-  background-size: 200% 200% !important;
-  animation: pill-swatch-drift 5.5s ease-in-out infinite;
-}
-
-/* ---- Square Architectural Hover Quick-Info Panel ---- */
+/* ---- 2026 Concentric Bento Hover Panel (340×340) ---- */
 @keyframes pill-panel-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(5px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 
 .pill-hover-panel {
+  position: relative;
   width: 340px;
   height: 340px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--pill-panel-radius);
   border: 1px solid var(--pill-border);
   background: var(--pill-panel-bg);
+  backdrop-filter: var(--pill-backdrop-filter);
+  -webkit-backdrop-filter: var(--pill-backdrop-filter);
   color: var(--pill-ink);
   font-family: var(--aui-font);
   font-variant-numeric: tabular-nums;
   user-select: none;
   -webkit-user-select: none;
   box-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.28),
+    var(--pill-shadow-panel),
+    0 0 0 0.5px var(--pill-border-outer),
     inset 0 1px 0 var(--pill-highlight);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: pill-panel-in 150ms var(--aui-ease);
+  animation: pill-panel-in 170ms var(--aui-ease);
 }
 
 .pill-panel-head {
@@ -1585,8 +1026,7 @@ html.is-pill-window .pill-stage {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 14px 9px;
-  border-bottom: 1px solid var(--pill-divider);
+  padding: 12px 14px 6px;
   flex-shrink: 0;
 }
 
@@ -1605,7 +1045,7 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-panel-sub {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--pill-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1615,21 +1055,14 @@ html.is-pill-window .pill-stage {
 .pill-panel-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-shrink: 0;
-}
-
-.pill-carousel-index {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--pill-muted);
-  margin-right: 4px;
 }
 
 .pill-panel-icon-btn {
   width: 24px;
   height: 24px;
-  border-radius: 5px;
+  border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--pill-muted);
@@ -1640,19 +1073,17 @@ html.is-pill-window .pill-stage {
   cursor: pointer;
   transition:
     background-color 140ms var(--aui-ease),
-    color 140ms var(--aui-ease),
-    border-color 140ms var(--aui-ease);
+    color 140ms var(--aui-ease);
 }
 
-.pill-panel-icon-btn:hover {
+.pill-panel-icon-btn:hover,
+.pill-panel-icon-btn.is-active {
   background: var(--pill-inset-hover);
   color: var(--pill-ink);
-  border-color: var(--pill-divider);
 }
 
 .pill-panel-icon-btn:focus-visible,
-.pill-carousel-arrow:focus-visible,
-.pill-carousel-dot:focus-visible,
+.pill-rail-btn:focus-visible,
 .pill-carousel-cta:focus-visible,
 .pill-media-btn:focus-visible {
   outline: none;
@@ -1669,18 +1100,17 @@ html.is-pill-window .pill-stage {
   .desktop-pill-shell::before,
   .pill-fx-layer::before,
   .pill-fx-layer::after,
-  .pill-segment::after,
-  .pill-preset-swatch.is-animated {
+  .pill-segment::after {
     transition: none !important;
     animation: none !important;
   }
 }
 
-/* ---- Hover Panel Carousel ---- */
+/* ---- Hover Panel Carousel Body ---- */
 @keyframes pill-carousel-in-next {
   from {
     opacity: 0;
-    transform: translateX(10px);
+    transform: translateX(8px);
   }
   to {
     opacity: 1;
@@ -1691,7 +1121,7 @@ html.is-pill-window .pill-stage {
 @keyframes pill-carousel-in-prev {
   from {
     opacity: 0;
-    transform: translateX(-10px);
+    transform: translateX(-8px);
   }
   to {
     opacity: 1;
@@ -1728,17 +1158,20 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-carousel-body.is-next {
-  animation: pill-carousel-in-next 180ms var(--aui-ease);
+  animation: pill-carousel-in-next 170ms var(--aui-ease);
 }
 
 .pill-carousel-body.is-prev {
-  animation: pill-carousel-in-prev 180ms var(--aui-ease);
+  animation: pill-carousel-in-prev 170ms var(--aui-ease);
 }
 
-/* ---- Square Monitor Grid ---- */
+/* ---- Concentric Bento Monitor Layout ---- */
 .pill-sq-monitor {
+  position: relative;
   display: flex;
   flex-direction: column;
+  gap: 7px;
+  padding: 6px 12px 6px;
   flex: 1;
   min-height: 0;
 }
@@ -1746,19 +1179,16 @@ html.is-pill-window .pill-stage {
 .pill-sq-kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--pill-divider);
+  gap: 7px;
 }
 
 .pill-sq-kpi {
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 10px 12px 9px;
-  border-right: 1px solid var(--pill-divider);
-}
-
-.pill-sq-kpi:last-child {
-  border-right: none;
+  padding: 9px 10px;
+  border-radius: var(--pill-card-radius);
+  background: var(--pill-card-bg);
 }
 
 .pill-sq-kpi-head {
@@ -1766,26 +1196,28 @@ html.is-pill-window .pill-stage {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  height: 14px;
+  height: 13px;
 }
 
 .pill-sq-kpi-sub {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 500;
-  color: var(--pill-muted);
+  color: var(--pill-faint);
   white-space: nowrap;
   line-height: 1;
 }
 
 .pill-sq-label {
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--pill-muted);
   line-height: 1;
 }
 
 .pill-sq-value {
-  font-size: 19px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1.05;
   color: var(--pill-ink);
@@ -1793,7 +1225,8 @@ html.is-pill-window .pill-stage {
 
 .pill-sq-bar-track {
   width: 100%;
-  height: 2px;
+  height: 3px;
+  border-radius: 999px;
   background: var(--pill-meter-track);
   overflow: hidden;
   margin-top: auto;
@@ -1801,39 +1234,48 @@ html.is-pill-window .pill-stage {
 
 .pill-sq-bar-fill {
   height: 100%;
-  transition: width 220ms var(--aui-ease);
+  border-radius: 999px;
+  transition: width 240ms var(--aui-ease);
 }
 
+/* Dual-pill Network Strip */
 .pill-sq-net-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-bottom: 1px solid var(--pill-divider);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--pill-card-radius);
+  background: var(--pill-card-bg);
 }
 
 .pill-sq-net-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 14px;
-  border-right: 1px solid var(--pill-divider);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
 }
 
-.pill-sq-net-cell:last-child {
-  border-right: none;
+.pill-sq-net-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--pill-divider);
 }
 
 .pill-sq-net-val {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 650;
   color: var(--pill-ink);
 }
 
+/* Disk Detail Card */
 .pill-sq-detail-list {
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 9px;
-  padding: 10px 14px;
+  padding: 10px 12px;
+  border-radius: var(--pill-card-radius);
+  background: var(--pill-card-bg);
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -1842,7 +1284,7 @@ html.is-pill-window .pill-stage {
 .pill-sq-disk-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .pill-sq-kv-row {
@@ -1850,12 +1292,12 @@ html.is-pill-window .pill-stage {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 11px;
 }
 
 .pill-sq-kv-key {
   color: var(--pill-muted);
-  font-weight: 500;
+  font-weight: 550;
 }
 
 .pill-sq-kv-val {
@@ -1864,33 +1306,247 @@ html.is-pill-window .pill-stage {
   white-space: nowrap;
 }
 
-/* ---- Square Generic Views ---- */
+/* Top-3 CPU & RAM Bento Card */
+.pill-sq-top-stacks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--pill-card-radius);
+  background: var(--pill-card-bg);
+  flex: 1;
+  min-height: 0;
+}
+
+.pill-sq-top-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.pill-sq-top-stacks.is-expanded .pill-sq-top-col {
+  gap: 8px;
+}
+
+.pill-sq-top-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 0 4px;
+  margin-bottom: 1px;
+}
+
+.pill-sq-top-title {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--pill-muted);
+  line-height: 1;
+}
+
+.pill-sq-top-hint {
+  font-family: var(--aui-font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--pill-faint);
+  line-height: 1;
+}
+
+.pill-sq-top-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pill-sq-top-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  opacity: 0.12;
+  border-radius: 6px;
+  pointer-events: none;
+  transition: width 240ms var(--aui-ease);
+}
+
+.pill-sq-top-line {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.pill-sq-top-sub {
+  position: relative;
+  z-index: 1;
+  font-family: var(--aui-font-mono);
+  font-size: 9px;
+  color: var(--pill-muted);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill-sq-top-name {
+  color: var(--pill-ink);
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.pill-sq-top-val {
+  color: var(--pill-muted);
+  font-family: var(--aui-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pill-sq-top-empty {
+  font-size: 10.5px;
+  color: var(--pill-muted);
+  padding: 8px 4px;
+}
+
+.pill-sq-quick-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 0;
+  margin-top: auto;
+  font-size: 10.5px;
+  color: var(--pill-muted);
+  flex-shrink: 0;
+}
+
+.pill-sq-quick-net {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--aui-font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pill-sq-details-btn {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--pill-ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms var(--aui-ease);
+}
+
+.pill-sq-details-btn:hover {
+  background: var(--pill-inset-hover);
+}
+
+.pill-sq-menu {
+  position: absolute;
+  top: 4px;
+  right: 12px;
+  z-index: 20;
+  min-width: 176px;
+  padding: 5px;
+  border-radius: 12px;
+  border: 1px solid var(--pill-border);
+  background: var(--pill-panel-bg);
+  backdrop-filter: var(--pill-backdrop-filter);
+  -webkit-backdrop-filter: var(--pill-backdrop-filter);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.pill-sq-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pill-ink);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pill-sq-menu-item:hover,
+.pill-sq-menu-item:focus-visible {
+  background: var(--pill-inset-hover);
+  outline: none;
+}
+
+.pill-sq-menu-check {
+  width: 12px;
+  height: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--pill-ink);
+  flex-shrink: 0;
+}
+
+.pill-sq-menu-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--pill-divider);
+}
+
+/* ---- Generic Views & Pinned Grids (Soft Recessed Bento Tiles) ---- */
 .pill-sq-stack {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 14px 16px;
-  gap: 10px;
+  padding: 6px 12px 8px;
+  gap: 8px;
 }
 
 .pill-sq-feature {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 4px 0 8px;
+  padding: 12px;
+  border-radius: var(--pill-card-radius);
+  background: var(--pill-card-bg);
 }
 
 .pill-sq-hero-num {
   font-size: 26px;
-  font-weight: 750;
+  font-weight: 700;
   letter-spacing: -0.03em;
   line-height: 1.1;
   color: var(--pill-ink);
 }
 
 .pill-sq-repo {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 650;
   color: var(--pill-ink);
   word-break: break-word;
@@ -1925,14 +1581,6 @@ html.is-pill-window .pill-stage {
   color: var(--pill-muted);
 }
 
-.pill-stage[data-pill-style="sky"] .pill-sq-status.is-warning,
-.pill-stage[data-pill-style="sky"] .pill-sq-status.is-critical,
-.pill-stage[data-pill-style="sky"] .pill-sq-status.is-ok {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.24);
-}
-
 .pill-carousel-kpi-row {
   display: flex;
   align-items: center;
@@ -1944,11 +1592,15 @@ html.is-pill-window .pill-stage {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   align-content: start;
-  gap: 6px;
+  gap: 7px;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.pill-pins-grid::-webkit-scrollbar {
+  display: none;
 }
 
 .pill-pin-tile {
@@ -1956,21 +1608,27 @@ html.is-pill-window .pill-stage {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 70px;
-  padding: 6px;
-  background: var(--pill-inset-bg);
-  border: 1px solid var(--pill-border);
-  border-radius: 8px;
+  gap: 6px;
+  height: 76px;
+  padding: 8px 6px;
+  background: var(--pill-card-bg);
+  border: 1px solid transparent;
+  border-radius: var(--pill-card-radius);
   color: var(--pill-ink);
   font: inherit;
   cursor: pointer;
+  transition:
+    background-color 150ms var(--aui-ease),
+    border-color 150ms var(--aui-ease),
+    transform 150ms var(--aui-ease);
 }
 
 .pill-pin-tile:hover:not(:disabled),
 .pill-pin-tile:focus-visible {
-  background: var(--pill-inset-hover);
-  border-color: var(--pill-cpu);
+  background: var(--pill-card-hover);
+  border-color: var(--pill-border);
+  transform: translateY(-1px);
+  outline: none;
 }
 
 .pill-pin-tile:disabled {
@@ -1984,7 +1642,7 @@ html.is-pill-window .pill-stage {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 550;
 }
 
 .pill-pin-error {
@@ -1994,12 +1652,12 @@ html.is-pill-window .pill-stage {
 .pill-carousel-cta {
   margin-top: auto;
   width: 100%;
-  padding: 9px 12px;
-  border-radius: 6px;
-  border: 1px solid var(--pill-border);
-  background: var(--pill-inset-bg);
+  padding: 8px 12px;
+  border-radius: var(--pill-card-radius);
+  border: 1px solid transparent;
+  background: var(--pill-card-bg);
   color: var(--pill-ink);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   transition:
@@ -2008,19 +1666,39 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-carousel-cta:hover {
-  background: var(--pill-inset-hover);
-  border-color: var(--pill-cpu);
+  background: var(--pill-card-hover);
+  border-color: var(--pill-border);
 }
 
-/* ---- Media Card ---- */
+/* ---- Media Card (Ambient Album Wash + Circular Controls) ---- */
 .pill-media-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  padding: 8px 18px;
+  padding: 10px 16px 12px;
   justify-content: center;
-  gap: 10px;
+  gap: 14px;
+  overflow: hidden;
+}
+
+.pill-media-ambient {
+  position: absolute;
+  inset: -24px;
+  background-size: cover;
+  background-position: center;
+  filter: blur(36px) saturate(1.4);
+  opacity: 0.2;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.pill-media-top,
+.pill-media-progress-wrap,
+.pill-media-controls {
+  position: relative;
+  z-index: 1;
 }
 
 .pill-volume {
@@ -2034,19 +1712,21 @@ html.is-pill-window .pill-stage {
   bottom: 100%;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 2;
+  z-index: 4;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  width: 46px;
+  width: 44px;
   padding: 9px 0;
   background: var(--pill-panel-bg);
+  backdrop-filter: var(--pill-backdrop-filter);
+  -webkit-backdrop-filter: var(--pill-backdrop-filter);
   border: 1px solid var(--pill-border);
-  border-radius: 9px;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 25%);
+  border-radius: 12px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
   color: var(--pill-ink);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
 }
 
@@ -2054,16 +1734,16 @@ html.is-pill-window .pill-stage {
   writing-mode: vertical-lr;
   direction: rtl;
   width: 24px;
-  height: 100px;
+  height: 96px;
   margin: 0;
-  accent-color: var(--pill-cpu);
+  accent-color: var(--pill-ink);
   cursor: pointer;
 }
 
 .pill-media-top {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 13px;
   min-width: 0;
 }
 
@@ -2072,13 +1752,13 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-media-art {
-  width: 72px;
-  height: 72px;
-  border-radius: 6px;
+  width: 74px;
+  height: 74px;
+  border-radius: 14px;
   object-fit: cover;
   display: block;
-  background: var(--pill-inset-bg);
-  border: 1px solid var(--pill-divider);
+  background: var(--pill-card-bg);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
 }
 
 .pill-media-art-fallback {
@@ -2091,15 +1771,15 @@ html.is-pill-window .pill-stage {
 .pill-media-meta {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
   flex: 1;
 }
 
 .pill-media-title {
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
   color: var(--pill-ink);
   white-space: nowrap;
   overflow: hidden;
@@ -2115,15 +1795,21 @@ html.is-pill-window .pill-stage {
 }
 
 .pill-media-source {
-  font-size: 10.5px;
+  display: inline-flex;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--pill-card-bg);
+  font-size: 10px;
+  font-weight: 550;
   color: var(--pill-muted);
-  opacity: 0.78;
 }
 
 .pill-media-progress-wrap {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 
 .pill-media-track-hit {
@@ -2140,17 +1826,20 @@ html.is-pill-window .pill-stage {
 .pill-media-track {
   position: relative;
   width: 100%;
-  height: 3px;
+  height: 4px;
+  border-radius: 999px;
   background: var(--pill-meter-track);
   overflow: hidden;
+  transition: height 120ms var(--aui-ease);
 }
 
 .pill-media-track-hit.is-seekable:hover .pill-media-track {
-  height: 4px;
+  height: 5px;
 }
 
 .pill-media-fill {
   height: 100%;
+  border-radius: 999px;
   background: var(--pill-ink);
   transition: width 220ms linear;
 }
@@ -2159,12 +1848,11 @@ html.is-pill-window .pill-stage {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--pill-muted);
 }
 
 .pill-media-controls {
-  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2175,9 +1863,9 @@ html.is-pill-window .pill-stage {
 .pill-media-btn {
   width: 36px;
   height: 36px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
+  border-radius: 9999px;
+  border: none;
+  background: var(--pill-card-bg);
   color: var(--pill-ink);
   display: inline-flex;
   align-items: center;
@@ -2186,17 +1874,25 @@ html.is-pill-window .pill-stage {
   cursor: pointer;
   transition:
     background-color 140ms var(--aui-ease),
-    border-color 140ms var(--aui-ease);
+    transform 140ms var(--aui-ease);
 }
 
 .pill-media-btn:hover:not(:disabled) {
-  background: var(--pill-inset-hover);
-  border-color: var(--pill-divider);
+  background: var(--pill-card-hover);
+  transform: scale(1.04);
 }
 
 .pill-media-btn.is-primary {
-  background: var(--pill-inset-bg);
-  border-color: var(--pill-border);
+  width: 42px;
+  height: 42px;
+  background: var(--pill-primary-btn-bg);
+  color: var(--pill-primary-btn-ink);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.pill-media-btn.is-primary:hover:not(:disabled) {
+  background: var(--pill-primary-btn-bg);
+  opacity: 0.92;
 }
 
 .pill-media-btn:disabled {
@@ -2204,22 +1900,32 @@ html.is-pill-window .pill-stage {
   cursor: not-allowed;
 }
 
-/* ---- Bottom Navigation Bar (Sharp Segment Indicators) ---- */
+/* ---- Bottom Navigation Bar (2026 Icon Segmented Rail) ---- */
 .pill-carousel-nav {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 14px;
-  border-top: 1px solid var(--pill-divider);
+  justify-content: center;
+  padding: 4px 12px 10px;
   flex-shrink: 0;
 }
 
-.pill-carousel-arrow {
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  border: 1px solid transparent;
+.pill-carousel-rail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  width: 100%;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--pill-rail-bg);
+}
+
+.pill-rail-btn {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  border-radius: 8px;
+  border: none;
   background: transparent;
   color: var(--pill-muted);
   display: inline-flex;
@@ -2227,61 +1933,27 @@ html.is-pill-window .pill-stage {
   justify-content: center;
   padding: 0;
   cursor: pointer;
-  flex-shrink: 0;
   transition:
-    background-color 140ms var(--aui-ease),
-    color 140ms var(--aui-ease);
+    background-color 160ms var(--aui-ease),
+    color 160ms var(--aui-ease),
+    box-shadow 160ms var(--aui-ease);
 }
 
-.pill-carousel-arrow:hover:not(:disabled) {
-  background: var(--pill-inset-hover);
+.pill-rail-btn:hover {
   color: var(--pill-ink);
 }
 
-.pill-carousel-arrow:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
-}
-
-.pill-carousel-dots {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  flex: 1;
-  min-width: 0;
-}
-
-.pill-carousel-dot {
-  width: 6px;
-  height: 3px;
-  padding: 0;
-  border: none;
-  border-radius: 1px;
-  background: var(--pill-muted);
-  opacity: 0.38;
-  cursor: pointer;
-  transition:
-    width 160ms var(--aui-ease),
-    opacity 160ms var(--aui-ease),
-    background-color 160ms var(--aui-ease);
-}
-
-.pill-carousel-dot:hover {
-  opacity: 0.78;
-}
-
-.pill-carousel-dot.is-active {
-  width: 18px;
-  opacity: 1;
-  background: var(--pill-ink);
+.pill-rail-btn.is-active {
+  background: var(--pill-rail-active);
+  color: var(--pill-ink);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14);
 }
 
 /* Quota threshold alerts & transient pill notices */
 .pill-ai-chip.is-warning {
   box-shadow:
     0 0 0 1px rgba(245, 158, 11, 0.55),
-    0 0 10px rgba(245, 158, 11, 0.28);
+    0 0 10px rgba(245, 158, 11, 0.25);
   border-radius: 999px;
   padding-inline: 6px;
 }
@@ -2289,7 +1961,7 @@ html.is-pill-window .pill-stage {
 .pill-ai-chip.is-critical {
   box-shadow:
     0 0 0 1px rgba(239, 68, 68, 0.7),
-    0 0 12px rgba(239, 68, 68, 0.35);
+    0 0 12px rgba(239, 68, 68, 0.32);
   border-radius: 999px;
   padding-inline: 6px;
   animation: aui-pulse 1.4s ease-in-out infinite;

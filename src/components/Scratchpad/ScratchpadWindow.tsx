@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";
 import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
-import { applyRadiusToRoot, applyThemeToRoot, readStoredBorderRadius } from "../../lib/appearance";
+import {
+  applyRadiusToRoot,
+  applyThemeToRoot,
+  readStoredBorderRadius,
+  syncNativeWindowRadius,
+  useWindowMaximizedAttr,
+} from "../../lib/appearance";
 import { api } from "../../lib/tauri";
 import { AppContextMenu } from "../Layout/AppContextMenu";
 import { DialogHost } from "../Layout/DialogHost";
@@ -18,6 +24,7 @@ export function ScratchpadWindow() {
   const [shortcutLabel, setShortcutLabel] = useState("Esc to hide");
   const saveTimerRef = useRef<number | undefined>(undefined);
   const [loaded, setLoaded] = useState(false);
+  useWindowMaximizedAttr();
 
   useEffect(() => {
     let active = true;
@@ -31,10 +38,14 @@ export function ScratchpadWindow() {
         .catch(() => undefined);
     };
     refreshShortcut();
-    applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+    const initialRadius = readStoredBorderRadius();
+    applyRadiusToRoot(document.documentElement, initialRadius);
+    syncNativeWindowRadius(initialRadius);
     const onStorage = (event: StorageEvent) => {
       if (event.key === "rbox.look") {
-        applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+        const nextRadius = readStoredBorderRadius();
+        applyRadiusToRoot(document.documentElement, nextRadius);
+        syncNativeWindowRadius(nextRadius);
       }
     };
     window.addEventListener("storage", onStorage);

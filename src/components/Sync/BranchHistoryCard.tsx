@@ -12,10 +12,12 @@ import {
 } from "lucide-react";
 import {
   defaultRestoreSelection,
+  desktopPreferencesRepoPath,
   mergeSelectedSettings,
   parseImportedSettings,
   serializeExportableSettings,
   SETTINGS_RESTORE_GROUPS,
+  summarizeDesktopPreferences,
   type SettingsRestoreGroup,
   type SettingsRestoreSelection,
 } from "../../lib/settingsSync";
@@ -23,6 +25,7 @@ import { api } from "../../lib/tauri";
 import type {
   AppSettings,
   CommitSettingsPreview,
+  DesktopPreferences,
   GitBranchInfo,
   GitCommitInfo,
   SyncStatusSummary,
@@ -32,6 +35,7 @@ interface BranchHistoryCardProps {
   syncStatus: SyncStatusSummary;
   settings: AppSettings;
   onApplySettings: (next: AppSettings) => Promise<void>;
+  onApplyDesktopPreferences: (next: DesktopPreferences) => Promise<void>;
   onRefreshStatus: () => Promise<void>;
   onSyncNow: () => Promise<void>;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
@@ -41,6 +45,7 @@ export function BranchHistoryCard({
   syncStatus,
   settings,
   onApplySettings,
+  onApplyDesktopPreferences,
   onRefreshStatus,
   onSyncNow,
   onNotify,
@@ -59,7 +64,9 @@ export function BranchHistoryCard({
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
   const [selection, setSelection] = useState<SettingsRestoreSelection>(defaultRestoreSelection);
+  const [restoreDesktopPrefs, setRestoreDesktopPrefs] = useState(true);
   const [restoring, setRestoring] = useState(false);
+  const osPrefsPath = desktopPreferencesRepoPath(syncStatus.currentOs);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<string | null>(syncStatus.lastSyncedAt);
@@ -132,6 +139,7 @@ export function BranchHistoryCard({
     setLoadingPreview(true);
     setShowRawJson(false);
     setSelection(defaultRestoreSelection());
+    setRestoreDesktopPrefs(true);
     try {
       const data = await api.githubPreviewCommitSettings(commit.sha);
       if (previewReqIdRef.current !== reqId) return;
@@ -226,15 +234,20 @@ export function BranchHistoryCard({
   };
 
   const handleRestore = async () => {
-    if (!preview?.settings) return;
-    const anySelected = SETTINGS_RESTORE_GROUPS.some((g) => selection[g.id]);
-    if (!anySelected) return;
+    const canRestoreApp = Boolean(preview?.settings) && SETTINGS_RESTORE_GROUPS.some((g) => selection[g.id]);
+    const canRestoreDesktop = Boolean(preview?.desktopPreferences) && restoreDesktopPrefs;
+    if (!canRestoreApp && !canRestoreDesktop) return;
 
-    const merged = mergeSelectedSettings(settings, preview.settings, selection);
     setRestoring(true);
     try {
-      await onApplySettings(merged);
-      onNotify("success", "Restored selected options (local vault path preserved).");
+      if (canRestoreApp && preview?.settings) {
+        const merged = mergeSelectedSettings(settings, preview.settings, selection);
+        await onApplySettings(merged);
+      }
+      if (canRestoreDesktop && preview?.desktopPreferences) {
+        await onApplyDesktopPreferences(preview.desktopPreferences);
+      }
+      onNotify("success", "Restored selected options (local vault path & pill coordinates preserved).");
     } catch (err) {
       onNotify("error", String(err));
     } finally {
@@ -242,7 +255,10 @@ export function BranchHistoryCard({
     }
   };
 
-  const anySelected = SETTINGS_RESTORE_GROUPS.some((g) => selection[g.id]);
+  const anySelected =
+    (Boolean(preview?.settings) && SETTINGS_RESTORE_GROUPS.some((g) => selection[g.id])) ||
+    (Boolean(preview?.desktopPreferences) && restoreDesktopPrefs);
+  const desktopTags = summarizeDesktopPreferences(preview?.desktopPreferences);
 
   return (
     <div className="aui-card">
@@ -418,13 +434,19 @@ export function BranchHistoryCard({
                   {preview.noteCount > 0 && (
                     <span className="aui-badge">{preview.noteCount} note(s)</span>
                   )}
-                  {preview.settings ? (
+                  {preview.settings && (
                     <>
                       <span className="aui-badge accent">Theme: {preview.settings.theme}</span>
                       <span className="aui-badge">Mode: {preview.settings.editorMode}</span>
                       <span className="aui-badge">{preview.settings.fontSize}px</span>
                     </>
-                  ) : (
+                  )}
+                  {preview.desktopPreferences && (
+                    <span className="aui-badge success">
+                      {syncStatus.currentOsLabel} desktop prefs
+                    </span>
+                  )}
+                  {!preview.settings && !preview.desktopPreferences && (
                     <span className="aui-badge warning">No settings snapshot</span>
                   )}
                 </div>
@@ -444,30 +466,62 @@ export function BranchHistoryCard({
 
           {loadingPreview ? (
             <div className="commit-empty">Loading commit settings snapshot…</div>
-          ) : !preview?.hasSettings || !preview.settings ? (
+          ) : !preview?.hasSettings && !preview?.hasDesktopPreferences ? (
             <div className="commit-empty">
-              This commit does not contain a valid <code>settings/app-settings.json</code> snapshot.
+              This commit does not contain a valid <code>settings/app-settings.json</code> or{" "}
+              <code>{osPrefsPath}</code> snapshot.
             </div>
           ) : (
             <>
               <div className="restore-groups">
-                {SETTINGS_RESTORE_GROUPS.map((group) => (
-                  <label key={group.id} className="restore-group-item">
+                {preview?.settings &&
+                  SETTINGS_RESTORE_GROUPS.map((group) => (
+                    <label key={group.id} className="restore-group-item">
+                      <input
+                        type="checkbox"
+                        checked={selection[group.id]}
+                        onChange={() => toggleGroup(group.id)}
+                      />
+                      <div>
+                        <div className="settings-row-title">{group.label}</div>
+                        <div className="settings-row-desc">{group.description}</div>
+                      </div>
+                    </label>
+                  ))}
+                {preview?.desktopPreferences && (
+                  <label className="restore-group-item">
                     <input
                       type="checkbox"
-                      checked={selection[group.id]}
-                      onChange={() => toggleGroup(group.id)}
+                      checked={restoreDesktopPrefs}
+                      onChange={() => setRestoreDesktopPrefs((v) => !v)}
                     />
                     <div>
-                      <div className="settings-row-title">{group.label}</div>
-                      <div className="settings-row-desc">{group.description}</div>
+                      <div className="settings-row-title">
+                        Desktop Preferences ({syncStatus.currentOsLabel})
+                      </div>
+                      <div className="settings-row-desc">
+                        {desktopTags.length > 0
+                          ? desktopTags.join(" · ")
+                          : `Pill, opacity, backdrop, border radius & zoom (${osPrefsPath})`}
+                      </div>
                     </div>
                   </label>
-                ))}
+                )}
               </div>
 
-              {showRawJson && preview.settingsJson && (
-                <pre className="restore-json">{preview.settingsJson}</pre>
+              {showRawJson && (preview.settingsJson || preview.desktopPreferencesJson) && (
+                <pre className="restore-json">
+                  {[
+                    preview.settingsJson
+                      ? `// settings/app-settings.json\n${preview.settingsJson}`
+                      : null,
+                    preview.desktopPreferencesJson
+                      ? `// ${osPrefsPath}\n${preview.desktopPreferencesJson}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n")}
+                </pre>
               )}
 
               <div className="restore-footer">

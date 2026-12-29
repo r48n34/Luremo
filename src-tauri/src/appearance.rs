@@ -55,6 +55,19 @@ fn require_appearance_window(window: &tauri::WebviewWindow) -> Result<(), String
     }
 }
 
+fn require_window_radius_window(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if label == "main"
+        || label == "scratchpad"
+        || label.starts_with("note-")
+        || label.starts_with("editor-")
+    {
+        Ok(())
+    } else {
+        Err("Command is not permitted from this window.".to_string())
+    }
+}
+
 fn sanitize_file_name(raw: &str) -> String {
     let base = raw
         .rsplit(['/', '\\'])
@@ -441,6 +454,66 @@ pub fn set_window_glass(window: tauri::WebviewWindow, enabled: bool) -> Result<(
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     let _ = enabled;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_window_radius(
+    window: tauri::WebviewWindow,
+    radius: String,
+    glass: Option<bool>,
+) -> Result<(), String> {
+    require_window_radius_window(&window)?;
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
+            DWMWCP_ROUNDSMALL, DWM_WINDOW_CORNER_PREFERENCE,
+        };
+
+        let is_glass = glass.unwrap_or(false);
+        let is_note = window.label().starts_with("note-");
+        let is_sharp = radius == "sharp";
+
+        // In opaque mode, CSS draws the exact anti-aliased corner radius on the
+        // transparent webview, so disable DWM's fixed-radius frame/shadow on
+        // non-sharp presets to prevent a mismatched outer corner halo.
+        // In Acrylic glass mode, let DWM clip the blur to the closest native
+        // corner preference.
+        let pref: DWM_WINDOW_CORNER_PREFERENCE = if is_sharp {
+            DWMWCP_DONOTROUND
+        } else if is_glass {
+            if radius == "subtle" {
+                DWMWCP_ROUNDSMALL
+            } else {
+                DWMWCP_ROUND
+            }
+        } else {
+            DWMWCP_DONOTROUND
+        };
+
+        if let Ok(hwnd) = window.hwnd() {
+            let hwnd = HWND(hwnd.0);
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &pref as *const DWM_WINDOW_CORNER_PREFERENCE as *const core::ffi::c_void,
+                    std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+                );
+            }
+        }
+
+        if !is_note {
+            let want_shadow = is_sharp || is_glass;
+            let _ = window.set_shadow(want_shadow);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (radius, glass);
+    }
     Ok(())
 }
 

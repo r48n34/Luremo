@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Crop, Download, Eye, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { applyRadiusToRoot, readStoredBorderRadius } from "../../lib/appearance";
 import { stripFileExtension } from "../../lib/screenshot";
 import { localWindowControlsSide } from "../../lib/platform";
 import { api } from "../../lib/tauri";
@@ -38,6 +39,17 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
     setHud(text);
     window.clearTimeout(hudTimerRef.current);
     hudTimerRef.current = window.setTimeout(() => setHud(null), 1100);
+  }, []);
+
+  useEffect(() => {
+    applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "rbox.look") {
+        applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
 
   useEffect(() => {

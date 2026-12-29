@@ -95,7 +95,19 @@ import { formatZoomPercent, resolveZoomAction, useAppZoom, type ZoomAction } fro
 import { NoteEditor } from "./components/Notes/NoteEditor";
 import { NoteTree } from "./components/Notes/NoteTree";
 import { TabBar } from "./components/Notes/TabBar";
-import { createNoteSaves, renamedPath } from "./lib/noteSaves";
+import {
+  applyRemoteNoteDraft,
+  applyRemoteNoteSave,
+  applyRemoteNoteUpdate,
+  canReloadNoteTab,
+  createDraftBroadcaster,
+  createNoteSaves,
+  isSameNotePath,
+  normalizeNotePath,
+  overlayLiveDraft,
+  renamedPath,
+  shouldAcceptNoteRev,
+} from "./lib/noteSaves";
 import {
   NOTE_PINS_KEY,
   normalizeNotePins,
@@ -103,6 +115,17 @@ import {
   updateNotePins,
   type NotePins,
 } from "./lib/notePins";
+import { readNoteTabs, resolveNoteTabRestorePlan, saveVaultNoteTabs } from "./lib/noteTabs";
+import {
+  buildNotePdfHtml,
+  renderNotePlainText,
+  suggestNoteExportFileName,
+  type NoteExportFormat,
+} from "./lib/notePdf";
+import {
+  isDesktopPreferencesRepoPath,
+  resolveRestoreNoteTabs,
+} from "./lib/settingsSync";
 import { findNoteByTarget, reorderTabs } from "./lib/noteDrag";
 import { stripNoteExtension } from "./lib/noteFormat";
 import { countWords } from "./lib/markdown";
@@ -113,9 +136,12 @@ import type {
   AppSettings,
   ConflictItem,
   ConflictResolution,
+  DesktopPreferences,
   EditorMode,
   MainView,
+  NoteDraftEvent,
   NoteJumpRequest,
+  NoteUpdatedEvent,
   OpenTab,
   PillConfig,
   ScreenshotCaptureResult,
@@ -185,6 +211,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   vaultPath: null,
   minimizeToTray: false,
   closeBehavior: "saveAndClose",
+  restoreNoteTabs: true,
   autoSyncOnStart: false,
   autoSyncIntervalSecs: 0,
   githubClientId: "",
@@ -204,6 +231,7 @@ export function App() {
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
   const [vaultTree, setVaultTree] = useState<VaultEntry[]>([]);
   const [tabs, setTabs] = useState<OpenTab[]>([]);
+  const [hydratedTabsVault, setHydratedTabsVault] = useState<string | null>(null);
   const selection = useRef(0);
   const treeRead = useRef(0);
   const [searchingNotes, setSearchingNotes] = useState(false);
@@ -348,8 +376,124 @@ export function App() {
     opacity: appOpacity,
     setOpacity: setAppOpacity,
     resetOpacity: resetAppOpacity,
+    applySyncedOpacity,
   } = useAppOpacity();
   const backdrop = useAppBackdrop(mainView === "settings");
+  const desktopPrefsHydratedRef = useRef(false);
+  const desktopPrefsTimerRef = useRef<number | null>(null);
+  const pendingDesktopPrefsRef = useRef<DesktopPreferences | null>(null);
+  const lastSavedDesktopPrefsJsonRef = useRef<string | null>(null);
+  const desktopPrefsStateRef = useRef({
+    opacity: appOpacity,
+    backdrop: backdrop.config,
+    look: appearance.look,
+    zoom,
+    applySyncedOpacity,
+    applySyncedBackdrop: backdrop.applySyncedConfig,
+    setLook: appearance.setLook,
+    setZoom,
+  });
+  desktopPrefsStateRef.current = {
+    opacity: appOpacity,
+    backdrop: backdrop.config,
+    look: appearance.look,
+    zoom,
+    applySyncedOpacity,
+    applySyncedBackdrop: backdrop.applySyncedConfig,
+    setLook: appearance.setLook,
+    setZoom,
+  };
+
+  const applyDesktopPreferencesToState = useCallback(
+    (prefs: DesktopPreferences, recordAsSaved: boolean) => {
+      const curr = desktopPrefsStateRef.current;
+      if (prefs.pill) {
+        const normalizedPill = normalizePillConfig(prefs.pill);
+        pillConfigRef.current = normalizedPill;
+        setPillConfig(normalizedPill);
+      }
+      const nextOpacity =
+        typeof prefs.opacity === "number" && Number.isFinite(prefs.opacity)
+          ? prefs.opacity
+          : curr.opacity;
+      const nextBackdrop = prefs.backdrop ? prefs.backdrop : curr.backdrop;
+      const nextLook = prefs.look ? prefs.look : curr.look;
+      const nextZoom =
+        typeof prefs.zoom === "number" && Number.isFinite(prefs.zoom) ? prefs.zoom : curr.zoom;
+
+      if (recordAsSaved) {
+        lastSavedDesktopPrefsJsonRef.current = JSON.stringify({
+          opacity: nextOpacity,
+          backdrop: nextBackdrop,
+          look: nextLook,
+          zoom: nextZoom,
+        });
+      }
+
+      if (typeof prefs.opacity === "number" && Number.isFinite(prefs.opacity)) {
+        curr.applySyncedOpacity(prefs.opacity);
+      }
+      if (prefs.backdrop) {
+        curr.applySyncedBackdrop(prefs.backdrop);
+      }
+      if (prefs.look) {
+        curr.setLook(prefs.look);
+      }
+      if (typeof prefs.zoom === "number" && Number.isFinite(prefs.zoom)) {
+        curr.setZoom(prefs.zoom);
+      }
+    },
+    [],
+  );
+
+  const flushDesktopPreferences = useCallback(async () => {
+    if (desktopPrefsTimerRef.current !== null) {
+      window.clearTimeout(desktopPrefsTimerRef.current);
+      desktopPrefsTimerRef.current = null;
+    }
+    const pending = pendingDesktopPrefsRef.current;
+    if (!pending) return;
+    pendingDesktopPrefsRef.current = null;
+    const json = JSON.stringify(pending);
+    await api.saveDesktopPreferences(pending);
+    lastSavedDesktopPrefsJsonRef.current = json;
+  }, []);
+
+  useEffect(() => {
+    const onBeforeUnload = () => {
+      if (pendingDesktopPrefsRef.current) {
+        void flushDesktopPreferences().catch(() => undefined);
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      if (desktopPrefsTimerRef.current !== null) {
+        window.clearTimeout(desktopPrefsTimerRef.current);
+        desktopPrefsTimerRef.current = null;
+      }
+    };
+  }, [flushDesktopPreferences]);
+
+  useEffect(() => {
+    if (!desktopPrefsHydratedRef.current) return;
+    const snapshot: DesktopPreferences = {
+      opacity: appOpacity,
+      backdrop: backdrop.config,
+      look: appearance.look,
+      zoom,
+    };
+    const json = JSON.stringify(snapshot);
+    if (json === lastSavedDesktopPrefsJsonRef.current) return;
+    pendingDesktopPrefsRef.current = snapshot;
+    if (desktopPrefsTimerRef.current !== null) {
+      window.clearTimeout(desktopPrefsTimerRef.current);
+    }
+    desktopPrefsTimerRef.current = window.setTimeout(() => {
+      desktopPrefsTimerRef.current = null;
+      void flushDesktopPreferences().catch(() => undefined);
+    }, 250);
+  }, [appOpacity, backdrop.config, appearance.look, zoom, flushDesktopPreferences]);
   const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
   const { config: topBarConfig, updateConfig: updateTopBarConfig } = useTopBarConfig();
   const {
@@ -551,6 +695,15 @@ export function App() {
     [setRawBookmarks],
   );
   const [vault, setVault] = useState("");
+  const restoreNoteTabs = resolveRestoreNoteTabs(settings);
+  useEffect(() => {
+    if (!vault || !restoreNoteTabs || hydratedTabsVault !== vault) return;
+    saveVaultNoteTabs(
+      vault,
+      tabs.map((t) => t.path),
+      activeNotePath,
+    );
+  }, [activeNotePath, hydratedTabsVault, restoreNoteTabs, tabs, vault]);
   const [notePins, setNotePins] = useLocal<NotePins>(NOTE_PINS_KEY, {}, normalizeNotePins);
   const pinnedNotes = useMemo(() => new Set(notePins[vault]), [notePins, vault]);
   const toggleNote = useCallback(
@@ -1012,6 +1165,32 @@ export function App() {
     [notify, queueStatus],
   );
 
+  const lastNoteRevRef = useRef<Map<string, number>>(new Map());
+  const draftBroadcaster = useMemo(
+    () =>
+      createDraftBroadcaster((path, content, baseVersion, dirty) => {
+        void api.syncNoteDraft(path, content, baseVersion, dirty).catch(() => undefined);
+      }),
+    [],
+  );
+  useEffect(() => () => draftBroadcaster.dispose(), [draftBroadcaster]);
+
+  const saveNoteNow = useCallback(
+    (path: string) => {
+      if (saves.has(path)) {
+        void saves.flush(path);
+        return;
+      }
+      const tab = tabsRef.current.find((t) => t.path === path);
+      if (tab && tab.content !== tab.savedContent) {
+        draftBroadcaster.cancel(path);
+        saves.schedule(path, tab.content, tab.version);
+        void saves.flush(path);
+      }
+    },
+    [draftBroadcaster, saves],
+  );
+
   useEffect(() => {
     const flush = () => void saves.flushAll();
     window.addEventListener("blur", flush);
@@ -1159,22 +1338,17 @@ export function App() {
         return;
       }
       try {
-        const doc = await api.readNote(path);
+        const [doc, liveDraft] = await Promise.all([
+          api.readNote(path),
+          api.getLiveNoteDraft(path).catch(() => null),
+        ]);
         if (intent !== selection.current) return;
+        if (liveDraft) {
+          shouldAcceptNoteRev(lastNoteRevRef.current, doc.path, liveDraft.rev);
+        }
+        const nextTab = overlayLiveDraft(doc, liveDraft);
         setTabs((prev) =>
-          prev.some((t) => t.path === doc.path)
-            ? prev
-            : [
-                ...prev,
-                {
-                  path: doc.path,
-                  name: doc.name,
-                  content: doc.content,
-                  savedContent: doc.content,
-                  version: doc.version,
-                  modifiedAt: doc.modifiedAt,
-                },
-              ],
+          prev.some((t) => t.path === doc.path) ? prev : [...prev, nextTab],
         );
         setActiveNotePath(doc.path);
       } catch (err) {
@@ -1186,14 +1360,10 @@ export function App() {
 
   const reloadVault = useCallback(
     async (paths?: string[]) => {
-      const changedPaths = paths && new Set(paths);
-      const changed = (path: string) => !changedPaths || changedPaths.has(path);
+      const changedPaths = paths && new Set(paths.map(normalizeNotePath));
+      const changed = (path: string) => !changedPaths || changedPaths.has(normalizeNotePath(path));
       const snapshot = tabsRef.current.filter(
-        (t) =>
-          changed("notes/" + t.path) &&
-          !saves.has(t.path) &&
-          t.content === t.savedContent &&
-          !t.saveFailed,
+        (t) => changed("notes/" + t.path) && canReloadNoteTab(t, saves.has(t.path)),
       );
       const previous = {
         settings: settingsRef.current,
@@ -1205,7 +1375,7 @@ export function App() {
         snapshot.map(async (tab) => {
           try {
             const doc = await api.readNote(tab.path);
-            results.set(tab, { ...doc, savedContent: doc.content });
+            results.set(tab, applyRemoteNoteUpdate(tab, doc));
           } catch (error) {
             if (String(error).startsWith("Not found:")) results.set(tab, null);
             else notify("error", String(error));
@@ -1213,7 +1383,7 @@ export function App() {
         }),
       );
       // Object identity changes on every edit or save, even if the text later matches.
-      if (results.size) {
+      if (results.size && Array.from(results.entries()).some(([prev, fresh]) => fresh !== prev)) {
         setTabs((current) =>
           current.flatMap((tab) => {
             if (!results.has(tab) || saves.has(tab.path)) return [tab];
@@ -1222,7 +1392,9 @@ export function App() {
           }),
         );
       }
-      if (!paths || paths.some((p) => p.startsWith("notes/"))) await refreshVault();
+      if (!paths || paths.some((p) => normalizeNotePath(p).startsWith("notes/"))) {
+        await refreshVault();
+      }
       if (changed("settings/app-settings.json")) {
         const fresh = await api.getSettings();
         if (
@@ -1255,9 +1427,128 @@ export function App() {
           setBookmarks(normalized);
         }
       }
+      if (!changedPaths || paths!.some(isDesktopPreferencesRepoPath)) {
+        const freshDesktop = await api.getDesktopPreferences();
+        applyDesktopPreferencesToState(freshDesktop, true);
+      }
     },
-    [notify, refreshVault, saves, setBookmarks, work.setProfiles],
+    [applyDesktopPreferencesToState, notify, refreshVault, saves, setBookmarks, work.setProfiles],
   );
+
+  const reloadVaultRef = useRef(reloadVault);
+  useEffect(() => {
+    reloadVaultRef.current = reloadVault;
+  }, [reloadVault]);
+
+  const refreshCleanTabsFromDisk = useCallback(async () => {
+    if (locked.current || syncRunning.current) return;
+    const snapshot = tabsRef.current.filter((t) => canReloadNoteTab(t, saves.has(t.path)));
+    if (snapshot.length === 0) return;
+    const results = new Map<OpenTab, OpenTab | null>();
+    await Promise.all(
+      snapshot.map(async (tab) => {
+        try {
+          const doc = await api.readNote(tab.path);
+          results.set(tab, applyRemoteNoteUpdate(tab, doc));
+        } catch (error) {
+          if (String(error).startsWith("Not found:")) results.set(tab, null);
+        }
+      }),
+    );
+    const hasChanges = Array.from(results.entries()).some(([prev, fresh]) => fresh !== prev);
+    if (!hasChanges) return;
+    setTabs((current) =>
+      current.flatMap((tab) => {
+        if (!results.has(tab) || saves.has(tab.path)) return [tab];
+        const fresh = results.get(tab);
+        return fresh ? [fresh] : [];
+      }),
+    );
+    queueStatus();
+  }, [queueStatus, saves]);
+
+  useEffect(() => {
+    let active = true;
+    const unlisteners: (() => void)[] = [];
+    const register = (p: Promise<() => void>) => {
+      void p.then((fn) => {
+        if (!active) {
+          fn();
+          return;
+        }
+        unlisteners.push(fn);
+      });
+    };
+
+    register(
+      listen<NoteDraftEvent>("rbox-note-draft", ({ payload }) => {
+        if (!active) return;
+        if (!shouldAcceptNoteRev(lastNoteRevRef.current, payload.path, payload.rev)) return;
+        if (payload.sourceWindow === "main") return;
+        for (const tab of tabsRef.current) {
+          if (isSameNotePath(tab.path, payload.path)) {
+            draftBroadcaster.cancel(tab.path);
+            saves.cancel(tab.path);
+          }
+        }
+        setTabs((current) => {
+          let changed = false;
+          const next = current.map((tab) => {
+            const fresh = applyRemoteNoteDraft(tab, payload);
+            if (fresh !== tab) changed = true;
+            return fresh;
+          });
+          return changed ? next : current;
+        });
+      }),
+    );
+
+    register(
+      listen<NoteUpdatedEvent>("rbox-note-updated", ({ payload }) => {
+        if (!active) return;
+        if (!shouldAcceptNoteRev(lastNoteRevRef.current, payload.doc.path, payload.rev)) return;
+        if (payload.sourceWindow === "main") return;
+        for (const tab of tabsRef.current) {
+          if (!isSameNotePath(tab.path, payload.doc.path)) continue;
+          if (tab.content === payload.doc.content) {
+            draftBroadcaster.cancel(tab.path);
+            saves.cancel(tab.path);
+          } else {
+            saves.rebaseVersion(tab.path, payload.doc.version);
+          }
+        }
+        setTabs((current) => {
+          let changed = false;
+          const next = current.map((tab) => {
+            const fresh = applyRemoteNoteSave(tab, payload.doc);
+            if (fresh !== tab) changed = true;
+            return fresh;
+          });
+          return changed ? next : current;
+        });
+        queueStatus();
+      }),
+    );
+
+    register(
+      listen<string[]>("vault-files-updated", ({ payload }) => {
+        if (!active || !payload?.length) return;
+        void reloadVaultRef.current(payload);
+      }),
+    );
+
+    const onFocus = () => {
+      if (!active) return;
+      void refreshCleanTabsFromDisk();
+    };
+    window.addEventListener("focus", onFocus);
+
+    return () => {
+      active = false;
+      window.removeEventListener("focus", onFocus);
+      for (const fn of unlisteners) fn();
+    };
+  }, [draftBroadcaster, queueStatus, refreshCleanTabsFromDisk, saves]);
 
   useEffect(() => {
     if (activeNotePath && !tabs.some((tab) => tab.path === activeNotePath)) {
@@ -1302,6 +1593,7 @@ export function App() {
           return;
         }
         await flushSettings();
+        await flushDesktopPreferences().catch(() => undefined);
         if (alsoSync && !syncStatus?.connected) {
           setExitError("GitHub is unavailable. Save locally or retry when connected.");
           return;
@@ -1349,7 +1641,15 @@ export function App() {
         setExitSaving(false);
       }
     },
-    [flushSettings, isSyncing, refreshSyncStatus, reloadVault, saves, syncStatus?.connected],
+    [
+      flushDesktopPreferences,
+      flushSettings,
+      isSyncing,
+      refreshSyncStatus,
+      reloadVault,
+      saves,
+      syncStatus?.connected,
+    ],
   );
 
   const runSync = useCallback(async () => {
@@ -1359,6 +1659,7 @@ export function App() {
     try {
       // Start with saved versions. A draft typed during this await stays protected.
       const saved = await saves.flushAll();
+      await flushDesktopPreferences().catch(() => undefined);
       window.clearTimeout(statusTimer.current);
       statusTimer.current = undefined;
       const report = await api.syncNow();
@@ -1376,7 +1677,7 @@ export function App() {
       setIsSyncing(false);
       void refreshSyncStatus();
     }
-  }, [notify, refreshSyncStatus, reloadVault, saves]);
+  }, [flushDesktopPreferences, notify, refreshSyncStatus, reloadVault, saves]);
 
   const runSyncRef = useRef(runSync);
   useEffect(() => {
@@ -1581,6 +1882,66 @@ export function App() {
     [notify],
   );
 
+  const restoreTabsForVault = useCallback(
+    async (
+      vaultDir: string,
+      tree: VaultEntry[],
+      loadedSettings: AppSettings,
+      intent: number,
+      isActive: () => boolean,
+      allowDefaultFallback: boolean,
+    ) => {
+      try {
+        const restoreEnabled = resolveRestoreNoteTabs(loadedSettings);
+        const saved = vaultDir ? readNoteTabs()[vaultDir] : undefined;
+        const plan = resolveNoteTabRestorePlan(tree, saved, restoreEnabled);
+
+        if (plan.mode === "restore") {
+          if (plan.paths.length > 0 && intent === selection.current) {
+            const results = await Promise.allSettled(plan.paths.map((p) => api.readNote(p)));
+            if (!isActive() || intent !== selection.current) return;
+            const restored: OpenTab[] = [];
+            for (const res of results) {
+              if (res.status === "fulfilled") {
+                restored.push({ ...res.value, savedContent: res.value.content });
+              }
+            }
+            if (restored.length > 0) {
+              setTabs((prev) => (prev.length ? prev : restored));
+              const targetActive =
+                plan.activePath && restored.some((t) => t.path === plan.activePath)
+                  ? plan.activePath
+                  : restored[0].path;
+              setActiveNotePath((path) => path ?? targetActive);
+              return;
+            }
+          } else if (plan.paths.length === 0) {
+            return;
+          }
+        }
+
+        if (allowDefaultFallback && intent === selection.current) {
+          const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
+          if (initial) {
+            try {
+              const doc = await api.readNote(initial.path);
+              if (!isActive() || intent !== selection.current) return;
+              setTabs((prev) => (prev.length ? prev : [{ ...doc, savedContent: doc.content }]));
+              setActiveNotePath((path) => path ?? doc.path);
+            } catch (err) {
+              if (isActive()) notify("error", String(err));
+            }
+          }
+        }
+      } finally {
+        if (isActive() && vaultDir) {
+          setHydratedTabsVault(vaultDir);
+        }
+      }
+    },
+    [notify],
+  );
+
   // Remote status and optional preferences cannot hold up the first editable note.
   useEffect(() => {
     let active = true;
@@ -1590,7 +1951,7 @@ export function App() {
         const seq = settingsSaveSeqRef.current;
         const root = settingsRef.current.vaultPath;
         const statusReady = refreshSyncStatus();
-        void api
+        const vaultDirPromise = api
           .getVaultDir()
           .then((dir) => {
             if (
@@ -1598,9 +1959,11 @@ export function App() {
               (root === settingsRef.current.vaultPath || seq === settingsSaveSeqRef.current)
             )
               setVault(dir);
+            return dir;
           })
           .catch((err) => {
             if (active) notify("error", String(err));
+            return "";
           });
         void api
           .getPillConfig()
@@ -1608,6 +1971,45 @@ export function App() {
             if (active) setPillConfig(normalizePillConfig(value));
           })
           .catch(() => undefined);
+        void api
+          .getDesktopPreferences()
+          .then((loaded) => {
+            if (!active) return;
+            const curr = desktopPrefsStateRef.current;
+            const migrationPatch: DesktopPreferences = {};
+            let needsMigration = false;
+            if (loaded.opacity === undefined || loaded.opacity === null) {
+              migrationPatch.opacity = curr.opacity;
+              needsMigration = true;
+            }
+            if (!loaded.backdrop) {
+              migrationPatch.backdrop = curr.backdrop;
+              needsMigration = true;
+            }
+            if (!loaded.look) {
+              migrationPatch.look = curr.look;
+              needsMigration = true;
+            }
+            if (loaded.zoom === undefined || loaded.zoom === null) {
+              migrationPatch.zoom = curr.zoom;
+              needsMigration = true;
+            }
+            const merged: DesktopPreferences = {
+              pill: loaded.pill,
+              opacity: loaded.opacity ?? curr.opacity,
+              backdrop: loaded.backdrop ?? curr.backdrop,
+              look: loaded.look ?? curr.look,
+              zoom: loaded.zoom ?? curr.zoom,
+            };
+            applyDesktopPreferencesToState(merged, true);
+            desktopPrefsHydratedRef.current = true;
+            if (needsMigration) {
+              void api.saveDesktopPreferences(migrationPatch).catch(() => undefined);
+            }
+          })
+          .catch(() => {
+            desktopPrefsHydratedRef.current = true;
+          });
         void api
           .getAutostart()
           .then((value) => {
@@ -1620,26 +2022,26 @@ export function App() {
           api.getTerminalProfiles().catch(() => undefined),
           api.getBookmarks().catch(() => undefined),
         ]);
-        const [loadedSettings, tree] = await Promise.all([api.getSettings(), refreshVault()]);
+        const [loadedSettings, tree, resolvedVaultDir] = await Promise.all([
+          api.getSettings(),
+          refreshVault(),
+          vaultDirPromise,
+        ]);
         if (!active) return;
+        const effectiveSettings =
+          seq === settingsSaveSeqRef.current ? loadedSettings : settingsRef.current;
         if (seq === settingsSaveSeqRef.current) {
           settingsRef.current = loadedSettings;
           setSettings(loadedSettings);
         }
-        const initial = findNoteByTarget(tree, "Welcome") ?? findFirstNote(tree);
-        const firstNote =
-          initial && intent === selection.current
-            ? api
-                .readNote(initial.path)
-                .then((doc) => {
-                  if (!active || intent !== selection.current) return;
-                  setTabs((prev) => (prev.length ? prev : [{ ...doc, savedContent: doc.content }]));
-                  setActiveNotePath((path) => path ?? doc.path);
-                })
-                .catch((err) => {
-                  if (active) notify("error", String(err));
-                })
-            : undefined;
+        const firstNote = restoreTabsForVault(
+          resolvedVaultDir,
+          tree,
+          effectiveSettings,
+          intent,
+          () => active,
+          true,
+        );
         const [loadedProfiles, loadedBookmarks] = await extras;
         if (!active) return;
         if (
@@ -1682,7 +2084,14 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [notify, refreshSyncStatus, refreshVault, setBookmarks, work.setProfiles]);
+  }, [
+    notify,
+    refreshSyncStatus,
+    refreshVault,
+    restoreTabsForVault,
+    setBookmarks,
+    work.setProfiles,
+  ]);
 
   useEffect(() => {
     if (!profilesHydratedRef.current) return;
@@ -1761,31 +2170,38 @@ export function App() {
         if (patch.vaultPath !== undefined) {
           setConflicts([]);
           setLastSyncReport(null);
-          selection.current++;
+          const intent = ++selection.current;
+          setHydratedTabsVault(null);
           setSyncStatus(null);
-          setVault(await api.getVaultDir());
+          const nextVault = await api.getVaultDir();
+          setVault(nextVault);
           setTabs([]);
           setActiveNotePath(null);
           setVaultTree([]);
-          await refreshVault();
+          const tree = await refreshVault();
+          await restoreTabsForVault(nextVault, tree, settingsRef.current, intent, () => true, false);
         }
         void refreshSyncStatus();
       };
       if (patch.vaultPath !== undefined) await withSavedNotes(persist);
       else await persist();
     },
-    [notify, refreshSyncStatus, refreshVault, withSavedNotes],
+    [notify, refreshSyncStatus, refreshVault, restoreTabsForVault, withSavedNotes],
   );
 
   const handleNoteContentChange = useCallback(
     (path: string, content: string) => {
       if (locked.current) return;
-      saves.schedule(path, content, tabsRef.current.find((tab) => tab.path === path)?.version);
+      const tab = tabsRef.current.find((t) => t.path === path);
+      const baseVersion = tab?.version ?? "";
+      const dirty = tab ? content !== tab.savedContent : true;
+      saves.schedule(path, content, tab?.version);
+      draftBroadcaster.schedule(path, content, baseVersion, dirty);
       setTabs((prev) =>
         prev.map((t) => (t.path === path ? { ...t, content, saveFailed: false } : t)),
       );
     },
-    [saves],
+    [draftBroadcaster, saves],
   );
 
   const handleCreateNote = useCallback(
@@ -2096,6 +2512,54 @@ export function App() {
     },
     [notify],
   );
+
+  const handleExportNote = useCallback(
+    async (path: string, format: NoteExportFormat) => {
+      const meta: Record<
+        NoteExportFormat,
+        { dialogTitle: string; filterName: string; label: string }
+      > = {
+        pdf: { dialogTitle: "Export Note as PDF", filterName: "PDF Document", label: "PDF" },
+        txt: { dialogTitle: "Export Note as Plain Text", filterName: "Text File", label: "TXT" },
+        docx: {
+          dialogTitle: "Export Note as Word Document",
+          filterName: "Word Document",
+          label: "Word",
+        },
+      };
+      const cfg = meta[format];
+      try {
+        const defaultName = suggestNoteExportFileName(path, format);
+        const outputPath = await api.pickSaveFile(cfg.dialogTitle, defaultName, [
+          { name: cfg.filterName, extensions: [format] },
+        ]);
+        if (!outputPath) return;
+
+        const openTab = tabsRef.current.find((t) => t.path === path);
+        const doc = openTab ? null : await api.readNote(path);
+        const content = openTab ? openTab.content : (doc?.content ?? "");
+        const title = openTab
+          ? openTab.name
+          : (doc?.name ?? stripNoteExtension(path.split(/[/\\]/).pop() ?? path));
+
+        let savedPath: string;
+        if (format === "pdf") {
+          const html = buildNotePdfHtml({ title, content });
+          savedPath = await api.exportNotePdf(html, outputPath);
+        } else if (format === "txt") {
+          const plain = renderNotePlainText(content);
+          savedPath = await api.exportNoteTxt(plain, outputPath);
+        } else {
+          savedPath = await api.exportNoteDocx(title, content, outputPath);
+        }
+        const savedName = savedPath.split(/[/\\]/).pop() ?? defaultName;
+        notify("success", `Exported "${savedName}"`);
+      } catch (err) {
+        notify("error", `${cfg.label} export failed: ${String(err)}`);
+      }
+    },
+    [notify],
+  );
   const searchTabs = searchingNotes ? tabs : null;
   const dirtyTabs = useMemo(
     () =>
@@ -2172,7 +2636,7 @@ export function App() {
               shortcut: "Ctrl+S",
               disabled: !activeNotePath,
               run: () => {
-                if (activeNotePath) void saves.flush(activeNotePath);
+                if (activeNotePath) saveNoteNow(activeNotePath);
               },
             },
             {
@@ -2261,6 +2725,7 @@ export function App() {
                 onRenameEntry={handleRenameEntry}
                 onDeleteEntry={handleDeleteEntry}
                 onRevealInOs={revealNote}
+                onExportNote={handleExportNote}
                 onPopOutNote={handlePopOutNote}
               />
             ) : (
@@ -2342,7 +2807,7 @@ export function App() {
                 pendingJump={pendingJump}
                 onJumpHandled={handleJumpHandled}
                 onChangeContent={handleNoteContentChange}
-                onSaveNow={(p) => void saves.flush(p)}
+                onSaveNow={saveNoteNow}
                 onWikilinkClick={handleWikilinkClick}
                 onExternalLinkClick={(url) => void api.openExternalUrl(url)}
                 onRevealInOs={(p) => void api.revealNoteInOs(p)}
@@ -2475,6 +2940,10 @@ export function App() {
                 onSyncNow={runSync}
                 onApplySettings={async (next) => {
                   await updateSettings(next);
+                }}
+                onApplyDesktopPreferences={async (next) => {
+                  const saved = await api.saveDesktopPreferences(next);
+                  applyDesktopPreferencesToState(saved, true);
                 }}
                 onResolveConflict={handleResolveConflict}
                 onNotify={notify}

@@ -301,6 +301,19 @@ export function useAppBackdrop(showSettings = false) {
     [schedulePersist],
   );
 
+  const applySyncedConfig = useCallback((incoming: unknown) => {
+    if (persistTimerRef.current !== null) {
+      window.clearTimeout(persistTimerRef.current);
+      persistTimerRef.current = null;
+    }
+    dirtyPersistRef.current = false;
+    const next = normalizeBackdropConfig(incoming);
+    configRef.current = next;
+    setRawConfig(next);
+    writeStoredConfig(next);
+    return next;
+  }, []);
+
   const uploadFromPath = useCallback(
     async (path: string) => {
       const trimmed = path.trim();
@@ -426,6 +439,7 @@ export function useAppBackdrop(showSettings = false) {
       error,
       active,
       updateConfig,
+      applySyncedConfig,
       uploadFromPicker,
       uploadFromPath,
       uploadFromFile,
@@ -434,6 +448,7 @@ export function useAppBackdrop(showSettings = false) {
     }),
     [
       active,
+      applySyncedConfig,
       config,
       error,
       image,

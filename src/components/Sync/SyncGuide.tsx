@@ -7,6 +7,7 @@ import {
   FileText,
   FolderOpen,
   HardDrive,
+  Image,
   KeyRound,
   Monitor,
   Paperclip,
@@ -15,6 +16,8 @@ import {
   Terminal,
   type LucideIcon,
 } from "lucide-react";
+import { desktopPreferencesRepoPath, osKindLabel } from "../../lib/settingsSync";
+import type { OsKind } from "../../types";
 
 type GuideItem = [icon: LucideIcon, title: string, description: string];
 
@@ -25,7 +28,12 @@ const synced: GuideItem[] = [
     "Saved .md and .mdx files keep their names and folders within the vault.",
   ],
   [Bookmark, "Bookmarks", "Titles, URLs, groups, notes, and pinned status."],
-  [Settings2, "Appearance and editor", "Your theme, editor mode, and font size."],
+  [Settings2, "Appearance and editor", "Your theme, editor mode, font size, and restore note tabs."],
+  [
+    Monitor,
+    "Desktop preferences (per OS)",
+    "Desktop Pill settings, window opacity, backdrop settings, border radius, typography, and interface zoom. Stored separately for Windows, macOS, and Linux so OS setups stay isolated.",
+  ],
   [Clock, "Automatic sync", "Whether to sync at startup and how often to sync afterward."],
   [
     Terminal,
@@ -51,7 +59,11 @@ const local: GuideItem[] = [
     "Local paths",
     "Choose your vault location and terminal directory roots on each device.",
   ],
-  [Monitor, "Desktop preferences", "Desktop Pill settings, window opacity, and backdrop."],
+  [
+    Image,
+    "Background image & pill position",
+    "Custom wallpaper image files and monitor-specific pill coordinates stay on this device.",
+  ],
   [
     KeyRound,
     "GitHub sign-in",
@@ -78,7 +90,8 @@ function GuideList({ items }: { items: GuideItem[] }) {
   );
 }
 
-export function SyncGuide() {
+export function SyncGuide({ currentOs = "windows" }: { currentOs?: OsKind }) {
+  const osPath = desktopPreferencesRepoPath(currentOs);
   return (
     <details className="aui-card">
       <summary className="aui-card-title" style={{ cursor: "pointer" }}>
@@ -106,7 +119,15 @@ export function SyncGuide() {
           <GuideList items={local} />
         </div>
       </div>
-      <div className="token-kind-hint is-warn" style={{ marginTop: 16 }}>
+      <div className="token-kind-hint" style={{ marginTop: 16 }}>
+        <Monitor size={15} aria-hidden="true" />
+        <span>
+          <strong>{osKindLabel(currentOs)} desktop profile:</strong> this device syncs desktop
+          preferences only with <code>{osPath}</code>. Windows, macOS, and Linux each keep their
+          own separate setup in the same repository.
+        </span>
+      </div>
+      <div className="token-kind-hint is-warn" style={{ marginTop: 10 }}>
         <ShieldCheck size={15} aria-hidden="true" />
         <span>
           Use a private repository. Anyone with read access can see saved commands and environment

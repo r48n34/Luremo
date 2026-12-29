@@ -22,6 +22,8 @@ body.is-ce-resizing-y {
   background: var(--aui-canvas);
   color: var(--aui-ink);
   font-family: var(--aui-font);
+  border-radius: var(--aui-window-radius);
+  border: 1px solid var(--aui-border-strong);
 }
 
 /* ---- Top bar / Tabs ---- */
@@ -1089,6 +1091,7 @@ body.is-ce-resizing-y {
 .ce-quick-open-backdrop {
   position: fixed;
   inset: 0;
+  border-radius: var(--aui-window-radius);
   display: flex;
   align-items: flex-start;
   justify-content: center;

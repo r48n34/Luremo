@@ -1,7 +1,8 @@
 use crate::auth::{extract_github_message, http_client, APP_USER_AGENT};
 use crate::models::{
-    AppSettings, CommitSettingsPreview, ConflictItem, ConflictResolution, GitBranchInfo,
-    GitCommitInfo, GitHubRepo, SyncHistoryEntry, SyncRepoTarget, SyncReport, SyncStep,
+    AppSettings, CommitSettingsPreview, ConflictItem, ConflictResolution, DesktopPreferences,
+    GitBranchInfo, GitCommitInfo, GitHubRepo, OsKind, SyncHistoryEntry, SyncRepoTarget, SyncReport,
+    SyncStep,
 };
 use crate::storage::{
     enforce_confirm_on_changed_profiles, has_hidden_component, is_seeded_default_note, sha256_hex,
@@ -93,6 +94,7 @@ fn compute_written_hash(storage: &StorageManager, repo_path: &str, bytes: &[u8])
             .unwrap_or_else(|_| sha256_hex(bytes))
     } else if repo_path == "settings/terminal-profiles.json"
         || repo_path == "settings/bookmarks.json"
+        || OsKind::from_desktop_preferences_repo_path(repo_path).is_some()
     {
         storage
             .read_synced_file_bytes(repo_path)
@@ -119,12 +121,13 @@ pub struct DiffPlan {
 }
 
 /// Pure 3-way diff algorithm between current local hashes, remote Git blob SHAs,
-/// and last-synced baseline maps.
-pub fn compute_sync_plan(
+/// and last-synced baseline maps, scoped to the specified OS.
+pub fn compute_sync_plan_for_os(
     local_hashes: &BTreeMap<String, String>,
     remote_shas: &BTreeMap<String, String>,
     last_local_hashes: &BTreeMap<String, String>,
     last_remote_shas: &BTreeMap<String, String>,
+    os: OsKind,
 ) -> DiffPlan {
     let mut all_paths = BTreeSet::new();
     for k in local_hashes.keys() {
@@ -140,7 +143,7 @@ pub fn compute_sync_plan(
     let mut actions = BTreeMap::new();
 
     for path in all_paths {
-        if !is_managed_repo_path(&path) {
+        if !is_managed_repo_path_for_os(&path, os) {
             continue;
         }
         let local_hash = local_hashes.get(&path);
@@ -199,11 +202,27 @@ pub fn compute_sync_plan(
     DiffPlan { actions }
 }
 
-pub fn is_managed_repo_path(path: &str) -> bool {
+pub fn compute_sync_plan(
+    local_hashes: &BTreeMap<String, String>,
+    remote_shas: &BTreeMap<String, String>,
+    last_local_hashes: &BTreeMap<String, String>,
+    last_remote_shas: &BTreeMap<String, String>,
+) -> DiffPlan {
+    compute_sync_plan_for_os(
+        local_hashes,
+        remote_shas,
+        last_local_hashes,
+        last_remote_shas,
+        OsKind::current(),
+    )
+}
+
+pub fn is_managed_repo_path_for_os(path: &str, os: OsKind) -> bool {
     let lower = path.to_ascii_lowercase();
     if path == "settings/app-settings.json"
         || path == "settings/terminal-profiles.json"
         || path == "settings/bookmarks.json"
+        || path == os.desktop_preferences_repo_path()
     {
         return true;
     }
@@ -213,6 +232,10 @@ pub fn is_managed_repo_path(path: &str) -> bool {
             && (lower.ends_with(".md") || lower.ends_with(".mdx"));
     }
     false
+}
+
+pub fn is_managed_repo_path(path: &str) -> bool {
+    is_managed_repo_path_for_os(path, OsKind::current())
 }
 
 /// On the very first sync against an existing remote repository, untouched fresh-install
@@ -230,6 +253,18 @@ pub fn resolve_initial_sync_action(
         && local_settings_are_default
     {
         return SyncAction::PullRemote;
+    }
+
+    if OsKind::from_desktop_preferences_repo_path(path).is_some()
+        && action == SyncAction::CheckContentConflict
+    {
+        let local_default = local_bytes
+            .and_then(|bytes| serde_json::from_slice::<DesktopPreferences>(bytes).ok())
+            .map(|p| p.normalized().is_default_syncable())
+            .unwrap_or(false);
+        if local_default {
+            return SyncAction::PullRemote;
+        }
     }
 
     if (path == "settings/terminal-profiles.json" || path == "settings/bookmarks.json")
@@ -279,11 +314,17 @@ pub fn count_pending_local_changes(
 
     let mut count = 0usize;
     for (k, h) in &local_hashes {
+        if !is_managed_repo_path(k) {
+            continue;
+        }
         if state.synced_hashes.get(k) != Some(h) {
             count += 1;
         }
     }
     for k in state.synced_hashes.keys() {
+        if !is_managed_repo_path(k) {
+            continue;
+        }
         if !local_hashes.contains_key(k) {
             count += 1;
         }
@@ -1651,18 +1692,39 @@ pub async fn preview_commit_settings(
     let commit = fetch_commit(client, &token, &target, commit_sha).await?;
     let tree = fetch_recursive_tree(client, &token, &target, &commit.tree.sha).await?;
 
+    let current_os = OsKind::current();
+    let desktop_prefs_path = current_os.desktop_preferences_repo_path();
     let mut note_count = 0usize;
     let mut settings_blob: Option<String> = None;
+    let mut desktop_blob: Option<String> = None;
     for item in tree.tree {
         if item.item_type != "blob" {
             continue;
         }
         if item.path == "settings/app-settings.json" {
             settings_blob = Some(item.sha);
+        } else if item.path == desktop_prefs_path {
+            desktop_blob = Some(item.sha);
         } else if item.path.starts_with("notes/") && is_managed_repo_path(&item.path) {
             note_count += 1;
         }
     }
+
+    let (has_desktop_preferences, desktop_preferences_json, desktop_preferences) =
+        if let Some(blob_sha) = desktop_blob {
+            let bytes = fetch_blob_bytes(client, &token, &target, &blob_sha).await?;
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            let parsed: Option<DesktopPreferences> = serde_json::from_slice(&bytes)
+                .ok()
+                .map(|p: DesktopPreferences| p.normalized().strip_machine_local());
+            let pretty = parsed
+                .as_ref()
+                .and_then(|p| serde_json::to_string_pretty(p).ok())
+                .unwrap_or(text);
+            (parsed.is_some(), Some(pretty), parsed)
+        } else {
+            (false, None, None)
+        };
 
     if let Some(blob_sha) = settings_blob {
         let bytes = fetch_blob_bytes(client, &token, &target, &blob_sha).await?;
@@ -1677,6 +1739,9 @@ pub async fn preview_commit_settings(
             has_settings: parsed.is_some(),
             settings_json: Some(pretty),
             settings: parsed,
+            has_desktop_preferences,
+            desktop_preferences_json,
+            desktop_preferences,
             note_count,
         })
     } else {
@@ -1685,6 +1750,9 @@ pub async fn preview_commit_settings(
             has_settings: false,
             settings_json: None,
             settings: None,
+            has_desktop_preferences,
+            desktop_preferences_json,
+            desktop_preferences,
             note_count,
         })
     }
@@ -1708,16 +1776,37 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
     }
     let bytes = storage.synced_settings_bytes().map_err(|e| e.to_string())?;
     let local_hash = sha256_hex(&bytes);
+    let desktop_prefs_path = OsKind::current().desktop_preferences_repo_path();
+    let desktop_bytes = if storage.has_desktop_preferences() {
+        Some(
+            storage
+                .synced_desktop_preferences_bytes()
+                .map_err(|e| e.to_string())?,
+        )
+    } else {
+        None
+    };
 
     let (head_commit_sha, base_tree_sha) =
         ensure_remote_branch_head(client, &token, &target).await?;
     let blob_sha = create_blob(client, &token, &target, &bytes).await?;
-    let tree_entries = vec![serde_json::json!({
+    let mut tree_entries = vec![serde_json::json!({
         "path": "settings/app-settings.json",
         "mode": "100644",
         "type": "blob",
         "sha": blob_sha
     })];
+    let mut pushed_desktop: Option<(String, String)> = None;
+    if let Some(ref dbytes) = desktop_bytes {
+        let dsha = create_blob(client, &token, &target, dbytes).await?;
+        tree_entries.push(serde_json::json!({
+            "path": desktop_prefs_path,
+            "mode": "100644",
+            "type": "blob",
+            "sha": dsha
+        }));
+        pushed_desktop = Some((sha256_hex(dbytes), dsha));
+    }
     let new_tree_sha = create_tree(client, &token, &target, &base_tree_sha, tree_entries).await?;
     let new_commit_sha = create_commit(
         client,
@@ -1733,6 +1822,9 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
     let now = Utc::now().to_rfc3339();
     state.last_commit_sha = Some(new_commit_sha.clone());
     state.pending_reviews.remove("settings/app-settings.json");
+    if pushed_desktop.is_some() {
+        state.pending_reviews.remove(desktop_prefs_path);
+    }
     if state.pending_reviews.is_empty() {
         state.last_synced_at = Some(now.clone());
     }
@@ -1742,14 +1834,31 @@ pub async fn push_settings_now(storage: &StorageManager) -> Result<String, Strin
     state
         .synced_remote_shas
         .insert("settings/app-settings.json".to_string(), blob_sha);
+    let mut pushed_count = 1usize;
+    if let Some((dhash, dsha)) = pushed_desktop {
+        state
+            .synced_hashes
+            .insert(desktop_prefs_path.to_string(), dhash);
+        state
+            .synced_remote_shas
+            .insert(desktop_prefs_path.to_string(), dsha);
+        pushed_count += 1;
+    }
     state.history.insert(
         0,
         SyncHistoryEntry {
             id: Uuid::new_v4().to_string(),
             timestamp: now,
             status: "synced".to_string(),
-            summary: "Pushed app settings to GitHub.".to_string(),
-            pushed_count: 1,
+            summary: if pushed_count > 1 {
+                format!(
+                    "Pushed app settings & {} desktop preferences to GitHub.",
+                    OsKind::current().label()
+                )
+            } else {
+                "Pushed app settings to GitHub.".to_string()
+            },
+            pushed_count,
             pulled_count: 0,
             commit_sha: Some(new_commit_sha.clone()),
         },
@@ -1767,6 +1876,8 @@ fn display_name_for_repo_path(repo_path: &str) -> String {
         "Terminal Profiles".to_string()
     } else if repo_path == "settings/bookmarks.json" {
         "Bookmarks".to_string()
+    } else if let Some(os) = OsKind::from_desktop_preferences_repo_path(repo_path) {
+        format!("Desktop Preferences ({})", os.label())
     } else if let Some(rel) = repo_path.strip_prefix("notes/") {
         rel.to_string()
     } else {
@@ -2032,5 +2143,81 @@ mod tests {
         assert!(!is_managed_repo_path("notes/sub/.hidden.md"));
         assert!(is_managed_repo_path("notes/sub/visible.md"));
         assert_eq!(short_sha("éééééééé"), "ééééééé");
+    }
+
+    #[test]
+    fn desktop_preferences_are_strictly_isolated_per_os() {
+        let win_path = OsKind::Windows.desktop_preferences_repo_path();
+        let mac_path = OsKind::Macos.desktop_preferences_repo_path();
+        let linux_path = OsKind::Linux.desktop_preferences_repo_path();
+        assert_eq!(win_path, "settings/desktop-preferences.windows.json");
+        assert_eq!(mac_path, "settings/desktop-preferences.macos.json");
+        assert_eq!(linux_path, "settings/desktop-preferences.linux.json");
+
+        assert!(is_managed_repo_path_for_os(win_path, OsKind::Windows));
+        assert!(!is_managed_repo_path_for_os(mac_path, OsKind::Windows));
+        assert!(!is_managed_repo_path_for_os(linux_path, OsKind::Windows));
+
+        assert!(is_managed_repo_path_for_os(mac_path, OsKind::Macos));
+        assert!(!is_managed_repo_path_for_os(win_path, OsKind::Macos));
+        assert!(!is_managed_repo_path_for_os(linux_path, OsKind::Macos));
+
+        assert!(is_managed_repo_path_for_os(linux_path, OsKind::Linux));
+        assert!(!is_managed_repo_path_for_os(win_path, OsKind::Linux));
+        assert!(!is_managed_repo_path_for_os(mac_path, OsKind::Linux));
+
+        // On Windows, remote macOS and Linux configs are ignored (never pulled or deleted)
+        let local = map(&[(win_path, "w_local")]);
+        let remote = map(&[
+            (win_path, "w_remote"),
+            (mac_path, "m_remote"),
+            (linux_path, "l_remote"),
+        ]);
+        let plan_win = compute_sync_plan_for_os(&local, &remote, &map(&[]), &map(&[]), OsKind::Windows);
+        assert_eq!(plan_win.actions.get(win_path), Some(&SyncAction::CheckContentConflict));
+        assert!(!plan_win.actions.contains_key(mac_path));
+        assert!(!plan_win.actions.contains_key(linux_path));
+
+        // Display names identify each OS clearly
+        assert_eq!(
+            display_name_for_repo_path(win_path),
+            "Desktop Preferences (Windows)"
+        );
+        assert_eq!(
+            display_name_for_repo_path(mac_path),
+            "Desktop Preferences (macOS)"
+        );
+        assert_eq!(
+            display_name_for_repo_path(linux_path),
+            "Desktop Preferences (Linux)"
+        );
+
+        // Fresh default local desktop preferences yield to remote on initial sync
+        let default_bytes = serde_json::to_vec(&DesktopPreferences::default()).unwrap();
+        assert_eq!(
+            resolve_initial_sync_action(
+                win_path,
+                SyncAction::CheckContentConflict,
+                Some(&default_bytes),
+                true,
+                false,
+            ),
+            SyncAction::PullRemote
+        );
+        let custom_bytes = serde_json::to_vec(&DesktopPreferences {
+            opacity: Some(0.8),
+            ..DesktopPreferences::default()
+        })
+        .unwrap();
+        assert_eq!(
+            resolve_initial_sync_action(
+                win_path,
+                SyncAction::CheckContentConflict,
+                Some(&custom_bytes),
+                true,
+                false,
+            ),
+            SyncAction::CheckContentConflict
+        );
     }
 }

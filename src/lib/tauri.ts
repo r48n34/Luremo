@@ -8,6 +8,7 @@ import type {
   ApiWorkspace,
   AppBackgroundImage,
   AppSettings,
+  DesktopPreferences,
   ArchiveCreateRequest,
   ArchiveExtractRequest,
   ArchiveInspectResult,
@@ -115,6 +116,15 @@ export const api = {
   readNote: (path: string) => invoke<NoteDocument>("read_note", { path }),
   saveNote: (path: string, content: string, expectedVersion?: string) =>
     invoke<NoteDocument>("save_note", { path, content, expectedVersion }),
+  syncNoteDraft: (path: string, content: string, baseVersion: string, dirty: boolean) =>
+    invoke<import("../types").NoteDraftEvent>("sync_note_draft", {
+      path,
+      content,
+      baseVersion,
+      dirty,
+    }),
+  getLiveNoteDraft: (path: string) =>
+    invoke<import("../types").NoteDraftEvent | null>("get_live_note_draft", { path }),
   markNoteDirty: (path: string, dirty: boolean) => {
     void invoke("note_dirty", { path, dirty }).catch(console.error);
   },
@@ -127,6 +137,12 @@ export const api = {
   searchNotes: (request: NoteSearchRequest) =>
     invoke<NoteSearchResult[]>("search_notes", { request }),
   revealNoteInOs: (path: string) => invoke<void>("reveal_note_in_os", { path }),
+  exportNotePdf: (html: string, outputPath: string) =>
+    invoke<string>("export_note_pdf", { request: { html, outputPath } }),
+  exportNoteTxt: (text: string, outputPath: string) =>
+    invoke<string>("export_note_txt", { request: { text, outputPath } }),
+  exportNoteDocx: (title: string, markdown: string, outputPath: string) =>
+    invoke<string>("export_note_docx", { request: { title, markdown, outputPath } }),
   openNoteWindow: (path: string, x?: number, y?: number) =>
     invoke<void>("open_note_window", { path, x: x ?? null, y: y ?? null }),
   openCodeEditorWindow: (root: string) => invoke<void>("open_code_editor_window", { root }),
@@ -142,6 +158,9 @@ export const api = {
   // Settings & Synced Terminal Profiles (local directories stay excluded)
   getSettings: () => invoke<AppSettings>("get_settings"),
   saveSettings: (settings: AppSettings) => invoke<AppSettings>("save_settings", { settings }),
+  getDesktopPreferences: () => invoke<DesktopPreferences>("get_desktop_preferences"),
+  saveDesktopPreferences: (preferences: DesktopPreferences) =>
+    invoke<DesktopPreferences>("save_desktop_preferences", { preferences }),
   getTerminalProfiles: () => invoke<unknown[] | null>("get_terminal_profiles"),
   saveTerminalProfiles: (profiles: unknown[]) =>
     invoke<unknown[]>("save_terminal_profiles", { profiles }),
@@ -154,6 +173,8 @@ export const api = {
   setAutostart: (enabled: boolean) => invoke<boolean>("set_autostart", { enabled }),
   getPillConfig: () => invoke<PillConfig>("get_pill_config"),
   savePillConfig: (config: PillConfig) => invoke<PillConfig>("save_pill_config", { config }),
+  setPillShowTopApps: (showTopApps: boolean) =>
+    invoke<PillConfig>("set_pill_show_top_apps", { showTopApps }),
   resetPillPosition: () => invoke<PillConfig>("reset_pill_position"),
   snapPillPosition: (dock: import("../types").PillDockPreset) =>
     invoke<PillConfig>("snap_pill_position", { dock }),
@@ -198,6 +219,8 @@ export const api = {
     invoke<AppBackgroundImage>("save_app_background_image_bytes", { fileName, dataBase64 }),
   clearAppBackgroundImage: () => invoke<void>("clear_app_background_image"),
   setWindowGlass: (enabled: boolean) => invoke<void>("set_window_glass", { enabled }),
+  setWindowRadius: (radius: string, glass: boolean) =>
+    invoke<void>("set_window_radius", { radius, glass }),
 
   // Read-only Project File Browser & .env Diff
   listProjectDir: (root: string, relDir: string, includeIgnored = false) =>

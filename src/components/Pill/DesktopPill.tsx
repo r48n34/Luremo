@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
 import { defaultPillConfig, normalizePillConfig } from "../../lib/pill";
-import type { MachineStats } from "../../lib/preferences";
+import type { MachineStats, ProcessSnapshot } from "../../lib/preferences";
 import { api } from "../../lib/tauri";
 import { NOTE_PINS_KEY, readNotePins } from "../../lib/notePins";
 import { latestRefresh } from "../../lib/refresh";
@@ -24,6 +24,7 @@ export function DesktopPill() {
   const [config, setConfig] = useState<PillConfig>(defaultPillConfig);
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [stats, setStats] = useState<MachineStats | null>(null);
+  const [processes, setProcesses] = useState<ProcessSnapshot | null>(null);
   const [usage, setUsage] = useState<PillAiUsageSummary | null>(null);
   const [snapshot, setSnapshot] = useState<PillPanelSnapshot | null>(null);
   const [media, setMedia] = useState<PillMediaSnapshot | null>(null);
@@ -171,6 +172,12 @@ export function DesktopPill() {
     );
 
     register(
+      listen<ProcessSnapshot>("pill-processes", (e) => {
+        setProcesses(e.payload);
+      }),
+    );
+
+    register(
       listen<PillMediaSnapshot>("pill-media", (e) => {
         if (active) applyMediaSnapshot(e.payload);
       }),
@@ -271,7 +278,6 @@ export function DesktopPill() {
     config.size,
     config.fontStyle,
     config.borderStyle,
-    config.glassEffect,
     config.showDividers,
     config.showMiniBars,
     config.use24Hour,
@@ -426,7 +432,6 @@ export function DesktopPill() {
       data-pill-orientation={config.orientation}
       data-pill-size={config.size}
       data-pill-font={config.fontStyle}
-      data-pill-glass={config.glassEffect}
       data-pill-anim-speed={config.animationSpeed}
       style={pillStageStyleVars(config, stats)}
       onContextMenu={(e) => {
@@ -455,6 +460,7 @@ export function DesktopPill() {
           onClose={() => closePanel(true)}
           config={config}
           stats={stats}
+          processes={processes}
           usage={usage}
           snapshot={snapshot}
           media={media}
@@ -463,6 +469,9 @@ export function DesktopPill() {
           onMediaSeek={handleMediaSeek}
           now={now}
           onOpenView={openMainTarget}
+          onToggleTopApps={(show) => {
+            void api.setPillShowTopApps(show).catch(() => undefined);
+          }}
         />
       )}
 

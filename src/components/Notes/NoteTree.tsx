@@ -7,6 +7,7 @@ import {
   ChevronsUpDown,
   ExternalLink,
   FileCode2,
+  FileDown,
   FilePlus,
   FileSearch,
   FileText,
@@ -32,6 +33,7 @@ import {
   type NoteDropActionHit,
 } from "../../lib/noteDrag";
 import { isMdxPath, stripNoteExtension } from "../../lib/noteFormat";
+import type { NoteExportFormat } from "../../lib/notePdf";
 import { confirmDialog } from "../../lib/dialogs";
 import {
   cleanTemplateTitle,
@@ -132,6 +134,7 @@ interface NoteTreeProps {
   onRenameEntry: (oldPath: string, newPath: string) => Promise<void>;
   onDeleteEntry: (path: string) => Promise<void>;
   onRevealInOs: (path: string) => Promise<void>;
+  onExportNote: (path: string, format: NoteExportFormat) => Promise<void>;
   onPopOutNote: (path: string, x?: number, y?: number) => void;
 }
 
@@ -150,6 +153,7 @@ export const NoteTree = memo(function NoteTree({
   onRenameEntry,
   onDeleteEntry,
   onRevealInOs,
+  onExportNote,
   onPopOutNote,
 }: NoteTreeProps) {
   const [sidebarMode, setSidebarMode] = useState<"tree" | "search">("tree");
@@ -179,9 +183,13 @@ export const NoteTree = memo(function NoteTree({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [openMenu, setOpenMenu] = useState<OpenMenuState | null>(null);
+  const [exportSubmenuPos, setExportSubmenuPos] = useState<{ top: number; left: number } | null>(
+    null,
+  );
   const [dragState, setDragState] = useState<ActiveEntryDrag | null>(null);
   const [dropAction, setDropAction] = useState<NoteDropAction | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const submenuRef = useRef<HTMLDivElement | null>(null);
   const viewPopoverRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
@@ -264,10 +272,19 @@ export const NoteTree = memo(function NoteTree({
   }, [viewOpen]);
 
   useEffect(() => {
-    if (!openMenu) return;
+    if (!openMenu) {
+      setExportSubmenuPos(null);
+      return;
+    }
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (menuRef.current?.contains(target) || target?.closest(".tree-menu-btn")) return;
+      if (
+        menuRef.current?.contains(target) ||
+        submenuRef.current?.contains(target) ||
+        target?.closest(".tree-menu-btn")
+      ) {
+        return;
+      }
       setOpenMenu(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -290,6 +307,18 @@ export const NoteTree = memo(function NoteTree({
     };
   }, [openMenu]);
 
+  const openExportSubmenu = (anchor: HTMLElement) => {
+    const rect = anchor.getBoundingClientRect();
+    const submenuWidth = 172;
+    const submenuHeight = 104;
+    const fitsRight = rect.right + 4 + submenuWidth + 8 <= window.innerWidth;
+    const left = fitsRight
+      ? rect.right + 4
+      : Math.max(8, rect.left - submenuWidth - 4);
+    const top = Math.max(8, Math.min(rect.top - 4, window.innerHeight - submenuHeight - 8));
+    setExportSubmenuPos({ top, left });
+  };
+
   const toggleMenu = (e: React.MouseEvent<HTMLButtonElement>, entry: VaultEntry) => {
     e.stopPropagation();
     if (openMenu?.entry.path === entry.path) {
@@ -298,7 +327,7 @@ export const NoteTree = memo(function NoteTree({
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const menuWidth = 176;
-    const menuHeight = entry.isDir ? 156 : 190;
+    const menuHeight = entry.isDir ? 156 : 224;
     const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
     const openUp = rect.bottom + menuHeight + 8 > window.innerHeight;
     const top = openUp ? Math.max(8, rect.top - menuHeight - 4) : rect.bottom + 4;
@@ -309,7 +338,7 @@ export const NoteTree = memo(function NoteTree({
     e.preventDefault();
     e.stopPropagation();
     const menuWidth = 176;
-    const menuHeight = entry.isDir ? 156 : 190;
+    const menuHeight = entry.isDir ? 156 : 224;
     const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
     const openUp = e.clientY + menuHeight + 8 > window.innerHeight;
     const top = openUp ? Math.max(8, e.clientY - menuHeight) : e.clientY;
@@ -1263,136 +1292,214 @@ export const NoteTree = memo(function NoteTree({
 
           {openMenu &&
             createPortal(
-              <div
-                ref={menuRef}
-                className="tree-menu"
-                role="menu"
-                aria-label={`Actions for ${openMenu.entry.name}`}
-                style={{ top: openMenu.top, left: openMenu.left }}
-                onContextMenu={(e) => e.preventDefault()}
-              >
-                {openMenu.entry.isDir ? (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tree-menu-item"
-                      onClick={() => {
-                        const path = openMenu.entry.path;
-                        setOpenMenu(null);
-                        startCreate("note", path);
-                      }}
-                    >
-                      <FilePlus size={13} />
-                      <span>New note inside</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tree-menu-item"
-                      onClick={() => {
-                        const path = openMenu.entry.path;
-                        setOpenMenu(null);
-                        openContentSearch({
-                          scope: { mode: "folders", folders: [path], files: [] },
+              <>
+                <div
+                  ref={menuRef}
+                  className="tree-menu"
+                  role="menu"
+                  aria-label={`Actions for ${openMenu.entry.name}`}
+                  style={{ top: openMenu.top, left: openMenu.left }}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  {openMenu.entry.isDir ? (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tree-menu-item"
+                        onClick={() => {
+                          const path = openMenu.entry.path;
+                          setOpenMenu(null);
+                          startCreate("note", path);
+                        }}
+                      >
+                        <FilePlus size={13} />
+                        <span>New note inside</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tree-menu-item"
+                        onClick={() => {
+                          const path = openMenu.entry.path;
+                          setOpenMenu(null);
+                          openContentSearch({
+                            scope: { mode: "folders", folders: [path], files: [] },
+                          });
+                        }}
+                      >
+                        <FileSearch size={13} />
+                        <span>Search in folder</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tree-menu-item"
+                        onMouseEnter={() => setExportSubmenuPos(null)}
+                        onClick={() => {
+                          const path = openMenu.entry.path;
+                          setOpenMenu(null);
+                          openContentSearch({
+                            scope: { mode: "files", folders: [], files: [path] },
+                          });
+                        }}
+                      >
+                        <FileSearch size={13} />
+                        <span>Search in note</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tree-menu-item"
+                        onMouseEnter={() => setExportSubmenuPos(null)}
+                        onClick={() => {
+                          onTogglePin(openMenu.entry.path);
+                          setOpenMenu(null);
+                        }}
+                      >
+                        {pinnedNotes.has(openMenu.entry.path) ? (
+                          <>
+                            <PinOff size={13} />
+                            Unpin note
+                          </>
+                        ) : (
+                          <>
+                            <Pin size={13} />
+                            Pin note
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="tree-menu-item"
+                        onMouseEnter={() => setExportSubmenuPos(null)}
+                        onClick={() => {
+                          const path = openMenu.entry.path;
+                          setOpenMenu(null);
+                          void onRevealInOs(path);
+                        }}
+                      >
+                        <ExternalLink size={13} />
+                        <span>Reveal in OS</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-haspopup="menu"
+                        aria-expanded={exportSubmenuPos !== null}
+                        className={`tree-menu-item has-submenu ${exportSubmenuPos ? "is-open" : ""}`}
+                        onMouseEnter={(e) => openExportSubmenu(e.currentTarget)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (exportSubmenuPos) {
+                            setExportSubmenuPos(null);
+                          } else {
+                            openExportSubmenu(e.currentTarget);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "ArrowRight") {
+                            e.preventDefault();
+                            openExportSubmenu(e.currentTarget);
+                          } else if (e.key === "ArrowLeft") {
+                            e.preventDefault();
+                            setExportSubmenuPos(null);
+                          }
+                        }}
+                      >
+                        <FileDown size={13} />
+                        <span>Export</span>
+                        <ChevronRight size={13} className="tree-menu-submenu-arrow" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item"
+                    onMouseEnter={() => setExportSubmenuPos(null)}
+                    onClick={() => {
+                      const target = openMenu.entry;
+                      setOpenMenu(null);
+                      startRename(target);
+                    }}
+                  >
+                    <Pencil size={13} />
+                    <span>Rename</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="tree-menu-item danger"
+                    onMouseEnter={() => setExportSubmenuPos(null)}
+                    onClick={() => {
+                      const target = openMenu.entry;
+                      setOpenMenu(null);
+                      const message = target.isDir
+                        ? `Delete folder "${target.name}" and all notes inside?`
+                        : `Delete note "${target.name}"?`;
+                      void (async () => {
+                        const ok = await confirmDialog({
+                          title: target.isDir ? "Delete folder?" : "Delete note?",
+                          message,
+                          confirmLabel: "Delete",
+                          tone: "danger",
                         });
-                      }}
-                    >
-                      <FileSearch size={13} />
-                      <span>Search in folder</span>
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tree-menu-item"
-                      onClick={() => {
-                        const path = openMenu.entry.path;
-                        setOpenMenu(null);
-                        openContentSearch({
-                          scope: { mode: "files", folders: [], files: [path] },
-                        });
-                      }}
-                    >
-                      <FileSearch size={13} />
-                      <span>Search in note</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tree-menu-item"
-                      onClick={() => {
-                        onTogglePin(openMenu.entry.path);
-                        setOpenMenu(null);
-                      }}
-                    >
-                      {pinnedNotes.has(openMenu.entry.path) ? (
-                        <>
-                          <PinOff size={13} />
-                          Unpin note
-                        </>
-                      ) : (
-                        <>
-                          <Pin size={13} />
-                          Pin note
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="tree-menu-item"
-                      onClick={() => {
-                        const path = openMenu.entry.path;
-                        setOpenMenu(null);
-                        void onRevealInOs(path);
-                      }}
-                    >
-                      <ExternalLink size={13} />
-                      <span>Reveal in OS</span>
-                    </button>
-                  </>
+                        if (ok) void onDeleteEntry(target.path);
+                      })();
+                    }}
+                  >
+                    <Trash2 size={13} />
+                    <span>Delete</span>
+                  </button>
+                </div>
+
+                {!openMenu.entry.isDir && exportSubmenuPos && (
+                  <div
+                    ref={submenuRef}
+                    className="tree-menu tree-submenu"
+                    role="menu"
+                    aria-label={`Export ${openMenu.entry.name}`}
+                    style={{ top: exportSubmenuPos.top, left: exportSubmenuPos.left }}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onKeyDown={(e) => {
+                      if (e.key === "ArrowLeft") {
+                        e.preventDefault();
+                        setExportSubmenuPos(null);
+                      }
+                    }}
+                  >
+                    {(
+                      [
+                        { format: "pdf", label: "PDF", ext: ".pdf" },
+                        { format: "txt", label: "Plain Text", ext: ".txt" },
+                        { format: "docx", label: "Word", ext: ".docx" },
+                      ] as const
+                    ).map((item) => (
+                      <button
+                        key={item.format}
+                        type="button"
+                        role="menuitem"
+                        className="tree-menu-item"
+                        onClick={() => {
+                          const path = openMenu.entry.path;
+                          setExportSubmenuPos(null);
+                          setOpenMenu(null);
+                          void onExportNote(path, item.format);
+                        }}
+                      >
+                        <FileText size={13} />
+                        <span>{item.label}</span>
+                        <span className="tree-menu-ext">{item.ext}</span>
+                      </button>
+                    ))}
+                  </div>
                 )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tree-menu-item"
-                  onClick={() => {
-                    const target = openMenu.entry;
-                    setOpenMenu(null);
-                    startRename(target);
-                  }}
-                >
-                  <Pencil size={13} />
-                  <span>Rename</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tree-menu-item danger"
-                  onClick={() => {
-                    const target = openMenu.entry;
-                    setOpenMenu(null);
-                    const message = target.isDir
-                      ? `Delete folder "${target.name}" and all notes inside?`
-                      : `Delete note "${target.name}"?`;
-                    void (async () => {
-                      const ok = await confirmDialog({
-                        title: target.isDir ? "Delete folder?" : "Delete note?",
-                        message,
-                        confirmLabel: "Delete",
-                        tone: "danger",
-                      });
-                      if (ok) void onDeleteEntry(target.path);
-                    })();
-                  }}
-                >
-                  <Trash2 size={13} />
-                  <span>Delete</span>
-                </button>
-              </div>,
+              </>,
               document.body,
             )}
         </>

@@ -32,6 +32,31 @@ impl OsKind {
             Self::Linux => "Linux",
         }
     }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Windows => "windows",
+            Self::Macos => "macos",
+            Self::Linux => "linux",
+        }
+    }
+
+    pub fn desktop_preferences_repo_path(self) -> &'static str {
+        match self {
+            Self::Windows => "settings/desktop-preferences.windows.json",
+            Self::Macos => "settings/desktop-preferences.macos.json",
+            Self::Linux => "settings/desktop-preferences.linux.json",
+        }
+    }
+
+    pub fn from_desktop_preferences_repo_path(path: &str) -> Option<Self> {
+        match path {
+            "settings/desktop-preferences.windows.json" => Some(Self::Windows),
+            "settings/desktop-preferences.macos.json" => Some(Self::Macos),
+            "settings/desktop-preferences.linux.json" => Some(Self::Linux),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,6 +130,8 @@ pub struct AppSettings {
     pub minimize_to_tray: bool,
     #[serde(default)]
     pub close_behavior: Option<String>,
+    #[serde(default = "default_restore_note_tabs")]
+    pub restore_note_tabs: bool,
     #[serde(default)]
     pub auto_sync_on_start: bool,
     #[serde(default = "default_auto_sync_interval")]
@@ -131,6 +158,10 @@ fn default_auto_sync_interval() -> u64 {
     0
 }
 
+fn default_restore_note_tabs() -> bool {
+    true
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -140,6 +171,7 @@ impl Default for AppSettings {
             vault_path: None,
             minimize_to_tray: false,
             close_behavior: None,
+            restore_note_tabs: default_restore_note_tabs(),
             auto_sync_on_start: false,
             auto_sync_interval_secs: default_auto_sync_interval(),
             sync_conflict_strategy: None,
@@ -178,6 +210,7 @@ impl AppSettings {
             && self.font_size == defaults.font_size
             && self.minimize_to_tray == defaults.minimize_to_tray
             && self.effective_close_behavior() == defaults.effective_close_behavior()
+            && self.restore_note_tabs == defaults.restore_note_tabs
             && self.auto_sync_on_start == defaults.auto_sync_on_start
             && self.auto_sync_interval_secs == defaults.auto_sync_interval_secs
             && self.effective_sync_strategy() == defaults.effective_sync_strategy()
@@ -352,28 +385,286 @@ pub struct CommitSettingsPreview {
     pub has_settings: bool,
     pub settings_json: Option<String>,
     pub settings: Option<AppSettings>,
+    #[serde(default)]
+    pub has_desktop_preferences: bool,
+    #[serde(default)]
+    pub desktop_preferences_json: Option<String>,
+    #[serde(default)]
+    pub desktop_preferences: Option<DesktopPreferences>,
     pub note_count: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BackdropPreferences {
+    #[serde(default = "default_true")]
+    pub image_enabled: bool,
+    #[serde(default = "default_backdrop_fit")]
+    pub image_fit: String,
+    #[serde(default = "default_backdrop_image_opacity")]
+    pub image_opacity: f64,
+    #[serde(default)]
+    pub image_blur: u32,
+    #[serde(default = "default_backdrop_animation")]
+    pub animation: String,
+    #[serde(default = "default_backdrop_animation_speed")]
+    pub animation_speed: String,
+    #[serde(default = "default_backdrop_animation_intensity")]
+    pub animation_intensity: f64,
+}
+
+fn default_backdrop_fit() -> String {
+    "cover".to_string()
+}
+
+fn default_backdrop_image_opacity() -> f64 {
+    0.45
+}
+
+fn default_backdrop_animation() -> String {
+    "none".to_string()
+}
+
+fn default_backdrop_animation_speed() -> String {
+    "normal".to_string()
+}
+
+fn default_backdrop_animation_intensity() -> f64 {
+    0.65
+}
+
+impl Default for BackdropPreferences {
+    fn default() -> Self {
+        Self {
+            image_enabled: true,
+            image_fit: default_backdrop_fit(),
+            image_opacity: default_backdrop_image_opacity(),
+            image_blur: 0,
+            animation: default_backdrop_animation(),
+            animation_speed: default_backdrop_animation_speed(),
+            animation_intensity: default_backdrop_animation_intensity(),
+        }
+    }
+}
+
+impl BackdropPreferences {
+    pub fn normalized(mut self) -> Self {
+        if !matches!(self.image_fit.as_str(), "cover" | "contain" | "tile") {
+            self.image_fit = default_backdrop_fit();
+        }
+        self.image_opacity = if self.image_opacity.is_finite() {
+            (self.image_opacity * 100.0).round() / 100.0
+        } else {
+            default_backdrop_image_opacity()
+        }
+        .clamp(0.1, 1.0);
+        self.image_blur = self.image_blur.min(24);
+        if !matches!(
+            self.animation.as_str(),
+            "none"
+                | "aurora"
+                | "ambient-glow"
+                | "light-beams"
+                | "starlight"
+                | "mesh-wave"
+                | "spotlight"
+                | "horizon-pulse"
+                | "nebula-swirl"
+                | "water-caustics"
+                | "corner-wash"
+                | "grid-shimmer"
+                | "fireflies"
+                | "prism-arc"
+                | "sunset-curtain"
+        ) {
+            self.animation = default_backdrop_animation();
+        }
+        if !matches!(self.animation_speed.as_str(), "slow" | "normal" | "fast") {
+            self.animation_speed = default_backdrop_animation_speed();
+        }
+        self.animation_intensity = if self.animation_intensity.is_finite() {
+            (self.animation_intensity * 100.0).round() / 100.0
+        } else {
+            default_backdrop_animation_intensity()
+        }
+        .clamp(0.1, 1.0);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LookPreferences {
+    #[serde(default = "default_look_font")]
+    pub font: String,
+    #[serde(default = "default_look_leading")]
+    pub leading: f64,
+    #[serde(default = "default_look_width")]
+    pub width: u32,
+    #[serde(default = "default_look_density")]
+    pub density: String,
+    #[serde(default = "default_look_radius")]
+    pub radius: String,
+}
+
+fn default_look_font() -> String {
+    "Default".to_string()
+}
+
+fn default_look_leading() -> f64 {
+    1.72
+}
+
+fn default_look_width() -> u32 {
+    74
+}
+
+fn default_look_density() -> String {
+    "normal".to_string()
+}
+
+fn default_look_radius() -> String {
+    "default".to_string()
+}
+
+impl Default for LookPreferences {
+    fn default() -> Self {
+        Self {
+            font: default_look_font(),
+            leading: default_look_leading(),
+            width: default_look_width(),
+            density: default_look_density(),
+            radius: default_look_radius(),
+        }
+    }
+}
+
+impl LookPreferences {
+    pub fn normalized(mut self) -> Self {
+        if !matches!(
+            self.font.as_str(),
+            "Default" | "Mono" | "Book" | "System" | "Modern"
+        ) {
+            self.font = default_look_font();
+        }
+        self.leading = if self.leading.is_finite() {
+            (self.leading * 100.0).round() / 100.0
+        } else {
+            default_look_leading()
+        }
+        .clamp(1.1, 2.6);
+        self.width = self.width.clamp(40, 140);
+        if !matches!(self.density.as_str(), "compact" | "normal") {
+            self.density = default_look_density();
+        }
+        if !matches!(
+            self.radius.as_str(),
+            "sharp" | "subtle" | "default" | "rounded"
+        ) {
+            self.radius = default_look_radius();
+        }
+        self
+    }
+}
+
+/// OS-specific desktop preferences synced separately for Windows, macOS, and Linux.
+/// Fields are optional so legacy/partial payloads safely merge without clobbering local values.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopPreferences {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pill: Option<PillConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<BackdropPreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<LookPreferences>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f64>,
+}
+
+impl DesktopPreferences {
+    pub fn normalized(mut self) -> Self {
+        if let Some(ref mut pill) = self.pill {
+            pill.opacity = pill.opacity.clamp(55, 100);
+        }
+        self.opacity = self.opacity.filter(|v| v.is_finite()).map(|v| {
+            let rounded = (v * 100.0).round() / 100.0;
+            rounded.clamp(0.45, 1.0)
+        });
+        self.backdrop = self.backdrop.map(BackdropPreferences::normalized);
+        self.look = self.look.map(LookPreferences::normalized);
+        self.zoom = self.zoom.filter(|v| v.is_finite()).map(|v| {
+            let rounded = (v * 100.0).round() / 100.0;
+            rounded.clamp(0.5, 2.0)
+        });
+        self
+    }
+
+    pub fn strip_machine_local(mut self) -> Self {
+        if let Some(ref mut pill) = self.pill {
+            pill.x = None;
+            pill.y = None;
+        }
+        self
+    }
+
+    pub fn is_default_syncable(&self) -> bool {
+        let pill_default = match &self.pill {
+            None => true,
+            Some(p) => {
+                let mut normalized = p.clone();
+                normalized.x = None;
+                normalized.y = None;
+                normalized == PillConfig::default()
+            }
+        };
+        let opacity_default = self
+            .opacity
+            .map(|v| (v - 1.0).abs() < f64::EPSILON)
+            .unwrap_or(true);
+        let backdrop_default = self
+            .backdrop
+            .as_ref()
+            .map(|b| *b == BackdropPreferences::default())
+            .unwrap_or(true);
+        let look_default = self
+            .look
+            .as_ref()
+            .map(|l| *l == LookPreferences::default())
+            .unwrap_or(true);
+        let zoom_default = self
+            .zoom
+            .map(|v| (v - 1.0).abs() < f64::EPSILON)
+            .unwrap_or(true);
+        pill_default && opacity_default && backdrop_default && look_default && zoom_default
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum PillStyle {
-    Cosmic,
-    Dark,
-    Light,
-    Sky,
-    Ocean,
-    Sunset,
-    Forest,
-    Aurora,
-    Cyberpunk,
-    Sakura,
-    Glass,
-    Terminal,
-    Ember,
-    Lavender,
-    Minimal,
-    Theme,
+    Obsidian,
+    LiquidGlass,
+    AdaptiveMinimal,
+}
+
+impl<'de> Deserialize<'de> for PillStyle {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Ok(match raw.as_str() {
+            "obsidian" => PillStyle::Obsidian,
+            "liquid-glass" | "liquidGlass" | "glass" => PillStyle::LiquidGlass,
+            "adaptive-minimal" | "adaptiveMinimal" | "minimal" | "light" | "theme" => {
+                PillStyle::AdaptiveMinimal
+            }
+            _ => PillStyle::Obsidian,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -455,17 +746,6 @@ pub enum PillFontStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum PillGlassEffect {
-    None,
-    Frosted,
-    Liquid,
-    Clear,
-    Tinted,
-    Smoked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum PillPanelSectionId {
     Monitor,
     Media,
@@ -499,7 +779,7 @@ fn default_true() -> bool {
 }
 
 fn default_pill_style() -> PillStyle {
-    PillStyle::Cosmic
+    PillStyle::Obsidian
 }
 
 fn default_pill_shape() -> PillShape {
@@ -532,10 +812,6 @@ fn default_pill_border_style() -> PillBorderStyle {
 
 fn default_pill_font_style() -> PillFontStyle {
     PillFontStyle::Sans
-}
-
-fn default_pill_glass_effect() -> PillGlassEffect {
-    PillGlassEffect::None
 }
 
 fn default_pill_opacity() -> u8 {
@@ -655,14 +931,14 @@ pub struct PillConfig {
     pub border_style: PillBorderStyle,
     #[serde(default = "default_pill_font_style")]
     pub font_style: PillFontStyle,
-    #[serde(default = "default_pill_glass_effect")]
-    pub glass_effect: PillGlassEffect,
     #[serde(default = "default_pill_opacity")]
     pub opacity: u8,
     #[serde(default)]
     pub show_dividers: bool,
     #[serde(default)]
     pub show_mini_bars: bool,
+    #[serde(default = "default_true")]
+    pub show_top_apps: bool,
     #[serde(default = "default_pill_panel_sections")]
     pub panel_sections: Vec<PillPanelSectionId>,
     #[serde(default)]
@@ -689,10 +965,10 @@ impl Default for PillConfig {
             animation_speed: default_pill_animation_speed(),
             border_style: default_pill_border_style(),
             font_style: default_pill_font_style(),
-            glass_effect: default_pill_glass_effect(),
             opacity: default_pill_opacity(),
             show_dividers: false,
             show_mini_bars: false,
+            show_top_apps: true,
             panel_sections: default_pill_panel_sections(),
             locked: false,
             x: None,
@@ -879,7 +1155,12 @@ mod tests {
         let settings = AppSettings::default();
         assert_eq!(settings.theme, "dark");
         assert_eq!(settings.editor_mode, "split");
+        assert!(settings.restore_note_tabs);
         assert!(settings.is_default_syncable_settings());
+
+        // Legacy settings JSON without restoreNoteTabs defaults to enabled
+        let legacy: AppSettings = serde_json::from_str(r#"{"theme":"dark"}"#).unwrap();
+        assert!(legacy.restore_note_tabs);
 
         // Machine-local fields and explicit default-equivalent options remain default
         let mut with_local = settings.clone();
@@ -890,8 +1171,12 @@ mod tests {
         assert!(with_local.is_default_syncable_settings());
 
         // Changing a syncable preference marks settings as customized
-        let mut customized = settings;
+        let mut customized = settings.clone();
         customized.theme = "ocean".to_string();
         assert!(!customized.is_default_syncable_settings());
+
+        let mut tabs_off = settings;
+        tabs_off.restore_note_tabs = false;
+        assert!(!tabs_off.is_default_syncable_settings());
     }
 }

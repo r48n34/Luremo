@@ -2,7 +2,9 @@ import { isThemeMode } from "./appearance";
 import type {
   AppSettings,
   CloseBehavior,
+  DesktopPreferences,
   EditorMode,
+  OsKind,
   SyncConflictStrategy,
   ThemeMode,
 } from "../types";
@@ -119,6 +121,10 @@ export function resolveCloseBehavior(
   return settings.minimizeToTray ? "tray" : "saveAndClose";
 }
 
+export function resolveRestoreNoteTabs(settings: Pick<AppSettings, "restoreNoteTabs">): boolean {
+  return settings.restoreNoteTabs !== false;
+}
+
 export type SettingsRestoreGroup = "appearance" | "workspace" | "syncOptions";
 
 export interface SettingsRestoreSelection {
@@ -133,7 +139,11 @@ export const SETTINGS_RESTORE_GROUPS: readonly {
   description: string;
 }[] = [
   { id: "appearance", label: "Appearance", description: "Theme, editor mode, font size" },
-  { id: "workspace", label: "Workspace", description: "Tray & close behavior" },
+  {
+    id: "workspace",
+    label: "Workspace",
+    description: "Tray, close behavior & restore note tabs",
+  },
   { id: "syncOptions", label: "Sync Options", description: "Auto-sync & OAuth Client ID" },
 ] as const;
 
@@ -161,6 +171,7 @@ export function mergeSelectedSettings(
   if (selection.workspace) {
     next.minimizeToTray = incoming.minimizeToTray;
     next.closeBehavior = resolveCloseBehavior(incoming);
+    next.restoreNoteTabs = resolveRestoreNoteTabs(incoming);
   }
 
   if (selection.syncOptions) {
@@ -201,6 +212,8 @@ export function parseImportedSettings(raw: string): AppSettings | null {
         closeBehavior: parsed.closeBehavior,
         minimizeToTray: Boolean(parsed.minimizeToTray),
       }),
+      restoreNoteTabs:
+        typeof parsed.restoreNoteTabs === "boolean" ? parsed.restoreNoteTabs : true,
       autoSyncOnStart: Boolean(parsed.autoSyncOnStart),
       autoSyncIntervalSecs:
         typeof parsed.autoSyncIntervalSecs === "number" &&
@@ -220,4 +233,56 @@ export function parseImportedSettings(raw: string): AppSettings | null {
 
 export function serializeExportableSettings(settings: AppSettings): string {
   return JSON.stringify({ ...settings, vaultPath: null }, null, 2);
+}
+
+export function desktopPreferencesRepoPath(os: OsKind): string {
+  return `settings/desktop-preferences.${os}.json`;
+}
+
+export function osKindLabel(os: OsKind): string {
+  if (os === "macos") return "macOS";
+  if (os === "linux") return "Linux";
+  return "Windows";
+}
+
+export function detectClientOsKind(
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): OsKind {
+  const ua = userAgent.toLowerCase();
+  if (ua.includes("mac os") || ua.includes("macintosh")) return "macos";
+  if (ua.includes("linux") && !ua.includes("android")) return "linux";
+  return "windows";
+}
+
+export function isDesktopPreferencesRepoPath(path: string): boolean {
+  return (
+    path === "settings/desktop-preferences.windows.json" ||
+    path === "settings/desktop-preferences.macos.json" ||
+    path === "settings/desktop-preferences.linux.json"
+  );
+}
+
+export function summarizeDesktopPreferences(prefs: DesktopPreferences | null | undefined): string[] {
+  if (!prefs) return [];
+  const tags: string[] = [];
+  if (prefs.pill) {
+    tags.push(`Pill: ${prefs.pill.enabled ? prefs.pill.style : "off"}`);
+  }
+  if (typeof prefs.opacity === "number" && Number.isFinite(prefs.opacity)) {
+    tags.push(`Opacity: ${Math.round(prefs.opacity * 100)}%`);
+  }
+  if (prefs.backdrop) {
+    tags.push(
+      prefs.backdrop.animation !== "none"
+        ? `Backdrop: ${prefs.backdrop.animation}`
+        : "Backdrop: static",
+    );
+  }
+  if (prefs.look) {
+    tags.push(`Radius: ${prefs.look.radius}`);
+  }
+  if (typeof prefs.zoom === "number" && Number.isFinite(prefs.zoom)) {
+    tags.push(`Zoom: ${Math.round(prefs.zoom * 100)}%`);
+  }
+  return tags;
 }

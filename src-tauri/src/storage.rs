@@ -1,6 +1,6 @@
 use crate::models::{
-    AppSettings, NoteDocument, NoteSearchLineMatch, NoteSearchRequest, NoteSearchResult,
-    PillConfig, SyncState, VaultEntry,
+    AppSettings, DesktopPreferences, NoteDocument, NoteSearchLineMatch, NoteSearchRequest,
+    NoteSearchResult, OsKind, PillConfig, SyncState, VaultEntry,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -209,6 +209,10 @@ impl StorageManager {
         self.meta_dir().join("pill-config.json")
     }
 
+    pub fn desktop_preferences_file(&self) -> PathBuf {
+        self.meta_dir().join("desktop-preferences.json")
+    }
+
     pub fn terminal_profiles_file(&self) -> PathBuf {
         self.meta_dir().join("terminal-profiles.json")
     }
@@ -337,6 +341,92 @@ impl StorageManager {
         }
         self.write_json_atomic(&path, &cfg)?;
         Ok(Some(cfg))
+    }
+
+    fn load_desktop_preferences_local(&self) -> StorageResult<DesktopPreferences> {
+        let path = self.desktop_preferences_file();
+        if !path.try_exists()? {
+            return Ok(DesktopPreferences::default());
+        }
+        let raw = fs::read_to_string(path)?;
+        let mut prefs: DesktopPreferences = serde_json::from_str(&raw)?;
+        prefs.pill = None;
+        Ok(prefs.normalized())
+    }
+
+    /// Returns the active desktop preferences composed from `.rbox/pill-config.json`
+    /// and `.rbox/desktop-preferences.json`, keeping local pill coordinates intact.
+    pub fn get_desktop_preferences(&self) -> StorageResult<DesktopPreferences> {
+        let mut prefs = self.load_desktop_preferences_local()?;
+        let pill = if self.pill_config_file().try_exists()? {
+            self.get_pill_config()?
+        } else {
+            PillConfig::default()
+        };
+        prefs.pill = Some(pill);
+        Ok(prefs.normalized())
+    }
+
+    /// Merges non-empty fields from `patch` into local `.rbox/desktop-preferences.json`
+    /// and, when `patch.pill` is present, updates `.rbox/pill-config.json`.
+    pub fn save_desktop_preferences(
+        &self,
+        patch: &DesktopPreferences,
+        preserve_pill_position: bool,
+    ) -> StorageResult<DesktopPreferences> {
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let incoming = patch.clone().normalized();
+
+        let mut stored = self.load_desktop_preferences_local()?;
+        if incoming.opacity.is_some() {
+            stored.opacity = incoming.opacity;
+        }
+        if incoming.backdrop.is_some() {
+            stored.backdrop = incoming.backdrop;
+        }
+        if incoming.look.is_some() {
+            stored.look = incoming.look;
+        }
+        if incoming.zoom.is_some() {
+            stored.zoom = incoming.zoom;
+        }
+        stored.pill = None;
+        self.write_json_atomic(&self.desktop_preferences_file(), &stored)?;
+
+        let pill = if let Some(mut next_pill) = incoming.pill {
+            if preserve_pill_position {
+                let current_pill = if self.pill_config_file().try_exists()? {
+                    let raw = fs::read_to_string(self.pill_config_file())?;
+                    serde_json::from_str::<PillConfig>(&raw)?
+                } else {
+                    PillConfig::default()
+                };
+                next_pill.x = current_pill.x;
+                next_pill.y = current_pill.y;
+            }
+            self.write_json_atomic(&self.pill_config_file(), &next_pill)?;
+            next_pill
+        } else if self.pill_config_file().try_exists()? {
+            let raw = fs::read_to_string(self.pill_config_file())?;
+            serde_json::from_str::<PillConfig>(&raw)?
+        } else {
+            PillConfig::default()
+        };
+
+        stored.pill = Some(pill);
+        Ok(stored.normalized())
+    }
+
+    pub fn has_desktop_preferences(&self) -> bool {
+        self.desktop_preferences_file().is_file() || self.pill_config_file().is_file()
+    }
+
+    pub fn synced_desktop_preferences_bytes(&self) -> StorageResult<Vec<u8>> {
+        let prefs = self
+            .get_desktop_preferences()?
+            .normalized()
+            .strip_machine_local();
+        Ok(serde_json::to_string_pretty(&prefs)?.into_bytes())
     }
 
     pub fn get_terminal_profiles(&self) -> StorageResult<Option<serde_json::Value>> {
@@ -716,6 +806,12 @@ impl StorageManager {
             files.insert("settings/bookmarks.json".to_string(), bookmark_bytes);
         }
 
+        if self.has_desktop_preferences() {
+            let os_path = OsKind::current().desktop_preferences_repo_path().to_string();
+            let desktop_bytes = self.synced_desktop_preferences_bytes()?;
+            files.insert(os_path, desktop_bytes);
+        }
+
         Ok(files)
     }
 
@@ -741,6 +837,19 @@ impl StorageManager {
                 .get_bookmarks()?
                 .ok_or_else(|| StorageError::NotFound(repo_path.to_string()))?;
             return Ok(serde_json::to_string_pretty(&bookmarks)?.into_bytes());
+        }
+        if let Some(path_os) = OsKind::from_desktop_preferences_repo_path(repo_path) {
+            if path_os != OsKind::current() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Desktop preferences for {} are not managed on {}.",
+                    path_os.label(),
+                    OsKind::current().label()
+                )));
+            }
+            if !self.has_desktop_preferences() {
+                return Err(StorageError::NotFound(repo_path.to_string()));
+            }
+            return self.synced_desktop_preferences_bytes();
         }
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
@@ -780,6 +889,19 @@ impl StorageManager {
             return Ok(());
         }
 
+        if let Some(path_os) = OsKind::from_desktop_preferences_repo_path(repo_path) {
+            if path_os != OsKind::current() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Cannot apply {} desktop preferences on {}.",
+                    path_os.label(),
+                    OsKind::current().label()
+                )));
+            }
+            let incoming: DesktopPreferences = serde_json::from_slice(bytes)?;
+            self.save_desktop_preferences(&incoming, true)?;
+            return Ok(());
+        }
+
         if let Some(note_rel) = repo_path.strip_prefix("notes/") {
             let full = self.resolve_vault_path(note_rel)?;
             write_atomic(&full, bytes, false, false)?;
@@ -799,6 +921,24 @@ impl StorageManager {
             let path = self.bookmarks_file();
             if path.is_file() {
                 fs::remove_file(&path)?;
+            }
+            return Ok(());
+        }
+        if let Some(path_os) = OsKind::from_desktop_preferences_repo_path(repo_path) {
+            if path_os != OsKind::current() {
+                return Err(StorageError::InvalidPath(format!(
+                    "Cannot delete {} desktop preferences from {}.",
+                    path_os.label(),
+                    OsKind::current().label()
+                )));
+            }
+            let prefs_path = self.desktop_preferences_file();
+            if prefs_path.is_file() {
+                fs::remove_file(&prefs_path)?;
+            }
+            let pill_path = self.pill_config_file();
+            if pill_path.is_file() {
+                fs::remove_file(&pill_path)?;
             }
             return Ok(());
         }
@@ -1451,6 +1591,15 @@ mod tests {
 
         let syncable = mgr.collect_syncable_files().unwrap();
         assert!(!syncable.keys().any(|k| k.contains("pill")));
+        let os_path = OsKind::current().desktop_preferences_repo_path();
+        assert!(syncable.contains_key(os_path));
+        let exported: DesktopPreferences =
+            serde_json::from_slice(&syncable[os_path]).unwrap();
+        let exported_pill = exported.pill.expect("pill exported inside desktop prefs");
+        assert!(exported_pill.enabled);
+        assert!(exported_pill.items.storage);
+        assert_eq!(exported_pill.x, None);
+        assert_eq!(exported_pill.y, None);
 
         fs::write(
             mgr.pill_config_file(),
@@ -1600,6 +1749,7 @@ mod tests {
         let exported = mgr.synced_settings_bytes().unwrap();
         let exported_val: serde_json::Value = serde_json::from_slice(&exported).unwrap();
         assert_eq!(exported_val["githubClientId"], "");
+        assert_eq!(exported_val["restoreNoteTabs"], true);
 
         let incoming = serde_json::json!({
             "theme": "ocean",
@@ -1607,6 +1757,7 @@ mod tests {
             "fontSize": 16,
             "minimizeToTray": true,
             "closeBehavior": "closeWithoutSaving",
+            "restoreNoteTabs": false,
             "syncConflictStrategy": "preferRemote",
             "githubClientId": "attacker-client"
         });
@@ -1621,6 +1772,7 @@ mod tests {
         assert_eq!(after.sync_conflict_strategy.as_deref(), Some("ask"));
         assert_eq!(after.close_behavior.as_deref(), Some("saveAndClose"));
         assert!(!after.minimize_to_tray);
+        assert!(!after.restore_note_tabs);
 
         let curr_profiles = serde_json::json!([
             { "id": "p1", "name": "Same", "askBeforeRun": false, "panes": [] }
@@ -1674,5 +1826,103 @@ mod tests {
         // Missing vault directory must fail closed in ensure_within_vault
         let missing = tmp.path().join("missing-vault");
         assert!(ensure_within_vault(&missing, &tmp.path().join("outside.md")).is_err());
+    }
+
+    #[test]
+    fn desktop_preferences_os_isolation_legacy_merge_and_clamping() {
+        use crate::models::{BackdropPreferences, LookPreferences};
+        let tmp = TempDir::new().unwrap();
+        let mgr = StorageManager::new(tmp.path().to_path_buf()).unwrap();
+
+        // Save local pill with monitor coordinates
+        let mut pill = mgr.get_pill_config().unwrap();
+        pill.enabled = true;
+        pill.x = Some(1440);
+        pill.y = Some(920);
+        mgr.save_pill_config(&pill).unwrap();
+
+        // Partial save preserves pill and normalizes out-of-range values
+        let patch = DesktopPreferences {
+            pill: None,
+            opacity: Some(0.1), // clamped to 0.45
+            backdrop: Some(BackdropPreferences {
+                image_enabled: true,
+                image_fit: "invalid-fit".to_string(),
+                image_opacity: 2.5,
+                image_blur: 99,
+                animation: "future-preset".to_string(),
+                animation_speed: "warp".to_string(),
+                animation_intensity: -1.0,
+            }),
+            look: Some(LookPreferences {
+                font: "ComicSans".to_string(),
+                leading: 5.0,
+                width: 10,
+                density: "huge".to_string(),
+                radius: "oval".to_string(),
+            }),
+            zoom: Some(9.0), // clamped to 2.0
+        };
+        let saved = mgr.save_desktop_preferences(&patch, true).unwrap();
+        assert_eq!(saved.opacity, Some(0.45));
+        assert_eq!(saved.zoom, Some(2.0));
+        let b = saved.backdrop.unwrap();
+        assert_eq!(b.image_fit, "cover");
+        assert_eq!(b.image_opacity, 1.0);
+        assert_eq!(b.image_blur, 24);
+        assert_eq!(b.animation, "none");
+        assert_eq!(b.animation_speed, "normal");
+        assert_eq!(b.animation_intensity, 0.1);
+        let l = saved.look.unwrap();
+        assert_eq!(l.font, "Default");
+        assert_eq!(l.leading, 2.6);
+        assert_eq!(l.width, 40);
+        assert_eq!(l.density, "normal");
+        assert_eq!(l.radius, "default");
+        assert_eq!(saved.pill.unwrap().x, Some(1440));
+
+        // Incoming sync for current OS merges non-null fields, keeps local pill x/y, ignores unknown fields
+        let current_path = OsKind::current().desktop_preferences_repo_path();
+        let incoming = serde_json::json!({
+            "pill": {
+                "enabled": false,
+                "style": "liquid-glass",
+                "x": 10,
+                "y": 20,
+                "futureField": "ignored"
+            },
+            "opacity": 0.88,
+            "unknownTopLevel": 42
+        });
+        mgr.write_synced_file(
+            current_path,
+            serde_json::to_vec(&incoming).unwrap().as_slice(),
+        )
+        .unwrap();
+        let after = mgr.get_desktop_preferences().unwrap();
+        assert_eq!(after.opacity, Some(0.88));
+        assert_eq!(after.zoom, Some(2.0)); // untouched because omitted in incoming
+        let after_pill = after.pill.unwrap();
+        assert!(!after_pill.enabled);
+        assert_eq!(after_pill.style, crate::models::PillStyle::LiquidGlass);
+        assert_eq!(after_pill.x, Some(1440)); // local monitor coordinate preserved
+        assert_eq!(after_pill.y, Some(920));
+
+        // Synced bytes strip x/y so dragging the pill never triggers sync churn
+        let exported: serde_json::Value =
+            serde_json::from_slice(&mgr.synced_desktop_preferences_bytes().unwrap()).unwrap();
+        assert!(exported["pill"].get("x").is_none());
+        assert!(exported["pill"].get("y").is_none());
+
+        // Other OS paths are strictly rejected on read, write, and delete
+        for os in [OsKind::Windows, OsKind::Macos, OsKind::Linux] {
+            if os == OsKind::current() {
+                continue;
+            }
+            let other = os.desktop_preferences_repo_path();
+            assert!(mgr.read_synced_file_bytes(other).is_err());
+            assert!(mgr.write_synced_file(other, b"{}").is_err());
+            assert!(mgr.delete_synced_file(other).is_err());
+        }
     }
 }

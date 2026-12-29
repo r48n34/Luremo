@@ -7,7 +7,6 @@ import type {
   PillConfig,
   PillDockPreset,
   PillFontStyle,
-  PillGlassEffect,
   PillItemId,
   PillItems,
   PillOrientation,
@@ -30,156 +29,30 @@ export interface PillStylePresetMeta {
 
 export const PILL_STYLE_PRESETS: readonly PillStylePresetMeta[] = [
   {
-    id: "cosmic",
-    label: "Cosmic",
-    description: "Midnight indigo with starlight glow",
-    swatchBg: "linear-gradient(105deg, #070a14 0%, #141436 50%, #1d1b4b 100%)",
-    swatchBorder: "rgba(165, 180, 252, 0.35)",
-    swatchInk: "#f8fafc",
-    swatchAccent: "#5eead4",
-    recommendedAnimation: "starlight",
+    id: "obsidian",
+    label: "Obsidian Instrument",
+    description: "Matte charcoal precision, monochrome ink & Bento cards",
+    swatchBg: "linear-gradient(180deg, #1b1b20 0%, #111115 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.14)",
+    swatchInk: "#f4f4f6",
+    swatchAccent: "#34d399",
   },
   {
-    id: "aurora",
-    label: "Aurora",
-    description: "Northern-lights emerald, teal & violet",
-    swatchBg: "linear-gradient(120deg, #061821 0%, #0d4b4a 38%, #1e3a8a 72%, #4c1d95 100%)",
-    swatchBorder: "rgba(94, 234, 212, 0.44)",
-    swatchInk: "#ecfeff",
-    swatchAccent: "#5eead4",
-    recommendedAnimation: "aurora",
-  },
-  {
-    id: "cyberpunk",
-    label: "Cyberpunk",
-    description: "Obsidian neon magenta & electric cyan",
-    swatchBg: "linear-gradient(125deg, #0c0618 0%, #2b0b38 52%, #0e2444 100%)",
-    swatchBorder: "rgba(244, 114, 182, 0.55)",
-    swatchInk: "#fdf4ff",
-    swatchAccent: "#22d3ee",
-    recommendedAnimation: "border-beam",
-  },
-  {
-    id: "sakura",
-    label: "Sakura",
-    description: "Twilight plum & cherry blossom rose",
-    swatchBg: "linear-gradient(120deg, #271224 0%, #59203f 54%, #9d3b66 100%)",
-    swatchBorder: "rgba(251, 207, 232, 0.45)",
-    swatchInk: "#fff1f2",
-    swatchAccent: "#fbcfe8",
-    recommendedAnimation: "starlight",
-  },
-  {
-    id: "glass",
-    label: "Frosted Glass",
-    description: "Translucent crystal with specular edge",
+    id: "liquid-glass",
+    label: "Liquid Glass",
+    description: "Spatial translucent frost with specular rim lighting",
     swatchBg:
-      "linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.16) 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.42)",
-    swatchInk: "#f8fafc",
-    swatchAccent: "#e0f2fe",
-    recommendedAnimation: "shimmer",
-  },
-  {
-    id: "terminal",
-    label: "Terminal",
-    description: "Retro phosphor-green CRT console",
-    swatchBg: "linear-gradient(180deg, #071109 0%, #030804 100%)",
-    swatchBorder: "rgba(74, 222, 128, 0.45)",
-    swatchInk: "#bbf7d0",
-    swatchAccent: "#4ade80",
-    recommendedAnimation: "breathe",
-  },
-  {
-    id: "ember",
-    label: "Ember",
-    description: "Charcoal slate with molten amber glow",
-    swatchBg: "linear-gradient(120deg, #160c0a 0%, #431407 52%, #9a3412 100%)",
-    swatchBorder: "rgba(251, 146, 60, 0.45)",
-    swatchInk: "#fff7ed",
-    swatchAccent: "#fb923c",
-    recommendedAnimation: "aurora",
-  },
-  {
-    id: "lavender",
-    label: "Lavender",
-    description: "Dreamy dusty iris & lilac twilight",
-    swatchBg: "linear-gradient(125deg, #1c1733 0%, #3730a3 55%, #6d28d9 100%)",
-    swatchBorder: "rgba(216, 180, 254, 0.45)",
-    swatchInk: "#f5f3ff",
-    swatchAccent: "#d8b4fe",
-    recommendedAnimation: "shimmer",
-  },
-  {
-    id: "dark",
-    label: "Dark Mode",
-    description: "Matte charcoal & crisp contrast",
-    swatchBg: "linear-gradient(180deg, #1b1d24 0%, #111318 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.18)",
-    swatchInk: "#f3f4f6",
-    swatchAccent: "#38bdf8",
-  },
-  {
-    id: "light",
-    label: "Light Mode",
-    description: "Frosted porcelain white & slate ink",
-    swatchBg: "linear-gradient(180deg, #ffffff 0%, #eef2f7 100%)",
-    swatchBorder: "rgba(15, 23, 42, 0.18)",
-    swatchInk: "#0f172a",
-    swatchAccent: "#2563eb",
-  },
-  {
-    id: "sky",
-    label: "Sky Mode",
-    description: "Bright daytime sky blue gradient",
-    swatchBg: "linear-gradient(135deg, #0ea5e9 0%, #38bdf8 55%, #0284c7 100%)",
+      "linear-gradient(150deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.14) 55%, rgba(56, 189, 248, 0.16) 100%)",
     swatchBorder: "rgba(255, 255, 255, 0.42)",
     swatchInk: "#ffffff",
-    swatchAccent: "#fef08a",
+    swatchAccent: "#7dd3fc",
   },
   {
-    id: "ocean",
-    label: "Ocean Mode",
-    description: "Deep navy-teal with aqua accents",
-    swatchBg: "linear-gradient(125deg, #071929 0%, #0c3550 60%, #0f4c6e 100%)",
-    swatchBorder: "rgba(69, 184, 221, 0.4)",
-    swatchInk: "#ecfeff",
-    swatchAccent: "#67e8f9",
-  },
-  {
-    id: "sunset",
-    label: "Sunset Mode",
-    description: "Warm twilight rose, plum & amber",
-    swatchBg: "linear-gradient(120deg, #2d142c 0%, #801336 52%, #c74b32 100%)",
-    swatchBorder: "rgba(253, 186, 116, 0.42)",
-    swatchInk: "#fff7ed",
-    swatchAccent: "#fde047",
-    recommendedAnimation: "aurora",
-  },
-  {
-    id: "forest",
-    label: "Forest Mode",
-    description: "Deep emerald pine & fresh mint",
-    swatchBg: "linear-gradient(125deg, #091c16 0%, #11362a 58%, #184f3d 100%)",
-    swatchBorder: "rgba(99, 198, 155, 0.4)",
-    swatchInk: "#ecfdf5",
-    swatchAccent: "#6ee7b7",
-  },
-  {
-    id: "minimal",
-    label: "Minimal Slate",
-    description: "Ultra-clean monochrome hairline",
-    swatchBg: "linear-gradient(180deg, #20232a 0%, #181b20 100%)",
-    swatchBorder: "rgba(226, 232, 240, 0.24)",
-    swatchInk: "#e2e8f0",
-    swatchAccent: "#94a3b8",
-  },
-  {
-    id: "theme",
-    label: "App Theme",
-    description: "Matches Luremo active theme",
-    swatchBg: "linear-gradient(125deg, var(--aui-surface) 0%, var(--aui-inset) 100%)",
-    swatchBorder: "var(--aui-accent-border)",
+    id: "adaptive-minimal",
+    label: "Adaptive Minimal",
+    description: "Calm theme-adaptive porcelain & obsidian minimalism",
+    swatchBg: "linear-gradient(135deg, var(--aui-surface) 0%, var(--aui-inset) 100%)",
+    swatchBorder: "var(--aui-border-strong)",
     swatchInk: "var(--aui-ink)",
     swatchAccent: "var(--aui-accent)",
   },
@@ -238,84 +111,6 @@ export const PILL_FONT_STYLES: readonly PillOptionMeta<PillFontStyle>[] = [
   { id: "sans", label: "Sans", description: "Clean geometric UI font" },
   { id: "mono", label: "Mono", description: "Technical HUD monospace" },
   { id: "display", label: "Display", description: "Wide bold numerals" },
-] as const;
-
-export interface PillGlassEffectMeta extends PillOptionMeta<PillGlassEffect> {
-  /** Mini swatch background used in the Settings glass effect picker. */
-  swatchBg: string;
-  /** Mini swatch border tint simulating specular rim. */
-  swatchBorder: string;
-  /** Mini swatch top specular highlight. */
-  swatchHighlight: string;
-  /** Mini swatch backdrop filter CSS. */
-  swatchFilter: string;
-  /** Mini swatch text color. */
-  swatchInk: string;
-}
-
-export const PILL_GLASS_EFFECTS: readonly PillGlassEffectMeta[] = [
-  {
-    id: "none",
-    label: "Off",
-    description: "Standard styled surface with no extra glass blur",
-    swatchBg: "rgba(30, 34, 46, 0.92)",
-    swatchBorder: "rgba(255, 255, 255, 0.14)",
-    swatchHighlight: "rgba(255, 255, 255, 0.08)",
-    swatchFilter: "none",
-    swatchInk: "#e2e8f0",
-  },
-  {
-    id: "frosted",
-    label: "Frosted",
-    description: "Classic macOS translucent blur & soft vibrancy",
-    swatchBg: "linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.16) 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.38)",
-    swatchHighlight: "rgba(255, 255, 255, 0.52)",
-    swatchFilter: "blur(12px) saturate(1.8)",
-    swatchInk: "#f8fafc",
-  },
-  {
-    id: "liquid",
-    label: "Liquid Glass",
-    description: "macOS 26 specular sheen, refraction & luminous rim",
-    swatchBg:
-      "linear-gradient(160deg, rgba(255, 255, 255, 0.36) 0%, rgba(186, 230, 253, 0.14) 48%, rgba(255, 255, 255, 0.08) 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.58)",
-    swatchHighlight: "rgba(255, 255, 255, 0.8)",
-    swatchFilter: "blur(8px) saturate(2.1) contrast(1.06)",
-    swatchInk: "#ffffff",
-  },
-  {
-    id: "clear",
-    label: "Clear",
-    description: "Ultra-sheer crystal pane with crisp hairline edge",
-    swatchBg: "linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.44)",
-    swatchHighlight: "rgba(255, 255, 255, 0.62)",
-    swatchFilter: "blur(4px) saturate(1.4)",
-    swatchInk: "#ffffff",
-  },
-  {
-    id: "tinted",
-    label: "Tinted",
-    description: "Color-infused frosted glass blended with your style",
-    swatchBg:
-      "linear-gradient(135deg, rgba(56, 189, 248, 0.28) 0%, rgba(129, 140, 248, 0.26) 55%, rgba(168, 85, 247, 0.22) 100%)",
-    swatchBorder: "rgba(191, 219, 254, 0.46)",
-    swatchHighlight: "rgba(255, 255, 255, 0.48)",
-    swatchFilter: "blur(12px) saturate(1.9)",
-    swatchInk: "#f0f9ff",
-  },
-  {
-    id: "smoked",
-    label: "Smoked",
-    description: "Deep obsidian satin glass with subtle dark sheen",
-    swatchBg: "linear-gradient(160deg, rgba(20, 24, 34, 0.66) 0%, rgba(7, 9, 14, 0.72) 100%)",
-    swatchBorder: "rgba(255, 255, 255, 0.24)",
-    swatchHighlight: "rgba(255, 255, 255, 0.26)",
-    swatchFilter: "blur(14px) saturate(1.3)",
-    swatchInk: "#f1f5f9",
-  },
 ] as const;
 
 export const PILL_DOCK_PRESETS: readonly PillOptionMeta<PillDockPreset>[] = [
@@ -415,14 +210,17 @@ const PILL_ANIMATION_IDS = new Set<string>(PILL_ANIMATIONS.map((p) => p.id));
 const PILL_ANIMATION_SPEED_IDS = new Set<string>(PILL_ANIMATION_SPEEDS.map((p) => p.id));
 const PILL_BORDER_STYLE_IDS = new Set<string>(PILL_BORDER_STYLES.map((p) => p.id));
 const PILL_FONT_STYLE_IDS = new Set<string>(PILL_FONT_STYLES.map((p) => p.id));
-const PILL_GLASS_EFFECT_IDS = new Set<string>(PILL_GLASS_EFFECTS.map((p) => p.id));
 const PILL_DOCK_IDS = new Set<string>(PILL_DOCK_PRESETS.map((p) => p.id));
 
 export const PILL_MIN_OPACITY = 55;
 export const PILL_MAX_OPACITY = 100;
 
 export function normalizePillStyle(raw: unknown): PillStyle {
-  return typeof raw === "string" && PILL_STYLE_IDS.has(raw) ? (raw as PillStyle) : "cosmic";
+  if (typeof raw !== "string") return "obsidian";
+  if (PILL_STYLE_IDS.has(raw)) return raw as PillStyle;
+  if (raw === "glass") return "liquid-glass";
+  if (raw === "minimal" || raw === "light" || raw === "theme") return "adaptive-minimal";
+  return "obsidian";
 }
 
 export function normalizePillShape(raw: unknown): PillShape {
@@ -461,12 +259,6 @@ export function normalizePillBorderStyle(raw: unknown): PillBorderStyle {
 
 export function normalizePillFontStyle(raw: unknown): PillFontStyle {
   return typeof raw === "string" && PILL_FONT_STYLE_IDS.has(raw) ? (raw as PillFontStyle) : "sans";
-}
-
-export function normalizePillGlassEffect(raw: unknown): PillGlassEffect {
-  return typeof raw === "string" && PILL_GLASS_EFFECT_IDS.has(raw)
-    ? (raw as PillGlassEffect)
-    : "none";
 }
 
 export function clampPillOpacity(raw: unknown): number {
@@ -656,7 +448,7 @@ export function defaultPillConfig(): PillConfig {
     items: defaultPillItems(),
     itemOrder: [...DEFAULT_PILL_ITEM_ORDER],
     use24Hour: true,
-    style: "cosmic",
+    style: "obsidian",
     shape: "capsule",
     orientation: "horizontal",
     dock: "taskbar",
@@ -665,10 +457,10 @@ export function defaultPillConfig(): PillConfig {
     animationSpeed: "normal",
     borderStyle: "subtle",
     fontStyle: "sans",
-    glassEffect: "none",
     opacity: 100,
     showDividers: false,
     showMiniBars: false,
+    showTopApps: true,
     panelSections: [...DEFAULT_PILL_PANEL_SECTIONS],
     locked: false,
     x: null,
@@ -692,10 +484,10 @@ export function normalizePillConfig(raw: unknown): PillConfig {
   base.animationSpeed = normalizePillAnimationSpeed(r.animationSpeed);
   base.borderStyle = normalizePillBorderStyle(r.borderStyle);
   base.fontStyle = normalizePillFontStyle(r.fontStyle);
-  base.glassEffect = normalizePillGlassEffect(r.glassEffect);
   base.opacity = clampPillOpacity(r.opacity);
   if (typeof r.showDividers === "boolean") base.showDividers = r.showDividers;
   if (typeof r.showMiniBars === "boolean") base.showMiniBars = r.showMiniBars;
+  if (typeof r.showTopApps === "boolean") base.showTopApps = r.showTopApps;
   base.panelSections = normalizePillPanelSections(r.panelSections);
   if (typeof r.locked === "boolean") base.locked = r.locked;
   if (typeof r.x === "number" && Number.isFinite(r.x)) base.x = Math.round(r.x);
@@ -757,6 +549,25 @@ export function formatPillDate(date: Date): string {
 export function formatPillGiB(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "0.0 GiB";
   return `${(bytes / 1073741824).toFixed(1)} GiB`;
+}
+
+export function formatPillCompactBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0B";
+  const gib = 1073741824;
+  const mib = 1048576;
+  if (bytes >= gib) {
+    const g = bytes / gib;
+    return `${g >= 10 ? Math.round(g) : g.toFixed(1)}G`;
+  }
+  if (bytes >= mib) return `${Math.round(bytes / mib)}M`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)}K`;
+  return `${Math.round(bytes)}B`;
+}
+
+export function topAppBarWidth(value: number, maxValue: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const safeMax = Number.isFinite(maxValue) && maxValue > 0 ? maxValue : value;
+  return Math.max(4, Math.min(100, (value / safeMax) * 100));
 }
 
 export function busiestDiskPercent(stats: MachineStats | null): number | null {

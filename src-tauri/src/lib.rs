@@ -17,6 +17,9 @@ mod image_editor;
 mod image_optimizer;
 mod media;
 mod models;
+mod note_broker;
+mod note_export;
+mod note_pdf;
 mod now_playing;
 mod os_nav;
 mod pdf_tools;
@@ -32,9 +35,10 @@ mod usage;
 mod vault_guard;
 
 use crate::models::{
-    AppSettings, CommitSettingsPreview, ConflictResolution, DeviceCodeStart, DevicePollResult,
-    GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser, NoteDocument, NoteSearchRequest,
-    NoteSearchResult, OsKind, SyncRepoTarget, SyncReport, SyncStatusSummary, VaultEntry,
+    AppSettings, CommitSettingsPreview, ConflictResolution, DesktopPreferences, DeviceCodeStart,
+    DevicePollResult, GitBranchInfo, GitCommitInfo, GitHubRepo, GitHubUser, NoteDocument,
+    NoteSearchRequest, NoteSearchResult, OsKind, SyncRepoTarget, SyncReport, SyncStatusSummary,
+    VaultEntry,
 };
 use crate::storage::StorageManager;
 use sha2::{Digest, Sha256};
@@ -204,8 +208,58 @@ fn note_dirty(
 }
 
 #[tauri::command]
+fn sync_note_draft(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+    base_version: String,
+    dirty: bool,
+) -> Result<note_broker::NoteDraftEvent, String> {
+    require_main_or_note_window(&window)?;
+    let file = state
+        .storage
+        .resolve_vault_path(&path)
+        .map_err(|e| e.to_string())?;
+    let name = file
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&path)
+        .to_string();
+    let source_window = window.label().to_string();
+    vault_guard::commit().mark(&source_window, &file, dirty);
+    let event = note_broker::update_draft(
+        &file,
+        path,
+        name,
+        content,
+        base_version,
+        dirty,
+        source_window,
+    );
+    let _ = app.emit("rbox-note-draft", &event);
+    Ok(event)
+}
+
+#[tauri::command]
+fn get_live_note_draft(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<note_broker::NoteDraftEvent>, String> {
+    require_main_or_note_window(&window)?;
+    let file = state
+        .storage
+        .resolve_vault_path(&path)
+        .map_err(|e| e.to_string())?;
+    Ok(note_broker::get_draft(&file))
+}
+
+#[tauri::command]
 async fn save_note(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
     content: String,
@@ -213,14 +267,23 @@ async fn save_note(
 ) -> Result<NoteDocument, String> {
     require_main_or_note_window(&window)?;
     let storage = state.storage.clone();
+    let source_window = window.label().to_string();
+    let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let _write = vault_guard::commit();
+        let file = storage.resolve_vault_path(&path).map_err(|e| e.to_string())?;
         let current = storage.read_note(&path).map_err(|e| e.to_string())?;
         if current.version != expected_version {
             if current.content == content { return Ok(current); }
             return Err("This note changed on disk. Your draft is still open. Copy your changes before reloading.".into());
         }
-        storage.save_note(&path, &content).map_err(|e| e.to_string())
+        let saved = storage.save_note(&path, &content).map_err(|e| e.to_string())?;
+        let had_draft = note_broker::get_draft(&file).is_some();
+        if saved.version != current.version || had_draft {
+            let event = note_broker::record_save(&file, saved.clone(), source_window);
+            let _ = app_handle.emit("rbox-note-updated", event);
+        }
+        Ok(saved)
     }).await.map_err(|e| e.to_string())?
 }
 
@@ -266,10 +329,12 @@ fn rename_note_entry(
         .resolve_vault_path(&old_path)
         .map_err(|e| e.to_string())?;
     guard.ensure_saved(&file)?;
-    state
+    let renamed = state
         .storage
         .rename_entry(&old_path, &new_path)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    note_broker::remove(&file);
+    Ok(renamed)
 }
 
 #[tauri::command]
@@ -285,7 +350,9 @@ fn delete_note_entry(
         .resolve_vault_path(&path)
         .map_err(|e| e.to_string())?;
     guard.ensure_saved(&file)?;
-    state.storage.delete_entry(&path).map_err(|e| e.to_string())
+    state.storage.delete_entry(&path).map_err(|e| e.to_string())?;
+    note_broker::remove(&file);
+    Ok(())
 }
 
 #[tauri::command]
@@ -724,6 +791,40 @@ fn save_settings(
 }
 
 #[tauri::command]
+fn get_desktop_preferences(
+    window: tauri::WebviewWindow,
+    state: State<'_, AppState>,
+) -> Result<DesktopPreferences, String> {
+    require_main_window(&window)?;
+    state
+        .storage
+        .get_desktop_preferences()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_desktop_preferences(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    preferences: DesktopPreferences,
+) -> Result<DesktopPreferences, String> {
+    require_main_window(&window)?;
+    let has_pill = preferences.pill.is_some();
+    let saved = state
+        .storage
+        .save_desktop_preferences(&preferences, true)
+        .map_err(|e| e.to_string())?;
+    if has_pill {
+        if let Some(ref cfg) = saved.pill {
+            let _ = pill::apply_pill_config(&app, cfg);
+            let _ = app.emit("pill-config-updated", cfg);
+        }
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
 fn get_terminal_profiles(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
@@ -981,6 +1082,7 @@ async fn github_select_sync_repo(
 #[tauri::command]
 async fn sync_now(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<SyncReport, String> {
     require_main_window(&window)?;
@@ -988,10 +1090,22 @@ async fn sync_now(
         .sync_lock
         .try_lock()
         .map_err(|_| "Another sync operation is active.")?;
-    github_sync::sync_with_updates(&state.storage, |paths| {
+    let os_prefs_path = OsKind::current().desktop_preferences_repo_path();
+    let mut desktop_updated = false;
+    let report = github_sync::sync_with_updates(&state.storage, |paths| {
+        if paths.iter().any(|p| p == os_prefs_path) {
+            desktop_updated = true;
+        }
         let _ = window.emit("vault-files-updated", paths);
     })
-    .await
+    .await?;
+    if desktop_updated {
+        if let Ok(cfg) = state.storage.get_pill_config() {
+            let _ = pill::apply_pill_config(&app, &cfg);
+            let _ = app.emit("pill-config-updated", &cfg);
+        }
+    }
+    Ok(report)
 }
 
 #[tauri::command]
@@ -1036,6 +1150,7 @@ async fn github_push_settings_now(
 #[tauri::command]
 async fn resolve_sync_conflict(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     repo_path: String,
     resolution: ConflictResolution,
@@ -1053,6 +1168,12 @@ async fn resolve_sync_conflict(
     )
     .await?;
     if resolution != ConflictResolution::KeepLocal {
+        if OsKind::from_desktop_preferences_repo_path(&repo_path) == Some(OsKind::current()) {
+            if let Ok(cfg) = state.storage.get_pill_config() {
+                let _ = pill::apply_pill_config(&app, &cfg);
+                let _ = app.emit("pill-config-updated", &cfg);
+            }
+        }
         let _ = window.emit("vault-files-updated", vec![repo_path]);
     }
     Ok(())
@@ -1331,6 +1452,7 @@ pub fn run() {
             let label = window.label();
             if matches!(event, WindowEvent::Destroyed) {
                 vault_guard::commit().forget(label);
+                note_broker::forget_window(label);
                 window.state::<project_fs::Searches>().cancel(label);
             }
             if label == scratchpad::SCRATCHPAD_LABEL {
@@ -1464,6 +1586,7 @@ pub fn run() {
             usage::set_usage_key,
             usage::read_usage,
             desktop::machine_stats,
+            desktop::machine_processes,
             desktop::installed_apps,
             desktop::launch_app,
             app_icons::app_icons,
@@ -1474,6 +1597,9 @@ pub fn run() {
             terminal::close_terminal,
             pill::get_pill_config,
             pill::save_pill_config,
+            pill::set_pill_show_top_apps,
+            get_desktop_preferences,
+            save_desktop_preferences,
             pill::reset_pill_position,
             pill::snap_pill_position,
             pill::panel::set_pill_panel_visible,
@@ -1618,10 +1744,13 @@ pub fn run() {
             appearance::save_app_background_image_bytes,
             appearance::clear_app_background_image,
             appearance::set_window_glass,
+            appearance::set_window_radius,
             get_vault_dir,
             get_vault_tree,
             read_note,
             note_dirty,
+            sync_note_draft,
+            get_live_note_draft,
             save_note,
             create_note,
             create_note_folder,
@@ -1629,6 +1758,9 @@ pub fn run() {
             delete_note_entry,
             search_notes,
             reveal_note_in_os,
+            note_pdf::export_note_pdf,
+            note_export::export_note_txt,
+            note_export::export_note_docx,
             open_note_window,
             open_code_editor_window,
             editor::editor_pick_files,

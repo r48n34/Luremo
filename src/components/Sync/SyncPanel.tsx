@@ -17,12 +17,14 @@ import {
 import { BranchHistoryCard } from "./BranchHistoryCard";
 import { SyncGuide } from "./SyncGuide";
 import { GITHUB_BROWSER_SIGN_IN_ENABLED } from "../../lib/featureFlags";
+import { detectClientOsKind, osKindLabel } from "../../lib/settingsSync";
 import { api } from "../../lib/tauri";
 import { confirmDialog } from "../../lib/dialogs";
 import type {
   AppSettings,
   ConflictItem,
   ConflictResolution,
+  DesktopPreferences,
   DeviceCodeStart,
   GitHubRepo,
   SyncReport,
@@ -39,6 +41,7 @@ interface SyncPanelProps {
   onRefreshStatus: () => Promise<void>;
   onSyncNow: () => Promise<void>;
   onApplySettings: (next: AppSettings) => Promise<void>;
+  onApplyDesktopPreferences: (next: DesktopPreferences) => Promise<void>;
   onResolveConflict: (item: ConflictItem, resolution: ConflictResolution) => Promise<void>;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
   onOpenSettings: () => void;
@@ -58,10 +61,13 @@ export function SyncPanel({
   onRefreshStatus,
   onSyncNow,
   onApplySettings,
+  onApplyDesktopPreferences,
   onResolveConflict,
   onNotify,
   onOpenSettings,
 }: SyncPanelProps) {
+  const currentOs = syncStatus?.currentOs ?? detectClientOsKind();
+  const currentOsLabel = syncStatus?.currentOsLabel || osKindLabel(currentOs);
   // Auth state
   const [deviceStart, setDeviceStart] = useState<DeviceCodeStart | null>(null);
   const [deviceMessage, setDeviceMessage] = useState<string>("");
@@ -320,8 +326,9 @@ export function SyncPanel({
           <div>
             <h1>GitHub Sync</h1>
             <p>
-              Keep your Markdown notes, settings, and reusable terminal profiles synced via
-              GitHub—no Git CLI needed. Local directory roots stay on this device.
+              Keep your Markdown notes, settings, terminal profiles, and {currentOsLabel} desktop
+              preferences synced via GitHub—no Git CLI needed. Windows, macOS, and Linux each keep
+              their own separate desktop setup.
             </p>
           </div>
           {syncStatus?.connected && syncStatus.repo && (
@@ -587,6 +594,7 @@ export function SyncPanel({
                     }}
                   >
                     <span className="aui-badge success">Connected</span>
+                    <span className="aui-badge accent">{currentOsLabel} profile</span>
                     {syncStatus.repo && (
                       <span style={{ fontFamily: "var(--aui-font-mono)" }}>
                         {syncStatus.repo.owner}/{syncStatus.repo.repo} ({syncStatus.repo.branch})
@@ -955,6 +963,7 @@ export function SyncPanel({
             syncStatus={syncStatus}
             settings={settings}
             onApplySettings={onApplySettings}
+            onApplyDesktopPreferences={onApplyDesktopPreferences}
             onRefreshStatus={onRefreshStatus}
             onSyncNow={onSyncNow}
             onNotify={onNotify}
@@ -1017,7 +1026,7 @@ export function SyncPanel({
           </div>
         )}
 
-        <SyncGuide />
+        <SyncGuide currentOs={currentOs} />
       </div>
     </div>
   );
