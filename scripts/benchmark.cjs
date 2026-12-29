@@ -78,6 +78,8 @@ const server = http.createServer((req, res) => {
               get_terminal_profiles: [],
               get_bookmarks: [],
               get_autostart: false,
+              read_scratchpad: "Keep this draft",
+              get_scratchpad_shortcut_status: ["Ctrl+Alt+Shift+F10", null],
               read_note: {
                 ...tree[0],
                 content:
@@ -117,6 +119,7 @@ const server = http.createServer((req, res) => {
               convertFileSrc: (s) => s,
               async invoke(k, a) {
                 counts[k] = (counts[k] || 0) + 1;
+                if (k === "save_scratchpad") window.savedDraft = a.content;
                 if (scenario === "selection" && k === "read_note") {
                   if (a.path === "Welcome.md") await new Promise((r) => setTimeout(r, 600));
                   return { path: a.path, name: a.path, content: a.path, version: "original" };
@@ -170,11 +173,56 @@ const server = http.createServer((req, res) => {
           root +
             ({
               editor: "?window=editor",
+              detached: "?note=Welcome.md",
+              scratchpad: "?window=scratchpad",
               quick: "?window=editor&root=C%3A%2Fbench",
               pin: "?window=pin&pinId=demo",
               toast: "?window=screenshot-toast",
             }[scenario] || ""),
         );
+        if (scenario === "scratchpad") {
+          await page.setViewportSize({ width: 360, height: 240 });
+          await page.waitForFunction(() => document.querySelector(".scratchpad-editor")?.value);
+          const clear = page.getByTitle("Clear scratchpad");
+          const hide = await page.getByTitle("Hide (Esc)").boundingBox();
+          if (!hide || hide.x + hide.width > 360) throw Error("Scratchpad actions overflow");
+          await clear.click();
+          await page.getByRole("button", { name: "Cancel" }).waitFor();
+          await page.keyboard.press("Escape");
+          await page.getByRole("button", { name: "Cancel" }).waitFor({ state: "hidden" });
+          if ((await page.locator(".scratchpad-editor").inputValue()) !== "Keep this draft")
+            throw Error("Escape cleared the scratchpad");
+          await clear.click();
+          await page.getByRole("button", { name: "Clear", exact: true }).click();
+        }
+        if (scenario === "detached") {
+          await page.setViewportSize({ width: 420, height: 320 });
+          await page.locator(".editor-insert-btn").click();
+          const last = page.locator(".editor-insert-menu [role=menuitem]").last();
+          await last.scrollIntoViewIfNeeded();
+          const item = await last.boundingBox();
+          if (!item || item.y + item.height > 320) throw Error("Insert menu extends off screen");
+          await page.keyboard.press("Escape");
+        }
+        if (scenario === "notes") {
+          await page.setViewportSize({ width: 820, height: 540 });
+          const editor = page.getByLabel("Markdown editor");
+          await editor.press("Control+Shift+f");
+          await page.locator(".note-search-input:focus").waitFor();
+          await page.keyboard.press("Escape");
+          await editor.press("Control+f");
+          await page.locator(".find-bar input:focus").waitFor();
+          await page.keyboard.press("Escape");
+          const handle = await page.getByLabel("Resize sidebar").boundingBox();
+          await page.mouse.move(handle.x + handle.width / 2, handle.y + 40);
+          await page.mouse.down();
+          await page.mouse.move(486, handle.y + 40, { steps: 4 });
+          await page.mouse.up();
+          await page.waitForFunction(() => document.querySelector(".sidebar").offsetWidth >= 435);
+          const save = await page.locator('[title^="Save now"]').boundingBox();
+          if (!save || save.x + save.width > 820 || save.y + save.height > 540)
+            throw Error("Save button is outside the minimum window");
+        }
         const time = await page.evaluate(async (scenario) => {
           const wait = async (get) => {
             let t = performance.now();
@@ -182,6 +230,16 @@ const server = http.createServer((req, res) => {
             if (!get()) throw Error("Timeout " + String(get) + " " + scenario);
             return get();
           };
+          if (scenario === "scratchpad") {
+            await wait(() => window.savedDraft === "");
+            const ready = performance.now();
+            return {
+              ready,
+              first: ready,
+              input: [0],
+              ok: counts.save_scratchpad === 1 && !counts["plugin:window|hide"],
+            };
+          }
           if (scenario === "selection") {
             await wait(() => counts.read_note);
             const item = await wait(() =>
@@ -227,9 +285,9 @@ const server = http.createServer((req, res) => {
           }
           if (scenario === "tools") {
             (await wait(() => document.querySelector('[aria-label="Tools"]'))).click();
-            await wait(() => document.querySelector(".media-gallery-card"));
+            const card = await wait(() => document.querySelector(".tools-item-card"));
             const ready = performance.now();
-            document.querySelector(".media-gallery-card").click();
+            card.click();
             await wait(() => document.querySelector(".media-workspace"));
             return {
               ready,
@@ -355,6 +413,11 @@ const server = http.createServer((req, res) => {
           if (scenario === "save") {
             await wait(() => counts.save_note);
             if (counts.save_note !== 1) throw Error("Duplicate save");
+          }
+          if (scenario === "long" || scenario === "notes") {
+            const overlay = document.querySelector(".editor-highlight");
+            if (overlay?.textContent !== el.value + "\n")
+              throw Error("Syntax highlighting lost or duplicated text");
           }
           if (scenario === "background") {
             if (!window.syncActive || !el.value.includes("xxxxxxxx") || el.closest("[inert]"))

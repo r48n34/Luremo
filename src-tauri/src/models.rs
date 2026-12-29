@@ -455,6 +455,17 @@ pub enum PillFontStyle {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub enum PillGlassEffect {
+    None,
+    Frosted,
+    Liquid,
+    Clear,
+    Tinted,
+    Smoked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum PillPanelSectionId {
     Monitor,
     Media,
@@ -521,6 +532,10 @@ fn default_pill_border_style() -> PillBorderStyle {
 
 fn default_pill_font_style() -> PillFontStyle {
     PillFontStyle::Sans
+}
+
+fn default_pill_glass_effect() -> PillGlassEffect {
+    PillGlassEffect::None
 }
 
 fn default_pill_opacity() -> u8 {
@@ -640,6 +655,8 @@ pub struct PillConfig {
     pub border_style: PillBorderStyle,
     #[serde(default = "default_pill_font_style")]
     pub font_style: PillFontStyle,
+    #[serde(default = "default_pill_glass_effect")]
+    pub glass_effect: PillGlassEffect,
     #[serde(default = "default_pill_opacity")]
     pub opacity: u8,
     #[serde(default)]
@@ -672,6 +689,7 @@ impl Default for PillConfig {
             animation_speed: default_pill_animation_speed(),
             border_style: default_pill_border_style(),
             font_style: default_pill_font_style(),
+            glass_effect: default_pill_glass_effect(),
             opacity: default_pill_opacity(),
             show_dividers: false,
             show_mini_bars: false,

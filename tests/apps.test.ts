@@ -3,7 +3,10 @@ import {
   APP_CATALOG_TTL_MS,
   clearCachedAppCatalog,
   deriveAppName,
+  extractAppGroup,
+  getAppGroups,
   getCachedAppCatalog,
+  groupAppsByFolder,
   isAppCatalogStale,
   normalizeAppCatalog,
   normalizeAppPathKey,
@@ -73,4 +76,32 @@ test("app catalog cache stores, clears, and checks staleness cleanly", () => {
 
   clearCachedAppCatalog();
   expect(getCachedAppCatalog()).toBeNull();
+});
+
+test("macOS app paths group Applications, Utilities, and localized subfolders cleanly", () => {
+  expect(extractAppGroup("/Applications/Visual Studio Code.app")).toBe("Applications");
+  expect(extractAppGroup("/System/Applications/Safari.app")).toBe("Applications");
+  expect(extractAppGroup("/Users/alice/Applications/Cursor.app")).toBe("Applications");
+  expect(extractAppGroup("/System/Applications/Utilities/Terminal.app")).toBe("Utilities");
+  expect(extractAppGroup("/System/Library/CoreServices/Applications/Archive Utility.app")).toBe(
+    "Utilities",
+  );
+  expect(extractAppGroup("/Users/alice/Applications/Chrome Apps.localized/YouTube.app")).toBe(
+    "Chrome Apps",
+  );
+
+  const catalog = normalizeAppCatalog([
+    ["Adobe Photoshop", "/Applications/Adobe/Adobe Photoshop.app"],
+    ["Safari", "/System/Applications/Safari.app"],
+    ["Terminal", "/System/Applications/Utilities/Terminal.app"],
+    ["YouTube", "/Users/alice/Applications/Chrome Apps.localized/YouTube.app"],
+  ]);
+
+  expect(getAppGroups(catalog)[0].group).toBe("Applications");
+  expect(groupAppsByFolder(catalog).map((g) => g.group)).toEqual([
+    "Applications",
+    "Adobe",
+    "Chrome Apps",
+    "Utilities",
+  ]);
 });

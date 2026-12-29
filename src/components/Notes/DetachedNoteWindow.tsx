@@ -11,6 +11,7 @@ import {
 } from "../Layout/WindowControls";
 import { useLook } from "../../lib/appearance";
 import { useAppOpacity } from "../../lib/opacity";
+import { localWindowControlsSide } from "../../lib/platform";
 import { findNoteByTarget } from "../../lib/noteDrag";
 import { createNoteCloseHandler, createNoteSaves } from "../../lib/noteSaves";
 import { api } from "../../lib/tauri";
@@ -253,7 +254,8 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
           { label: "Close", icon: X, run: closeWindow },
         ]}
       />
-      <header className="detached-header">
+      <header className="detached-header" data-controls-side={localWindowControlsSide}>
+        {localWindowControlsSide === "left" && <WindowControls side="left" />}
         <div
           className="detached-title"
           onMouseDown={handleTitleBarMouseDown}
@@ -302,7 +304,7 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
               <span>Read</span>
             </button>
           </div>
-          <WindowControls />
+          {localWindowControlsSide === "right" && <WindowControls side="right" />}
         </div>
       </header>
 

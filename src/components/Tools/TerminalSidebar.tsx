@@ -42,6 +42,7 @@ import {
   partitionRootsByGroup,
   pathBaseName,
   pathParentLabel,
+  projectRootPlaceholder,
   resolveRootDropSlot,
   rootKey,
   type RootGroup,
@@ -1425,7 +1426,7 @@ export function TerminalSidebar({
                 >
                   <input
                     className="aui-input"
-                    placeholder="D:\path\to\project"
+                    placeholder={projectRootPlaceholder()}
                     value={draftPath}
                     onChange={(e) => setDraftPath(e.target.value)}
                   />
@@ -1438,28 +1439,6 @@ export function TerminalSidebar({
                     Add
                   </button>
                 </form>
-                <div className="term-sidebar-empty-actions">
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    onClick={() => void pickDirectory()}
-                  >
-                    <FolderOpen size={13} />
-                    Browse folder…
-                  </button>
-                  {vault && (
-                    <button
-                      type="button"
-                      className="aui-btn aui-btn-sm"
-                      onClick={() => {
-                        addRoot(vault);
-                        setActive("");
-                      }}
-                    >
-                      Add Notes Vault
-                    </button>
-                  )}
-                </div>
               </div>
             ) : isFiltering && filteredRoots.length === 0 ? (
               <div className="term-sidebar-no-match">No directories match "{query}".</div>

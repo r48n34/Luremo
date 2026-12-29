@@ -24,6 +24,7 @@ import {
   normalizePillConfig,
   normalizePillDock,
   normalizePillFontStyle,
+  normalizePillGlassEffect,
   normalizePillItemOrder,
   normalizePillOrientation,
   normalizePillPanelSections,
@@ -36,6 +37,7 @@ import {
   PILL_BORDER_STYLES,
   PILL_DOCK_PRESETS,
   PILL_FONT_STYLES,
+  PILL_GLASS_EFFECTS,
   PILL_ITEMS,
   PILL_ORDER_PRESETS,
   PILL_ORIENTATIONS,
@@ -133,6 +135,15 @@ test("pill config defaults without visualizer and normalizes legacy configs safe
     expect(normalizePillFontStyle(font.id)).toBe(font.id);
   }
   expect(normalizePillFontStyle("comic")).toBe("sans");
+
+  expect(defaults.glassEffect).toBe("none");
+  expect(PILL_GLASS_EFFECTS.length).toBe(6);
+  for (const glass of PILL_GLASS_EFFECTS) {
+    expect(normalizePillGlassEffect(glass.id)).toBe(glass.id);
+    expect(normalizePillConfig({ glassEffect: glass.id }).glassEffect).toBe(glass.id);
+  }
+  expect(normalizePillGlassEffect("mirror")).toBe("none");
+  expect(normalizePillConfig({ glassEffect: "liquid" }).glassEffect).toBe("liquid");
 
   expect(clampPillOpacity(20)).toBe(55);
   expect(clampPillOpacity(140)).toBe(100);

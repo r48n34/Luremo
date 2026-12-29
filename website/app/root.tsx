@@ -1,5 +1,6 @@
 import '@mantine/core/styles.css';
 import './styles/global.css';
+import './styles/docs.css';
 
 import { ColorSchemeScript, MantineProvider, mantineHtmlProps } from '@mantine/core';
 import {
@@ -9,6 +10,7 @@ import {
   Outlet,
   Scripts,
   ScrollRestoration,
+  useLocation,
 } from 'react-router';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteHeader } from './components/SiteHeader';
@@ -30,6 +32,24 @@ export function links() {
   ];
 }
 
+function PageFrame({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  const isDocs =
+    location.pathname === '/docs' ||
+    location.pathname === '/docs/' ||
+    location.pathname.startsWith('/docs/');
+
+  return (
+    <div className="page-shell">
+      <SiteHeader />
+      <main id="main-content" tabIndex={-1}>
+        {children}
+      </main>
+      {!isDocs && <SiteFooter />}
+    </div>
+  );
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" {...mantineHtmlProps}>
@@ -46,13 +66,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <a href="#main-content" className="skip-link">
             Skip to main content
           </a>
-          <div className="page-shell">
-            <SiteHeader />
-            <main id="main-content" tabIndex={-1}>
-              {children}
-            </main>
-            <SiteFooter />
-          </div>
+          <PageFrame>{children}</PageFrame>
         </MantineProvider>
         <ScrollRestoration />
         <Scripts />
@@ -73,7 +87,7 @@ export function ErrorBoundary({ error }: { error: unknown }) {
     heading = error.status === 404 ? 'Page not found' : `Error ${error.status}`;
     details =
       error.status === 404
-        ? 'The requested page does not exist. Return to the homepage or download page.'
+        ? 'The requested page does not exist. Return to the homepage or documentation.'
         : error.statusText || details;
   } else if (import.meta.env.DEV && error instanceof Error) {
     details = error.message;

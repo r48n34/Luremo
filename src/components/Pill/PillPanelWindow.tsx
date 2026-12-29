@@ -12,13 +12,14 @@ type BridgeProps = PillHoverCarouselProps & {
   onEnter: () => void;
   onLeave: () => void;
   onContext: () => void;
+  onClose: () => void;
 };
 type PanelData = Pick<
   BridgeProps,
   "theme" | "config" | "stats" | "usage" | "snapshot" | "media"
 > & { now: number };
 type Action =
-  | { type: "ready" | "enter" | "leave" | "context" }
+  | { type: "ready" | "enter" | "leave" | "context" | "close" }
   | { type: "media"; action: PillMediaControlAction }
   | { type: "seek"; position: number }
   | { type: "open"; view: string };
@@ -39,43 +40,55 @@ export function PillPanelBridge(props: BridgeProps) {
 
   useEffect(() => {
     let active = true;
-    const subscription = listen<Action>(
-      "pill-panel-action",
-      ({ payload }) => {
-        if (!active) return;
-        const p = latest.current;
-        switch (payload.type) {
-          case "ready":
-            setRevision((v) => v + 1);
-            break;
-          case "enter":
-            p.onEnter();
-            break;
-          case "leave":
-            p.onLeave();
-            break;
-          case "context":
-            p.onContext();
-            break;
-          case "media":
-            p.onMediaControl?.(payload.action);
-            break;
-          case "seek":
-            p.onMediaSeek?.(payload.position);
-            break;
-          case "open":
-            p.onOpenView?.(payload.view);
-            break;
-        }
-      },
-      { target: "pill" },
-    );
-    void subscription.then(() => {
+    const subscriptions = Promise.all([
+      listen<Action>(
+        "pill-panel-action",
+        ({ payload }) => {
+          if (!active) return;
+          const p = latest.current;
+          switch (payload.type) {
+            case "ready":
+              setRevision((v) => v + 1);
+              break;
+            case "enter":
+              p.onEnter();
+              break;
+            case "leave":
+              p.onLeave();
+              break;
+            case "context":
+              p.onContext();
+              break;
+            case "close":
+              p.onClose();
+              break;
+            case "media":
+              p.onMediaControl?.(payload.action);
+              break;
+            case "seek":
+              p.onMediaSeek?.(payload.position);
+              break;
+            case "open":
+              p.onOpenView?.(payload.view);
+              break;
+          }
+        },
+        { target: "pill" },
+      ),
+      listen(
+        "pill-panel-closed",
+        () => {
+          if (active) latest.current.onClose();
+        },
+        { target: "pill" },
+      ),
+    ]);
+    void subscriptions.then(() => {
       if (active) void api.setPillPanelVisible(true, vertical);
     });
     return () => {
       active = false;
-      void subscription.then((stop) => stop());
+      void subscriptions.then((stops) => stops.forEach((stop) => stop()));
       void api.setPillPanelVisible(false, vertical);
       void emitTo("pill-panel", "pill-panel-data", null);
     };
@@ -123,6 +136,13 @@ export function PillPanelWindow() {
       void subscriptions.then((stops) => stops.forEach((stop) => stop()));
     };
   }, []);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") send({ type: "close" });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const theme = data?.theme;
   useLayoutEffect(() => {
     if (!theme) return;
@@ -138,6 +158,7 @@ export function PillPanelWindow() {
       data-pill-orientation={config.orientation}
       data-pill-size={config.size}
       data-pill-font={config.fontStyle}
+      data-pill-glass={config.glassEffect}
       data-pill-anim-speed={config.animationSpeed}
       style={pillStageStyleVars(config, stats)}
       onMouseEnter={() => send({ type: "enter" })}
@@ -158,6 +179,7 @@ export function PillPanelWindow() {
         onMediaControl={(action) => send({ type: "media", action })}
         onMediaSeek={(position) => send({ type: "seek", position })}
         onOpenView={(view) => send({ type: "open", view })}
+        onClose={() => send({ type: "close" })}
       />
     </div>
   );

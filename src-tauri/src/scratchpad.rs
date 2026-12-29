@@ -6,7 +6,6 @@ use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowB
 
 pub const SCRATCHPAD_LABEL: &str = "scratchpad";
 pub const SCRATCHPAD_HOTKEY_ID: &str = "scratchpad";
-pub const DEFAULT_SCRATCHPAD_SHORTCUT: &str = "CmdOrCtrl+Shift+Space";
 const MAX_SCRATCHPAD_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Default)]
@@ -47,12 +46,21 @@ fn save_scratchpad_file(path: &std::path::Path, content: &str) -> Result<(), Str
     })
 }
 
+fn scratchpad_is_focused(window: &WebviewWindow) -> bool {
+    // WebView2 can own keyboard focus in a child HWND while Scratchpad is foreground.
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        return hwnd.0
+            == unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    }
+    window.is_focused().unwrap_or(false)
+}
+
 pub fn toggle_window_inner(app: &AppHandle) -> Result<bool, String> {
     if let Some(existing) = app.get_webview_window(SCRATCHPAD_LABEL) {
         let visible = existing.is_visible().unwrap_or(false);
-        let focused = existing.is_focused().unwrap_or(false);
-        if visible && focused {
-            let _ = existing.hide();
+        if visible && scratchpad_is_focused(&existing) {
+            existing.hide().map_err(|e| e.to_string())?;
             return Ok(false);
         }
         let _ = existing.unminimize();
@@ -92,12 +100,21 @@ pub fn toggle_window_inner(app: &AppHandle) -> Result<bool, String> {
 #[cfg(desktop)]
 pub fn register_shortcut(app: &AppHandle, shortcut_str: &str) -> Result<String, String> {
     crate::hotkeys::register_action(app, SCRATCHPAD_HOTKEY_ID, shortcut_str, |app_handle| {
-        let _ = toggle_window_inner(app_handle);
+        // WebView2 cannot create a window synchronously inside a native event handler.
+        let app = app_handle.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = toggle_window_inner(&app) {
+                eprintln!("Could not toggle Scratchpad: {err}");
+            }
+        });
     })
 }
 
 #[tauri::command]
-pub fn toggle_scratchpad_window(window: WebviewWindow, app: AppHandle) -> Result<bool, String> {
+pub async fn toggle_scratchpad_window(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<bool, String> {
     crate::require_main_or_scratchpad_window(&window)?;
     toggle_window_inner(&app)
 }
@@ -162,7 +179,7 @@ pub fn get_scratchpad_shortcut_status(
     window: WebviewWindow,
     registry: State<'_, crate::hotkeys::HotkeyRegistry>,
 ) -> Result<(Option<String>, Option<String>), String> {
-    crate::require_main_window(&window)?;
+    crate::require_main_or_scratchpad_window(&window)?;
     Ok(registry.active_shortcut_and_error(SCRATCHPAD_HOTKEY_ID))
 }
 
@@ -175,7 +192,23 @@ pub fn set_scratchpad_shortcut(
     crate::require_main_window(&window)?;
     #[cfg(desktop)]
     {
-        register_shortcut(&app, &shortcut)
+        let previous = app
+            .state::<crate::hotkeys::HotkeyRegistry>()
+            .status(SCRATCHPAD_HOTKEY_ID);
+        if previous.active && previous.shortcut.as_deref() == Some(shortcut.trim()) {
+            return Ok(shortcut.trim().to_owned());
+        }
+        match register_shortcut(&app, &shortcut) {
+            Err(err) if previous.active => {
+                if let Some(old) = previous.shortcut {
+                    register_shortcut(&app, &old).map_err(|restore| {
+                        format!("{err} Could not restore previous shortcut: {restore}")
+                    })?;
+                }
+                Err(err)
+            }
+            result => result,
+        }
     }
     #[cfg(not(desktop))]
     {

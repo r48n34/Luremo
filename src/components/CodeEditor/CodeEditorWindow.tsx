@@ -60,6 +60,7 @@ import { AppContextMenu } from "../Layout/AppContextMenu";
 
 import { useLook } from "../../lib/appearance";
 import { useAppOpacity } from "../../lib/opacity";
+import { localWindowControlsSide } from "../../lib/platform";
 import { extractCodeOutline, type OutlineSymbol } from "../../lib/codeOutline";
 import { cachedPreview, PreviewReads, retainEntries } from "../../lib/editorPreviews";
 import { fuzzyScore } from "../../lib/fuzzy";
@@ -2219,10 +2220,12 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       />
       <header
         className="ce-topbar"
+        data-controls-side={localWindowControlsSide}
         onMouseDown={handleTitleBarMouseDown}
         onDoubleClick={handleTitleBarDoubleClick}
       >
         <div className="ce-topbar-left">
+          {localWindowControlsSide === "left" && <WindowControls side="left" />}
           {root && (
             <>
               <button
@@ -2314,7 +2317,7 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
               </button>
             </>
           )}
-          <WindowControls />
+          {localWindowControlsSide === "right" && <WindowControls side="right" />}
         </div>
       </header>
 

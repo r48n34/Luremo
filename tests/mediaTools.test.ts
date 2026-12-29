@@ -38,17 +38,20 @@ test("tools page replaces separate utils and media items and migrates legacy pre
 test("filterMediaTools matches by tool title, task, format, and category", () => {
   expect(filterMediaTools("")).toHaveLength(MEDIA_TOOLS.length);
   expect(filterMediaTools("png").map((t) => t.id)).toContain("image-converter");
+  expect(filterMediaTools("png").map((t) => t.id)).toContain("gif-studio");
+  expect(filterMediaTools("boomerang").map((t) => t.id)).toEqual(["gif-studio"]);
   expect(filterMediaTools("ico").map((t) => t.id)).toContain("image-converter");
   expect(filterMediaTools("transfer").map((t) => t.id)).toEqual(["image-converter"]);
   expect(filterMediaTools("pdfsam").map((t) => t.id)).toEqual(["pdf-studio"]);
   expect(filterMediaTools("qr").map((t) => t.id)).toEqual(["qr-studio"]);
   expect(filterMediaTools("pixelate").map((t) => t.id)).toEqual(["image-editor"]);
   expect(filterMediaTools("mp3").map((t) => t.id)).toEqual(["audio-extractor"]);
-  expect(filterMediaTools("mkv").map((t) => t.id)).toEqual(["audio-extractor"]);
+  expect(filterMediaTools("mkv").map((t) => t.id)).toContain("audio-extractor");
+  expect(filterMediaTools("mkv").map((t) => t.id)).toContain("gif-studio");
   expect(filterMediaTools("extract").map((t) => t.id)).toContain("audio-extractor");
   expect(filterMediaTools("extract").map((t) => t.id)).toContain("pdf-studio");
   expect(filterMediaTools("microphone").map((t) => t.id)).toEqual(["sound-recorder"]);
-  expect(filterMediaTools("record").map((t) => t.id)).toEqual(["sound-recorder"]);
+  expect(filterMediaTools("record").map((t) => t.id)).toContain("sound-recorder");
   expect(filterMediaTools("json").map((t) => t.id)).toContain("dev-utilities");
   expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("dev-utilities");
   expect(filterMediaTools("clipboard").map((t) => t.id)).toContain("qr-studio");
@@ -62,6 +65,7 @@ test("filterMediaTools matches by tool title, task, format, and category", () =>
     "image-converter",
     "image-editor",
     "image-optimizer",
+    "gif-studio",
   ]);
   expect(filterMediaTools("", "pdf").map((t) => t.id)).toEqual(["pdf-studio"]);
   expect(filterMediaTools("", "everyday").map((t) => t.id)).toEqual([
@@ -209,6 +213,7 @@ test("groupMediaToolsByCategory groups tools in canonical order and skips empty 
     "image-converter",
     "image-editor",
     "image-optimizer",
+    "gif-studio",
   ]);
   expect(allGroups.find((g) => g.category.id === "audio")?.tools.map((t) => t.id)).toEqual([
     "audio-extractor",

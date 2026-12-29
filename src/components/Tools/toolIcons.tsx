@@ -2,6 +2,7 @@ import {
   Archive,
   Crop,
   FileText,
+  Film,
   Image as ImageIcon,
   Mic,
   Minimize2,
@@ -21,6 +22,8 @@ export function renderToolIcon(id: MediaToolId, size = 20) {
       return <Crop size={size} strokeWidth={1.65} />;
     case "image-optimizer":
       return <Minimize2 size={size} strokeWidth={1.65} />;
+    case "gif-studio":
+      return <Film size={size} strokeWidth={1.65} />;
     case "pdf-studio":
       return <FileText size={size} strokeWidth={1.65} />;
     case "qr-studio":

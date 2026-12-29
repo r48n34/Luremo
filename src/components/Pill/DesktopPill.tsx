@@ -50,6 +50,7 @@ export function DesktopPill() {
   const justDraggedRef = useRef(false);
   const openTimerRef = useRef<number | undefined>(undefined);
   const closeTimerRef = useRef<number | undefined>(undefined);
+  const overPillRef = useRef(false);
   const overPanelRef = useRef(false);
   useEffect(() => {
     lockedRef.current = config.locked;
@@ -78,6 +79,15 @@ export function DesktopPill() {
       active = false;
       window.removeEventListener("storage", refresh);
     };
+  }, [panelOpen]);
+
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePanel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, [panelOpen]);
 
   useEffect(() => {
@@ -261,12 +271,22 @@ export function DesktopPill() {
     config.size,
     config.fontStyle,
     config.borderStyle,
+    config.glassEffect,
     config.showDividers,
     config.showMiniBars,
     config.use24Hour,
   ]);
 
+  const closePanel = (resetPillHover = false) => {
+    window.clearTimeout(openTimerRef.current);
+    window.clearTimeout(closeTimerRef.current);
+    overPanelRef.current = false;
+    if (resetPillHover) overPillRef.current = false;
+    setPanelOpen(false);
+  };
+
   const scheduleOpenPanel = () => {
+    overPillRef.current = true;
     window.clearTimeout(closeTimerRef.current);
     if (panelOpen || dragStateRef.current?.dragging) return;
     window.clearTimeout(openTimerRef.current);
@@ -274,11 +294,13 @@ export function DesktopPill() {
   };
 
   const scheduleClosePanel = () => {
+    overPillRef.current = false;
     window.clearTimeout(openTimerRef.current);
     window.clearTimeout(closeTimerRef.current);
     // Mouse events from the two webviews can arrive in either order.
+    // Track hover explicitly instead of relying on :hover, which can stay stale on macOS WKWebView.
     closeTimerRef.current = window.setTimeout(() => {
-      if (!overPanelRef.current && !stageRef.current?.matches(":hover")) setPanelOpen(false);
+      if (!overPanelRef.current && !overPillRef.current) setPanelOpen(false);
     }, 240);
   };
 
@@ -371,13 +393,12 @@ export function DesktopPill() {
   };
 
   const showContextMenu = () => {
-    window.clearTimeout(openTimerRef.current);
-    setPanelOpen(false);
+    closePanel();
     void api.showPillContextMenu();
   };
 
   const openMainTarget = (view: string) => {
-    setPanelOpen(false);
+    closePanel(true);
     void api.openMainWindow(view);
   };
 
@@ -405,6 +426,7 @@ export function DesktopPill() {
       data-pill-orientation={config.orientation}
       data-pill-size={config.size}
       data-pill-font={config.fontStyle}
+      data-pill-glass={config.glassEffect}
       data-pill-anim-speed={config.animationSpeed}
       style={pillStageStyleVars(config, stats)}
       onContextMenu={(e) => {
@@ -423,9 +445,14 @@ export function DesktopPill() {
           }}
           onLeave={() => {
             overPanelRef.current = false;
-            scheduleClosePanel();
+            window.clearTimeout(openTimerRef.current);
+            window.clearTimeout(closeTimerRef.current);
+            closeTimerRef.current = window.setTimeout(() => {
+              if (!overPanelRef.current && !overPillRef.current) setPanelOpen(false);
+            }, 240);
           }}
           onContext={showContextMenu}
+          onClose={() => closePanel(true)}
           config={config}
           stats={stats}
           usage={usage}

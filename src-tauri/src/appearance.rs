@@ -425,7 +425,21 @@ pub fn set_window_glass(window: tauri::WebviewWindow, enabled: bool) -> Result<(
         });
         window.set_effects(effects).map_err(|e| e.to_string())?;
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        use tauri::window::{Effect, EffectState, EffectsBuilder};
+
+        // macOS 26+ uses native Liquid Glass (Clear); older macOS falls back to
+        // appearance-adaptive behind-window vibrancy. The webview paints the theme tint above it.
+        let effects = enabled.then(|| {
+            EffectsBuilder::new()
+                .effects([Effect::LiquidGlassClear, Effect::UnderWindowBackground])
+                .state(EffectState::Active)
+                .build()
+        });
+        window.set_effects(effects).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
     let _ = enabled;
     Ok(())
 }

@@ -26,6 +26,7 @@ import {
   PILL_BORDER_STYLES,
   PILL_DOCK_PRESETS,
   PILL_FONT_STYLES,
+  PILL_GLASS_EFFECTS,
   PILL_ITEMS,
   PILL_MAX_OPACITY,
   PILL_MIN_OPACITY,
@@ -217,7 +218,7 @@ const ALL_SETTINGS_SECTIONS: readonly SettingsSectionMeta[] = [
     label: "Desktop Pill",
     title: "Desktop Pill",
     description:
-      "A floating, always-on-top capsule next to the Windows system tray displaying live PC info. Drag to move anywhere, double-click to open Luremo, or right-click for quick actions.",
+      "View live system stats in a floating pill. Drag to move it, double-click to open Luremo, or right-click for quick actions.",
     icon: Activity,
     scope: "Saved on this device.",
   },
@@ -1027,6 +1028,7 @@ export function SettingsPanel({
                       data-pill-orientation={pillConfig.orientation}
                       data-pill-size={pillConfig.size}
                       data-pill-font={pillConfig.fontStyle}
+                      data-pill-glass={pillConfig.glassEffect}
                       data-pill-anim-speed={pillConfig.animationSpeed}
                       style={pillStageStyleVars(pillConfig, PILL_PREVIEW_STATS)}
                     >
@@ -1063,6 +1065,7 @@ export function SettingsPanel({
                       {PILL_ORIENTATIONS.find((o) => o.id === pillConfig.orientation)?.label} ·{" "}
                       {PILL_SHAPES.find((s) => s.id === pillConfig.shape)?.label} ·{" "}
                       {PILL_STYLE_PRESETS.find((p) => p.id === pillConfig.style)?.label} ·{" "}
+                      {PILL_GLASS_EFFECTS.find((g) => g.id === pillConfig.glassEffect)?.label} ·{" "}
                       {PILL_ANIMATIONS.find((a) => a.id === pillConfig.animation)?.label}
                     </span>
                   </div>
@@ -1319,6 +1322,65 @@ export function SettingsPanel({
                       );
                     })}
                   </div>
+                </div>
+
+                <div className="settings-row settings-row-stacked">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Glassmorphic Effect</div>
+                    <div className="settings-row-desc">
+                      Layer a macOS-style translucent material with blur, specular rim lighting, and
+                      native OS blur where supported. Works with any pill style preset.
+                    </div>
+                  </div>
+                  <div
+                    className="pill-glass-grid"
+                    role="radiogroup"
+                    aria-label="Desktop pill glassmorphic effect"
+                  >
+                    {PILL_GLASS_EFFECTS.map((effect) => {
+                      const active = pillConfig.glassEffect === effect.id;
+                      return (
+                        <button
+                          key={effect.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          title={effect.description}
+                          className={`pill-glass-card ${active ? "is-active" : ""}`}
+                          onClick={() => void onUpdatePillConfig({ glassEffect: effect.id })}
+                        >
+                          <span
+                            className={`pill-glass-preview is-${effect.id}`}
+                            aria-hidden="true"
+                          >
+                            <span
+                              className="pill-glass-chip"
+                              style={{
+                                background: effect.swatchBg,
+                                borderColor: effect.swatchBorder,
+                                boxShadow: `inset 0 1px 0 ${effect.swatchHighlight}`,
+                                backdropFilter: effect.swatchFilter,
+                                WebkitBackdropFilter: effect.swatchFilter,
+                                color: effect.swatchInk,
+                              }}
+                            >
+                              Glass
+                            </span>
+                          </span>
+                          <span className="pill-glass-label">{effect.label}</span>
+                          <span className="pill-glass-desc">{effect.description}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {pillConfig.glassEffect !== "none" &&
+                    (pillConfig.shape === "split" || pillConfig.shape === "chamfer") && (
+                      <div className="pill-glass-hint">
+                        Note: On {pillConfig.shape === "split" ? "Split Chips" : "Chamfer"} shapes,
+                        specular CSS glass renders on each surface without rectangular OS backdrop
+                        blur.
+                      </div>
+                    )}
                 </div>
 
                 <div className="settings-row">
@@ -1648,6 +1710,7 @@ export function SettingsPanel({
                           data-pill-orientation={pillConfig.orientation}
                           data-pill-size={pillConfig.size}
                           data-pill-font={pillConfig.fontStyle}
+                          data-pill-glass={pillConfig.glassEffect}
                           data-pill-anim-speed={pillConfig.animationSpeed}
                           style={pillStageStyleVars(pillConfig, PILL_PREVIEW_STATS)}
                         >

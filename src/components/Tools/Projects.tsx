@@ -26,19 +26,28 @@ import {
 import { api } from "../../lib/tauri";
 import { confirmDialog } from "../../lib/dialogs";
 import {
+  SHELL_OPTIONS_BY_OS,
+  SHELL_OS_LABELS,
+  SHELL_OS_LIST,
   blankPane,
   blankStep,
   clampDelaySecs,
+  cleanPaneShells,
+  defaultPlatformShell,
+  detectShellOs,
   filterProfiles,
   findBlockedEnvKeys,
   getPaneSteps,
+  hasCustomPaneShell,
   hasProfileGroupName,
   isLegacyAbsoluteCwd,
   mergeEnv,
+  paneShellsForEditor,
   parseEnvText,
   partitionProfilesByGroup,
   profileGroupKey,
   profileHasLegacyAbsoluteCwd,
+  projectRootPlaceholder,
   resolveProfileDropSlot,
   resolveProfileGroup,
   stepsToCommandText,
@@ -50,6 +59,7 @@ import {
   type Pane,
   type Profile,
   type ProfileGroup,
+  type ShellOs,
   type Workbench,
 } from "../../lib/workbench";
 import { ColorSwatches, IconPicker, TermIcon, termColorHex } from "./ProfileMetaControls";
@@ -66,6 +76,7 @@ function makeEditablePane(pane: Pane): Pane {
   const steps = getPaneSteps(pane);
   return {
     ...pane,
+    shells: paneShellsForEditor(pane),
     icon: pane.icon ?? "",
     color: pane.color ?? "",
     env: pane.env ?? "",
@@ -112,10 +123,12 @@ function finalizeProfileForSave(draft: Profile): Profile {
           delaySecs: clampDelaySecs(step.delaySecs),
         }))
         .filter((step) => step.command.trim().length > 0 || step.delaySecs > 0);
+      const cleanedShells = cleanPaneShells(pane.shells);
       return {
         name: pane.name.trim() || "Shell",
         cwd: pane.cwd.trim(),
-        shell: pane.shell,
+        shell: "",
+        ...(cleanedShells ? { shells: cleanedShells } : {}),
         command: stepsToCommandText(cleanedSteps),
         icon: pane.icon ?? "",
         color: pane.color ?? "",
@@ -157,19 +170,10 @@ function freshProfile(groupName?: string): Profile {
   };
 }
 
-function shellOptionsForEditor(): { value: string; label: string }[] {
-  const isWin = navigator.userAgent.includes("Windows");
-  const platform = isWin
-    ? [
-        { value: "powershell", label: "PowerShell" },
-        { value: "pwsh", label: "PowerShell 7 (pwsh)" },
-        { value: "cmd", label: "Command Prompt (cmd)" },
-      ]
-    : [
-        { value: "bash", label: "Bash" },
-        { value: "zsh", label: "Zsh" },
-      ];
-  return [{ value: "", label: "Default (OS)" }, ...platform];
+function defaultShellLabelForOs(os: ShellOs): string {
+  const def = defaultPlatformShell(os);
+  const match = SHELL_OPTIONS_BY_OS[os].find((opt) => opt.value === def);
+  return `Default (${match?.label ?? def})`;
 }
 
 function TerminalPaneCard({
@@ -193,12 +197,22 @@ function TerminalPaneCard({
 }) {
   const hasLegacyCwd = isLegacyAbsoluteCwd(pane.cwd);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
-    Boolean(hasLegacyCwd || pane.cwd.trim() || pane.env?.trim() || pane.shell),
+    Boolean(hasLegacyCwd || pane.cwd.trim() || pane.env?.trim() || hasCustomPaneShell(pane)),
   );
   const steps = pane.steps ?? [blankStep("")];
   const badgeColor = termColorHex(pane.color || profileColor);
-  const shellOpts = useMemo(shellOptionsForEditor, []);
+  const currentOs = useMemo(() => detectShellOs(), []);
+  const paneShells = useMemo(() => paneShellsForEditor(pane), [pane]);
   const patch = (data: Partial<Pane>) => onChange({ ...pane, ...data });
+  const patchOsShell = (os: ShellOs, value: string) => {
+    patch({
+      shell: "",
+      shells: {
+        ...paneShells,
+        [os]: value,
+      },
+    });
+  };
 
   const updateStep = (stepIndex: number, data: Partial<CommandStep>) => {
     const next = steps.map((s, i) => (i === stepIndex ? { ...s, ...data } : s));
@@ -367,46 +381,62 @@ function TerminalPaneCard({
 
       {advancedOpen && (
         <div className="term-advanced-body">
-          <div className="term-editor-two-col">
-            <label>
-              Working directory
-              <input
-                value={pane.cwd}
-                placeholder="${workspaceFolder}/frontend"
-                onChange={(e) => patch({ cwd: e.target.value })}
-              />
-              {hasLegacyCwd ? (
-                <div className="term-legacy-hint">
-                  <span>Legacy absolute path is overridden by the selected root.</span>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-sm"
-                    onClick={() => patch({ cwd: "" })}
+          <label>
+            Working directory
+            <input
+              value={pane.cwd}
+              placeholder="${workspaceFolder}/frontend"
+              onChange={(e) => patch({ cwd: e.target.value })}
+            />
+            {hasLegacyCwd ? (
+              <div className="term-legacy-hint">
+                <span>Legacy absolute path is overridden by the selected root.</span>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  onClick={() => patch({ cwd: "" })}
+                >
+                  Clear path
+                </button>
+              </div>
+            ) : (
+              <small>
+                Overrides profile working directory. Use <code>{"${workspaceFolder}"}</code> or a
+                relative path.
+              </small>
+            )}
+          </label>
+          <div className="term-os-shells-section">
+            <span className="term-editor-label">Shell per OS</span>
+            <div className="term-os-shells-grid">
+              {SHELL_OS_LIST.map((os) => (
+                <label
+                  key={os}
+                  className={os === currentOs ? "term-os-shell-field is-current" : "term-os-shell-field"}
+                >
+                  <span className="term-os-shell-head">
+                    <span>{SHELL_OS_LABELS[os]}</span>
+                    {os === currentOs && <span className="term-os-current-tag">This OS</span>}
+                  </span>
+                  <select
+                    aria-label={`Terminal ${index + 1} ${SHELL_OS_LABELS[os]} shell`}
+                    value={paneShells[os]}
+                    onChange={(e) => patchOsShell(os, e.target.value)}
                   >
-                    Clear path
-                  </button>
-                </div>
-              ) : (
-                <small>
-                  Overrides profile working directory. Use <code>{"${workspaceFolder}"}</code> or a
-                  relative path.
-                </small>
-              )}
-            </label>
-            <label>
-              Shell
-              <select value={pane.shell} onChange={(e) => patch({ shell: e.target.value })}>
-                {shellOpts.map((opt) => (
-                  <option key={opt.value || "default"} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-                {pane.shell && !shellOpts.some((opt) => opt.value === pane.shell) && (
-                  <option value={pane.shell}>{pane.shell}</option>
-                )}
-              </select>
-              <small>Default (OS) adapts automatically across synced machines.</small>
-            </label>
+                    <option value="">{defaultShellLabelForOs(os)}</option>
+                    {SHELL_OPTIONS_BY_OS[os].map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            </div>
+            <small>
+              Configure an independent shell for Windows, macOS, and Linux. Each machine uses its
+              own OS entry when synced.
+            </small>
           </div>
           <label>
             Environment
@@ -449,11 +479,10 @@ function JobPaneFields({
         <label>
           Shell
           <select value={pane.shell} onChange={(e) => patch({ shell: e.target.value })}>
-            {(navigator.userAgent.includes("Windows")
-              ? ["powershell", "pwsh", "cmd"]
-              : ["bash", "zsh"]
-            ).map((s) => (
-              <option key={s}>{s}</option>
+            {SHELL_OPTIONS_BY_OS[detectShellOs()].map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
             ))}
           </select>
         </label>
@@ -1839,7 +1868,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               <input
                 type="text"
                 aria-label="Project root directory path"
-                placeholder="D:\path\to\project"
+                placeholder={projectRootPlaceholder()}
                 value={inlineRoot}
                 onChange={(e) => setInlineRoot(e.target.value)}
               />

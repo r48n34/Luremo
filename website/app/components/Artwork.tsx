@@ -87,262 +87,100 @@ export function HeroAtmosphere() {
   );
 }
 
-export function LandscapeBackdrop() {
-  return (
-    <svg
-      viewBox="0 0 800 500"
-      fill="none"
-      preserveAspectRatio="xMidYMid slice"
-      className="tile-backdrop-svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient id="duskSky" x1="0" y1="0" x2="0" y2="500" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#262b38" />
-          <stop offset="44%" stopColor="#323846" />
-          <stop offset="68%" stopColor="#3d3f47" />
-          <stop offset="100%" stopColor="#1b1d24" />
-        </linearGradient>
-        <radialGradient id="mistGlow" cx="62%" cy="54%" r="48%">
-          <stop offset="0%" stopColor="#9aa3b2" stopOpacity="0.28" />
-          <stop offset="60%" stopColor="#5a6170" stopOpacity="0.08" />
-          <stop offset="100%" stopColor="#262b38" stopOpacity="0" />
-        </radialGradient>
-        <linearGradient
-          id="farRidge"
-          x1="0"
-          y1="220"
-          x2="800"
-          y2="360"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#212530" />
-          <stop offset="55%" stopColor="#2b303c" />
-          <stop offset="100%" stopColor="#1d2028" />
-        </linearGradient>
-        <linearGradient
-          id="nearSlope"
-          x1="80"
-          y1="280"
-          x2="800"
-          y2="500"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#191b22" />
-          <stop offset="65%" stopColor="#2a282c" />
-          <stop offset="100%" stopColor="#15161b" />
-        </linearGradient>
-        <filter id="painterlyBlur" x="-10%" y="-10%" width="120%" height="120%">
-          <feGaussianBlur stdDeviation="8" />
-        </filter>
-      </defs>
-
-      <rect width="800" height="500" fill="url(#duskSky)" />
-      <rect width="800" height="500" fill="url(#mistGlow)" />
-
-      <g filter="url(#painterlyBlur)">
-        <path
-          d="M0 305 Q140 265 290 292 T590 250 Q710 232 800 262 L800 500 L0 500 Z"
-          fill="url(#farRidge)"
-          opacity="0.9"
-        />
-        <ellipse cx="480" cy="312" rx="340" ry="38" fill="#8b95a6" opacity="0.16" />
-        <path
-          d="M0 365 Q185 350 385 368 Q620 330 800 280 L800 500 L0 500 Z"
-          fill="url(#nearSlope)"
-          opacity="0.94"
-        />
-        <path
-          d="M0 398 Q260 390 520 404 Q680 412 800 392 L800 500 L0 500 Z"
-          fill="#121318"
-          opacity="0.72"
-        />
-      </g>
-      <rect width="800" height="500" fill="rgba(9,9,11,0.2)" />
-    </svg>
-  );
-}
-
-// Simplified continent rectangles/polygons (normalized 0..56 cols, 0..28 rows)
-// so the dotted world map reads unmistakably as Earth without shipping a heavy geo library.
-const WORLD_REGIONS: [number, number, number, number][] = [
-  // North America
-  [4, 4, 15, 7],
-  [6, 7, 16, 11],
-  [8, 11, 13, 14],
-  // Greenland
-  [18, 2, 23, 5],
-  // Central & South America
-  [12, 14, 15, 16],
-  [13, 16, 19, 20],
-  [14, 20, 18, 23],
-  [15, 23, 17, 26],
-  // Europe
-  [25, 5, 32, 9],
-  [24, 9, 31, 11],
-  // Africa
-  [24, 12, 33, 16],
-  [26, 16, 33, 21],
-  [28, 21, 31, 24],
-  // Asia
-  [33, 4, 49, 8],
-  [32, 8, 48, 12],
-  [34, 12, 46, 15],
-  [38, 15, 44, 17],
-  // Japan / SE Asia islands
-  [47, 10, 50, 12],
-  [44, 17, 48, 19],
-  // Australia
-  [44, 20, 51, 24],
-];
-
-function isLand(col: number, row: number): boolean {
-  for (const [x1, y1, x2, y2] of WORLD_REGIONS) {
-    if (col >= x1 && col <= x2 && row >= y1 && row <= y2) {
-      // Softly trim corners so silhouettes feel organic instead of blocky
-      const onCorner = (col === x1 || col === x2) && (row === y1 || row === y2);
-      if (!onCorner) return true;
-    }
-  }
-  return false;
-}
-
-const WORLD_DOTS: { x: number; y: number }[] = [];
-for (let row = 0; row < 28; row += 1) {
-  for (let col = 0; col < 54; col += 1) {
-    if (isLand(col, row)) {
-      WORLD_DOTS.push({ x: 18 + col * 8.4, y: 80 + row * 8.4 });
-    }
-  }
-}
-
-export function TwilightMapBackdrop() {
-  return (
-    <svg
-      viewBox="0 0 480 420"
-      fill="none"
-      preserveAspectRatio="xMidYMid slice"
-      className="tile-backdrop-svg"
-      aria-hidden="true"
-    >
-      <defs>
-        <linearGradient
-          id="twilightBg"
-          x1="0"
-          y1="0"
-          x2="0"
-          y2="420"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor="#1e2026" />
-          <stop offset="65%" stopColor="#25262e" />
-          <stop offset="100%" stopColor="#352f38" />
-        </linearGradient>
-        <radialGradient id="twilightHorizon" cx="50%" cy="100%" r="60%">
-          <stop offset="0%" stopColor="#695358" stopOpacity="0.45" />
-          <stop offset="55%" stopColor="#2e2d35" stopOpacity="0.1" />
-          <stop offset="100%" stopColor="#1e2026" stopOpacity="0" />
-        </radialGradient>
-        <filter id="nodeGlow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="4" result="blur" />
-          <feMerge>
-            <feMergeNode in="blur" />
-            <feMergeNode in="SourceGraphic" />
-          </feMerge>
-        </filter>
-      </defs>
-
-      <rect width="480" height="420" fill="url(#twilightBg)" />
-      <rect width="480" height="420" fill="url(#twilightHorizon)" />
-
-      {/* Dotted world grid */}
-      <g fill="rgba(235, 238, 246, 0.34)">
-        {WORLD_DOTS.map((dot, idx) => (
-          <circle key={idx} cx={dot.x} cy={dot.y} r="1.55" />
-        ))}
-      </g>
-
-      {/* Subtle sync arcs connecting local devices to private GitHub repo */}
-      <path
-        d="M122 172 Q210 112 276 156"
-        stroke="rgba(142, 168, 255, 0.45)"
-        strokeWidth="1.25"
-        strokeDasharray="3 4"
-        fill="none"
-      />
-      <path
-        d="M276 156 Q340 120 392 164"
-        stroke="rgba(142, 168, 255, 0.45)"
-        strokeWidth="1.25"
-        strokeDasharray="3 4"
-        fill="none"
-      />
-
-      {/* Device nodes */}
-      <g filter="url(#nodeGlow)">
-        <circle cx="122" cy="172" r="5" fill="#8ea8ff" />
-        <circle cx="276" cy="156" r="6" fill="#f5f5f7" />
-        <circle cx="392" cy="164" r="5" fill="#8ea8ff" />
-      </g>
-      <circle cx="122" cy="172" r="11" stroke="rgba(142,168,255,0.4)" strokeWidth="1" fill="none" />
-      <circle cx="276" cy="156" r="14" stroke="rgba(255,255,255,0.3)" strokeWidth="1" fill="none" />
-      <circle cx="392" cy="164" r="11" stroke="rgba(142,168,255,0.4)" strokeWidth="1" fill="none" />
-    </svg>
-  );
-}
-
+/** Architectural wireframe outlining Luremo's real 3-zone desktop shell. */
 export function CtaWireframe() {
   return (
     <svg viewBox="0 0 460 280" fill="none" className="cta-wireframe-svg" aria-hidden="true">
-      <defs>
-        <pattern
-          id="ctaHatch"
-          width="8"
-          height="8"
-          patternTransform="rotate(45 0 0)"
-          patternUnits="userSpaceOnUse"
-        >
-          <line x1="0" y1="0" x2="0" y2="8" stroke="var(--border-subtle)" strokeWidth="1" />
-        </pattern>
-      </defs>
-
+      {/* Main window outline */}
       <rect
         x="24"
-        y="46"
-        width="260"
-        height="250"
+        y="26"
+        width="430"
+        height="258"
         rx="14"
-        stroke="var(--border-subtle)"
+        stroke="var(--border-strong)"
         strokeWidth="1"
         fill="var(--surface-subtle-tint)"
       />
-      <circle cx="44" cy="64" r="3" fill="var(--border-strong)" />
-      <circle cx="56" cy="64" r="3" fill="var(--border-strong)" />
-      <circle cx="68" cy="64" r="3" fill="var(--border-strong)" />
-
+      {/* Top command bar */}
+      <line x1="24" y1="58" x2="454" y2="58" stroke="var(--border-subtle)" strokeWidth="1" />
+      <rect x="40" y="36" width="14" height="14" rx="4" fill="var(--border-strong)" />
       <rect
-        x="198"
-        y="24"
-        width="28"
-        height="270"
-        fill="url(#ctaHatch)"
-        stroke="var(--border-subtle)"
-        strokeWidth="1"
-      />
-
-      <rect
-        x="226"
-        y="20"
-        width="260"
-        height="280"
-        rx="16"
+        x="154"
+        y="34"
+        width="170"
+        height="18"
+        rx="5"
         stroke="var(--border-strong)"
         strokeWidth="1"
         fill="var(--surface-1)"
       />
-      <line x1="252" y1="62" x2="364" y2="62" stroke="var(--border-strong)" strokeWidth="1.5" />
-      <line x1="252" y1="84" x2="412" y2="84" stroke="var(--border-subtle)" strokeWidth="1.5" />
-      <line x1="252" y1="106" x2="390" y2="106" stroke="var(--border-subtle)" strokeWidth="1.5" />
+      <line x1="406" y1="43" x2="414" y2="43" stroke="var(--border-strong)" strokeWidth="1.2" />
+      <rect x="422" y="39" width="7" height="7" stroke="var(--border-strong)" strokeWidth="1" />
+      <path d="M437 39 L444 46 M444 39 L437 46" stroke="var(--border-strong)" strokeWidth="1.1" />
+
+      {/* Left activity ribbon */}
+      <line x1="58" y1="58" x2="58" y2="258" stroke="var(--border-subtle)" strokeWidth="1" />
+      <rect x="34" y="72" width="14" height="14" rx="3.5" fill="var(--accent)" fillOpacity="0.4" />
+      <rect x="35" y="96" width="12" height="12" rx="3" stroke="var(--border-strong)" />
+      <rect x="35" y="118" width="12" height="12" rx="3" stroke="var(--border-strong)" />
+      <rect x="35" y="140" width="12" height="12" rx="3" stroke="var(--border-strong)" />
+      <circle cx="41" cy="236" r="5" stroke="var(--border-strong)" />
+
+      {/* Vault sidebar */}
+      <line x1="154" y1="58" x2="154" y2="258" stroke="var(--border-subtle)" strokeWidth="1" />
+      <line x1="72" y1="80" x2="132" y2="80" stroke="var(--border-strong)" strokeWidth="1.4" />
+      <line x1="72" y1="100" x2="122" y2="100" stroke="var(--border-subtle)" strokeWidth="1.4" />
+      <line x1="72" y1="118" x2="138" y2="118" stroke="var(--border-subtle)" strokeWidth="1.4" />
+      <line x1="72" y1="136" x2="116" y2="136" stroke="var(--border-subtle)" strokeWidth="1.4" />
+
+      {/* Split editor panes */}
+      <line x1="154" y1="84" x2="454" y2="84" stroke="var(--border-subtle)" strokeWidth="1" />
+      <line x1="304" y1="84" x2="304" y2="258" stroke="var(--border-subtle)" strokeWidth="1" />
+      <line
+        x1="176"
+        y1="108"
+        x2="258"
+        y2="108"
+        stroke="var(--accent-text)"
+        strokeWidth="1.6"
+        strokeOpacity="0.65"
+      />
+      <line x1="176" y1="128" x2="278" y2="128" stroke="var(--border-subtle)" strokeWidth="1.5" />
+      <line x1="176" y1="146" x2="246" y2="146" stroke="var(--border-subtle)" strokeWidth="1.5" />
+      <line x1="324" y1="108" x2="412" y2="108" stroke="var(--border-strong)" strokeWidth="2" />
+      <line x1="324" y1="128" x2="430" y2="128" stroke="var(--border-subtle)" strokeWidth="1.5" />
+      <rect
+        x="324"
+        y="146"
+        width="106"
+        height="30"
+        rx="6"
+        stroke="var(--border-subtle)"
+        fill="var(--surface-1)"
+      />
+
+      {/* Bottom status bar */}
+      <line x1="24" y1="258" x2="454" y2="258" stroke="var(--border-subtle)" strokeWidth="1" />
+      <line
+        x1="40"
+        y1="270"
+        x2="150"
+        y2="270"
+        stroke="var(--border-subtle)"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+      <circle cx="404" cy="270" r="3" fill="#22c55e" fillOpacity="0.7" />
+      <line
+        x1="412"
+        y1="270"
+        x2="438"
+        y2="270"
+        stroke="var(--border-strong)"
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }

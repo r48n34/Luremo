@@ -104,6 +104,35 @@ test("failed writes preserve the draft through retry", async () => {
   expect(dirty).toEqual([true, false]);
 });
 
+test("exit waits for an undo queued behind an in-flight autosave", async () => {
+  const first = deferred<string>();
+  const writes: string[] = [];
+  const queue = createNoteSaves(
+    async (_, text) => {
+      writes.push(text);
+      return writes.length === 1 ? first.promise : "v3";
+    },
+    () => {},
+  );
+  const input = {
+    tabs: [{ path: "A.md", name: "A", content: "original", savedContent: "original" }],
+    hasPendingSave: queue.has,
+    settingsSaving: false,
+    settingsSaveFailed: false,
+    syncConnected: false,
+    pendingLocalChanges: 0,
+  };
+  queue.schedule("A.md", "edit", "v1");
+  const writing = queue.flush("A.md");
+  queue.schedule("A.md", "original", "v1");
+  expect(collectExitPendingItems(input).unsavedNotes.map((note) => note.path)).toEqual(["A.md"]);
+  first.resolve("v2");
+  await writing;
+  expect(await queue.flushAll()).toBe(true);
+  expect(writes).toEqual(["edit", "original"]);
+  expect(collectExitPendingItems(input).hasAny).toBe(false);
+});
+
 test("exit cannot silently skip unknown, active or unresolved sync work", () => {
   const input = {
     tabs: [],

@@ -7,6 +7,7 @@ import type {
   PillConfig,
   PillDockPreset,
   PillFontStyle,
+  PillGlassEffect,
   PillItemId,
   PillItems,
   PillOrientation,
@@ -239,6 +240,84 @@ export const PILL_FONT_STYLES: readonly PillOptionMeta<PillFontStyle>[] = [
   { id: "display", label: "Display", description: "Wide bold numerals" },
 ] as const;
 
+export interface PillGlassEffectMeta extends PillOptionMeta<PillGlassEffect> {
+  /** Mini swatch background used in the Settings glass effect picker. */
+  swatchBg: string;
+  /** Mini swatch border tint simulating specular rim. */
+  swatchBorder: string;
+  /** Mini swatch top specular highlight. */
+  swatchHighlight: string;
+  /** Mini swatch backdrop filter CSS. */
+  swatchFilter: string;
+  /** Mini swatch text color. */
+  swatchInk: string;
+}
+
+export const PILL_GLASS_EFFECTS: readonly PillGlassEffectMeta[] = [
+  {
+    id: "none",
+    label: "Off",
+    description: "Standard styled surface with no extra glass blur",
+    swatchBg: "rgba(30, 34, 46, 0.92)",
+    swatchBorder: "rgba(255, 255, 255, 0.14)",
+    swatchHighlight: "rgba(255, 255, 255, 0.08)",
+    swatchFilter: "none",
+    swatchInk: "#e2e8f0",
+  },
+  {
+    id: "frosted",
+    label: "Frosted",
+    description: "Classic macOS translucent blur & soft vibrancy",
+    swatchBg: "linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(148, 163, 184, 0.16) 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.38)",
+    swatchHighlight: "rgba(255, 255, 255, 0.52)",
+    swatchFilter: "blur(12px) saturate(1.8)",
+    swatchInk: "#f8fafc",
+  },
+  {
+    id: "liquid",
+    label: "Liquid Glass",
+    description: "macOS 26 specular sheen, refraction & luminous rim",
+    swatchBg:
+      "linear-gradient(160deg, rgba(255, 255, 255, 0.36) 0%, rgba(186, 230, 253, 0.14) 48%, rgba(255, 255, 255, 0.08) 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.58)",
+    swatchHighlight: "rgba(255, 255, 255, 0.8)",
+    swatchFilter: "blur(8px) saturate(2.1) contrast(1.06)",
+    swatchInk: "#ffffff",
+  },
+  {
+    id: "clear",
+    label: "Clear",
+    description: "Ultra-sheer crystal pane with crisp hairline edge",
+    swatchBg: "linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.44)",
+    swatchHighlight: "rgba(255, 255, 255, 0.62)",
+    swatchFilter: "blur(4px) saturate(1.4)",
+    swatchInk: "#ffffff",
+  },
+  {
+    id: "tinted",
+    label: "Tinted",
+    description: "Color-infused frosted glass blended with your style",
+    swatchBg:
+      "linear-gradient(135deg, rgba(56, 189, 248, 0.28) 0%, rgba(129, 140, 248, 0.26) 55%, rgba(168, 85, 247, 0.22) 100%)",
+    swatchBorder: "rgba(191, 219, 254, 0.46)",
+    swatchHighlight: "rgba(255, 255, 255, 0.48)",
+    swatchFilter: "blur(12px) saturate(1.9)",
+    swatchInk: "#f0f9ff",
+  },
+  {
+    id: "smoked",
+    label: "Smoked",
+    description: "Deep obsidian satin glass with subtle dark sheen",
+    swatchBg: "linear-gradient(160deg, rgba(20, 24, 34, 0.66) 0%, rgba(7, 9, 14, 0.72) 100%)",
+    swatchBorder: "rgba(255, 255, 255, 0.24)",
+    swatchHighlight: "rgba(255, 255, 255, 0.26)",
+    swatchFilter: "blur(14px) saturate(1.3)",
+    swatchInk: "#f1f5f9",
+  },
+] as const;
+
 export const PILL_DOCK_PRESETS: readonly PillOptionMeta<PillDockPreset>[] = [
   { id: "top-left", label: "Top Left", description: "Upper-left corner" },
   { id: "top-center", label: "Top Center", description: "Top edge centered" },
@@ -336,6 +415,7 @@ const PILL_ANIMATION_IDS = new Set<string>(PILL_ANIMATIONS.map((p) => p.id));
 const PILL_ANIMATION_SPEED_IDS = new Set<string>(PILL_ANIMATION_SPEEDS.map((p) => p.id));
 const PILL_BORDER_STYLE_IDS = new Set<string>(PILL_BORDER_STYLES.map((p) => p.id));
 const PILL_FONT_STYLE_IDS = new Set<string>(PILL_FONT_STYLES.map((p) => p.id));
+const PILL_GLASS_EFFECT_IDS = new Set<string>(PILL_GLASS_EFFECTS.map((p) => p.id));
 const PILL_DOCK_IDS = new Set<string>(PILL_DOCK_PRESETS.map((p) => p.id));
 
 export const PILL_MIN_OPACITY = 55;
@@ -381,6 +461,12 @@ export function normalizePillBorderStyle(raw: unknown): PillBorderStyle {
 
 export function normalizePillFontStyle(raw: unknown): PillFontStyle {
   return typeof raw === "string" && PILL_FONT_STYLE_IDS.has(raw) ? (raw as PillFontStyle) : "sans";
+}
+
+export function normalizePillGlassEffect(raw: unknown): PillGlassEffect {
+  return typeof raw === "string" && PILL_GLASS_EFFECT_IDS.has(raw)
+    ? (raw as PillGlassEffect)
+    : "none";
 }
 
 export function clampPillOpacity(raw: unknown): number {
@@ -579,6 +665,7 @@ export function defaultPillConfig(): PillConfig {
     animationSpeed: "normal",
     borderStyle: "subtle",
     fontStyle: "sans",
+    glassEffect: "none",
     opacity: 100,
     showDividers: false,
     showMiniBars: false,
@@ -605,6 +692,7 @@ export function normalizePillConfig(raw: unknown): PillConfig {
   base.animationSpeed = normalizePillAnimationSpeed(r.animationSpeed);
   base.borderStyle = normalizePillBorderStyle(r.borderStyle);
   base.fontStyle = normalizePillFontStyle(r.fontStyle);
+  base.glassEffect = normalizePillGlassEffect(r.glassEffect);
   base.opacity = clampPillOpacity(r.opacity);
   if (typeof r.showDividers === "boolean") base.showDividers = r.showDividers;
   if (typeof r.showMiniBars === "boolean") base.showMiniBars = r.showMiniBars;

@@ -346,11 +346,15 @@ export function Apps({ work }: { work: Workbench }) {
 
   const groupedAvailable = useMemo(() => groupAppsByFolder(filteredAvailable), [filteredAvailable]);
 
-  // Auto-expand "General" (or the first folder) once after the catalog first loads.
+  // Auto-expand "General" or "Applications" (or the first folder) once after the catalog first loads.
   useEffect(() => {
     if (folders.length === 0 || hasInitializedGroupsRef.current) return;
     hasInitializedGroupsRef.current = true;
-    const defaultGroup = folders.some((f) => f.group === "General") ? "General" : folders[0].group;
+    const defaultGroup = folders.some((f) => f.group === "General")
+      ? "General"
+      : folders.some((f) => f.group === "Applications")
+        ? "Applications"
+        : folders[0].group;
     setExpandedGroups(new Set([defaultGroup]));
   }, [folders]);
 

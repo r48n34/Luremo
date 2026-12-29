@@ -1,11 +1,97 @@
 use serde_json::{json, Value};
 use std::{
-    path::Path,
+    collections::HashSet,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use sysinfo::{Disks, Networks, System};
 use tauri_plugin_opener::OpenerExt;
+
+const MAX_APP_SCAN_DEPTH: usize = 6;
+
+fn macos_app_roots(home: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/System/Applications"),
+    ];
+    if let Some(home_dir) = home {
+        roots.push(home_dir.join("Applications"));
+    }
+    roots.push(PathBuf::from("/System/Library/CoreServices/Applications"));
+    roots
+}
+
+fn app_dedup_key(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    if cfg!(windows) || cfg!(target_os = "macos") {
+        raw.to_ascii_lowercase()
+    } else {
+        raw.into_owned()
+    }
+}
+
+fn scan_app_dir(
+    dir: &Path,
+    depth: usize,
+    seen: &mut HashSet<String>,
+    apps: &mut Vec<(String, String)>,
+) {
+    if depth >= MAX_APP_SCAN_DEPTH {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        if file_name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let p = entry.path();
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if matches!(ext.as_str(), "lnk" | "app" | "appref-ms") {
+            let name = p
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .trim()
+                .to_string();
+            if !name.is_empty()
+                && !name.to_ascii_lowercase().contains("uninstall")
+                && seen.insert(app_dedup_key(&p))
+            {
+                apps.push((name, p.display().to_string()));
+            }
+            // Never descend into macOS .app bundles.
+            continue;
+        }
+        if entry.file_type().map(|ft| ft.is_dir()).unwrap_or(false) {
+            scan_app_dir(&p, depth + 1, seen, apps);
+        }
+    }
+}
+
+fn scan_installed_apps_in_roots(roots: &[PathBuf]) -> Vec<(String, String)> {
+    let mut apps = Vec::new();
+    let mut seen = HashSet::new();
+    for root in roots {
+        if root.is_dir() {
+            scan_app_dir(root, 0, &mut seen, &mut apps);
+        }
+    }
+    apps.sort_by(|a, b| {
+        a.0.to_ascii_lowercase()
+            .cmp(&b.0.to_ascii_lowercase())
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    apps
+}
 
 #[tauri::command]
 pub fn launch_app(
@@ -26,7 +112,6 @@ pub fn launch_app(
 pub async fn installed_apps(window: tauri::WebviewWindow) -> Result<Vec<(String, String)>, String> {
     crate::require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(|| {
-        let mut apps = Vec::new();
         let mut roots = Vec::new();
         if cfg!(windows) {
             for key in ["ProgramData", "APPDATA"] {
@@ -36,33 +121,10 @@ pub async fn installed_apps(window: tauri::WebviewWindow) -> Result<Vec<(String,
             }
         }
         if cfg!(target_os = "macos") {
-            roots.push("/Applications".into());
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            roots.extend(macos_app_roots(home.as_deref()));
         }
-        for root in roots {
-            let mut iter = walkdir::WalkDir::new(root).max_depth(6).into_iter();
-            while let Some(entry) = iter.next() {
-                let Ok(item) = entry else {
-                    continue;
-                };
-                let p = item.path();
-                let ext = p
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_ascii_lowercase();
-                if matches!(ext.as_str(), "lnk" | "app" | "appref-ms") {
-                    let name = p.file_stem().unwrap_or_default().to_string_lossy();
-                    if !name.to_lowercase().contains("uninstall") {
-                        apps.push((name.to_string(), p.display().to_string()));
-                    }
-                    if ext == "app" && item.file_type().is_dir() {
-                        iter.skip_current_dir();
-                    }
-                }
-            }
-        }
-        apps.sort();
-        apps
+        scan_installed_apps_in_roots(&roots)
     })
     .await
     .map_err(|_| "Failed to scan installed applications".to_string())
@@ -295,4 +357,48 @@ fn cached_sample_avoids_double_polling() {
     let first = s.sample_cached(Duration::from_millis(900));
     let second = s.sample_cached(Duration::from_millis(900));
     assert_eq!(first, second);
+}
+
+#[test]
+fn macos_app_roots_include_system_user_and_core_services() {
+    let roots = macos_app_roots(Some(Path::new("/Users/alice")));
+    assert_eq!(
+        roots,
+        vec![
+            PathBuf::from("/Applications"),
+            PathBuf::from("/System/Applications"),
+            PathBuf::from("/Users/alice/Applications"),
+            PathBuf::from("/System/Library/CoreServices/Applications"),
+        ]
+    );
+}
+
+#[test]
+fn scan_installed_apps_discovers_nested_bundles_without_descending_or_skipping_siblings() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root_a = dir.path().join("Applications");
+    let root_b = dir.path().join("SystemApplications");
+    std::fs::create_dir_all(root_a.join("Alpha.app/Contents/MacOS")).unwrap();
+    // Nested helper .app inside an .app bundle must not be returned.
+    std::fs::create_dir_all(root_a.join("Alpha.app/Contents/Helpers/Helper.app")).unwrap();
+    std::fs::create_dir_all(root_a.join("Beta.app")).unwrap();
+    std::fs::create_dir_all(root_a.join("Utilities/Gamma.app")).unwrap();
+    std::fs::create_dir_all(root_a.join(".Hidden/Secret.app")).unwrap();
+    std::fs::create_dir_all(root_a.join("Uninstall Foo.app")).unwrap();
+    std::fs::create_dir_all(root_b.join("Safari.app")).unwrap();
+    // Deeply nested .app at MAX_APP_SCAN_DEPTH - 1 must not skip its sibling.
+    let deep = root_b.join("a/b/c/d/e");
+    std::fs::create_dir_all(deep.join("DeepOne.app")).unwrap();
+    std::fs::create_dir_all(deep.join("DeepTwo.app")).unwrap();
+
+    let found = scan_installed_apps_in_roots(&[
+        root_a.clone(),
+        root_b.clone(),
+        dir.path().join("NonExistent"),
+    ]);
+    let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["Alpha", "Beta", "DeepOne", "DeepTwo", "Gamma", "Safari"]
+    );
 }

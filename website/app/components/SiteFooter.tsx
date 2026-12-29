@@ -28,6 +28,9 @@ export function SiteFooter() {
                 <Link to="/#sync">GitHub Sync</Link>
               </li>
               <li>
+                <Link to="/docs">Documentation</Link>
+              </li>
+              <li>
                 <Link to="/download">Download</Link>
               </li>
               <li>

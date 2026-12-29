@@ -1978,6 +1978,11 @@ html.is-screenshot-aux-window #root {
   cursor: default;
 }
 
+.ss-pin-bar[data-controls-side="left"] {
+  left: 6px;
+  right: auto;
+}
+
 .ss-pin-root:hover .ss-pin-bar,
 .ss-pin-bar:focus-within {
   opacity: 1;
@@ -2024,6 +2029,11 @@ html.is-screenshot-aux-window #root {
   color: #e4e4e7;
   font-size: 11px;
   cursor: default;
+}
+
+.ss-pin-opacity[data-controls-side="left"] {
+  left: 6px;
+  right: auto;
 }
 
 .ss-pin-opacity input[type="range"] {

@@ -1,7 +1,8 @@
 use crate::desktop::Monitor;
 use crate::models::{
-    PillAiUsageSummary, PillConfig, PillDockPreset, PillMediaSnapshot, PillNoticeEvent,
-    PillPanelBookmarkSummary, PillPanelSectionId, PillPanelSnapshot,
+    PillAiUsageSummary, PillConfig, PillDockPreset, PillGlassEffect, PillMediaSnapshot,
+    PillNoticeEvent, PillOrientation, PillPanelBookmarkSummary, PillPanelSectionId,
+    PillPanelSnapshot, PillShape,
 };
 use crate::now_playing::NowPlayingState;
 use crate::AppState;
@@ -40,13 +41,42 @@ impl PillLoopFlags {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PillGlassState {
+    effect: PillGlassEffect,
+    shape: PillShape,
+    orientation: PillOrientation,
+}
+
+impl Default for PillGlassState {
+    fn default() -> Self {
+        Self {
+            effect: PillGlassEffect::None,
+            shape: PillShape::Capsule,
+            orientation: PillOrientation::Horizontal,
+        }
+    }
+}
+
+impl PillGlassState {
+    fn from_config(config: &PillConfig) -> Self {
+        Self {
+            effect: config.glass_effect,
+            shape: config.shape,
+            orientation: config.orientation,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PillRuntime {
     loop_gen: AtomicU64,
+    panel_watch_gen: AtomicU64,
     move_seq: AtomicU64,
     opening: AtomicBool,
     wake_loops: Arc<Notify>,
     loop_flags: Mutex<PillLoopFlags>,
+    glass_state: Mutex<PillGlassState>,
     usage_summary: Mutex<Option<PillAiUsageSummary>>,
     tray_toggle_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     anchored_dock: Mutex<Option<PillDockPreset>>,
@@ -109,6 +139,23 @@ impl PillRuntime {
         }
     }
 
+    fn set_glass_state(&self, config: &PillConfig) {
+        if let Ok(mut guard) = self.glass_state.lock() {
+            *guard = PillGlassState::from_config(config);
+        }
+    }
+
+    pub(crate) fn glass_effect(&self) -> PillGlassEffect {
+        self.glass_state
+            .lock()
+            .map(|g| g.effect)
+            .unwrap_or(PillGlassEffect::None)
+    }
+
+    fn glass_state(&self) -> PillGlassState {
+        self.glass_state.lock().map(|g| *g).unwrap_or_default()
+    }
+
     fn loop_flags(&self) -> PillLoopFlags {
         self.loop_flags
             .lock()
@@ -118,6 +165,7 @@ impl PillRuntime {
 
     pub fn stop_all(&self) {
         self.loop_gen.fetch_add(1, Ordering::SeqCst);
+        self.panel_watch_gen.fetch_add(1, Ordering::SeqCst);
         self.wake_loops.notify_waiters();
     }
 }
@@ -132,14 +180,189 @@ pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), Str
     runtime.sync_tray_checkbox(config.enabled);
     runtime.set_locked(config.locked);
     runtime.set_loop_flags(config);
+    runtime.set_glass_state(config);
     runtime.wake_loops.notify_waiters();
 
     if config.enabled {
         open_pill_window(app, config)?;
+        if let Some(win) = app.get_webview_window(PILL_LABEL) {
+            apply_pill_glass(app, &win, config.glass_effect, config.shape, config.orientation);
+        }
+        if let Some(panel_win) = app.get_webview_window(panel::LABEL) {
+            apply_panel_glass(app, &panel_win, config.glass_effect);
+        }
     } else {
         close_pill_window(app);
     }
     Ok(())
+}
+
+/// Logical corner radius matching `.desktop-pill-shell[data-pill-shape]` in `pill.css`.
+/// Returns `None` for non-rounded or detached shapes (chamfer, split) where a rectangular
+/// native OS blur region would leak beyond the rendered surface.
+fn logical_glass_corner_radius(
+    shape: PillShape,
+    orientation: PillOrientation,
+    inner_h: f64,
+) -> Option<f64> {
+    match shape {
+        PillShape::Capsule => match orientation {
+            PillOrientation::Vertical => Some(26.0),
+            PillOrientation::Horizontal => Some((inner_h / 2.0).max(1.0)),
+        },
+        PillShape::Rounded => Some(11.0),
+        PillShape::Squircle => Some(16.0),
+        PillShape::Sharp => Some(4.0),
+        PillShape::Chamfer | PillShape::Split => None,
+    }
+}
+
+#[cfg(windows)]
+fn apply_window_round_region(
+    app: &AppHandle,
+    win: &WebviewWindow,
+    inset_logical: f64,
+    radius_logical: Option<f64>,
+) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, SetWindowRgn};
+
+    let Ok(raw_hwnd) = win.hwnd() else {
+        return;
+    };
+    let hwnd_val = raw_hwnd.0 as usize;
+    let size = match win.outer_size() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let _ = app.run_on_main_thread(move || {
+        let hwnd = hwnd_val as HWND;
+        unsafe {
+            match radius_logical {
+                Some(r) if size.width > 0 && size.height > 0 => {
+                    let inset = (inset_logical * scale).round() as i32;
+                    let left = inset.max(0);
+                    let top = inset.max(0);
+                    let right = (size.width as i32 - inset + 1).max(left + 1);
+                    let bottom = (size.height as i32 - inset + 1).max(top + 1);
+                    let diameter = ((r * 2.0 * scale).round() as i32).max(0);
+                    let hrgn = CreateRoundRectRgn(left, top, right, bottom, diameter, diameter);
+                    if !hrgn.is_null() && SetWindowRgn(hwnd, hrgn, 1) == 0 {
+                        DeleteObject(hrgn);
+                    }
+                }
+                _ => {
+                    SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
+                }
+            }
+        }
+    });
+}
+
+#[cfg(windows)]
+fn windows_glass_tint(effect: PillGlassEffect) -> tauri::window::Color {
+    use tauri::window::Color;
+    match effect {
+        PillGlassEffect::None => Color(0, 0, 0, 0),
+        PillGlassEffect::Frosted => Color(28, 34, 48, 22),
+        PillGlassEffect::Liquid => Color(240, 248, 255, 10),
+        PillGlassEffect::Clear => Color(255, 255, 255, 2),
+        PillGlassEffect::Tinted => Color(42, 58, 92, 30),
+        PillGlassEffect::Smoked => Color(10, 12, 18, 60),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_glass_effects(effect: PillGlassEffect) -> Vec<tauri::window::Effect> {
+    use tauri::window::Effect;
+    match effect {
+        PillGlassEffect::None => vec![],
+        PillGlassEffect::Frosted => vec![Effect::HudWindow],
+        PillGlassEffect::Liquid => vec![Effect::LiquidGlassRegular, Effect::Popover],
+        PillGlassEffect::Clear => vec![Effect::LiquidGlassClear, Effect::Tooltip],
+        PillGlassEffect::Tinted => vec![Effect::Sidebar],
+        PillGlassEffect::Smoked => vec![Effect::UnderWindowBackground],
+    }
+}
+
+fn apply_native_glass(
+    app: &AppHandle,
+    win: &WebviewWindow,
+    effect: PillGlassEffect,
+    inset_logical: f64,
+    radius_logical: Option<f64>,
+) {
+    #[cfg(windows)]
+    {
+        use tauri::window::{Effect, EffectsBuilder};
+        if effect != PillGlassEffect::None {
+            if let Some(radius) = radius_logical {
+                let cfg = EffectsBuilder::new()
+                    .effect(Effect::Acrylic)
+                    .color(windows_glass_tint(effect))
+                    .build();
+                let _ = win.set_effects(Some(cfg));
+                apply_window_round_region(app, win, inset_logical, Some(radius));
+                return;
+            }
+        }
+        let _ = win.set_effects(None);
+        apply_window_round_region(app, win, inset_logical, None);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = (app, inset_logical);
+        use tauri::window::{EffectState, EffectsBuilder};
+        if effect != PillGlassEffect::None {
+            if let Some(radius) = radius_logical {
+                let cfg = EffectsBuilder::new()
+                    .effects(macos_glass_effects(effect))
+                    .state(EffectState::Active)
+                    .radius(radius)
+                    .build();
+                let _ = win.set_effects(Some(cfg));
+                return;
+            }
+        }
+        let _ = win.set_effects(None);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (app, win, effect, inset_logical, radius_logical);
+    }
+}
+
+pub fn apply_pill_glass(
+    app: &AppHandle,
+    win: &WebviewWindow,
+    effect: PillGlassEffect,
+    shape: PillShape,
+    orientation: PillOrientation,
+) {
+    const STAGE_PAD: f64 = 8.0;
+    let radius = if effect == PillGlassEffect::None {
+        None
+    } else {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let inner_h = win
+            .outer_size()
+            .map(|s| (s.height as f64 / scale - STAGE_PAD * 2.0).max(1.0))
+            .unwrap_or(36.0);
+        logical_glass_corner_radius(shape, orientation, inner_h)
+    };
+    apply_native_glass(app, win, effect, STAGE_PAD, radius);
+}
+
+pub fn apply_panel_glass(app: &AppHandle, panel: &WebviewWindow, effect: PillGlassEffect) {
+    const STAGE_PAD: f64 = 8.0;
+    const PANEL_RADIUS: f64 = 8.0;
+    let radius = if effect == PillGlassEffect::None {
+        None
+    } else {
+        Some(PANEL_RADIUS)
+    };
+    apply_native_glass(app, panel, effect, STAGE_PAD, radius);
 }
 
 fn needs_stats(config: &PillConfig) -> bool {
@@ -230,8 +453,13 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
     }
 
     runtime.set_locked(config.locked);
+    runtime.set_glass_state(config);
     runtime.suppress_move_events(Duration::from_millis(600));
     position_pill_window(app, &win, config);
+    apply_pill_glass(app, &win, config.glass_effect, config.shape, config.orientation);
+    if let Some(panel_win) = app.get_webview_window(panel::LABEL) {
+        apply_panel_glass(app, &panel_win, config.glass_effect);
+    }
 
     let _ = win.show();
     #[cfg(windows)]
@@ -914,6 +1142,11 @@ pub fn resize_pill_window(
         ensure_win_topmost(&app, &win);
     }
 
+    let gs = runtime.glass_state();
+    if gs.effect != PillGlassEffect::None {
+        apply_pill_glass(&app, &win, gs.effect, gs.shape, gs.orientation);
+    }
+
     Ok(())
 }
 
@@ -1365,6 +1598,38 @@ mod tests {
         assert_eq!(
             compute_drag_position(300, 200, f64::NAN, 10.0, 0.0),
             (300, 190)
+        );
+    }
+
+    #[test]
+    fn glass_corner_radius_matches_pill_shapes() {
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Capsule, PillOrientation::Horizontal, 36.0),
+            Some(18.0)
+        );
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Capsule, PillOrientation::Vertical, 180.0),
+            Some(26.0)
+        );
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Rounded, PillOrientation::Horizontal, 36.0),
+            Some(11.0)
+        );
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Squircle, PillOrientation::Horizontal, 36.0),
+            Some(16.0)
+        );
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Sharp, PillOrientation::Horizontal, 36.0),
+            Some(4.0)
+        );
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Chamfer, PillOrientation::Horizontal, 36.0),
+            None
+        );
+        assert_eq!(
+            logical_glass_corner_radius(PillShape::Split, PillOrientation::Horizontal, 36.0),
+            None
         );
     }
 }

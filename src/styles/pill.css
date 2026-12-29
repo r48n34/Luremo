@@ -732,6 +732,246 @@ html.is-pill-window .pill-stage {
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
 }
 
+/* ---- macOS-Style Glassmorphic Effects ---- */
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) {
+  --pill-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.04) 44%,
+    transparent 62%
+  );
+  --pill-glass-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.1);
+  --pill-glass-filter: blur(18px) saturate(1.8);
+  --pill-glass-panel-filter: blur(22px) saturate(1.8);
+  --pill-glass-border: rgba(255, 255, 255, 0.34);
+  --pill-glass-bg-alpha: 0.64;
+  --pill-glass-panel-alpha: 0.72;
+  --pill-glass-tint: rgba(255, 255, 255, 0.06);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .desktop-pill {
+  box-shadow: var(--pill-glass-rim);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer {
+  background:
+    var(--pill-glass-sheen),
+    linear-gradient(135deg, var(--pill-glass-tint) 0%, transparent 100%);
+  opacity: 1;
+  backdrop-filter: var(--pill-glass-filter);
+  -webkit-backdrop-filter: var(--pill-glass-filter);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--pill-bg);
+  opacity: calc(var(--pill-opacity, 1) * var(--pill-glass-bg-alpha, 1));
+  pointer-events: none;
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"])
+  .desktop-pill-shell[data-pill-border="subtle"] {
+  --pill-border-color: var(--pill-glass-border);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"])
+  .desktop-pill-shell[data-pill-shape="split"]
+  .pill-segment {
+  box-shadow: var(--pill-glass-rim);
+  background:
+    var(--pill-glass-sheen),
+    linear-gradient(135deg, var(--pill-glass-tint) 0%, transparent 100%);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"])
+  .desktop-pill-shell[data-pill-shape="split"]
+  .pill-segment::before {
+  background: var(--pill-bg);
+  opacity: calc(var(--pill-opacity, 1) * var(--pill-glass-bg-alpha, 1));
+  backdrop-filter: var(--pill-glass-filter);
+  -webkit-backdrop-filter: var(--pill-glass-filter);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel {
+  position: relative;
+  isolation: isolate;
+  border-color: var(--pill-glass-border);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, transparent 32%),
+    linear-gradient(135deg, var(--pill-glass-tint) 0%, transparent 100%);
+  backdrop-filter: var(--pill-glass-panel-filter);
+  -webkit-backdrop-filter: var(--pill-glass-panel-filter);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.28),
+    var(--pill-glass-rim);
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--pill-panel-bg);
+  opacity: var(--pill-glass-panel-alpha, 0.72);
+  pointer-events: none;
+}
+
+.pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    ellipse 85% 60% at 50% -10%,
+    rgba(255, 255, 255, 0.24) 0%,
+    transparent 65%
+  );
+  pointer-events: none;
+}
+
+/* Frosted: classic macOS translucent vibrancy */
+.pill-stage[data-pill-glass="frosted"] {
+  --pill-glass-filter: blur(22px) saturate(1.85) brightness(1.06);
+  --pill-glass-panel-filter: blur(26px) saturate(1.85) brightness(1.05);
+  --pill-glass-bg-alpha: 0.56;
+  --pill-glass-panel-alpha: 0.68;
+  --pill-glass-tint: rgba(255, 255, 255, 0.12);
+  --pill-glass-border: rgba(255, 255, 255, 0.36);
+  --pill-glass-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.12);
+}
+
+/* Liquid Glass: macOS 26 specular refraction & luminous rim */
+.pill-stage[data-pill-glass="liquid"] {
+  --pill-glass-sheen: linear-gradient(
+    172deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(224, 242, 254, 0.14) 36%,
+    rgba(255, 255, 255, 0.02) 56%,
+    rgba(255, 255, 255, 0.12) 100%
+  );
+  --pill-glass-filter: blur(12px) saturate(2.15) contrast(1.08) brightness(1.1);
+  --pill-glass-panel-filter: blur(16px) saturate(2.1) contrast(1.06) brightness(1.06);
+  --pill-glass-bg-alpha: 0.34;
+  --pill-glass-panel-alpha: 0.54;
+  --pill-glass-tint: rgba(240, 249, 255, 0.16);
+  --pill-glass-border: rgba(255, 255, 255, 0.56);
+  --pill-glass-rim: inset 0 1.5px 0.5px rgba(255, 255, 255, 0.78),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.32),
+    inset 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset -1px 0 0 rgba(255, 255, 255, 0.24);
+}
+.pill-stage[data-pill-glass="liquid"] .pill-bg-layer::after {
+  background:
+    radial-gradient(ellipse 90% 55% at 30% -12%, rgba(255, 255, 255, 0.46) 0%, transparent 62%),
+    radial-gradient(ellipse 65% 45% at 78% 112%, rgba(186, 230, 253, 0.28) 0%, transparent 68%);
+}
+.pill-stage[data-pill-glass="liquid"]:not([data-pill-style="light"]) .pill-segment {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+/* Clear: ultra-sheer crystal lens with crisp hairline rim */
+.pill-stage[data-pill-glass="clear"] {
+  --pill-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.03) 45%,
+    transparent 100%
+  );
+  --pill-glass-filter: blur(7px) saturate(1.45) brightness(1.04);
+  --pill-glass-panel-filter: blur(12px) saturate(1.5) brightness(1.03);
+  --pill-glass-bg-alpha: 0.22;
+  --pill-glass-panel-alpha: 0.46;
+  --pill-glass-tint: rgba(255, 255, 255, 0.06);
+  --pill-glass-border: rgba(255, 255, 255, 0.42);
+  --pill-glass-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.16);
+}
+.pill-stage[data-pill-glass="clear"]:not([data-pill-style="light"]) .pill-segment {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
+}
+
+/* Tinted: color-infused frosted glass blended with style accents */
+.pill-stage[data-pill-glass="tinted"] {
+  --pill-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    transparent 55%
+  );
+  --pill-glass-filter: blur(20px) saturate(2.05) brightness(1.03);
+  --pill-glass-panel-filter: blur(24px) saturate(1.95) brightness(1.02);
+  --pill-glass-bg-alpha: 0.68;
+  --pill-glass-panel-alpha: 0.74;
+  --pill-glass-tint: color-mix(in srgb, var(--pill-accent-glow) 60%, rgba(255, 255, 255, 0.14));
+  --pill-glass-border: color-mix(in srgb, var(--pill-cpu) 48%, rgba(255, 255, 255, 0.36));
+  --pill-glass-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.46),
+    inset 0 -1px 0.5px color-mix(in srgb, var(--pill-cpu) 22%, transparent);
+}
+
+/* Smoked: deep obsidian satin glass */
+.pill-stage[data-pill-glass="smoked"] {
+  --pill-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.02) 40%,
+    transparent 65%
+  );
+  --pill-glass-filter: blur(24px) saturate(1.35) brightness(0.86);
+  --pill-glass-panel-filter: blur(28px) saturate(1.35) brightness(0.84);
+  --pill-glass-bg-alpha: 0.46;
+  --pill-glass-panel-alpha: 0.62;
+  --pill-glass-tint: rgba(8, 10, 16, 0.52);
+  --pill-glass-border: rgba(255, 255, 255, 0.22);
+  --pill-glass-rim: inset 0 1px 0.5px rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0.5px rgba(0, 0, 0, 0.32);
+}
+.pill-stage[data-pill-glass="smoked"] .pill-bg-layer::after {
+  background: radial-gradient(
+    ellipse 80% 55% at 50% -15%,
+    rgba(255, 255, 255, 0.14) 0%,
+    transparent 65%
+  );
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer,
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"])
+    .desktop-pill-shell[data-pill-shape="split"]
+    .pill-segment::before,
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer {
+    background: var(--pill-bg);
+    opacity: var(--pill-opacity, 1);
+  }
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::before,
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-bg-layer::after,
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel::before {
+    display: none;
+  }
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"])
+    .desktop-pill-shell[data-pill-shape="split"]
+    .pill-segment {
+    background: transparent;
+  }
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"])
+    .desktop-pill-shell[data-pill-shape="split"]
+    .pill-segment::before {
+    opacity: var(--pill-opacity, 1);
+  }
+  .pill-stage[data-pill-glass]:not([data-pill-glass="none"]) .pill-hover-panel {
+    background: var(--pill-panel-bg);
+  }
+}
+
 .pill-fx-layer {
   position: absolute;
   inset: 0;

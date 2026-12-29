@@ -4,12 +4,16 @@ import {
   assignProfileGroup,
   assignRootGroup,
   clampDelaySecs,
+  cleanPaneShells,
   createRootGroup,
+  defaultPlatformShell,
+  detectShellOs,
   extractLegacyProfileRoots,
   filterProfiles,
   findTerminalUrls,
   getPaneSteps,
   getRootGroupId,
+  hasCustomPaneShell,
   hasProfileGroupName,
   hasRootGroupName,
   isAbsolutePath,
@@ -29,12 +33,14 @@ import {
   normalizeRootGroupMap,
   normalizeRootGroups,
   normalizeRootPath,
+  paneShellsForEditor,
   parseEnvText,
   partitionProfilesByGroup,
   partitionRootsByGroup,
   pathBaseName,
   pathParentLabel,
   profileHasLegacyAbsoluteCwd,
+  projectRootPlaceholder,
   removeProfileGroupInState,
   removeProjectRoot,
   removeRootGroupById,
@@ -44,6 +50,7 @@ import {
   reorderProfilesList,
   reorderProjectRoots,
   resolvePaneCwd,
+  resolvePaneShell,
   resolveProfileDropSlot,
   resolveProfileGroup,
   resolveRootDropSlot,
@@ -681,6 +688,92 @@ test("expanded profile settings resolve workspaceFolder, env overrides, steps, s
   expect(normalized[0].icon).toBe("book");
   expect(normalized[1].panes[0].shell).toBe("cmd");
   expect(getPaneSteps(normalized[1].panes[0]).map((s) => s.command)).toEqual(["dir"]);
+});
+
+test("per-OS terminal shells resolve independently across Windows, macOS, and Linux", () => {
+  expect(detectShellOs("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("windows");
+  expect(detectShellOs("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("macos");
+  expect(detectShellOs("Mozilla/5.0 (X11; Linux x86_64)")).toBe("linux");
+
+  expect(defaultPlatformShell("windows")).toBe("powershell");
+  expect(defaultPlatformShell("macos")).toBe("zsh");
+  expect(defaultPlatformShell("linux")).toBe("bash");
+
+  expect(projectRootPlaceholder("windows")).toBe("D:\\path\\to\\project");
+  expect(projectRootPlaceholder("macos")).toBe("/Users/you/project");
+  expect(projectRootPlaceholder("linux")).toBe("/home/you/project");
+  expect(isAbsolutePath(projectRootPlaceholder("windows"))).toBe(true);
+  expect(isAbsolutePath(projectRootPlaceholder("macos"))).toBe(true);
+  expect(isAbsolutePath(projectRootPlaceholder("linux"))).toBe(true);
+
+  const multiOsPane = {
+    shell: "",
+    shells: { windows: "pwsh", macos: "zsh", linux: "bash" },
+  };
+  expect(resolvePaneShell(multiOsPane, "windows")).toBe("pwsh");
+  expect(resolvePaneShell(multiOsPane, "macos")).toBe("zsh");
+  expect(resolvePaneShell(multiOsPane, "linux")).toBe("bash");
+  expect(hasCustomPaneShell(multiOsPane)).toBe(true);
+
+  // Legacy Windows-only shell does not break macOS or Linux.
+  const legacyWinPane = { shell: "powershell" };
+  expect(resolvePaneShell(legacyWinPane, "windows")).toBe("powershell");
+  expect(resolvePaneShell(legacyWinPane, "macos")).toBe("zsh");
+  expect(resolvePaneShell(legacyWinPane, "linux")).toBe("bash");
+  expect(paneShellsForEditor(legacyWinPane)).toEqual({
+    windows: "powershell",
+    macos: "",
+    linux: "",
+  });
+
+  // Legacy Unix shell does not break Windows.
+  const legacyUnixPane = { shell: "zsh" };
+  expect(resolvePaneShell(legacyUnixPane, "windows")).toBe("powershell");
+  expect(resolvePaneShell(legacyUnixPane, "macos")).toBe("zsh");
+  expect(resolvePaneShell(legacyUnixPane, "linux")).toBe("zsh");
+  expect(paneShellsForEditor(legacyUnixPane)).toEqual({
+    windows: "",
+    macos: "zsh",
+    linux: "zsh",
+  });
+
+  // Explicit per-OS empty override falls back to that OS's default even if legacy shell exists.
+  expect(
+    resolvePaneShell({ shell: "cmd", shells: { windows: "", macos: "bash" } }, "windows"),
+  ).toBe("powershell");
+  expect(
+    resolvePaneShell({ shell: "cmd", shells: { windows: "", macos: "bash" } }, "macos"),
+  ).toBe("bash");
+
+  // cleanPaneShells strips unsupported / empty values per OS.
+  expect(
+    cleanPaneShells({ windows: "zsh", macos: "powershell", linux: "zsh" }),
+  ).toEqual({ linux: "zsh" });
+  expect(cleanPaneShells({ windows: "", macos: "default" })).toBeUndefined();
+
+  const normalized = normalizeProfiles([
+    {
+      id: "cross-os",
+      name: "Cross-OS Stack",
+      split: true,
+      panes: [
+        {
+          name: "API",
+          cwd: "",
+          shell: "",
+          shells: { windows: "pwsh", macos: "bash", linux: "zsh" },
+          command: "bun run dev",
+        },
+      ],
+    },
+  ]);
+  expect(normalized[0].panes[0].shells).toEqual({
+    windows: "pwsh",
+    macos: "bash",
+    linux: "zsh",
+  });
+  expect(filterProfiles(normalized, "pwsh")).toHaveLength(1);
+  expect(filterProfiles(normalized, "zsh")).toHaveLength(1);
 });
 
 test("collectExitPendingItems detects unsaved notes, failed settings, and unsynced changes", () => {

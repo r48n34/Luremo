@@ -37,6 +37,7 @@ export type MediaToolId =
   | "image-converter"
   | "image-editor"
   | "image-optimizer"
+  | "gif-studio"
   | "pdf-studio"
   | "qr-studio"
   | "color-studio"
@@ -331,6 +332,20 @@ export const MEDIA_TOOLS: readonly MediaToolMeta[] = [
     maxSizeLabel: "Offline · pure Rust",
     keywords:
       "compress tinypng shrink optimize oxipng palette quantize target size kb exif gps metadata privacy scrub clean",
+  },
+  {
+    id: "gif-studio",
+    name: "GIF Studio (Media to GIF)",
+    shortName: "GIF Studio",
+    subtitle: "Turn videos, animated GIFs, and images into optimized GIFs with easy presets.",
+    description:
+      "Convert MP4/MOV/WebM/MKV videos, animated GIFs, or image sequences into compact GIFs locally with one-click presets, a size-vs-speed slider, delta optimization, and full color/dither controls.",
+    category: "image",
+    acceptedExtensions: ["mp4", "mov", "webm", "mkv", "png", "jpeg", "webp", "bmp", "gif"],
+    outputFormats: ["GIF"],
+    maxSizeLabel: "Offline · pure Rust",
+    keywords:
+      "gif studio convert video to gif image to gif slideshow sequence animate boomerang ping pong reverse meme sticker reaction slack discord screen recording palette dither speed size compress optimize mp4 mov webm mkv png jpg jpeg webp",
   },
   {
     id: "pdf-studio",

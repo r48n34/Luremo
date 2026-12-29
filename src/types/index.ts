@@ -287,6 +287,7 @@ export type PillAnimation =
 export type PillAnimationSpeed = "slow" | "normal" | "fast";
 export type PillBorderStyle = "subtle" | "glow" | "accent" | "none";
 export type PillFontStyle = "sans" | "mono" | "display";
+export type PillGlassEffect = "none" | "frosted" | "liquid" | "clear" | "tinted" | "smoked";
 export type PillPanelSectionId =
   | "monitor"
   | "media"
@@ -345,6 +346,7 @@ export interface PillConfig {
   animationSpeed: PillAnimationSpeed;
   borderStyle: PillBorderStyle;
   fontStyle: PillFontStyle;
+  glassEffect: PillGlassEffect;
   opacity: number;
   showDividers: boolean;
   showMiniBars: boolean;
@@ -1265,4 +1267,100 @@ export interface ApiSendResponse {
   isBinary: boolean;
   truncated: boolean;
   resolvedUrl: string;
+}
+
+export type GifQuantizer = "fast" | "balanced" | "quality";
+export type GifDither = "none" | "ordered" | "floyd";
+export type GifResizeFilter = "nearest" | "bilinear" | "lanczos3";
+export type GifPlayback = "forward" | "reverse" | "boomerang";
+export type GifBatchMode = "batch" | "sequence";
+export type GifMediaKind = "image" | "gif" | "video";
+
+export interface GifEncodeOptions {
+  maxWidth: number | null;
+  fps: number;
+  sequenceDelayMs?: number | null;
+  speedMultiplier: number;
+  maxColors: number;
+  quantizer: GifQuantizer;
+  encodeSpeed: number;
+  dither: GifDither;
+  resizeFilter: GifResizeFilter;
+  deltaOptimize: boolean;
+  fuzzTolerance: number;
+  playback: GifPlayback;
+  loopCount: number;
+  trimStartSecs?: number | null;
+  trimEndSecs?: number | null;
+}
+
+export interface GifMediaInfo {
+  path: string;
+  name: string;
+  ext: string;
+  kind: GifMediaKind;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  frameCount: number | null;
+  durationSecs: number | null;
+  error: string | null;
+}
+
+export interface GifConvertRequest {
+  jobId: string;
+  paths: string[];
+  mode: GifBatchMode;
+  outputName?: string | null;
+  options: GifEncodeOptions;
+  outputDir: string | null;
+  overwrite: boolean;
+}
+
+export interface GifJobProgressEvent {
+  jobId: string;
+  path: string;
+  status: "running" | "done" | "error" | "cancelled";
+  progress: number;
+  detail: string | null;
+  outputPath: string | null;
+  outputSize: number | null;
+  frameCount: number | null;
+  width: number | null;
+  height: number | null;
+  durationMs: number | null;
+  elapsedMs: number | null;
+  error: string | null;
+}
+
+export interface GifItemResult {
+  path: string;
+  ok: boolean;
+  cancelled: boolean;
+  outputPath: string | null;
+  outputSize: number | null;
+  frameCount: number;
+  width: number;
+  height: number;
+  durationMs: number;
+  elapsedMs: number;
+  error: string | null;
+}
+
+export interface GifBatchResult {
+  jobId: string;
+  succeeded: number;
+  failed: number;
+  cancelled: boolean;
+  items: GifItemResult[];
+}
+
+export interface GifVideoSessionStartRequest {
+  sessionId: string;
+  sourceName: string;
+  width: number;
+  height: number;
+  options: GifEncodeOptions;
+  outputDir: string | null;
+  overwrite: boolean;
 }

@@ -5,7 +5,7 @@ Luremo uses **GitHub Actions** to test, build, and publish installers to GitHub 
 ## What is included
 
 - **CI workflow:** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — runs version alignment check, `bun test`, `bun run build`, and `cargo test --locked` on `windows-latest`.
-- **Release workflow:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) — builds Windows installers (`.exe` NSIS + `.msi`) when a `v*` tag is pushed and uploads a lightweight `latest.json` manifest alongside them.
+- **Release workflow** [builds Windows installers](../.github/workflows/release.yml) for a `v*` tag or a manual run. Only stable releases include `latest.json`.
 - **Version checker:** [`src-tauri/src/updater.rs`](../src-tauri/src/updater.rs) + **Settings → Updates** ([`UpdatesCard.tsx`](../src/components/Settings/UpdatesCard.tsx)).
   - Checks `https://github.com/r48n34/Luremo/releases/latest/download/latest.json` first (no GitHub REST API rate limit).
   - Automatically falls back to `https://api.github.com/repos/r48n34/Luremo/releases/latest` if a release has no `latest.json` asset.
@@ -14,24 +14,51 @@ Luremo uses **GitHub Actions** to test, build, and publish installers to GitHub 
 
 ---
 
+## Choosing the release channel
+
+Both tag pushes and manual runs use the version in the checked-out manifests. A tag must match that version exactly, including any prerelease suffix.
+
+| Example version | Matching tag | GitHub release | Stable update manifest |
+| --- | --- | --- | --- |
+| `0.2.0-beta.1` | `v0.2.0-beta.1` | Prerelease | Skipped |
+| `0.2.0-rc.1` | `v0.2.0-rc.1` | Prerelease | Skipped |
+| `0.2.0` | `v0.2.0` | Stable | Uploaded |
+
+Tag pushes create drafts. Manual runs default to a draft, and turning off **draft** publishes immediately. Share the published prerelease page directly with testers. The in-app version checker follows stable releases.
+
+WiX requires a numeric MSI product version. For example, `0.2.0-beta.1` and `0.2.0-beta.2` both use `0.2.0` in Windows Installer. The app, release tag and asset names retain the full version. Use the NSIS installer if testers need the beta number in the installed version listing.
+
+To reproduce a prerelease build locally from the project root in PowerShell, use the same temporary WiX override as the workflow.
+
+```powershell
+bun scripts/check-version.mjs
+$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$core = ($version -split '[-+]')[0]
+$config = Join-Path $env:TEMP "luremo-windows-$([guid]::NewGuid()).json"
+@{ bundle = @{ windows = @{ wix = @{ version = $core } } } } |
+  ConvertTo-Json -Depth 4 | Set-Content -Path $config -Encoding utf8
+bun run tauri build --ci --config $config -- --locked
+```
+
 ## Publishing a new release
 
 1. Bump the version to the same number (e.g. `0.2.0`) in all three files:
    - `package.json`
    - `src-tauri/tauri.conf.json`
    - `src-tauri/Cargo.toml`
-2. Verify alignment locally:
+2. Refresh the package version in the Rust lockfile and verify alignment locally.
    ```powershell
+   cargo check --manifest-path src-tauri/Cargo.toml
    bun scripts/check-version.mjs
    ```
-3. Commit, tag, and push:
+3. Review and commit the version changes. Push the matching tag. For a beta, substitute the full beta version in both commands that reference the tag.
    ```powershell
    git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
    git commit -m "chore: release v0.2.0"
    git tag v0.2.0
-   git push origin main --tags
+   git push origin main v0.2.0
    ```
-4. GitHub Actions builds the Windows installers, uploads `latest.json`, and creates a **draft** GitHub Release.
+4. Check both Windows installers on the draft. For a beta, confirm **Set as a pre-release** is checked and `latest.json` is absent.
 5. Open **GitHub → Releases**, edit the release notes if desired, and click **Publish release**.
    - GitHub automatically serves the latest published (non-draft, non-prerelease) release at `releases/latest`.
    - Once the repository is **public**, installed apps can check for updates with no server or embedded token.

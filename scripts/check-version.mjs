@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = process.cwd();
@@ -38,6 +38,21 @@ if (rawTag) {
 
 if (!ok) {
   process.exit(1);
+}
+
+// Build metadata can contain hyphens without making a release a prerelease.
+const [version] = pkgVersion.split("+");
+const [core, prerelease] = version.split("-", 2);
+if (!/^\d+\.\d+\.\d+$/.test(core) || prerelease === "") {
+  console.error("Expected a version such as 0.1.0 or 0.1.0-beta.1.");
+  process.exit(1);
+}
+
+if (process.env.GITHUB_OUTPUT) {
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `prerelease=${Boolean(prerelease)}\nmsi_version=${core}\n`,
+  );
 }
 
 console.log(`Versions aligned: v${pkgVersion}`);

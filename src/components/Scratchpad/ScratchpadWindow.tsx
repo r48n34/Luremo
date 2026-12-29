@@ -5,6 +5,11 @@ import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
 import { applyThemeToRoot } from "../../lib/appearance";
 import { api } from "../../lib/tauri";
 import { AppContextMenu } from "../Layout/AppContextMenu";
+import { DialogHost } from "../Layout/DialogHost";
+import { WindowControls } from "../Layout/WindowControls";
+import { confirmDialog, getActiveDialog } from "../../lib/dialogs";
+import { localWindowControlsSide } from "../../lib/platform";
+import { formatAcceleratorForDisplay } from "../../lib/screenshot";
 
 export function ScratchpadWindow() {
   const [content, setContent] = useState("");
@@ -12,20 +17,21 @@ export function ScratchpadWindow() {
   const [status, setStatus] = useState("Local only");
   const [shortcutLabel, setShortcutLabel] = useState("Esc to hide");
   const saveTimerRef = useRef<number | undefined>(undefined);
-  const loadedRef = useRef(false);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem("scratchpadShortcut");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed === "string" && parsed.trim()) {
-          setShortcutLabel(`${parsed.replace("CmdOrCtrl", "Ctrl")} to toggle`);
-        }
-      }
-    } catch {
-      // ignore localStorage read errors
-    }
+    let active = true;
+    const refreshShortcut = () => {
+      void api
+        .getScratchpadShortcutStatus()
+        .then(([key]) => {
+          if (active)
+            setShortcutLabel(key ? `${formatAcceleratorForDisplay(key)} to toggle` : "Esc to hide");
+        })
+        .catch(() => undefined);
+    };
+    refreshShortcut();
+    window.addEventListener("focus", refreshShortcut);
     void api
       .getSettings()
       .then((s) => {
@@ -36,21 +42,24 @@ export function ScratchpadWindow() {
     void api
       .readScratchpad()
       .then((text) => {
+        if (!active) return;
         setContent(text);
-        loadedRef.current = true;
+        setLoaded(true);
       })
       .catch((err) => {
-        setStatus(`Load error: ${String(err)}`);
+        if (active) setStatus(`Load error: ${String(err)}`);
       });
 
     return () => {
+      active = false;
+      window.removeEventListener("focus", refreshShortcut);
       window.clearTimeout(saveTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented && !getActiveDialog()) {
         e.preventDefault();
         void getCurrentWindow()
           .hide()
@@ -62,8 +71,8 @@ export function ScratchpadWindow() {
   }, []);
 
   const scheduleSave = (next: string) => {
+    if (!loaded) return;
     setContent(next);
-    if (!loadedRef.current) return;
     setStatus("Saving…");
     window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
@@ -72,6 +81,16 @@ export function ScratchpadWindow() {
         .then(() => setStatus("Saved locally"))
         .catch((err) => setStatus(`Save failed: ${String(err)}`));
     }, 250);
+  };
+
+  const clearScratchpad = async () => {
+    const confirmed = await confirmDialog({
+      title: "Clear scratchpad?",
+      message: "This removes all text from your local scratchpad.",
+      confirmLabel: "Clear",
+      tone: "danger",
+    });
+    if (confirmed) scheduleSave("");
   };
 
   const togglePin = () => {
@@ -116,6 +135,7 @@ export function ScratchpadWindow() {
 
   return (
     <div className="scratchpad-shell">
+      <DialogHost />
       <AppContextMenu
         actions={[
           { label: "Format JSON", icon: Braces, run: handleFormatJson },
@@ -125,6 +145,7 @@ export function ScratchpadWindow() {
       />
       <header
         className="scratchpad-header"
+        data-controls-side={localWindowControlsSide}
         onMouseDown={(e) => {
           if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
           void getCurrentWindow()
@@ -132,6 +153,20 @@ export function ScratchpadWindow() {
             .catch(() => undefined);
         }}
       >
+        {localWindowControlsSide === "left" && (
+          <WindowControls
+            side="left"
+            showMinimize={false}
+            showMaximize={false}
+            closeLabel="Hide scratchpad"
+            closeTitle="Hide (Esc)"
+            onClose={() =>
+              void getCurrentWindow()
+                .hide()
+                .catch(() => undefined)
+            }
+          />
+        )}
         <strong>Scratchpad</strong>
         <span className="scratchpad-meta">
           {words}w · {content.length}c
@@ -178,7 +213,8 @@ export function ScratchpadWindow() {
             type="button"
             className="aui-icon-btn"
             title="Clear scratchpad"
-            onClick={() => scheduleSave("")}
+            disabled={!loaded || !content}
+            onClick={() => void clearScratchpad()}
           >
             <Trash2 size={13} />
           </button>
@@ -191,22 +227,25 @@ export function ScratchpadWindow() {
           >
             <Pin size={13} />
           </button>
-          <button
-            type="button"
-            className="aui-icon-btn"
-            title="Hide (Esc)"
-            onClick={() =>
-              void getCurrentWindow()
-                .hide()
-                .catch(() => undefined)
-            }
-          >
-            <X size={14} />
-          </button>
+          {localWindowControlsSide === "right" && (
+            <button
+              type="button"
+              className="aui-icon-btn"
+              title="Hide (Esc)"
+              onClick={() =>
+                void getCurrentWindow()
+                  .hide()
+                  .catch(() => undefined)
+              }
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
       </header>
       <textarea
         className="scratchpad-editor"
+        readOnly={!loaded}
         autoFocus
         spellCheck={false}
         placeholder="Jot down notes, paste JSON, snippets, or AI responses… (Esc to hide)"

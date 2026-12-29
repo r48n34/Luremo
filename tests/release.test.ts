@@ -1,0 +1,38 @@
+import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+function verify(version: string, tag?: string) {
+  const cwd = mkdtempSync(join(tmpdir(), "luremo-version-"));
+  const output = join(cwd, "outputs");
+  try {
+    mkdirSync(join(cwd, "src-tauri"));
+    for (const file of ["package.json", "src-tauri/tauri.conf.json"]) {
+      writeFileSync(join(cwd, file), JSON.stringify({ version }));
+    }
+    writeFileSync(join(cwd, "src-tauri/Cargo.toml"), `[package]\nversion = "${version}"\n`);
+    writeFileSync(output, "");
+    const result = Bun.spawnSync(
+      [process.execPath, resolve("scripts/check-version.mjs"), ...(tag ? [tag] : [])],
+      { cwd, env: { ...process.env, GITHUB_OUTPUT: output } },
+    );
+    return { code: result.exitCode, output: readFileSync(output, "utf8") };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+test("beta tags and manual beta runs use a numeric MSI version", () => {
+  const beta = { code: 0, output: "prerelease=true\nmsi_version=0.2.0\n" };
+  expect(verify("0.2.0-beta.1", "v0.2.0-beta.1")).toEqual(beta);
+  expect(verify("0.2.0-beta.2")).toEqual(beta);
+  expect(verify("0.2.0-rc.1+test-build")).toEqual(beta);
+});
+
+test("stable tags stay stable and mismatched tags cannot emit release metadata", () => {
+  const stable = { code: 0, output: "prerelease=false\nmsi_version=0.2.0\n" };
+  expect(verify("0.2.0", "refs/tags/v0.2.0")).toEqual(stable);
+  expect(verify("0.2.0+test-build")).toEqual(stable);
+  expect(verify("0.2.0", "v0.2.0-beta.1")).toEqual({ code: 1, output: "" });
+});

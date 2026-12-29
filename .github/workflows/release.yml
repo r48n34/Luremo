@@ -18,6 +18,9 @@ jobs:
   verify:
     name: Verify versions & frontend
     runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      msi_version: ${{ steps.version.outputs.msi_version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,9 +29,10 @@ jobs:
           bun-version: latest
 
       - name: Verify version alignment
+        id: version
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            bun scripts/check-version.mjs "${{ github.ref_name }}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            bun scripts/check-version.mjs "$GITHUB_REF_NAME"
           else
             bun scripts/check-version.mjs
           fi
@@ -87,6 +91,19 @@ jobs:
         working-directory: src-tauri
         run: cargo test --locked
 
+      # WiX rejects non-numeric prerelease identifiers such as beta.1.
+      # Override the MSI product version only, preserving the app version and tag.
+      - name: Prepare Windows prerelease installer
+        id: installer
+        if: matrix.platform == 'windows-latest' && needs.verify.outputs.prerelease == 'true'
+        shell: pwsh
+        env:
+          MSI_VERSION: ${{ needs.verify.outputs.msi_version }}
+        run: |
+          @{ bundle = @{ windows = @{ wix = @{ version = $env:MSI_VERSION } } } } |
+            ConvertTo-Json -Depth 4 | Set-Content -Path windows-version.json -Encoding utf8
+          "args=--config windows-version.json" >> $env:GITHUB_OUTPUT
+
       - name: Build Tauri app & upload release installers
         uses: tauri-apps/tauri-action@v1
         env:
@@ -96,12 +113,12 @@ jobs:
           releaseName: "Luremo v__VERSION__"
           releaseBody: "Download the installer below to install or update Luremo."
           releaseDraft: ${{ github.event_name != 'workflow_dispatch' || inputs.draft }}
-          prerelease: false
+          prerelease: ${{ needs.verify.outputs.prerelease == 'true' }}
           uploadUpdaterJson: false
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.installer.outputs.args }}
 
       - name: Upload latest.json version manifest
-        if: matrix.platform == 'windows-latest'
+        if: matrix.platform == 'windows-latest' && needs.verify.outputs.prerelease == 'false'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

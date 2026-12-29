@@ -1,6 +1,6 @@
 import { EditorContextMenu, type EditorMenuRequest } from "./EditorContextMenu";
 import { FindBar } from "./FindBar";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Search,
   Bold,
@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { listEdit } from "../../lib/listEditing";
 import { MarkdownPreview } from "./MarkdownPreview";
-import { tokenizeMarkdown } from "../../lib/mdHighlight";
+import { MarkdownHighlight } from "./MarkdownHighlight";
 import { isMdxPath } from "../../lib/noteFormat";
 import { resolveJumpSelectionRange } from "../../lib/noteSearch";
 import {
@@ -277,12 +277,6 @@ export function NoteEditor({
     setSplitRatio(clamped);
   };
 
-  const highlightTokens = useMemo(
-    () =>
-      highlightEnabled && editorMode !== "preview" && tab ? tokenizeMarkdown(tab.content) : [],
-    [highlightEnabled, editorMode, tab?.content],
-  );
-
   useEffect(() => {
     const el = textareaRef.current;
     const pre = highlightRef.current;
@@ -535,7 +529,14 @@ export function NoteEditor({
     <div
       className="editor-shell"
       onKeyDown={(e) => {
-        if (editorMode !== "preview" && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        if (
+          editorMode !== "preview" &&
+          (e.ctrlKey || e.metaKey) &&
+          !e.shiftKey &&
+          !e.altKey &&
+          !e.nativeEvent.isComposing &&
+          e.key.toLowerCase() === "f"
+        ) {
           e.preventDefault();
           find(true);
           requestAnimationFrame(() => {
@@ -753,15 +754,7 @@ export function NoteEditor({
                 style={{ fontSize }}
                 aria-hidden="true"
               >
-                {highlightTokens.map((tok, i) =>
-                  tok.kind === "plain" ? (
-                    tok.text
-                  ) : (
-                    <span key={i} className={`md-tok-${tok.kind}`}>
-                      {tok.text}
-                    </span>
-                  ),
-                )}
+                <MarkdownHighlight content={tab.content} />
                 {"\n"}
               </pre>
             )}

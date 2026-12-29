@@ -2,6 +2,7 @@ import type { OpenTab } from "../types";
 
 export interface ExitPendingInput {
   tabs: Pick<OpenTab, "path" | "name" | "content" | "savedContent" | "saveFailed">[];
+  hasPendingSave?: (path: string) => boolean;
   settingsSaveFailed: boolean;
   settingsSaving: boolean;
   syncConnected: boolean;
@@ -22,7 +23,8 @@ export interface ExitPendingSummary {
 
 export function collectExitPendingItems(input: ExitPendingInput): ExitPendingSummary {
   const unsavedNotes = input.tabs
-    .filter((t) => t.content !== t.savedContent || Boolean(t.saveFailed))
+    // Undo can restore the displayed text while an earlier edit is still being written.
+    .filter((t) => t.content !== t.savedContent || t.saveFailed || input.hasPendingSave?.(t.path))
     .map((t) => ({
       path: t.path,
       name: t.name,

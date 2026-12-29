@@ -91,7 +91,12 @@ export function normalizeShortcuts(raw: unknown): AppShortcutLike[] {
 }
 
 const PROGRAMS_MARKER = /[/\\]start menu[/\\]programs[/\\]/i;
+const MAC_CORE_SERVICES_APPS_MARKER = /[/\\]coreservices[/\\]applications[/\\]/i;
 const MAC_APPS_MARKER = /[/\\]applications[/\\]/i;
+
+function cleanMacFolderName(folder: string): string {
+  return folder.replace(/\.localized$/i, "") || folder;
+}
 
 export function extractAppGroup(path: string): string {
   const match = path.match(PROGRAMS_MARKER);
@@ -101,15 +106,22 @@ export function extractAppGroup(path: string): string {
     if (parts.length > 1) return parts[0];
     return "General";
   }
+  const coreMatch = path.match(MAC_CORE_SERVICES_APPS_MARKER);
+  if (coreMatch && coreMatch.index !== undefined) {
+    const rest = path.slice(coreMatch.index + coreMatch[0].length);
+    const parts = rest.split(/[/\\]/).filter(Boolean);
+    if (parts.length > 1) return cleanMacFolderName(parts[0]);
+    return "Utilities";
+  }
   const macMatch = path.match(MAC_APPS_MARKER);
   if (macMatch && macMatch.index !== undefined) {
     const rest = path.slice(macMatch.index + macMatch[0].length);
     const parts = rest.split(/[/\\]/).filter(Boolean);
-    if (parts.length > 1) return parts[0];
+    if (parts.length > 1) return cleanMacFolderName(parts[0]);
     return "Applications";
   }
   const parts = path.split(/[/\\]/).filter(Boolean);
-  return parts.length >= 2 ? parts[parts.length - 2] : "Other";
+  return parts.length >= 2 ? cleanMacFolderName(parts[parts.length - 2]) : "Other";
 }
 
 export function getAppLetter(name: string): string {
@@ -166,6 +178,10 @@ export function filterApps(
   });
 }
 
+function isPrimaryAppGroup(group: string): boolean {
+  return group === "General" || group === "Applications";
+}
+
 export function getAppGroups(apps: readonly AppEntry[]): { group: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const app of apps) {
@@ -174,8 +190,8 @@ export function getAppGroups(apps: readonly AppEntry[]): { group: string; count:
   return Array.from(counts.entries())
     .map(([group, count]) => ({ group, count }))
     .sort((a, b) => {
-      if (a.group === "General") return -1;
-      if (b.group === "General") return 1;
+      if (isPrimaryAppGroup(a.group) && !isPrimaryAppGroup(b.group)) return -1;
+      if (!isPrimaryAppGroup(a.group) && isPrimaryAppGroup(b.group)) return 1;
       return b.count - a.count || a.group.localeCompare(b.group);
     });
 }
@@ -202,8 +218,8 @@ export function groupAppsByFolder(
   return Array.from(map.entries())
     .map(([group, items]) => ({ group, items }))
     .sort((a, b) => {
-      if (a.group === "General") return -1;
-      if (b.group === "General") return 1;
+      if (isPrimaryAppGroup(a.group) && !isPrimaryAppGroup(b.group)) return -1;
+      if (!isPrimaryAppGroup(a.group) && isPrimaryAppGroup(b.group)) return 1;
       return a.group.localeCompare(b.group);
     });
 }

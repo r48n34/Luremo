@@ -44,6 +44,14 @@ body.is-ce-resizing-y {
   flex-shrink: 0;
 }
 
+.ce-topbar[data-controls-side="left"] .ce-topbar-left {
+  padding-left: 12px;
+}
+
+.ce-topbar[data-controls-side="left"] .win-controls[data-side="left"] {
+  margin-right: 8px;
+}
+
 .ce-back-btn {
   display: inline-flex;
   align-items: center;

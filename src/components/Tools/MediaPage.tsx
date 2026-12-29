@@ -40,6 +40,7 @@ const AudioExtractorTool = onDemand(() =>
   import("./AudioExtractorTool").then((m) => m.AudioExtractorTool),
 );
 const ColorStudioTool = onDemand(() => import("./ColorStudioTool").then((m) => m.ColorStudioTool));
+const GifStudioTool = onDemand(() => import("./GifStudioTool").then((m) => m.GifStudioTool));
 const ImageConverterTool = onDemand(() =>
   import("./ImageConverterTool").then((m) => m.ImageConverterTool),
 );
@@ -197,6 +198,7 @@ export function MediaPage({
     () => registerDropFor("image-optimizer"),
     [registerDropFor],
   );
+  const registerGifDrop = useMemo(() => registerDropFor("gif-studio"), [registerDropFor]);
   const registerPdfDrop = useMemo(() => registerDropFor("pdf-studio"), [registerDropFor]);
   const registerQrDrop = useMemo(() => registerDropFor("qr-studio"), [registerDropFor]);
   const registerColorDrop = useMemo(() => registerDropFor("color-studio"), [registerDropFor]);
@@ -212,6 +214,7 @@ export function MediaPage({
 
   const handleImageBusy = useMemo(() => makeBusyHandler("image-converter"), [makeBusyHandler]);
   const handleOptimizerBusy = useMemo(() => makeBusyHandler("image-optimizer"), [makeBusyHandler]);
+  const handleGifBusy = useMemo(() => makeBusyHandler("gif-studio"), [makeBusyHandler]);
   const handlePdfBusy = useMemo(() => makeBusyHandler("pdf-studio"), [makeBusyHandler]);
   const handleArchiveBusy = useMemo(() => makeBusyHandler("archive-studio"), [makeBusyHandler]);
   const handleAudioBusy = useMemo(() => makeBusyHandler("audio-extractor"), [makeBusyHandler]);
@@ -809,6 +812,17 @@ export function MediaPage({
                 isDragOver={isDragOver && activeTool === "image-optimizer"}
                 registerDropHandler={registerOptimizerDrop}
                 onBusyChange={handleOptimizerBusy}
+                onNotify={onNotify}
+              />
+            </div>
+          )}
+
+          {visited["gif-studio"] && (
+            <div hidden={activeTool !== "gif-studio"}>
+              <GifStudioTool
+                isDragOver={isDragOver && activeTool === "gif-studio"}
+                registerDropHandler={registerGifDrop}
+                onBusyChange={handleGifBusy}
                 onNotify={onNotify}
               />
             </div>

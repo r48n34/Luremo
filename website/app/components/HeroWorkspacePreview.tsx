@@ -1,111 +1,739 @@
 import { useState } from 'react';
-import { SegmentedControl } from '@mantine/core';
-import { ArrowUp, Camera, FileText, FolderOpen, Search, Terminal } from 'lucide-react';
-import { BrandMark } from './BrandMark';
+import {
+  Activity,
+  AppWindow,
+  Archive,
+  Bookmark,
+  Camera,
+  Check,
+  ChevronDown,
+  Cloud,
+  Code2,
+  Copy,
+  Crosshair,
+  FileText,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  Globe,
+  Image as ImageIcon,
+  Lock,
+  Menu,
+  Minus,
+  Monitor,
+  Pencil,
+  Pin,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  SquareTerminal,
+  Wrench,
+  X,
+} from 'lucide-react';
 
-type PreviewTab = 'notes' | 'terminal' | 'capture';
+type ShellView = 'notes' | 'terminal' | 'screenshot' | 'tools' | 'sync';
+type EditorViewMode = 'edit' | 'split' | 'preview';
+
+const RIBBON_TABS: {
+  id: ShellView;
+  label: string;
+  icon: typeof FileText;
+}[] = [
+  { id: 'notes', label: 'Notes', icon: FileText },
+  { id: 'terminal', label: 'Terminals', icon: SquareTerminal },
+  { id: 'screenshot', label: 'Screenshots', icon: Camera },
+  { id: 'tools', label: 'Tools', icon: Wrench },
+];
+
+const HERO_TOOLS = [
+  {
+    name: 'PDF Studio',
+    category: 'PDF',
+    formats: 'PDF · PNG · TXT',
+    summary: 'Merge, split, organize, sign, watermark, compress & lock offline.',
+    icon: FileText,
+  },
+  {
+    name: 'Image Optimizer',
+    category: 'Images',
+    formats: 'PNG · JPEG · WebP',
+    summary: 'Quantize palettes, hit target KB limits & scrub GPS/EXIF metadata.',
+    icon: SlidersHorizontal,
+  },
+  {
+    name: 'Color Studio',
+    category: 'Everyday',
+    formats: 'HEX · OKLCH · WCAG',
+    summary: 'Screen eyedropper, contrast checker, Tailwind tokens & palettes.',
+    icon: Sparkles,
+  },
+  {
+    name: 'Archive Studio',
+    category: 'Everyday',
+    formats: 'ZIP · TAR.GZ · .LENC',
+    summary: 'Browse archives and encrypt files with AES-256-GCM + Argon2id.',
+    icon: Archive,
+  },
+  {
+    name: 'QR Studio',
+    category: 'Everyday',
+    formats: 'SVG · PNG',
+    summary: 'Custom Wi-Fi/vCard/batch QR codes and screen/camera scanner.',
+    icon: QrCode,
+  },
+  {
+    name: 'Local API Client',
+    category: 'Developer',
+    formats: 'HTTP · REST · cURL',
+    summary: 'Zero-CORS Rust requests with local collections & OS keyring secrets.',
+    icon: Globe,
+  },
+];
 
 export function HeroWorkspacePreview() {
-  const [tab, setTab] = useState<PreviewTab>('notes');
+  const [view, setView] = useState<ShellView>('notes');
+  const [editorMode, setEditorMode] = useState<EditorViewMode>('split');
+  const [toolCat, setToolCat] = useState<string>('All');
+
+  const visibleTools =
+    toolCat === 'All' ? HERO_TOOLS : HERO_TOOLS.filter((tool) => tool.category === toolCat);
+
+  const statusNoteText =
+    view === 'notes'
+      ? '24 words · 10 lines · Saved'
+      : view === 'terminal'
+        ? '2 panes · dev-rbox'
+        : view === 'screenshot'
+          ? 'Region: 1280 × 720 · PNG'
+          : view === 'tools'
+            ? '11 offline tools · Pure Rust'
+            : 'main · Last sync 2m ago';
 
   return (
-    <div className="hero-window-wrap">
-      <div className="hero-window">
-        <div className="hero-window-top">
-          <div className="window-dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
-          <SegmentedControl
-            size="xs"
-            withItemsBorders={false}
-            value={tab}
-            onChange={(value) => setTab(value as PreviewTab)}
-            data={[
-              { label: 'Notes', value: 'notes' },
-              { label: 'Terminal', value: 'terminal' },
-              { label: 'Capture', value: 'capture' },
-            ]}
-            className="window-segmented"
-            aria-label="Preview Luremo workspace views"
-          />
-        </div>
+    <div className="hero-app-wrap">
+      {/* Compact mobile view switcher */}
+      <div className="hero-mobile-switcher" role="tablist" aria-label="Preview Luremo views">
+        {[
+          { id: 'notes' as const, label: 'Notes' },
+          { id: 'terminal' as const, label: 'Terminals' },
+          { id: 'screenshot' as const, label: 'Shots' },
+          { id: 'tools' as const, label: 'Tools' },
+          { id: 'sync' as const, label: 'Sync' },
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={view === item.id}
+            className={`hero-mobile-tab${view === item.id ? ' is-active' : ''}`}
+            onClick={() => setView(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
 
-        <div className="hero-window-body">
-          <div className="hero-window-brand">
-            <BrandMark size={24} />
-            <span className="hero-window-title">Luremo</span>
-          </div>
-          <p className="hero-window-subtitle">Notes, terminal, code, capture, and system pills</p>
-
-          {tab === 'notes' && (
-            <div className="preview-stage">
-              <div className="preview-note-sheet">
-                <p className="preview-note-heading">architecture.md</p>
-                <p className="preview-note-line">
-                  Connected <span className="preview-wikilink">[[terminal-profiles]]</span> and{' '}
-                  <span className="preview-wikilink">[[desktop-pill]]</span> inside a local folder.
-                </p>
-                <p className="preview-note-line">
-                  Auto-saved as plain markdown and synced to your private GitHub repository.
-                </p>
-              </div>
-              <div className="preview-note-meta">
-                <span>Edit, Split, Preview</span>
-                <span>GitHub synced</span>
-                <span>Ctrl+Shift+Space scratchpad</span>
-              </div>
-            </div>
-          )}
-
-          {tab === 'terminal' && (
-            <div className="preview-stage">
-              <div className="preview-results">
-                <div className="preview-result-row is-highlighted">
-                  <Terminal size={15} aria-hidden="true" />
-                  <span>bun run tauri dev</span>
-                  <span className="preview-row-meta">Split pane</span>
-                </div>
-                <div className="preview-result-row">
-                  <FolderOpen size={15} aria-hidden="true" />
-                  <span>src/components/Workspace.tsx:84</span>
-                  <span className="preview-row-meta">Code Editor</span>
-                </div>
-                <div className="preview-result-row">
-                  <FileText size={15} aria-hidden="true" />
-                  <span>Quick snippets and AI CLIs</span>
-                  <span className="preview-row-meta">Local only</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {tab === 'capture' && (
-            <div className="preview-stage">
-              <div className="preview-capture-frame">
-                <div className="preview-capture-selection">
-                  <Camera size={16} aria-hidden="true" />
-                  <span>Region selected with magnifier</span>
-                </div>
-              </div>
-              <div className="preview-note-meta">
-                <span>Copy image</span>
-                <span>Pin on screen</span>
-                <span>Annotate or blur</span>
-              </div>
-            </div>
-          )}
-
-          <div className="hero-window-input" aria-hidden="true">
-            <Search size={15} className="hero-input-icon" />
-            <span className="hero-input-placeholder">Search #notes, @files, or !commands</span>
-            <kbd className="hero-kbd">Ctrl+K</kbd>
-            <span className="hero-send-circle">
-              <ArrowUp size={14} />
+      <div className="luremo-shell" aria-label="Interactive Luremo desktop application preview">
+        {/* 1. Top Command Center Bar (matching TopBar.tsx & AppMenu.tsx) */}
+        <div className="luremo-topbar">
+          <div className="luremo-topbar-left">
+            <span className="luremo-brand-btn">
+              <span className="luremo-lr-mark" aria-hidden="true">
+                LR
+              </span>
+              <span className="luremo-topbar-name">Luremo</span>
             </span>
           </div>
+
+          <div className="luremo-search-pill">
+            <Search size={12} aria-hidden="true" className="luremo-search-icon" />
+            <span className="luremo-search-text">Search notes, commands…</span>
+            <kbd className="luremo-kbd">Ctrl+K</kbd>
+          </div>
+
+          <div className="luremo-topbar-right">
+            <span className="luremo-menu-glyph" aria-hidden="true">
+              <Menu size={14} />
+            </span>
+            <div className="luremo-win-controls" aria-hidden="true">
+              <span className="luremo-win-btn">
+                <Minus size={11} />
+              </span>
+              <span className="luremo-win-btn">
+                <Square size={9} />
+              </span>
+              <span className="luremo-win-btn is-close">
+                <X size={11} />
+              </span>
+            </div>
+          </div>
         </div>
+
+        {/* 2. Main 3-zone body: Activity Ribbon + Content */}
+        <div className="luremo-body">
+          {/* Left Activity Ribbon (matching ActivityRibbon.tsx default 7 + bottom Settings & Sync) */}
+          <div className="luremo-ribbon" aria-label="Workspace navigation preview">
+            <button
+              type="button"
+              className={`luremo-ribbon-btn${view === 'notes' ? ' is-active' : ''}`}
+              aria-pressed={view === 'notes'}
+              title="Notes Vault"
+              aria-label="Preview Notes Vault"
+              onClick={() => setView('notes')}
+            >
+              <FileText size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <span className="luremo-ribbon-btn is-passive" aria-hidden="true" title="Applications">
+              <AppWindow size={16} strokeWidth={1.75} />
+            </span>
+            <span className="luremo-ribbon-btn is-passive" aria-hidden="true" title="Bookmarks">
+              <Bookmark size={16} strokeWidth={1.75} />
+            </span>
+
+            <button
+              type="button"
+              className={`luremo-ribbon-btn${view === 'terminal' ? ' is-active' : ''}`}
+              aria-pressed={view === 'terminal'}
+              title="Terminals"
+              aria-label="Preview Terminals"
+              onClick={() => setView('terminal')}
+            >
+              <SquareTerminal size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <span
+              className="luremo-ribbon-btn is-passive"
+              aria-hidden="true"
+              title="System monitor"
+            >
+              <Activity size={16} strokeWidth={1.75} />
+            </span>
+
+            <button
+              type="button"
+              className={`luremo-ribbon-btn${view === 'screenshot' ? ' is-active' : ''}`}
+              aria-pressed={view === 'screenshot'}
+              title="Screenshots"
+              aria-label="Preview Screenshots"
+              onClick={() => setView('screenshot')}
+            >
+              <Camera size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className={`luremo-ribbon-btn${view === 'tools' ? ' is-active' : ''}`}
+              aria-pressed={view === 'tools'}
+              title="Tools"
+              aria-label="Preview Built-in Tools"
+              onClick={() => setView('tools')}
+            >
+              <Wrench size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+
+            <div className="luremo-ribbon-spacer" />
+
+            <span className="luremo-ribbon-btn is-passive" aria-hidden="true" title="Settings">
+              <Settings size={16} strokeWidth={1.75} />
+            </span>
+
+            <button
+              type="button"
+              className={`luremo-ribbon-btn${view === 'sync' ? ' is-active' : ''}`}
+              aria-pressed={view === 'sync'}
+              title="GitHub Sync"
+              aria-label="Preview GitHub Sync"
+              onClick={() => setView('sync')}
+            >
+              <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+              <span className="luremo-ribbon-dot" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Active workspace view */}
+          <div className="luremo-workspace">
+            {view === 'notes' && (
+              <div className="luremo-split-view">
+                {/* Vault sidebar */}
+                <div className="luremo-sidebar">
+                  <div className="luremo-sidebar-head">
+                    <span>NOTES VAULT</span>
+                    <span className="luremo-sidebar-icons" aria-hidden="true">
+                      <Plus size={12} />
+                      <Search size={11} />
+                    </span>
+                  </div>
+                  <div className="luremo-tree">
+                    <div className="luremo-tree-item is-active">
+                      <FileText size={13} aria-hidden="true" />
+                      <span>welcome.md</span>
+                    </div>
+                    <div className="luremo-tree-item">
+                      <FileText size={13} aria-hidden="true" />
+                      <span>architecture.md</span>
+                    </div>
+                    <div className="luremo-tree-item">
+                      <FileText size={13} aria-hidden="true" />
+                      <span>desktop-pill.md</span>
+                    </div>
+                    <div className="luremo-tree-folder">
+                      <ChevronDown size={12} aria-hidden="true" />
+                      <FolderOpen size={13} aria-hidden="true" />
+                      <span>Travel</span>
+                    </div>
+                    <div className="luremo-tree-item is-nested">
+                      <FileText size={12} aria-hidden="true" />
+                      <span>tokyo-checklist.md</span>
+                    </div>
+                    <div className="luremo-tree-folder">
+                      <ChevronDown size={12} aria-hidden="true" />
+                      <Folder size={13} aria-hidden="true" />
+                      <span>Daily</span>
+                    </div>
+                    <div className="luremo-tree-item is-nested">
+                      <FileText size={12} aria-hidden="true" />
+                      <span>today.md</span>
+                    </div>
+                  </div>
+                  <div className="luremo-vault-hint">
+                    <strong>Plain .md on disk</strong>
+                    <span>Drag any tab out to float</span>
+                  </div>
+                </div>
+
+                {/* Main notes area */}
+                <div className="luremo-main-pane">
+                  <div className="luremo-tabbar">
+                    <div className="luremo-tabs">
+                      <span className="luremo-tab is-active">
+                        <span>welcome.md</span>
+                        <X size={11} aria-hidden="true" />
+                      </span>
+                      <span className="luremo-tab">
+                        <span>architecture.md</span>
+                      </span>
+                    </div>
+
+                    <fieldset className="luremo-mode-switch">
+                      <legend className="visually-hidden">Markdown view mode</legend>
+                      {(['edit', 'split', 'preview'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`luremo-mode-btn${editorMode === mode ? ' is-active' : ''}`}
+                          aria-pressed={editorMode === mode}
+                          onClick={() => setEditorMode(mode)}
+                        >
+                          {mode[0].toUpperCase() + mode.slice(1)}
+                        </button>
+                      ))}
+                    </fieldset>
+                  </div>
+
+                  <div className={`luremo-editor-grid is-${editorMode}`}>
+                    {editorMode !== 'preview' && (
+                      <div className="luremo-md-source" aria-label="Markdown source">
+                        <p className="md-h"># My Workspace</p>
+                        <p className="md-plain">Simple notes saved right on my PC.</p>
+                        <p className="md-plain">
+                          Link thoughts like <span className="md-wiki">[[desktop-pill]]</span>
+                        </p>
+                        <p className="md-h is-spaced">## This Week</p>
+                        <p className="md-task">
+                          <span className="md-sym">- [x]</span> Set up local vault folder
+                        </p>
+                        <p className="md-task">
+                          <span className="md-sym">- [x]</span> Connect private GitHub sync
+                        </p>
+                        <p className="md-task">
+                          <span className="md-sym">- [ ]</span> Pin favorite tools &amp; apps
+                        </p>
+                        <p className="md-quote">
+                          &gt; Tip: Press Ctrl+Shift+Space anytime for the floating Scratchpad.
+                        </p>
+                      </div>
+                    )}
+
+                    {editorMode !== 'edit' && (
+                      <div className="luremo-md-preview" aria-label="Rendered markdown preview">
+                        <h3 className="mdp-h1">My Workspace</h3>
+                        <p className="mdp-p">Simple notes saved right on my PC.</p>
+                        <p className="mdp-p">
+                          Link thoughts like <span className="mdp-chip">desktop-pill</span>
+                        </p>
+                        <h4 className="mdp-h2">This Week</h4>
+                        <div className="mdp-check is-done">
+                          <span className="mdp-box">
+                            <Check size={9} strokeWidth={3} aria-hidden="true" />
+                          </span>
+                          <span>Set up local vault folder</span>
+                        </div>
+                        <div className="mdp-check is-done">
+                          <span className="mdp-box">
+                            <Check size={9} strokeWidth={3} aria-hidden="true" />
+                          </span>
+                          <span>Connect private GitHub sync</span>
+                        </div>
+                        <div className="mdp-check">
+                          <span className="mdp-box" aria-hidden="true" />
+                          <span>Pin favorite tools &amp; apps</span>
+                        </div>
+                        <div className="mdp-callout">
+                          Tip: Press <strong>Ctrl+Shift+Space</strong> anytime for the floating
+                          Quick Scratchpad.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {view === 'terminal' && (
+              <div className="luremo-split-view">
+                <div className="luremo-sidebar">
+                  <div className="luremo-sidebar-head">
+                    <span>TERMINALS</span>
+                    <span className="luremo-sidebar-icons" aria-hidden="true">
+                      <Plus size={12} />
+                    </span>
+                  </div>
+                  <div className="luremo-tree">
+                    <div className="luremo-tree-folder">
+                      <ChevronDown size={12} aria-hidden="true" />
+                      <span>Pinned</span>
+                    </div>
+                    <div className="luremo-tree-item is-active is-nested">
+                      <SquareTerminal size={12} aria-hidden="true" />
+                      <span>dev-rbox</span>
+                    </div>
+                    <div className="luremo-tree-item is-nested">
+                      <Code2 size={12} aria-hidden="true" />
+                      <span>api-server</span>
+                    </div>
+                    <div className="luremo-tree-folder">
+                      <ChevronDown size={12} aria-hidden="true" />
+                      <span>Projects</span>
+                    </div>
+                    <div className="luremo-tree-item is-nested">
+                      <Folder size={12} aria-hidden="true" />
+                      <span>docs-site</span>
+                    </div>
+                    <div className="luremo-tree-item is-nested">
+                      <Folder size={12} aria-hidden="true" />
+                      <span>rust-audio</span>
+                    </div>
+                  </div>
+                  <div className="luremo-vault-hint">
+                    <strong>IDE &amp; AI CLI Launchers</strong>
+                    <span>VS Code · Cursor · Codex · Claude</span>
+                  </div>
+                </div>
+
+                <div className="luremo-main-pane luremo-term-main">
+                  <div className="luremo-tabbar">
+                    <div className="luremo-tabs">
+                      <span className="luremo-tab is-active">
+                        <SquareTerminal size={12} aria-hidden="true" />
+                        <span>dev-rbox · split</span>
+                      </span>
+                      <span className="luremo-tab">
+                        <span>api-server</span>
+                      </span>
+                    </div>
+                    <span className="luremo-tabbar-pill">Open code editor</span>
+                  </div>
+
+                  <div className="luremo-term-split">
+                    <div className="luremo-term-pane">
+                      <div className="term-line">
+                        <span className="term-prompt">PS dev-rbox&gt;</span> bun run tauri dev
+                      </div>
+                      <div className="term-line is-muted">
+                        VITE v6.2.0 ready in <span className="term-ok">214 ms</span>
+                      </div>
+                      <div className="term-line is-muted">
+                        ➜ Entry: <span className="term-link">src/App.tsx:84</span>
+                      </div>
+                      <div className="term-line is-muted">Running `target/debug/luremo.exe`</div>
+                      <div className="term-line is-ok">Finished `dev` profile in 4.18s</div>
+                    </div>
+
+                    <div className="luremo-term-pane">
+                      <div className="term-line">
+                        <span className="term-prompt">PS dev-rbox&gt;</span> git status -sb
+                      </div>
+                      <div className="term-line is-muted">## main...origin/main</div>
+                      <div className="term-line is-accent">
+                        {' '}
+                        M src/components/Pill/PillSurface.tsx
+                      </div>
+                      <div className="term-line is-accent"> M website/app/routes/home.tsx</div>
+                      <div className="term-line">
+                        <span className="term-prompt">PS dev-rbox&gt;</span>{' '}
+                        <span className="term-cursor" aria-hidden="true" />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="luremo-snippets-bar" aria-label="Local terminal snippets">
+                    <span className="snippet-label">Snippets</span>
+                    <span className="snippet-chip">dev</span>
+                    <span className="snippet-chip">build</span>
+                    <span className="snippet-chip">cargo test</span>
+                    <span className="snippet-chip">git status</span>
+                    <span className="snippet-note">Local only</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {view === 'screenshot' && (
+              <div className="luremo-single-view">
+                <div className="luremo-shot-header">
+                  <div className="luremo-shot-tabs">
+                    <span className="luremo-shot-tab is-active">History</span>
+                    <span className="luremo-shot-tab">Capture</span>
+                    <span className="luremo-shot-tab">Destinations</span>
+                    <span className="luremo-shot-tab">Hotkeys</span>
+                  </div>
+                  <span className="luremo-shot-hotkey">
+                    <Camera size={12} aria-hidden="true" />
+                    <span>Capture region</span>
+                    <kbd className="luremo-kbd">Ctrl+Alt+S</kbd>
+                  </span>
+                </div>
+
+                <div className="luremo-shot-grid">
+                  <div className="luremo-shot-stage">
+                    <div className="shot-selection-box">
+                      <span className="shot-badge">
+                        <Crosshair size={12} aria-hidden="true" />
+                        <span>1280 × 720 · Window snap</span>
+                      </span>
+                      <div className="shot-toast-preview">
+                        <span className="shot-toast-thumb">
+                          <ImageIcon size={14} aria-hidden="true" />
+                        </span>
+                        <span className="shot-toast-meta">
+                          <strong>screenshot_2026-12-29.png</strong>
+                          <span>Saved to Pictures/Luremo</span>
+                        </span>
+                        <span className="shot-toast-actions" aria-hidden="true">
+                          <span className="shot-toast-btn">
+                            <Copy size={11} />
+                            Copy
+                          </span>
+                          <span className="shot-toast-btn">
+                            <Pin size={11} />
+                            Pin
+                          </span>
+                          <span className="shot-toast-btn">
+                            <Pencil size={11} />
+                            Edit
+                          </span>
+                          <span className="shot-toast-btn">
+                            <QrCode size={11} />
+                            QR
+                          </span>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="luremo-shot-history">
+                    <div className="shot-hist-card">
+                      <div className="shot-hist-thumb is-one" aria-hidden="true" />
+                      <span>hero-layout.png</span>
+                    </div>
+                    <div className="shot-hist-card">
+                      <div className="shot-hist-thumb is-two" aria-hidden="true" />
+                      <span>pill-cosmic.png</span>
+                    </div>
+                    <div className="shot-hist-card">
+                      <div className="shot-hist-thumb is-three" aria-hidden="true" />
+                      <span>qr-wifi-card.png</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {view === 'tools' && (
+              <div className="luremo-split-view">
+                <div className="luremo-sidebar">
+                  <div className="luremo-sidebar-head">
+                    <span>TOOLS HUB</span>
+                  </div>
+                  <div className="luremo-tree">
+                    {['All', 'Images', 'PDF', 'Everyday', 'Developer'].map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        className={`luremo-tree-item luremo-tree-btn${toolCat === cat ? ' is-active' : ''}`}
+                        onClick={() => setToolCat(cat)}
+                      >
+                        <span>{cat}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="luremo-vault-hint">
+                    <strong>Drop any file here</strong>
+                    <span>Zero cloud uploads</span>
+                  </div>
+                </div>
+
+                <div className="luremo-main-pane luremo-tools-pane">
+                  <div className="luremo-tools-head">
+                    <strong>{toolCat === 'All' ? 'All offline tools' : toolCat}</strong>
+                    <span className="luremo-tools-badge">Pure Rust · Local</span>
+                  </div>
+                  <div className="luremo-tools-grid">
+                    {visibleTools.map((tool) => {
+                      const Icon = tool.icon;
+                      return (
+                        <div key={tool.name} className="luremo-tool-card">
+                          <div className="luremo-tool-card-top">
+                            <span className="luremo-tool-icon" aria-hidden="true">
+                              <Icon size={14} />
+                            </span>
+                            <span className="luremo-tool-formats">{tool.formats}</span>
+                          </div>
+                          <strong>{tool.name}</strong>
+                          <p>{tool.summary}</p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {view === 'sync' && (
+              <div className="luremo-single-view luremo-sync-view">
+                <div className="sync-hero-card">
+                  <div className="sync-hero-top">
+                    <span className="sync-repo-badge">
+                      <FolderGit2 size={15} aria-hidden="true" />
+                      <span>your-user/luremo-sync</span>
+                      <span className="sync-private-tag">
+                        <Lock size={10} aria-hidden="true" />
+                        Private
+                      </span>
+                    </span>
+                    <span className="sync-state-ok">
+                      <Check size={12} aria-hidden="true" />
+                      Synced · main
+                    </span>
+                  </div>
+
+                  <div className="sync-stats-row">
+                    <div className="sync-stat-box">
+                      <span>Conflict mode</span>
+                      <strong>Ask on conflict</strong>
+                    </div>
+                    <div className="sync-stat-box">
+                      <span>Auth storage</span>
+                      <strong>OS Keychain (PAT)</strong>
+                    </div>
+                    <div className="sync-stat-box">
+                      <span>Synced items</span>
+                      <strong>Notes · Bookmarks · Prefs</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="sync-history-list">
+                  <div className="sync-history-title">Recent backup history</div>
+                  <div className="sync-commit-row">
+                    <span className="sync-commit-dot" aria-hidden="true" />
+                    <span className="sync-commit-msg">Update architecture.md and bookmarks</span>
+                    <span className="sync-commit-time">2m ago</span>
+                  </div>
+                  <div className="sync-commit-row">
+                    <span className="sync-commit-dot" aria-hidden="true" />
+                    <span className="sync-commit-msg">Add tokyo-checklist.md</span>
+                    <span className="sync-commit-time">1h ago</span>
+                  </div>
+                  <div className="sync-commit-row">
+                    <span className="sync-commit-dot" aria-hidden="true" />
+                    <span className="sync-commit-msg">Sync appearance preferences</span>
+                    <span className="sync-commit-time">Yesterday</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 3. Bottom Status Bar (matching StatusBar.tsx) */}
+        <div className="luremo-statusbar">
+          <div className="luremo-status-left">
+            <span className="luremo-status-mon">
+              <Activity size={11} aria-hidden="true" className="luremo-status-mon-icon" />
+              <span>
+                CPU <strong>18%</strong>
+              </span>
+              <span className="luremo-hide-xs">
+                GPU <strong>9%</strong>
+              </span>
+              <span>
+                RAM <strong>42%</strong>
+              </span>
+              <span className="luremo-hide-sm">
+                ↓ <strong>1.2M/s</strong> ↑ <strong>240K/s</strong>
+              </span>
+            </span>
+            <span className="luremo-status-sep luremo-hide-sm" aria-hidden="true" />
+            <span className="luremo-status-os luremo-hide-sm">
+              <Monitor size={11} aria-hidden="true" />
+              Windows
+            </span>
+            <span className="luremo-status-note luremo-hide-md">{statusNoteText}</span>
+          </div>
+
+          <button
+            type="button"
+            className="luremo-status-sync"
+            onClick={() => setView('sync')}
+            title="Preview GitHub Sync"
+          >
+            <Cloud size={11} aria-hidden="true" />
+            <span>luremo-sync</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Subtle caption listing interactive views */}
+      <div className="hero-view-hints" aria-label="Workspace view shortcuts">
+        {RIBBON_TABS.map((tab) => {
+          const Icon = tab.icon;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`hero-hint-btn${view === tab.id ? ' is-active' : ''}`}
+              onClick={() => setView(tab.id)}
+            >
+              <Icon size={13} aria-hidden="true" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={`hero-hint-btn${view === 'sync' ? ' is-active' : ''}`}
+          onClick={() => setView('sync')}
+        >
+          <RefreshCw size={13} aria-hidden="true" />
+          <span>GitHub Sync</span>
+        </button>
       </div>
     </div>
   );

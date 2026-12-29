@@ -14,6 +14,7 @@ import {
   Settings,
   SquareTerminal,
   Wrench,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "../../lib/featureFlags";
@@ -80,6 +81,7 @@ export interface PillHoverCarouselProps {
   onMediaSeek?: (positionMs: number) => void;
   now: Date;
   onOpenView?: (view: string) => void;
+  onClose?: () => void;
   isPreview?: boolean;
 }
 
@@ -96,6 +98,7 @@ export function PillHoverCarousel({
   onMediaSeek,
   now,
   onOpenView,
+  onClose,
   isPreview = false,
 }: PillHoverCarouselProps) {
   const sections = normalizePillPanelSections(config.panelSections);
@@ -162,6 +165,11 @@ export function PillHoverCarousel({
     onOpenView?.(mapped);
   };
 
+  const closePanel = () => {
+    if (isPreview) return;
+    onClose?.();
+  };
+
   const cpuPct = stats ? Math.min(100, Math.max(0, stats.cpu)) : 0;
   const gpuPct = stats && stats.gpu !== null ? Math.min(100, Math.max(0, stats.gpu)) : null;
 
@@ -212,6 +220,15 @@ export function PillHoverCarousel({
             onClick={() => openTarget("settings")}
           >
             <Settings size={12} />
+          </button>
+          <button
+            type="button"
+            className="pill-panel-icon-btn"
+            title="Close panel"
+            aria-label="Close panel"
+            onClick={closePanel}
+          >
+            <X size={13} />
           </button>
         </div>
       </header>

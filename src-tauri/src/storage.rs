@@ -872,6 +872,28 @@ pub fn validate_terminal_profiles_value(value: &serde_json::Value) -> StorageRes
                     name
                 ))
             })?;
+            if let Some(shells) = pobj.get("shells") {
+                let sobj = shells.as_object().ok_or_else(|| {
+                    StorageError::InvalidPath(format!(
+                        "Pane 'shells' in profile '{}' must be an object.",
+                        name
+                    ))
+                })?;
+                for (os_key, os_val) in sobj {
+                    if !matches!(os_key.as_str(), "windows" | "macos" | "linux") {
+                        return Err(StorageError::InvalidPath(format!(
+                            "Pane 'shells' in profile '{}' has unsupported OS key '{}'.",
+                            name, os_key
+                        )));
+                    }
+                    if !os_val.is_string() {
+                        return Err(StorageError::InvalidPath(format!(
+                            "Pane 'shells.{}' in profile '{}' must be a string.",
+                            os_key, name
+                        )));
+                    }
+                }
+            }
             if let Some(steps) = pobj.get("steps") {
                 let sarr = steps.as_array().ok_or_else(|| {
                     StorageError::InvalidPath(format!(
@@ -1615,6 +1637,39 @@ mod tests {
 
         let bad_profile = serde_json::json!([{ "id": "x" }]);
         assert!(validate_terminal_profiles_value(&bad_profile).is_err());
+
+        let valid_shells = serde_json::json!([{
+            "id": "p-shells",
+            "name": "Cross OS",
+            "panes": [{
+                "name": "Dev",
+                "cwd": "",
+                "shell": "",
+                "shells": { "windows": "pwsh", "macos": "zsh", "linux": "bash" },
+                "command": ""
+            }]
+        }]);
+        assert!(validate_terminal_profiles_value(&valid_shells).is_ok());
+
+        let bad_shells_os = serde_json::json!([{
+            "id": "p-bad-os",
+            "name": "Bad OS",
+            "panes": [{
+                "name": "Dev",
+                "shells": { "solaris": "sh" }
+            }]
+        }]);
+        assert!(validate_terminal_profiles_value(&bad_shells_os).is_err());
+
+        let bad_shells_type = serde_json::json!([{
+            "id": "p-bad-type",
+            "name": "Bad Type",
+            "panes": [{
+                "name": "Dev",
+                "shells": { "macos": 123 }
+            }]
+        }]);
+        assert!(validate_terminal_profiles_value(&bad_shells_type).is_err());
 
         // Missing vault directory must fail closed in ensure_within_vault
         let missing = tmp.path().join("missing-vault");

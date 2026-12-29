@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Copy, Crop, Download, Eye, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { stripFileExtension } from "../../lib/screenshot";
+import { localWindowControlsSide } from "../../lib/platform";
 import { api } from "../../lib/tauri";
 import { AppContextMenu } from "../Layout/AppContextMenu";
 import type { PinnedScreenshotPayload, ThemeMode } from "../../types";
@@ -207,7 +208,23 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
         <div className="ss-pin-status">Loading…</div>
       )}
 
-      <div className="ss-pin-bar" role="toolbar" aria-label="Pinned screenshot actions">
+      <div
+        className="ss-pin-bar"
+        data-controls-side={localWindowControlsSide}
+        role="toolbar"
+        aria-label="Pinned screenshot actions"
+      >
+        {localWindowControlsSide === "left" && (
+          <button
+            type="button"
+            className="ss-pin-btn is-danger"
+            title="Close (Esc / double-click)"
+            aria-label="Close pinned screenshot"
+            onClick={handleClose}
+          >
+            <X size={13} />
+          </button>
+        )}
         <button
           type="button"
           className="ss-pin-btn"
@@ -244,20 +261,23 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
         >
           <Eye size={13} />
         </button>
-        <button
-          type="button"
-          className="ss-pin-btn is-danger"
-          title="Close (Esc / double-click)"
-          aria-label="Close pinned screenshot"
-          onClick={handleClose}
-        >
-          <X size={13} />
-        </button>
+        {localWindowControlsSide === "right" && (
+          <button
+            type="button"
+            className="ss-pin-btn is-danger"
+            title="Close (Esc / double-click)"
+            aria-label="Close pinned screenshot"
+            onClick={handleClose}
+          >
+            <X size={13} />
+          </button>
+        )}
       </div>
 
       {opacityOpen && (
         <div
           className="ss-pin-opacity"
+          data-controls-side={localWindowControlsSide}
           onMouseDown={(e) => e.stopPropagation()}
           onDoubleClick={(e) => e.stopPropagation()}
         >

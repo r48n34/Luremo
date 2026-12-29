@@ -36,6 +36,7 @@ import {
   Crop,
   FilePlus2,
   FileText,
+  Film,
   FolderOpen,
   PanelLeft,
   PanelLeftClose,
@@ -106,6 +107,7 @@ import { findNoteByTarget, reorderTabs } from "./lib/noteDrag";
 import { stripNoteExtension } from "./lib/noteFormat";
 import { countWords } from "./lib/markdown";
 import { api } from "./lib/tauri";
+import { localOsLabel } from "./lib/platform";
 import { collectExitPendingItems, type ExitPendingSummary } from "./lib/exitGuard";
 import type {
   AppSettings,
@@ -321,6 +323,10 @@ export function App() {
     }, 3600);
     toastTimersRef.current.add(timer);
   }, []);
+
+  useEffect(() => {
+    void api.setScratchpadShortcut(scratchpadShortcut).catch((err) => notify("error", String(err)));
+  }, [scratchpadShortcut, notify]);
 
   const zoomToastTimerRef = useRef<number | undefined>(undefined);
   const { zoom, setZoom, zoomIn, zoomOut, resetZoom, applyAction: applyZoomAction } = useAppZoom();
@@ -755,6 +761,18 @@ export function App() {
           },
         },
         {
+          id: "tools:gif-studio",
+          section: "Sync & App" as const,
+          title: "GIF Studio (Media to GIF)",
+          subtitle: "Tools · Videos, GIFs & image sequences with easy presets",
+          icon: <Film size={15} />,
+          searchText: "tools gif studio video to gif image to gif boomerang meme slack discord convert compress",
+          run: () => {
+            setMediaTool("gif-studio");
+            setMainView("tools");
+          },
+        },
+        {
           id: "tools:color-studio",
           section: "Sync & App" as const,
           title: "Color Studio (Eyedropper, WCAG, Palettes)",
@@ -1023,6 +1041,7 @@ export function App() {
       if (current.exitPromptOpen) return;
       const pending = collectExitPendingItems({
         tabs: current.tabs,
+        hasPendingSave: saves.has,
         settingsSaveFailed: current.settingsSaveFailed,
         settingsSaving: settingsInFlightRef.current > 0,
         syncConnected: Boolean(current.syncStatus?.connected),
@@ -1056,7 +1075,7 @@ export function App() {
       active = false;
       unlisten?.();
     };
-  }, []);
+  }, [saves]);
 
   useEffect(() => {
     let active = true;
@@ -2054,9 +2073,12 @@ export function App() {
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
     return () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
+      cancelAnimationFrame(resizeRafRef.current);
     };
   }, []);
 
@@ -2292,7 +2314,9 @@ export function App() {
               aria-orientation="vertical"
               aria-label="Resize sidebar"
               onMouseDown={(e) => {
-                if (e.button === 0) resizingRef.current = true;
+                if (e.button !== 0) return;
+                e.preventDefault();
+                resizingRef.current = true;
               }}
             />
           </aside>
@@ -2509,7 +2533,7 @@ export function App() {
 
       <StatusBar
         busy={busy}
-        osLabel={syncStatus?.currentOsLabel ?? "Windows"}
+        osLabel={syncStatus?.currentOsLabel ?? localOsLabel}
         wordCount={mainView === "notes" && activeStats ? activeStats.words : null}
         lineCount={mainView === "notes" && activeStats ? activeStats.lines : null}
         saveFailed={activeTab?.saveFailed}

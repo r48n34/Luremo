@@ -10,6 +10,7 @@ mod color_tools;
 mod context_menu;
 mod desktop;
 mod editor;
+mod gif_tools;
 mod github_sync;
 mod hotkeys;
 mod image_editor;
@@ -346,6 +347,7 @@ fn continue_shutdown(app: &tauri::AppHandle, closed: Option<&str>) {
     app.state::<clipboard::ClipboardState>().stop();
     app.state::<pill::PillRuntime>().stop_all();
     app.state::<media::MediaState>().stop_all();
+    app.state::<gif_tools::GifState>().stop_all();
     app.state::<pdf_tools::PdfState>().stop_all();
     app.state::<image_optimizer::ImageOptimizerState>()
         .stop_all();
@@ -1243,6 +1245,7 @@ pub fn run() {
         .manage(screenshot::pin::PinnedShots::default())
         .manage(screenshot::toast::ToastState::default())
         .manage(media::MediaState::default())
+        .manage(gif_tools::GifState::default())
         .manage(pdf_tools::PdfState::default())
         .manage(image_optimizer::ImageOptimizerState::default())
         .manage(archive_tools::ArchiveState::default())
@@ -1291,12 +1294,7 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                if let Err(err) = scratchpad::register_shortcut(
-                    app.handle(),
-                    scratchpad::DEFAULT_SCRATCHPAD_SHORTCUT,
-                ) {
-                    eprintln!("{err}");
-                }
+                // The main webview registers the user's locally saved Scratchpad binding.
                 screenshot::register_configured_hotkeys(app.handle());
             }
 
@@ -1366,7 +1364,13 @@ pub fn run() {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     if !EXIT_CONFIRMED.load(Ordering::SeqCst) {
                         api.prevent_close();
+                        pill::panel::stop_watch(window.app_handle());
                         let _ = window.hide();
+                        let _ = window.app_handle().emit_to(
+                            pill::PILL_LABEL,
+                            "pill-panel-closed",
+                            (),
+                        );
                     }
                 }
                 return;
@@ -1554,6 +1558,15 @@ pub fn run() {
             media::finish_recording_file,
             media::discard_recording_file,
             media::reveal_media_in_os,
+            gif_tools::probe_gif_media,
+            gif_tools::convert_media_to_gif,
+            gif_tools::read_media_video_bytes,
+            gif_tools::read_gif_preview_bytes,
+            gif_tools::gif_video_session_start,
+            gif_tools::gif_video_session_push_frame,
+            gif_tools::gif_video_session_finish,
+            gif_tools::gif_video_session_cancel,
+            gif_tools::cancel_gif_job,
             image_editor::load_image_editor_source,
             image_editor::load_image_editor_clipboard,
             image_editor::cleanup_image_editor_temp,

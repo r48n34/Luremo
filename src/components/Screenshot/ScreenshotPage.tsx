@@ -1,4 +1,5 @@
 import "../../styles/screenshot.css";
+import { localOsLabel } from "../../lib/platform";
 import { listen } from "@tauri-apps/api/event";
 import {
   AlertTriangle,
@@ -98,8 +99,7 @@ interface ScreenshotPageProps {
   onConsumedPreviewId?: () => void;
 }
 
-const isMacOs =
-  typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
+const isMacOs = localOsLabel === "macOS";
 
 const SUBFOLDER_LABELS: Record<SubfolderPattern, string> = {
   none: "Single folder (no subfolders)",

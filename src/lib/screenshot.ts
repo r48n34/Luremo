@@ -1,3 +1,4 @@
+import { localOsLabel } from "./platform";
 import type {
   HotkeyBinding,
   PngCompression,
@@ -389,8 +390,7 @@ export function findHotkeyConflicts(
 
 export function formatAcceleratorForDisplay(raw: string): string {
   if (!raw.trim()) return "Unbound";
-  const isMac =
-    typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/i.test(navigator.userAgent);
+  const isMac = localOsLabel === "macOS";
   return raw
     .split("+")
     .map((p) => {

@@ -48,10 +48,35 @@ export type CommandStep = {
   command: string;
   delaySecs: number;
 };
+export type ShellOs = "windows" | "macos" | "linux";
+export type PaneShells = Partial<Record<ShellOs, string>>;
+export type ShellOption = { value: string; label: string };
+export const SHELL_OS_LIST: readonly ShellOs[] = ["windows", "macos", "linux"];
+export const SHELL_OS_LABELS: Record<ShellOs, string> = {
+  windows: "Windows",
+  macos: "macOS",
+  linux: "Linux",
+};
+export const SHELL_OPTIONS_BY_OS: Record<ShellOs, readonly ShellOption[]> = {
+  windows: [
+    { value: "powershell", label: "PowerShell" },
+    { value: "pwsh", label: "PowerShell 7 (pwsh)" },
+    { value: "cmd", label: "Command Prompt (cmd)" },
+  ],
+  macos: [
+    { value: "zsh", label: "Zsh" },
+    { value: "bash", label: "Bash" },
+  ],
+  linux: [
+    { value: "bash", label: "Bash" },
+    { value: "zsh", label: "Zsh" },
+  ],
+};
 export type Pane = {
   name: string;
   cwd: string;
   shell: string;
+  shells?: PaneShells;
   command: string;
   icon?: string;
   color?: string;
@@ -114,17 +139,75 @@ export function blankStep(command = "", action: CommandAction = "run", delaySecs
     delaySecs,
   };
 }
-export function defaultPlatformShell(
-  isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows"),
-): string {
-  return isWindows ? "powershell" : "bash";
+export function detectShellOs(
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): ShellOs {
+  if (/Windows/i.test(userAgent)) return "windows";
+  if (/Mac|iPod|iPhone|iPad/i.test(userAgent)) return "macos";
+  return "linux";
 }
-export function resolveShell(
-  shell?: string,
-  isWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows"),
+export function defaultPlatformShell(target?: ShellOs | boolean): string {
+  const os: ShellOs =
+    typeof target === "boolean" ? (target ? "windows" : "linux") : (target ?? detectShellOs());
+  if (os === "windows") return "powershell";
+  if (os === "macos") return "zsh";
+  return "bash";
+}
+export function projectRootPlaceholder(os: ShellOs = detectShellOs()): string {
+  if (os === "windows") return "D:\\path\\to\\project";
+  if (os === "macos") return "/Users/you/project";
+  return "/home/you/project";
+}
+export function isShellSupportedOnOs(shell: string, os: ShellOs): boolean {
+  return SHELL_OPTIONS_BY_OS[os].some((opt) => opt.value === shell);
+}
+export function cleanPaneShells(shells?: PaneShells): PaneShells | undefined {
+  if (!shells || typeof shells !== "object") return undefined;
+  const out: PaneShells = {};
+  for (const os of SHELL_OS_LIST) {
+    const raw = shells[os];
+    if (typeof raw !== "string") continue;
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed || trimmed === "default") continue;
+    if (isShellSupportedOnOs(trimmed, os)) {
+      out[os] = trimmed;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+export function paneShellsForEditor(pane: Pick<Pane, "shell" | "shells">): Record<ShellOs, string> {
+  const cleaned = cleanPaneShells(pane.shells);
+  const legacy = (pane.shell ?? "").trim().toLowerCase();
+  const useLegacy = !cleaned && Boolean(legacy) && legacy !== "default";
+  return {
+    windows: cleaned?.windows ?? (useLegacy && isShellSupportedOnOs(legacy, "windows") ? legacy : ""),
+    macos: cleaned?.macos ?? (useLegacy && isShellSupportedOnOs(legacy, "macos") ? legacy : ""),
+    linux: cleaned?.linux ?? (useLegacy && isShellSupportedOnOs(legacy, "linux") ? legacy : ""),
+  };
+}
+export function hasCustomPaneShell(pane: Pick<Pane, "shell" | "shells">): boolean {
+  if (cleanPaneShells(pane.shells)) return true;
+  const legacy = (pane.shell ?? "").trim().toLowerCase();
+  return Boolean(legacy) && legacy !== "default";
+}
+export function resolvePaneShell(
+  pane: Pick<Pane, "shell" | "shells">,
+  os: ShellOs = detectShellOs(),
 ): string {
+  if (pane.shells && typeof pane.shells === "object" && Object.prototype.hasOwnProperty.call(pane.shells, os)) {
+    const osShell = (pane.shells[os] ?? "").trim().toLowerCase();
+    if (!osShell || osShell === "default") return defaultPlatformShell(os);
+    if (isShellSupportedOnOs(osShell, os)) return osShell;
+    return defaultPlatformShell(os);
+  }
+  const legacy = (pane.shell ?? "").trim().toLowerCase();
+  if (!legacy || legacy === "default") return defaultPlatformShell(os);
+  if (isShellSupportedOnOs(legacy, os)) return legacy;
+  return defaultPlatformShell(os);
+}
+export function resolveShell(shell?: string, target?: ShellOs | boolean): string {
   const trimmed = (shell ?? "").trim();
-  if (!trimmed || trimmed === "default") return defaultPlatformShell(isWindows);
+  if (!trimmed || trimmed === "default") return defaultPlatformShell(target);
   return trimmed;
 }
 export function blankPane(cwd = ""): Pane {
@@ -253,35 +336,39 @@ export function normalizeProfiles(raw: unknown): Profile[] {
     const panes: Pane[] = Array.isArray(p.panes)
       ? p.panes
           .filter((x): x is Pane => Boolean(x && typeof x === "object"))
-          .map((pane, idx) => ({
-            name: typeof pane.name === "string" && pane.name ? pane.name : `Shell ${idx + 1}`,
-            cwd: typeof pane.cwd === "string" ? pane.cwd : "",
-            shell: typeof pane.shell === "string" ? pane.shell : "",
-            command: typeof pane.command === "string" ? pane.command : "",
-            ...(typeof pane.icon === "string" ? { icon: pane.icon } : {}),
-            ...(typeof pane.color === "string" ? { color: pane.color } : {}),
-            ...(typeof pane.env === "string" ? { env: pane.env } : {}),
-            ...(Array.isArray(pane.steps)
-              ? {
-                  steps: pane.steps
-                    .filter((s): s is CommandStep => Boolean(s && typeof s === "object"))
-                    .map((s, si) => ({
-                      id: typeof s.id === "string" && s.id ? s.id : `step-${si}`,
-                      action: s.action === "type" ? ("type" as const) : ("run" as const),
-                      command:
-                        typeof s.command === "string"
-                          ? s.action === "type"
-                            ? sanitizeTypeCommand(s.command)
-                            : s.command
-                          : "",
-                      delaySecs: clampDelaySecs(s.delaySecs),
-                    })),
-                }
-              : {}),
-            ...(pane.executionMode === "continue" || pane.executionMode === "sequential"
-              ? { executionMode: pane.executionMode }
-              : {}),
-          }))
+          .map((pane, idx) => {
+            const shells = cleanPaneShells(pane.shells);
+            return {
+              name: typeof pane.name === "string" && pane.name ? pane.name : `Shell ${idx + 1}`,
+              cwd: typeof pane.cwd === "string" ? pane.cwd : "",
+              shell: typeof pane.shell === "string" ? pane.shell : "",
+              ...(shells ? { shells } : {}),
+              command: typeof pane.command === "string" ? pane.command : "",
+              ...(typeof pane.icon === "string" ? { icon: pane.icon } : {}),
+              ...(typeof pane.color === "string" ? { color: pane.color } : {}),
+              ...(typeof pane.env === "string" ? { env: pane.env } : {}),
+              ...(Array.isArray(pane.steps)
+                ? {
+                    steps: pane.steps
+                      .filter((s): s is CommandStep => Boolean(s && typeof s === "object"))
+                      .map((s, si) => ({
+                        id: typeof s.id === "string" && s.id ? s.id : `step-${si}`,
+                        action: s.action === "type" ? ("type" as const) : ("run" as const),
+                        command:
+                          typeof s.command === "string"
+                            ? s.action === "type"
+                              ? sanitizeTypeCommand(s.command)
+                              : s.command
+                            : "",
+                        delaySecs: clampDelaySecs(s.delaySecs),
+                      })),
+                  }
+                : {}),
+              ...(pane.executionMode === "continue" || pane.executionMode === "sequential"
+                ? { executionMode: pane.executionMode }
+                : {}),
+            };
+          })
       : [];
     out.push({
       id: p.id,
@@ -595,6 +682,9 @@ export function filterProfiles(profiles: readonly Profile[], query: string): Pro
       if (pane.name.toLowerCase().includes(q)) return true;
       if (pane.cwd.toLowerCase().includes(q)) return true;
       if (pane.shell.toLowerCase().includes(q)) return true;
+      if (pane.shells && Object.values(pane.shells).some((s) => s?.toLowerCase().includes(q))) {
+        return true;
+      }
       if (pane.command.toLowerCase().includes(q)) return true;
       return getPaneSteps(pane).some((step) => step.command.toLowerCase().includes(q));
     });
@@ -1073,7 +1163,7 @@ export function materializeProfile(
         ...pane,
         root: normalizedRoot,
         cwd: resolveWorkingDirectory(normalizedRoot, profile.defaultCwd ?? "", pane.cwd),
-        shell: resolveShell(pane.shell),
+        shell: resolvePaneShell(pane),
         command: stepsToCommandText(resolvedSteps),
         resolvedEnv: mergeEnv(profile.env, pane.env),
         resolvedSteps,
@@ -1089,7 +1179,7 @@ export function toTerminalPayload(pane: SessionPane): TerminalPanePayload {
   return {
     cwd: pane.cwd,
     ...(pane.root ? { root: pane.root } : {}),
-    shell: resolveShell(pane.shell),
+    shell: resolvePaneShell(pane),
     command: pane.command,
     env: pane.resolvedEnv ?? parseEnvText(pane.env),
     steps: steps.map((s) => ({

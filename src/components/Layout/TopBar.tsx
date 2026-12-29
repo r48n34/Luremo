@@ -1,5 +1,6 @@
 import { Gauge, RefreshCw, Search } from "lucide-react";
 import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
+import { localWindowControlsSide } from "../../lib/platform";
 import { AppMenu, type AppMenuProps } from "./AppMenu";
 import type { SystemMenuProps } from "./SystemMenu";
 import {
@@ -51,10 +52,12 @@ export function TopBar({
   return (
     <header
       className="top-bar"
+      data-controls-side={localWindowControlsSide}
       onMouseDown={handleTitleBarMouseDown}
       onDoubleClick={handleTitleBarDoubleClick}
     >
       <div className="top-bar-slot top-bar-left">
+        {localWindowControlsSide === "left" && <WindowControls side="left" />}
         <AppMenu systemMenu={systemMenu} {...menuProps} />
       </div>
 
@@ -101,7 +104,7 @@ export function TopBar({
           </div>
         )}
         <AppMenu {...menuProps} />
-        <WindowControls />
+        {localWindowControlsSide === "right" && <WindowControls side="right" />}
       </div>
     </header>
   );

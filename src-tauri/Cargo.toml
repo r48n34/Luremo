@@ -47,6 +47,7 @@ lopdf = "0.48.0"
 qrcode = "0.15.0"
 rqrr = "0.11.0"
 fast_image_resize = { version = "6.2.0", features = ["image"] }
+gif = "0.14"
 oxipng = { version = "9", default-features = false, features = ["parallel"] }
 exoquant = "0.2"
 kamadak-exif = "0.6"

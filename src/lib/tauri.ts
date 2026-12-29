@@ -24,6 +24,11 @@ import type {
   EnvComparison,
   ExtractPaletteRequest,
   ExtractedSwatch,
+  GifBatchResult,
+  GifConvertRequest,
+  GifItemResult,
+  GifMediaInfo,
+  GifVideoSessionStartRequest,
   GitBranchInfo,
   GitCommitInfo,
   GitHubRepo,
@@ -265,6 +270,35 @@ export const api = {
   discardRecordingFile: (id: string) => invoke<void>("discard_recording_file", { id }),
   revealMediaInOs: (path: string) => invoke<void>("reveal_media_in_os", { path }),
 
+  // GIF Studio (pure Rust + WebView2 video frame stream)
+  probeGifMedia: (paths: string[]) => invoke<GifMediaInfo[]>("probe_gif_media", { paths }),
+  convertMediaToGif: (request: GifConvertRequest) =>
+    invoke<GifBatchResult>("convert_media_to_gif", { request }),
+  readMediaVideoBytes: (path: string) => invoke<ArrayBuffer>("read_media_video_bytes", { path }),
+  readGifPreviewBytes: (path: string) => invoke<ArrayBuffer>("read_gif_preview_bytes", { path }),
+  gifVideoSessionStart: (request: GifVideoSessionStartRequest) =>
+    invoke<string>("gif_video_session_start", { request }),
+  gifVideoSessionPushFrame: (
+    sessionId: string,
+    delayMs: number,
+    width: number,
+    height: number,
+    rgba: Uint8Array,
+  ) =>
+    invoke<number>("gif_video_session_push_frame", rgba, {
+      headers: {
+        "x-session-id": sessionId,
+        "x-delay-ms": String(Math.round(delayMs)),
+        "x-width": String(width),
+        "x-height": String(height),
+      },
+    }),
+  gifVideoSessionFinish: (sessionId: string, sourcePath: string) =>
+    invoke<GifItemResult>("gif_video_session_finish", { sessionId, sourcePath }),
+  gifVideoSessionCancel: (sessionId: string) =>
+    invoke<boolean>("gif_video_session_cancel", { sessionId }),
+  cancelGifJob: (jobId: string) => invoke<boolean>("cancel_gif_job", { jobId }),
+
   // Fast Image Editor (Rust runtime)
   loadImageEditorSource: (path: string) =>
     invoke<ImageEditorSource>("load_image_editor_source", { path }),
@@ -454,6 +488,46 @@ export const api = {
         {
           name: "Images",
           extensions: ["png", "jpg", "jpeg", "bmp", "tif", "tiff", "gif", "webp", "ico"],
+        },
+      ],
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
+  pickGifMedia: async (): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: false,
+      multiple: true,
+      title: "Select Images, GIFs, or Videos",
+      filters: [
+        {
+          name: "Images & Videos",
+          extensions: [
+            "png",
+            "jpg",
+            "jpeg",
+            "webp",
+            "bmp",
+            "tif",
+            "tiff",
+            "gif",
+            "ico",
+            "mp4",
+            "mov",
+            "webm",
+            "mkv",
+            "m4v",
+            "avi",
+            "ogv",
+          ],
+        },
+        {
+          name: "Videos",
+          extensions: ["mp4", "mov", "webm", "mkv", "m4v", "avi", "ogv"],
+        },
+        {
+          name: "Images & GIF",
+          extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico"],
         },
       ],
     });
