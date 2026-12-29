@@ -681,7 +681,7 @@ mod mac_helpers {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
             return Vec::new();
         };
-        let mut candidates = Vec::new();
+        let mut candidates: Vec<String> = Vec::new();
         for key in ["CFBundleIconFile", "CFBundleIconName"] {
             let Some(raw) = value.get(key).and_then(|v| v.as_str()) else {
                 continue;
