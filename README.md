@@ -12,7 +12,6 @@
 <br />
 
 [![Status: Beta](https://img.shields.io/badge/status-beta-f59e0b?style=flat-square&labelColor=131317)](#in-beta-built-independently)
-[![Version](https://img.shields.io/badge/version-0.1.0-4462e8?style=flat-square&labelColor=131317)](./package.json)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(source)-34d399?style=flat-square&labelColor=131317)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e4e4e7?style=flat-square&labelColor=131317)](./LICENSE)
 [![Local First](https://img.shields.io/badge/privacy-local--first-e4e4e7?style=flat-square&labelColor=131317)](#privacy)
@@ -92,7 +91,7 @@ Optionally back up and sync notes, bookmarks, terminal profiles, and per-OS pref
 2. Link a private repo via **Connect Existing Repo** — tokens stay in **Windows Credential Manager** or **macOS Keychain**.
 3. Conflicts default to **Ask first**, with full branch/commit history restore.
 
-> **v0.1.0 note:** GitHub OAuth sign-in, AI Usage tracking, and Scheduled Jobs are currently disabled.
+> **Note:** GitHub OAuth sign-in, AI Usage tracking, and Scheduled Jobs are currently disabled.
 
 ---
 
@@ -103,7 +102,7 @@ Optionally back up and sync notes, bookmarks, terminal profiles, and per-OS pref
 
 ## Platforms
 
-- **Windows:** Prebuilt `.msi` / `.exe` installers via GitHub Releases *(unsigned in v0.1.0 — SmartScreen may prompt once)*.
+- **Windows:** Prebuilt `.msi` / `.exe` installers via GitHub Releases *(currently unsigned — SmartScreen may prompt once)*.
 - **macOS:** Build from source *(Now Playing, system volume, custom screenshot overlay, Rust pixel loupe, and Explorer menu are Windows-only)*.
 - **Linux:** Experimental/partial support *(capture and app scanning not yet implemented)*.
 

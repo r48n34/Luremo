@@ -40,13 +40,6 @@ if (existsSync(websiteDataPath)) {
   versions["website/app/data/luremo.ts"] = webDataMatch?.[1]?.trim() ?? "";
 }
 
-const readmePath = resolve(root, "README.md");
-if (existsSync(readmePath)) {
-  const readme = readFileSync(readmePath, "utf8");
-  const badgeMatch = readme.match(/badge\/version-([^-]+)-/);
-  versions["README.md"] = badgeMatch?.[1]?.trim() ?? "";
-}
-
 const shellCargoPath = resolve(root, "src-tauri/shell-ext/Cargo.toml");
 if (existsSync(shellCargoPath)) {
   const shellCargo = readFileSync(shellCargoPath, "utf8");
