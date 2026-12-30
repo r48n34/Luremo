@@ -118,8 +118,6 @@ export function SiteHeader() {
                     ))}
                   </nav>
 
-                  <span className="docs-version-pill">v{SITE.version}</span>
-
                   <ActionIcon
                     variant="subtle"
                     size="lg"

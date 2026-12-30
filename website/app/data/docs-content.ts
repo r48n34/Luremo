@@ -1,6 +1,5 @@
 import type { DocVisualId } from '~/components/DocsVisuals';
 import { FLAT_DOC_ENTRIES } from './docs-manifest';
-import { SITE } from './luremo';
 
 export type InlineSegment =
   | string
@@ -266,7 +265,7 @@ const DOC_PAGES: Record<string, DocPage> = {
     description:
       'Install Luremo on Windows or macOS from GitHub Releases, or build locally from source.',
     lead: [
-      `Luremo v${SITE.version} supports `,
+      'Luremo supports ',
       { strong: 'Windows 10 / 11' },
       ' (prebuilt installers) and ',
       { strong: 'macOS' },

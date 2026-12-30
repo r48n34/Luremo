@@ -483,7 +483,7 @@ export function DocsLayout({ page }: { page: DocPage }) {
           </nav>
 
           <footer className="docs-article-footer">
-            <span>Luremo v{SITE.version} · Local-first desktop workspace</span>
+            <span>Luremo · Local-first desktop workspace</span>
             <a href={SITE.githubUrl} target="_blank" rel="noreferrer">
               View source on GitHub
             </a>

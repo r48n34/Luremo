@@ -8,7 +8,8 @@ import { BUILD_COMMANDS, buildPageMeta, PLATFORM_SPECS, SITE } from '~/data/lure
 export function meta() {
   return buildPageMeta({
     title: 'Download Luremo | Windows, macOS source build, and GitHub',
-    description: `Download Luremo v${SITE.version} Windows installers from GitHub Releases, or build directly from source on Windows and macOS with Rust and Bun.`,
+    description:
+      'Download Luremo Windows installers from GitHub Releases, or build directly from source on Windows and macOS with Rust and Bun.',
     path: '/download',
   });
 }
@@ -21,8 +22,8 @@ export default function DownloadPage() {
       <section className="section-container subpage-hero">
         <h1 className="subpage-title">Download Luremo</h1>
         <p className="subpage-subtitle">
-          Current release v{SITE.version}. Get official Windows installers from GitHub Releases, or
-          build from source on Windows or macOS.
+          Get official Windows installers from GitHub Releases, or build from source on Windows or
+          macOS.
         </p>
       </section>
 

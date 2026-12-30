@@ -1,6 +1,5 @@
 export const SITE = {
   name: 'Luremo',
-  version: '0.1.1',
   tagline: 'Your calm, fast desktop workspace',
   url: (import.meta.env.VITE_SITE_URL || 'https://luremo.vercel.app').replace(/\/$/, ''),
   githubUrl: 'https://github.com/r48n34/Luremo',
@@ -297,7 +296,7 @@ export const PLATFORM_SPECS = [
     requirements: [
       'Windows 10 (64-bit) or Windows 11',
       'WebView2 Runtime (preinstalled on Windows 11)',
-      'v0.1.0 installers are currently unsigned — SmartScreen may prompt once on first install (More info → Run anyway)',
+      'Installers are currently unsigned — SmartScreen may prompt once on first install (More info → Run anyway)',
       'Credentials stored securely in Windows Credential Manager',
       'Offline support for notes, screenshots, PDF, image, and audio tools',
     ],

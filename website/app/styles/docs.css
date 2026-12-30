@@ -160,10 +160,6 @@
   display: none;
 }
 
-.docs-version-pill {
-  display: none;
-}
-
 @media (min-width: 760px) {
   .docs-header-nav {
     display: inline-flex;
@@ -183,19 +179,6 @@
   .docs-header-link:hover,
   .docs-header-link[aria-current='page'] {
     color: var(--docs-accent);
-  }
-
-  .docs-version-pill {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.18rem 0.5rem;
-    border-radius: 999px;
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    color: var(--docs-ink-muted);
-    border: 1px solid var(--docs-border);
-    background-color: var(--docs-surface-alt);
-    margin-right: 0.25rem;
   }
 }
 
