@@ -1,6 +1,6 @@
 export const SITE = {
   name: 'Luremo',
-  version: '0.1.0',
+  version: '0.1.1',
   tagline: 'Your calm, fast desktop workspace',
   url: (import.meta.env.VITE_SITE_URL || 'https://luremo.vercel.app').replace(/\/$/, ''),
   githubUrl: 'https://github.com/r48n34/Luremo',

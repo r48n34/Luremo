@@ -1,7 +1,7 @@
 {
   "name": "luremo",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Fast, lightweight Rust + Tauri desktop workspace for Markdown notes, Quick Command, and GitHub sync.",
   "type": "module",
