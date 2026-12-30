@@ -301,6 +301,13 @@ impl StorageManager {
             if let Some(ref custom) = settings.vault_path {
                 let trimmed = custom.trim();
                 if !trimmed.is_empty() {
+                    if crate::app_icons::is_unc_or_device_path(trimmed)
+                        || !Path::new(trimmed).is_absolute()
+                    {
+                        return Err(StorageError::InvalidPath(
+                            "Vault path must be a local absolute path.".to_string(),
+                        ));
+                    }
                     fs::create_dir_all(trimmed)?;
                 }
             }

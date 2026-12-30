@@ -1203,6 +1203,18 @@ a {
   font-weight: 600;
 }
 
+.pill-menu-option {
+  display: grid;
+  gap: 0.1rem;
+  line-height: 1.25;
+}
+
+.pill-menu-option-desc {
+  font-size: 0.68rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
 .asymmetric-item:hover .asymmetric-caption {
   border-top-color: var(--text-primary);
 }
@@ -3907,8 +3919,16 @@ a {
   border-radius: 999px;
 }
 
+.real-pill-bar.is-shape-rounded {
+  border-radius: 0.55rem;
+}
+
 .real-pill-bar.is-shape-squircle {
   border-radius: 0.85rem;
+}
+
+.real-pill-bar.is-shape-sharp {
+  border-radius: 0.15rem;
 }
 
 .real-pill-bar.is-shape-chamfer {
@@ -3944,6 +3964,34 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 0.45rem;
+}
+
+.rp-status-dot {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  flex-shrink: 0;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.18);
+}
+
+.pill-hover-top-apps {
+  display: grid;
+  gap: 0.28rem;
+  font-size: 0.68rem;
+}
+
+.pill-hover-top-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pill-hover-top-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 600;
 }
 
 .rp-clock {

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Volume1, Volume2, VolumeX } from "lucide-react";
 import { createVolumeControl, type OutputVolume } from "../../lib/pillVolume";
+import { localOsLabel } from "../../lib/platform";
 import { api } from "../../lib/tauri";
 
 export function PillVolume({ isPreview }: { isPreview: boolean }) {
@@ -13,7 +14,7 @@ export function PillVolume({ isPreview }: { isPreview: boolean }) {
   const update = useMemo(() => createVolumeControl(api.pillOutputVolume, setVolume), []);
 
   useEffect(() => {
-    if (isPreview) return;
+    if (isPreview || localOsLabel !== "Windows") return;
     void update();
     const timer = window.setInterval(() => void update(), 1000);
     return () => window.clearInterval(timer);

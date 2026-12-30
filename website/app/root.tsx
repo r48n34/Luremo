@@ -2,6 +2,7 @@ import '@mantine/core/styles.css';
 import './styles/global.css';
 import './styles/docs.css';
 
+import { useEffect } from 'react';
 import { ColorSchemeScript, MantineProvider, mantineHtmlProps } from '@mantine/core';
 import {
   isRouteErrorResponse,
@@ -14,11 +15,23 @@ import {
 } from 'react-router';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteHeader } from './components/SiteHeader';
+import { buildPageMeta, SITE } from './data/luremo';
 import { luremoTheme } from './theme';
+
+export function meta() {
+  return buildPageMeta({
+    title: `${SITE.name} | ${SITE.tagline}`,
+    description:
+      'Local-first desktop workspace for Markdown notes synced with GitHub, quick terminals, a built-in code editor, screenshots, 12 offline tools, and floating system pills.',
+    path: '/',
+  });
+}
 
 export function links() {
   return [
     { rel: 'icon', type: 'image/png', href: '/favicon.png' },
+    { rel: 'apple-touch-icon', href: '/luremo-icon.png' },
+    { rel: 'manifest', href: '/site.webmanifest' },
     { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
     {
       rel: 'preconnect',
@@ -39,6 +52,21 @@ function PageFrame({ children }: { children: React.ReactNode }) {
     location.pathname === '/docs/' ||
     location.pathname.startsWith('/docs/');
 
+  useEffect(() => {
+    if (!location.hash) return;
+    const rawId = location.hash.slice(1);
+    let targetId = rawId;
+    try {
+      targetId = decodeURIComponent(rawId);
+    } catch {
+      // Keep raw hash fragment if it contains invalid percent-encoding.
+    }
+    const raf = window.requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [location.hash]);
+
   return (
     <div className="page-shell">
       <SiteHeader />
@@ -57,6 +85,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
+        <meta name="theme-color" content="#0b0d12" />
         <ColorSchemeScript defaultColorScheme="dark" />
         <Meta />
         <Links />

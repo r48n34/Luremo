@@ -255,6 +255,71 @@ pub(crate) fn sanitize_archive_member_path(raw: &str) -> Result<PathBuf, String>
     Ok(clean)
 }
 
+fn is_curdir_only_path(raw: &str) -> bool {
+    if raw.contains('\0') {
+        return false;
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.starts_with("//") {
+        return false;
+    }
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return false;
+    }
+    let mut saw_cur = false;
+    for comp in Path::new(&normalized).components() {
+        match comp {
+            Component::CurDir => saw_cur = true,
+            _ => return false,
+        }
+    }
+    saw_cur
+}
+
+fn ensure_safe_extract_dir(
+    out_root_canon: &Path,
+    out_dir: &Path,
+    target_dir: &Path,
+) -> Result<(), String> {
+    let rel = target_dir
+        .strip_prefix(out_dir)
+        .map_err(|_| "Blocked extraction path outside output directory.".to_string())?;
+    let mut cur = out_dir.to_path_buf();
+    for comp in rel.components() {
+        match comp {
+            Component::Normal(part) => cur.push(part),
+            Component::CurDir => continue,
+            _ => return Err("Blocked unsafe extraction directory component.".to_string()),
+        }
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if is_symlink_or_reparse(&meta) {
+                    return Err("Blocked extraction through a symlink or junction directory.".to_string());
+                }
+                if !meta.is_dir() {
+                    return Err("Extraction target collides with an existing file.".to_string());
+                }
+                let canon = fs::canonicalize(&cur)
+                    .map_err(|e| format!("Could not resolve extraction directory: {e}"))?;
+                if !canon.starts_with(out_root_canon) {
+                    return Err("Blocked extraction directory escaping output root.".to_string());
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&cur).map_err(|err| format!("Could not create dir: {err}"))?;
+                let canon = fs::canonicalize(&cur)
+                    .map_err(|err| format!("Could not resolve created directory: {err}"))?;
+                if !canon.starts_with(out_root_canon) {
+                    return Err("Blocked extraction directory escaping output root.".to_string());
+                }
+            }
+            Err(e) => return Err(format!("Could not inspect extraction directory: {e}")),
+        }
+    }
+    Ok(())
+}
+
 fn detect_archive_format(path: &Path) -> Result<&'static str, String> {
     let lower = path
         .file_name()
@@ -359,7 +424,7 @@ fn inspect_archive_inner(raw_path: &str) -> Result<ArchiveInspectResult, String>
     } else {
         let f = File::open(&p).map_err(|e| format!("Could not open archive: {e}"))?;
         let reader: Box<dyn Read> = if fmt == "tar.gz" {
-            Box::new(GzDecoder::new(BufReader::new(f)))
+            Box::new(GzDecoder::new(BufReader::new(f)).take(MAX_EXTRACT_BYTES + 1))
         } else {
             Box::new(BufReader::new(f))
         };
@@ -415,6 +480,8 @@ fn extract_archive_inner(
     if !out_dir.exists() {
         fs::create_dir_all(&out_dir).map_err(|e| format!("Could not create output folder: {e}"))?;
     }
+    let out_root_canon = fs::canonicalize(&out_dir)
+        .map_err(|e| format!("Could not resolve output folder: {e}"))?;
     let fmt = detect_archive_format(&src)?;
     let selected: Option<HashSet<String>> = req
         .selected_entries
@@ -450,18 +517,20 @@ fn extract_archive_inner(
                     continue;
                 }
             }
+            if is_dir && is_curdir_only_path(&entry_name) {
+                continue;
+            }
             let rel = sanitize_archive_member_path(&entry_name)?;
             let dest = out_dir.join(&rel);
             if is_dir {
-                fs::create_dir_all(&dest).map_err(|e| format!("Could not create dir: {e}"))?;
+                ensure_safe_extract_dir(&out_root_canon, &out_dir, &dest)?;
                 continue;
             }
             if dest.exists() && !req.overwrite {
                 continue;
             }
             if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Could not create parent dir: {e}"))?;
+                ensure_safe_extract_dir(&out_root_canon, &out_dir, parent)?;
             }
             let mut file = if is_encrypted {
                 let pw = req
@@ -509,7 +578,7 @@ fn extract_archive_inner(
     } else {
         let f = File::open(&src).map_err(|e| format!("Could not open archive: {e}"))?;
         let reader: Box<dyn Read> = if fmt == "tar.gz" {
-            Box::new(GzDecoder::new(BufReader::new(f)))
+            Box::new(GzDecoder::new(BufReader::new(f)).take(MAX_EXTRACT_BYTES + 1))
         } else {
             Box::new(BufReader::new(f))
         };
@@ -539,11 +608,14 @@ fn extract_archive_inner(
                     continue;
                 }
             }
+            let etype = entry.header().entry_type();
+            if etype.is_dir() && is_curdir_only_path(&entry_name) {
+                continue;
+            }
             let rel = sanitize_archive_member_path(&entry_name)?;
             let dest = out_dir.join(&rel);
-            let etype = entry.header().entry_type();
             if etype.is_dir() {
-                fs::create_dir_all(&dest).map_err(|e| format!("Could not create dir: {e}"))?;
+                ensure_safe_extract_dir(&out_root_canon, &out_dir, &dest)?;
                 continue;
             }
             if !etype.is_file() {
@@ -554,8 +626,7 @@ fn extract_archive_inner(
                 continue;
             }
             if let Some(parent) = dest.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| format!("Could not create parent dir: {e}"))?;
+                ensure_safe_extract_dir(&out_root_canon, &out_dir, parent)?;
             }
             let mut tmp = tempfile::NamedTempFile::new_in(dest.parent().unwrap_or(&out_dir))
                 .map_err(|e| format!("Could not create temp file: {e}"))?;
@@ -699,6 +770,12 @@ fn create_archive_inner(
     let mut last_emit = Instant::now() - Duration::from_secs(1);
 
     if req.format == "tar.gz" {
+        if req.password.as_deref().is_some_and(|p| !p.is_empty()) {
+            return Err(
+                "Password encryption is only supported for ZIP archives. Use File Encryptor (.lenc) to encrypt a TAR.GZ archive."
+                    .to_string(),
+            );
+        }
         let level = match req.compression_level.as_str() {
             "store" => GzCompression::none(),
             "fast" => GzCompression::fast(),
@@ -1064,13 +1141,23 @@ fn decrypt_vault_inner(
     let meta: VaultMetaBlock = serde_json::from_slice(&meta_plain)
         .map_err(|_| "Invalid .lenc metadata block.".to_string())?;
     let safe_name = sanitize_archive_member_path(&meta.name)?;
-    let mut dest = out_dir.join(safe_name);
+    let single_name = match safe_name.file_name() {
+        Some(name) if safe_name.components().count() == 1 => name,
+        _ => {
+            return Err(
+                "Encrypted file metadata must contain a single filename without directories."
+                    .to_string(),
+            )
+        }
+    };
+    let mut dest = out_dir.join(single_name);
     if !overwrite && dest.exists() {
         let stem = dest
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("decrypted");
         let ext = dest.extension().and_then(|s| s.to_str());
+        let mut found_slot = false;
         for n in 1..=9999 {
             let candidate = match ext {
                 Some(e) => out_dir.join(format!("{stem} ({n}).{e}")),
@@ -1078,8 +1165,15 @@ fn decrypt_vault_inner(
             };
             if !candidate.exists() {
                 dest = candidate;
+                found_slot = true;
                 break;
             }
+        }
+        if !found_slot {
+            return Err(
+                "Could not find an unused output filename; enable Overwrite or choose an empty folder."
+                    .to_string(),
+            );
         }
     }
 
@@ -1161,9 +1255,12 @@ fn decrypt_vault_inner(
     }
     writer.flush().map_err(|e| format!("Flush failed: {e}"))?;
     drop(writer);
+    let guard = crate::vault_guard::commit();
+    guard.ensure_saved(&dest)?;
     let persisted = tmp
         .persist(&dest)
         .map_err(|e| format!("Could not finalize decrypted file: {e}"))?;
+    drop(guard);
     let out_size = persisted.metadata().map(|m| m.len()).unwrap_or(0);
     on_progress(100.0, "Done");
     Ok(ArchiveOperationResult {
@@ -1458,5 +1555,109 @@ mod tests {
                 decrypt_vault_inner(&enc, &out_dir, "boundary-pw", true, &flag, |_, _| {}).unwrap();
             assert_eq!(fs::read(&res.output_path).unwrap(), data);
         }
+    }
+
+    #[test]
+    fn extract_tar_allows_curdir_root_entry() {
+        let dir = tempdir().unwrap();
+        let tar_path = dir.path().join("dot_root.tar");
+        {
+            let file = File::create(&tar_path).unwrap();
+            let mut builder = tar::Builder::new(file);
+            let mut root_hdr = tar::Header::new_gnu();
+            root_hdr.set_entry_type(tar::EntryType::Directory);
+            root_hdr.set_size(0);
+            root_hdr.set_mode(0o755);
+            root_hdr.set_cksum();
+            builder.append_data(&mut root_hdr, "./", std::io::empty()).unwrap();
+
+            let payload = b"hello tar";
+            let mut file_hdr = tar::Header::new_gnu();
+            file_hdr.set_size(payload.len() as u64);
+            file_hdr.set_mode(0o644);
+            file_hdr.set_cksum();
+            builder
+                .append_data(&mut file_hdr, "./nested/hello.txt", &payload[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let out_dir = dir.path().join("out");
+        let flag = AtomicBool::new(false);
+        let req = ArchiveExtractRequest {
+            job_id: "tar-curdir".into(),
+            path: tar_path.to_string_lossy().into_owned(),
+            output_dir: out_dir.to_string_lossy().into_owned(),
+            selected_entries: None,
+            password: None,
+            overwrite: true,
+        };
+        let res = extract_archive_inner(&req, &flag, |_, _| {}).unwrap();
+        assert_eq!(res.item_count, 1);
+        assert_eq!(
+            fs::read(out_dir.join("nested").join("hello.txt")).unwrap(),
+            b"hello tar"
+        );
+    }
+
+    #[test]
+    fn create_tar_gz_rejects_password() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("sample.txt");
+        fs::write(&src, b"data").unwrap();
+        let out = dir.path().join("out.tar.gz");
+        let flag = AtomicBool::new(false);
+        let req = ArchiveCreateRequest {
+            job_id: "tgz-pw".into(),
+            inputs: vec![src.to_string_lossy().into_owned()],
+            output_path: out.to_string_lossy().into_owned(),
+            format: "tar.gz".into(),
+            compression_level: "default".into(),
+            password: Some("secret".into()),
+        };
+        let err = create_archive_inner(&req, &flag, |_, _| {}).unwrap_err();
+        assert!(err.contains("only supported for ZIP"));
+    }
+
+    #[test]
+    fn decrypt_vault_rejects_subdirectory_metadata_name() {
+        let dir = tempdir().unwrap();
+        let enc = dir.path().join("nested.lenc");
+        let salt = [1u8; 16];
+        let base_nonce = [2u8; 12];
+        let key = derive_lenc_key("pw", &salt, LENC_KDF_MEM_KIB, LENC_KDF_TIME, LENC_KDF_PAR)
+            .unwrap();
+        let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+        let mut header_prefix = Vec::with_capacity(LENC_HEADER_PREFIX_LEN);
+        header_prefix.extend_from_slice(LENC_MAGIC);
+        header_prefix.push(LENC_VERSION);
+        header_prefix.extend_from_slice(&LENC_KDF_MEM_KIB.to_le_bytes());
+        header_prefix.extend_from_slice(&LENC_KDF_TIME.to_le_bytes());
+        header_prefix.extend_from_slice(&LENC_KDF_PAR.to_le_bytes());
+        header_prefix.extend_from_slice(&salt);
+        header_prefix.extend_from_slice(&base_nonce);
+        header_prefix.extend_from_slice(&(LENC_CHUNK_SIZE as u32).to_le_bytes());
+        let meta_json = serde_json::to_vec(&VaultMetaBlock {
+            name: "sub/file.txt".into(),
+            size: 0,
+        })
+        .unwrap();
+        let meta_ct = cipher
+            .encrypt(
+                Nonce::from_slice(&derive_chunk_nonce(&base_nonce, 0)),
+                Payload {
+                    msg: &meta_json,
+                    aad: &header_prefix,
+                },
+            )
+            .unwrap();
+        let mut buf = header_prefix;
+        buf.extend_from_slice(&(meta_ct.len() as u16).to_le_bytes());
+        buf.extend_from_slice(&meta_ct);
+        fs::write(&enc, buf).unwrap();
+
+        let out_dir = dir.path().join("dec_out");
+        let flag = AtomicBool::new(false);
+        let err = decrypt_vault_inner(&enc, &out_dir, "pw", true, &flag, |_, _| {}).unwrap_err();
+        assert!(err.contains("single filename"));
     }
 }

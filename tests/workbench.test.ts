@@ -1133,6 +1133,7 @@ test("regression guards: Unicode find/replace, fuzzy long strings, $ in cwd, NaN
     leading: 1.72,
     width: 140,
     density: "normal",
+    radius: "default",
   });
 
   const [nullStepNorm] = normalizeProfiles([

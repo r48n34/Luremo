@@ -1241,16 +1241,31 @@ pub async fn images_to_pdf(
                 return Err("Image has zero dimension.".to_string());
             }
 
-            let image_id = if matches!(ext.as_str(), "jpg" | "jpeg") {
+            let raw_jpeg_info = if matches!(ext.as_str(), "jpg" | "jpeg") {
                 let raw_jpeg =
                     fs::read(&p).map_err(|e| format!("Failed reading JPEG bytes: {e}"))?;
+                let color_space = match img.color() {
+                    image::ColorType::Rgb8 => Some("DeviceRGB"),
+                    image::ColorType::L8 => Some("DeviceGray"),
+                    _ => None,
+                };
+                if raw_jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) {
+                    color_space.map(|cs| (raw_jpeg, cs))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let image_id = if let Some((raw_jpeg, color_space)) = raw_jpeg_info {
                 doc.add_object(Stream::new(
                     dictionary! {
                         "Type" => "XObject",
                         "Subtype" => "Image",
                         "Width" => iw as i64,
                         "Height" => ih as i64,
-                        "ColorSpace" => "DeviceRGB",
+                        "ColorSpace" => color_space,
                         "BitsPerComponent" => 8,
                         "Filter" => "DCTDecode",
                     },
@@ -1735,12 +1750,19 @@ pub async fn save_pdf_exported_pages(
             let stem = format!("{prefix}_page_{:03}", item.page_number);
             let mut dest = out_dir.join(format!("{stem}.{ext}"));
             if !request.overwrite && dest.exists() {
+                let mut found_slot = false;
                 for n in 1..=9999 {
                     let next = out_dir.join(format!("{stem} ({n}).{ext}"));
                     if !next.exists() {
                         dest = next;
+                        found_slot = true;
                         break;
                     }
+                }
+                if !found_slot {
+                    return Err(format!(
+                        "Could not find an unused filename for {stem}.{ext}; enable Overwrite or choose another folder."
+                    ));
                 }
             }
             total_bytes += write_bytes_atomic(&dest, &bytes)?;

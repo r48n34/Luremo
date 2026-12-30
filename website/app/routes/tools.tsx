@@ -1,17 +1,15 @@
 import { useState } from 'react';
 import { SegmentedControl } from '@mantine/core';
 import { Link } from 'react-router';
-import { BUILT_IN_TOOLS, SHORTCUT_GROUPS, THEMES_PREVIEW } from '~/data/luremo';
+import { buildPageMeta, BUILT_IN_TOOLS, SHORTCUT_GROUPS, THEMES_PREVIEW } from '~/data/luremo';
 
 export function meta() {
-  return [
-    { title: 'Built-in Tools & Shortcuts | Luremo' },
-    {
-      name: 'description',
-      content:
-        'Explore Luremo offline tools including File Converter, Image Editor, PDF Studio, QR Studio, Audio Extractor, Sound Recorder, Quick Utilities, and keyboard shortcuts.',
-    },
-  ];
+  return buildPageMeta({
+    title: 'Built-in Tools & Shortcuts | Luremo',
+    description:
+      'Explore all 12 offline Luremo tools: File Converter, Image Editor, Image Optimizer & EXIF Scrubber, GIF Studio, PDF Studio, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
+    path: '/tools',
+  });
 }
 
 const CATEGORIES = ['All', 'Images', 'PDF', 'Everyday', 'Audio', 'Developer'] as const;
@@ -104,10 +102,10 @@ export default function ToolsPage() {
       <section className="section-container section-band">
         <div className="themes-summary-panel">
           <div>
-            <h2 className="section-heading">22 built-in themes</h2>
+            <h2 className="section-heading">36 built-in themes</h2>
             <p className="staircase-desc">
               Switch between dark and light palettes including {THEMES_PREVIEW.join(', ')}, plus
-              custom backgrounds, ambient light animations, and adjustable window opacity.
+              custom backgrounds, 14 ambient light animations, and adjustable window opacity.
             </p>
           </div>
           <Link to="/download" className="btn-primary">

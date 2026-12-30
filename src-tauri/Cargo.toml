@@ -2,6 +2,7 @@
 name = "luremo"
 version = "0.1.0"
 description = "Fast, lightweight Rust desktop workspace for Markdown notes, Quick Command, and GitHub sync."
+license = "MIT"
 authors = ["Luremo"]
 edition = "2021"
 

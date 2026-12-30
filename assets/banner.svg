@@ -49,9 +49,9 @@
     <!-- Left identity -->
     <g transform="translate(64 56)">
       <!-- Eyebrow pill -->
-      <rect x="0" y="0" width="198" height="26" rx="13" fill="rgba(47,107,255,0.14)" stroke="rgba(47,107,255,0.34)"/>
+      <rect x="0" y="0" width="224" height="26" rx="13" fill="rgba(47,107,255,0.14)" stroke="rgba(47,107,255,0.34)"/>
       <circle cx="14" cy="13" r="3.5" fill="#22c55e"/>
-      <text x="26" y="17" fill="#c7d8ff" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.3">WINDOWS  ·  MACOS</text>
+      <text x="26" y="17" fill="#c7d8ff" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.3">WINDOWS · MACOS (SRC)</text>
 
       <!-- Real Luremo cube icon + wordmark -->
       <g transform="translate(0 48)">
@@ -117,11 +117,11 @@
 
       <!-- Offline tools badge card -->
       <rect x="248" y="122" width="136" height="66" rx="12" fill="#181920" stroke="rgba(255,255,255,0.12)"/>
-      <text x="264" y="144" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Local Tools</text>
-      <text x="264" y="162" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">PDF · QR · Images</text>
-      <text x="264" y="177" fill="#86efac" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">Audio · No uploads</text>
+      <text x="264" y="144" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">12 Offline Tools</text>
+      <text x="264" y="162" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">PDF · Img · GIF · QR</text>
+      <text x="264" y="177" fill="#86efac" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">API · Audio · Local</text>
 
-      <!-- Floating Desktop Pill (Cosmic theme) -->
+      <!-- Floating Desktop Pill (Obsidian Instrument theme) -->
       <g transform="translate(8 206)">
         <text x="4" y="-6" fill="#8e8e98" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600" letter-spacing="0.4">FLOATING DESKTOP PILL</text>
         <rect width="368" height="46" rx="23" fill="url(#cosmicPill)" stroke="rgba(165,180,252,0.34)" stroke-width="1.2"/>
@@ -131,32 +131,29 @@
         <circle cx="268" cy="13" r="1.2" fill="#93c5fd" opacity="0.55"/>
         <circle cx="332" cy="32" r="1.3" fill="#c4b5fd" opacity="0.45"/>
 
-        <text x="22" y="28" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="13.5" font-weight="700">13:45</text>
-        <line x1="68" y1="14" x2="68" y2="32" stroke="rgba(255,255,255,0.16)"/>
-        <circle cx="84" cy="23" r="5" fill="#fde68a"/>
-        <text x="95" y="27.5" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">22°C</text>
-        <line x1="132" y1="14" x2="132" y2="32" stroke="rgba(255,255,255,0.16)"/>
+        <text x="26" y="28" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">13:45</text>
+        <line x1="80" y1="14" x2="80" y2="32" stroke="rgba(255,255,255,0.16)"/>
 
         <!-- Audio visualizer bars -->
-        <rect x="145" y="20" width="3" height="8" rx="1.5" fill="#ffffff" opacity="0.88"/>
-        <rect x="151" y="14" width="3" height="19" rx="1.5" fill="#ffffff" opacity="0.95"/>
-        <rect x="157" y="17" width="3" height="13" rx="1.5" fill="#ffffff" opacity="0.9"/>
-        <rect x="163" y="12" width="3" height="22" rx="1.5" fill="#ffffff" opacity="0.95"/>
-        <rect x="169" y="19" width="3" height="10" rx="1.5" fill="#ffffff" opacity="0.82"/>
-        <line x1="183" y1="14" x2="183" y2="32" stroke="rgba(255,255,255,0.16)"/>
+        <rect x="98" y="20" width="3" height="8" rx="1.5" fill="#ffffff" opacity="0.88"/>
+        <rect x="104" y="14" width="3" height="19" rx="1.5" fill="#ffffff" opacity="0.95"/>
+        <rect x="110" y="17" width="3" height="13" rx="1.5" fill="#ffffff" opacity="0.9"/>
+        <rect x="116" y="12" width="3" height="22" rx="1.5" fill="#ffffff" opacity="0.95"/>
+        <rect x="122" y="19" width="3" height="10" rx="1.5" fill="#ffffff" opacity="0.82"/>
+        <line x1="140" y1="14" x2="140" y2="32" stroke="rgba(255,255,255,0.16)"/>
 
-        <!-- CPU / GPU / RAM -->
-        <text x="195" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">CPU</text>
-        <text x="195" y="32" fill="#5eead4" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">18%</text>
+        <!-- CPU / GPU / RAM / NET -->
+        <text x="158" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">CPU</text>
+        <text x="158" y="32" fill="#5eead4" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">18%</text>
 
-        <text x="234" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">GPU</text>
-        <text x="234" y="32" fill="#c4b5fd" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">9%</text>
+        <text x="206" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">GPU</text>
+        <text x="206" y="32" fill="#c4b5fd" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">9%</text>
 
-        <text x="268" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">RAM</text>
-        <text x="268" y="32" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">42%</text>
+        <text x="250" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">RAM</text>
+        <text x="250" y="32" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">42%</text>
 
-        <text x="307" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">NET</text>
-        <text x="307" y="32" fill="#60a5fa" font-family="Segoe UI, Inter, sans-serif" font-size="10.8" font-weight="700">↓1.2M</text>
+        <text x="298" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">NET</text>
+        <text x="298" y="32" fill="#60a5fa" font-family="Segoe UI, Inter, sans-serif" font-size="10.8" font-weight="700">↓1.2M</text>
       </g>
     </g>
 

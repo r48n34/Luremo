@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActionIcon,
   Drawer,
@@ -31,6 +31,11 @@ export function SiteHeader() {
   const [opened, { toggle, close }] = useDisclosure(false);
   const [searchOpened, setSearchOpened] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const searchShortcut = useSyncExternalStore(
+    () => () => {},
+    () => (/Mac|iPod|iPhone|iPad/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'),
+    () => 'Ctrl K',
+  );
   const { setColorScheme } = useMantineColorScheme();
   const computedColorScheme = useComputedColorScheme('dark', { getInitialValueInEffect: true });
 
@@ -96,7 +101,7 @@ export function SiteHeader() {
                 >
                   <Search size={14} aria-hidden="true" />
                   <span className="docs-navbar-search-label">Search</span>
-                  <kbd className="docs-kbd-sm">Ctrl K</kbd>
+                  <kbd className="docs-kbd-sm">{searchShortcut}</kbd>
                 </button>
 
                 <div className="docs-header-right">
@@ -191,7 +196,7 @@ export function SiteHeader() {
                   Home
                 </Link>
               </li>
-              {DOCS_NAV_LINKS.map((item) => (
+              {DOCS_NAV_LINKS.filter((item) => item.to !== '/download').map((item) => (
                 <li key={item.to}>
                   <Link
                     to={item.to}
@@ -209,6 +214,15 @@ export function SiteHeader() {
                 <Download size={16} aria-hidden="true" />
                 <span>Download Luremo</span>
               </Link>
+              <a
+                href={SITE.githubUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="btn-secondary mobile-full-btn"
+              >
+                <GitHubMark size={16} />
+                <span>View on GitHub</span>
+              </a>
             </div>
           </nav>
         </Drawer>

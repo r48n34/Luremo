@@ -3,7 +3,7 @@ use crate::require_main_or_note_window;
 use serde::Deserialize;
 use std::fs;
 use std::io::{Cursor, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::WebviewWindow;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
@@ -59,8 +59,7 @@ pub async fn export_note_txt(
     let out_str = output_path.to_string_lossy().into_owned();
     let text = request.text;
     tauri::async_runtime::spawn_blocking(move || {
-        fs::write(&output_path, text.as_bytes())
-            .map_err(|e| format!("Failed to write TXT file: {e}"))
+        write_export_atomic(&output_path, text.as_bytes(), "TXT file")
     })
     .await
     .map_err(|e| format!("TXT export task failed: {e}"))??;
@@ -82,12 +81,28 @@ pub async fn export_note_docx(
     let markdown = request.markdown;
     tauri::async_runtime::spawn_blocking(move || {
         let bytes = build_docx_bytes(&title, &markdown)?;
-        fs::write(&output_path, &bytes)
-            .map_err(|e| format!("Failed to write Word document: {e}"))
+        write_export_atomic(&output_path, &bytes, "Word document")
     })
     .await
     .map_err(|e| format!("Word export task failed: {e}"))??;
     Ok(out_str)
+}
+
+fn write_export_atomic(output_path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    let parent = output_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|e| format!("Failed to stage {label}: {e}"))?;
+    tmp.write_all(bytes)
+        .and_then(|()| tmp.flush())
+        .map_err(|e| format!("Failed to write {label}: {e}"))?;
+    let guard = crate::vault_guard::commit();
+    guard.ensure_saved(output_path)?;
+    tmp.persist(output_path)
+        .map_err(|e| format!("Failed to save {label}: {e}"))?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -169,8 +184,18 @@ fn push_run(out: &mut String, text: &str, style: RunStyle) {
     out.push_str("</w:t></w:r>");
 }
 
+const MAX_INLINE_DEPTH: usize = 16;
+
 /// Renders inline Markdown syntax into OOXML `<w:r>` runs.
 fn render_inline_runs(out: &mut String, text: &str, base: RunStyle) {
+    render_inline_runs_inner(out, text, base, 0);
+}
+
+fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth: usize) {
+    if depth >= MAX_INLINE_DEPTH {
+        push_run(out, text, base);
+        return;
+    }
     let bytes = text.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -245,7 +270,7 @@ fn render_inline_runs(out: &mut String, text: &str, base: RunStyle) {
                 flush_plain(out, plain_start, i);
                 let mut st = base;
                 st.underline = true;
-                render_inline_runs(out, &text[i + 3..i + 3 + rel_end], st);
+                render_inline_runs_inner(out, &text[i + 3..i + 3 + rel_end], st, depth + 1);
                 i = i + 3 + rel_end + 4;
                 plain_start = i;
                 continue;
@@ -263,7 +288,7 @@ fn render_inline_runs(out: &mut String, text: &str, base: RunStyle) {
                     flush_plain(out, plain_start, i);
                     let mut st = base;
                     st.bold = true;
-                    render_inline_runs(out, &text[i + 2..i + 2 + rel_end], st);
+                    render_inline_runs_inner(out, &text[i + 2..i + 2 + rel_end], st, depth + 1);
                     i = i + 2 + rel_end + 2;
                     plain_start = i;
                     continue;
@@ -278,7 +303,7 @@ fn render_inline_runs(out: &mut String, text: &str, base: RunStyle) {
                     flush_plain(out, plain_start, i);
                     let mut st = base;
                     st.strike = true;
-                    render_inline_runs(out, &text[i + 2..i + 2 + rel_end], st);
+                    render_inline_runs_inner(out, &text[i + 2..i + 2 + rel_end], st, depth + 1);
                     i = i + 2 + rel_end + 2;
                     plain_start = i;
                     continue;
@@ -293,7 +318,7 @@ fn render_inline_runs(out: &mut String, text: &str, base: RunStyle) {
                     flush_plain(out, plain_start, i);
                     let mut st = base;
                     st.highlight = true;
-                    render_inline_runs(out, &text[i + 2..i + 2 + rel_end], st);
+                    render_inline_runs_inner(out, &text[i + 2..i + 2 + rel_end], st, depth + 1);
                     i = i + 2 + rel_end + 2;
                     plain_start = i;
                     continue;
@@ -308,7 +333,7 @@ fn render_inline_runs(out: &mut String, text: &str, base: RunStyle) {
                     flush_plain(out, plain_start, i);
                     let mut st = base;
                     st.italic = true;
-                    render_inline_runs(out, &text[i + 1..i + 1 + rel_end], st);
+                    render_inline_runs_inner(out, &text[i + 1..i + 1 + rel_end], st, depth + 1);
                     i = i + 1 + rel_end + 1;
                     plain_start = i;
                     continue;
@@ -861,5 +886,19 @@ mod tests {
         assert!(doc_xml.contains("☑  "));
         assert!(doc_xml.contains("<w:tbl>"));
         assert!(doc_xml.contains("fn main() {}"));
+    }
+
+    #[test]
+    fn deeply_nested_inline_markers_do_not_overflow() {
+        let mut md = String::new();
+        for _ in 0..100 {
+            md.push_str("**<u>");
+        }
+        md.push_str("deep");
+        for _ in 0..100 {
+            md.push_str("</u>**");
+        }
+        let bytes = build_docx_bytes("Depth", &md).expect("deeply nested docx should build");
+        assert!(bytes.starts_with(b"PK"));
     }
 }

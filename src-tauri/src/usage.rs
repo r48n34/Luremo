@@ -21,9 +21,9 @@ fn entry(provider: &str) -> Result<keyring::Entry, String> {
         return Err("Unknown credential".into());
     }
     #[cfg(not(test))]
-    let service = "dev-rbox";
+    let service = "luremo";
     #[cfg(test)]
-    let service = &format!("dev-rbox-test-{}", std::process::id());
+    let service = &format!("luremo-test-{}", std::process::id());
     keyring::Entry::new(service, &format!("usage_{provider}"))
         .map_err(|_| "Credential store unavailable".into())
 }

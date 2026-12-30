@@ -1,231 +1,104 @@
-<svg width="1200" height="330" viewBox="0 0 1200 330" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo Floating Desktop Pill with 16 built-in styles, shapes, live stats, and Now Playing media controls">
+<svg width="1200" height="310" viewBox="0 0 1200 310" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo Floating Desktop Pill with 3 UI designs, 6 shapes, live stats, and Now Playing media controls">
   <defs>
-    <linearGradient id="bgPill" x1="0" y1="0" x2="1200" y2="330" gradientUnits="userSpaceOnUse">
+    <linearGradient id="bgPill" x1="0" y1="0" x2="1200" y2="310" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#0f1014"/>
       <stop offset="50%" stop-color="#141521"/>
       <stop offset="100%" stop-color="#0f1014"/>
     </linearGradient>
-    <linearGradient id="sCosmic" x1="0" y1="0" x2="1" y2="0.4">
-      <stop offset="0%" stop-color="#070a14"/>
-      <stop offset="50%" stop-color="#141436"/>
-      <stop offset="100%" stop-color="#1d1b4b"/>
+    <linearGradient id="sObsidian" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1b20"/>
+      <stop offset="100%" stop-color="#111115"/>
     </linearGradient>
-    <linearGradient id="sAurora" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#061821"/>
-      <stop offset="40%" stop-color="#0d4b4a"/>
-      <stop offset="72%" stop-color="#1e3a8a"/>
-      <stop offset="100%" stop-color="#4c1d95"/>
+    <linearGradient id="sLiquidGlass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="rgba(45,56,78,0.88)"/>
+      <stop offset="100%" stop-color="rgba(18,22,34,0.92)"/>
     </linearGradient>
-    <linearGradient id="sCyberpunk" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0c0618"/>
-      <stop offset="52%" stop-color="#2b0b38"/>
-      <stop offset="100%" stop-color="#0e2444"/>
-    </linearGradient>
-    <linearGradient id="sSakura" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#271224"/>
-      <stop offset="54%" stop-color="#59203f"/>
-      <stop offset="100%" stop-color="#9d3b66"/>
-    </linearGradient>
-    <linearGradient id="sGlass" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="rgba(255,255,255,0.22)"/>
-      <stop offset="100%" stop-color="rgba(148,163,184,0.14)"/>
-    </linearGradient>
-    <linearGradient id="sTerminal" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#071109"/>
-      <stop offset="100%" stop-color="#030804"/>
-    </linearGradient>
-    <linearGradient id="sEmber" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#160c0a"/>
-      <stop offset="52%" stop-color="#431407"/>
-      <stop offset="100%" stop-color="#9a3412"/>
-    </linearGradient>
-    <linearGradient id="sLavender" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1c1733"/>
-      <stop offset="55%" stop-color="#3730a3"/>
-      <stop offset="100%" stop-color="#6d28d9"/>
-    </linearGradient>
-    <linearGradient id="sDark" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1b1d24"/>
-      <stop offset="100%" stop-color="#111318"/>
-    </linearGradient>
-    <linearGradient id="sLight" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#eef2f7"/>
-    </linearGradient>
-    <linearGradient id="sSky" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0ea5e9"/>
-      <stop offset="55%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#0284c7"/>
-    </linearGradient>
-    <linearGradient id="sOcean" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#071929"/>
-      <stop offset="60%" stop-color="#0c3550"/>
-      <stop offset="100%" stop-color="#0f4c6e"/>
-    </linearGradient>
-    <linearGradient id="sSunset" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#2d142c"/>
-      <stop offset="52%" stop-color="#801336"/>
-      <stop offset="100%" stop-color="#c74b32"/>
-    </linearGradient>
-    <linearGradient id="sForest" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#091c16"/>
-      <stop offset="58%" stop-color="#11362a"/>
-      <stop offset="100%" stop-color="#184f3d"/>
-    </linearGradient>
-    <linearGradient id="sMinimal" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#20232a"/>
-      <stop offset="100%" stop-color="#181b20"/>
-    </linearGradient>
-    <linearGradient id="sTheme" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#1c1d22"/>
-      <stop offset="100%" stop-color="#252833"/>
+    <linearGradient id="sAdaptive" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#ebf0f6"/>
     </linearGradient>
     <clipPath id="clipPillCard">
-      <rect width="1200" height="330" rx="16"/>
+      <rect width="1200" height="310" rx="16"/>
     </clipPath>
   </defs>
 
   <g clip-path="url(#clipPillCard)">
-    <rect width="1200" height="330" fill="url(#bgPill)"/>
+    <rect width="1200" height="310" fill="url(#bgPill)"/>
 
     <!-- Heading -->
-    <text x="600" y="34" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600" letter-spacing="1.2">FLOATING DESKTOP PILL — 16 STYLES · 6 SHAPES · NOW PLAYING</text>
+    <text x="600" y="34" text-anchor="middle" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600" letter-spacing="1.2">FLOATING DESKTOP PILL — 3 UI DESIGNS · 6 SHAPES · NOW PLAYING</text>
 
     <!-- Main Hero Pill Preview -->
     <g transform="translate(190 56)">
-      <rect width="820" height="60" rx="30" fill="url(#sCosmic)" stroke="rgba(165,180,252,0.40)" stroke-width="1.3"/>
-      <circle cx="92" cy="18" r="1.4" fill="#818cf8" opacity="0.6"/>
-      <circle cx="290" cy="44" r="1.5" fill="#a78bfa" opacity="0.5"/>
-      <circle cx="520" cy="16" r="1.3" fill="#93c5fd" opacity="0.6"/>
-      <circle cx="720" cy="45" r="1.4" fill="#c4b5fd" opacity="0.5"/>
+      <rect width="820" height="60" rx="30" fill="url(#sObsidian)" stroke="rgba(255,255,255,0.16)" stroke-width="1.3"/>
+      <circle cx="42" cy="30" r="4.5" fill="#34d399"/>
 
       <!-- Clock -->
-      <text x="110" y="36" text-anchor="middle" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="19" font-weight="700">13:45</text>
-      <line x1="210" y1="16" x2="210" y2="44" stroke="rgba(255,255,255,0.16)"/>
+      <text x="116" y="36" text-anchor="middle" fill="#f4f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="19" font-weight="700">13:45</text>
+      <line x1="186" y1="16" x2="186" y2="44" stroke="rgba(255,255,255,0.14)"/>
 
       <!-- Now Playing mini readout -->
-      <circle cx="236" cy="30" r="11" fill="rgba(94,234,212,0.16)" stroke="rgba(94,234,212,0.4)"/>
-      <polygon points="233,25 233,35 241,30" fill="#5eead4"/>
-      <text x="256" y="27" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">Sunday Morning</text>
-      <text x="256" y="41" fill="#94a3b8" font-family="Segoe UI, Inter, sans-serif" font-size="10">Controls on hover</text>
-      <line x1="382" y1="16" x2="382" y2="44" stroke="rgba(255,255,255,0.16)"/>
+      <circle cx="216" cy="30" r="11" fill="rgba(52,211,153,0.16)" stroke="rgba(52,211,153,0.4)"/>
+      <polygon points="213,25 213,35 221,30" fill="#34d399"/>
+      <text x="236" y="27" fill="#f4f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">Sunday Morning</text>
+      <text x="236" y="41" fill="#a1a1aa" font-family="Segoe UI, Inter, sans-serif" font-size="10">Controls on hover (Windows)</text>
+      <line x1="398" y1="16" x2="398" y2="44" stroke="rgba(255,255,255,0.14)"/>
 
       <!-- Stats -->
-      <text x="404" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">CPU</text>
-      <text x="404" y="42" fill="#5eead4" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">18%</text>
+      <text x="424" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">CPU</text>
+      <text x="424" y="42" fill="#34d399" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">18%</text>
 
-      <text x="462" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">GPU</text>
-      <text x="462" y="42" fill="#c4b5fd" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">9%</text>
+      <text x="488" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">GPU</text>
+      <text x="488" y="42" fill="#a1a1aa" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">9%</text>
 
-      <text x="514" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">RAM</text>
-      <text x="514" y="42" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">42%</text>
+      <text x="546" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">RAM</text>
+      <text x="546" y="42" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="14.5" font-weight="700">42%</text>
 
-      <text x="572" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">NET</text>
-      <text x="572" y="42" fill="#60a5fa" font-family="Segoe UI, Inter, sans-serif" font-size="13.5" font-weight="700">↓1.2M  ↑240K</text>
+      <text x="610" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">NET</text>
+      <text x="610" y="42" fill="#7dd3fc" font-family="Segoe UI, Inter, sans-serif" font-size="13.5" font-weight="700">↓1.2M  ↑240K</text>
 
-      <line x1="686" y1="16" x2="686" y2="44" stroke="rgba(255,255,255,0.16)"/>
+      <line x1="726" y1="16" x2="726" y2="44" stroke="rgba(255,255,255,0.14)"/>
 
-      <text x="706" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">AI</text>
-      <text x="706" y="42" fill="#f9a8d4" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">42%</text>
-
-      <text x="758" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">DISK</text>
-      <text x="758" y="42" fill="#a5b4fc" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">51%</text>
+      <text x="748" y="26" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">DISK</text>
+      <text x="748" y="42" fill="#f4f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">51%</text>
     </g>
 
     <!-- Caption hints under pill -->
-    <text x="600" y="140" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">Horizontal or Vertical  ·  Drag anywhere &amp; lock position  ·  Hover for quick cards  ·  Double-click to open Luremo</text>
+    <text x="600" y="140" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">Horizontal or Vertical  ·  Drag anywhere &amp; lock position  ·  Top CPU &amp; RAM apps on hover  ·  Double-click to open Luremo</text>
 
-    <!-- Row 1 of 16 Styles -->
-    <g transform="translate(56 172)">
+    <!-- 3 Built-in UI Design Showcase Cards -->
+    <g transform="translate(80 172)">
+      <!-- Obsidian Instrument -->
       <g transform="translate(0 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sCosmic)" stroke="rgba(165,180,252,0.45)"/>
-        <circle cx="30" cy="22" r="5" fill="#5eead4"/>
-        <text x="44" y="26" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Cosmic</text>
+        <rect width="330" height="86" rx="16" fill="url(#sObsidian)" stroke="rgba(255,255,255,0.16)" stroke-width="1.2"/>
+        <circle cx="28" cy="30" r="6" fill="#34d399"/>
+        <text x="44" y="34" fill="#f4f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700">Obsidian Instrument</text>
+        <text x="24" y="56" fill="#a1a1aa" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">Matte charcoal precision, monochrome ink</text>
+        <text x="24" y="72" fill="#71717a" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">&amp; structured Bento hover cards</text>
       </g>
-      <g transform="translate(138 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sAurora)" stroke="rgba(94,234,212,0.48)"/>
-        <circle cx="32" cy="22" r="5" fill="#5eead4"/>
-        <text x="46" y="26" fill="#ecfeff" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Aurora</text>
-      </g>
-      <g transform="translate(276 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sCyberpunk)" stroke="rgba(244,114,182,0.55)"/>
-        <circle cx="22" cy="22" r="5" fill="#22d3ee"/>
-        <text x="35" y="26" fill="#fdf4ff" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">Cyberpunk</text>
-      </g>
-      <g transform="translate(414 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sSakura)" stroke="rgba(251,207,232,0.45)"/>
-        <circle cx="32" cy="22" r="5" fill="#fbcfe8"/>
-        <text x="46" y="26" fill="#fff1f2" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Sakura</text>
-      </g>
-      <g transform="translate(552 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sGlass)" stroke="rgba(255,255,255,0.42)"/>
-        <circle cx="34" cy="22" r="5" fill="#e0f2fe"/>
-        <text x="48" y="26" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Glass</text>
-      </g>
-      <g transform="translate(690 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sTerminal)" stroke="rgba(74,222,128,0.45)"/>
-        <circle cx="26" cy="22" r="5" fill="#4ade80"/>
-        <text x="40" y="26" fill="#bbf7d0" font-family="Segoe UI, Inter, sans-serif" font-size="11.8" font-weight="600">Terminal</text>
-      </g>
-      <g transform="translate(828 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sEmber)" stroke="rgba(251,146,60,0.48)"/>
-        <circle cx="32" cy="22" r="5" fill="#fb923c"/>
-        <text x="46" y="26" fill="#fff7ed" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Ember</text>
-      </g>
-      <g transform="translate(966 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sLavender)" stroke="rgba(216,180,254,0.45)"/>
-        <circle cx="26" cy="22" r="5" fill="#d8b4fe"/>
-        <text x="40" y="26" fill="#f5f3ff" font-family="Segoe UI, Inter, sans-serif" font-size="11.8" font-weight="600">Lavender</text>
-      </g>
-    </g>
 
-    <!-- Row 2 of 16 Styles -->
-    <g transform="translate(56 232)">
-      <g transform="translate(0 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sDark)" stroke="rgba(255,255,255,0.22)"/>
-        <circle cx="34" cy="22" r="5" fill="#38bdf8"/>
-        <text x="48" y="26" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Dark</text>
+      <!-- Liquid Glass -->
+      <g transform="translate(355 0)">
+        <rect width="330" height="86" rx="16" fill="url(#sLiquidGlass)" stroke="rgba(255,255,255,0.34)" stroke-width="1.2"/>
+        <circle cx="28" cy="30" r="6" fill="#7dd3fc"/>
+        <text x="44" y="34" fill="#ffffff" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700">Liquid Glass</text>
+        <text x="24" y="56" fill="#e2e8f0" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">Spatial translucent frost with specular</text>
+        <text x="24" y="72" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">rim lighting &amp; soft ambient glow</text>
       </g>
-      <g transform="translate(138 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sLight)" stroke="rgba(15,23,42,0.22)"/>
-        <circle cx="34" cy="22" r="5" fill="#2563eb"/>
-        <text x="48" y="26" fill="#0f172a" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Light</text>
-      </g>
-      <g transform="translate(276 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sSky)" stroke="rgba(255,255,255,0.42)"/>
-        <circle cx="36" cy="22" r="5" fill="#fef08a"/>
-        <text x="50" y="26" fill="#ffffff" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Sky</text>
-      </g>
-      <g transform="translate(414 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sOcean)" stroke="rgba(69,184,221,0.45)"/>
-        <circle cx="32" cy="22" r="5" fill="#67e8f9"/>
-        <text x="46" y="26" fill="#ecfeff" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Ocean</text>
-      </g>
-      <g transform="translate(552 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sSunset)" stroke="rgba(253,186,116,0.45)"/>
-        <circle cx="30" cy="22" r="5" fill="#fde047"/>
-        <text x="44" y="26" fill="#fff7ed" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Sunset</text>
-      </g>
-      <g transform="translate(690 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sForest)" stroke="rgba(99,198,155,0.45)"/>
-        <circle cx="32" cy="22" r="5" fill="#6ee7b7"/>
-        <text x="46" y="26" fill="#ecfdf5" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Forest</text>
-      </g>
-      <g transform="translate(828 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sMinimal)" stroke="rgba(226,232,240,0.28)"/>
-        <circle cx="28" cy="22" r="5" fill="#94a3b8"/>
-        <text x="42" y="26" fill="#e2e8f0" font-family="Segoe UI, Inter, sans-serif" font-size="11.8" font-weight="600">Minimal</text>
-      </g>
-      <g transform="translate(966 0)">
-        <rect width="124" height="44" rx="22" fill="url(#sTheme)" stroke="rgba(47,107,255,0.55)"/>
-        <circle cx="24" cy="22" r="5" fill="#2f6bff"/>
-        <text x="38" y="26" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="11.8" font-weight="600">App Theme</text>
+
+      <!-- Adaptive Minimal -->
+      <g transform="translate(710 0)">
+        <rect width="330" height="86" rx="16" fill="url(#sAdaptive)" stroke="rgba(15,23,42,0.18)" stroke-width="1.2"/>
+        <circle cx="28" cy="30" r="6" fill="#0d9488"/>
+        <text x="44" y="34" fill="#0f172a" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700">Adaptive Minimal</text>
+        <text x="24" y="56" fill="#475569" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">Calm theme-adaptive porcelain &amp; obsidian</text>
+        <text x="24" y="72" fill="#64748b" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">minimalism that blends right in</text>
       </g>
     </g>
 
     <!-- Bottom subtitle -->
-    <text x="600" y="304" text-anchor="middle" fill="#6b7280" font-family="Segoe UI, Inter, sans-serif" font-size="11">Shapes: Capsule · Rounded · Squircle · Sharp · Chamfer · Split Chips  |  7 Ambient Animations  |  9 Dock Presets</text>
+    <text x="600" y="286" text-anchor="middle" fill="#6b7280" font-family="Segoe UI, Inter, sans-serif" font-size="11">Shapes: Capsule · Rounded · Squircle · Sharp · Chamfer · Split Chips  |  7 Ambient Animations  |  9 Dock Presets</text>
 
-    <rect x="0.5" y="0.5" width="1199" height="329" rx="15.5" stroke="rgba(255,255,255,0.11)"/>
+    <rect x="0.5" y="0.5" width="1199" height="309" rx="15.5" stroke="rgba(255,255,255,0.11)"/>
   </g>
 </svg>

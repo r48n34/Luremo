@@ -18,10 +18,10 @@ const COMPARISON_GROUPS: {
   {
     title: 'AI & vibe-coding workflow',
     description:
-      'Luremo is built to work alongside coding agents. Launch your AI CLIs quickly and keep usage, quotas, and costs visible.',
+      'Luremo is built to work alongside coding agents. Launch your AI CLIs quickly, keep local snippets ready, and jump between terminals and notes.',
     rows: [
       {
-        feature: 'Cross-agent AI usage, quota & cost tracking',
+        feature: 'Clickable file:line terminal links & local command snippets',
         luremo: 'included',
         traditionalToolbox: 'not-bundled',
       },
@@ -48,12 +48,12 @@ const COMPARISON_GROUPS: {
         traditionalToolbox: 'included',
       },
       {
-        feature: 'Local Markdown notes with wikilinks & quick scratchpad',
+        feature: 'Local Markdown notes with wikilinks, live sync & PDF/TXT/DOCX export',
         luremo: 'included',
         traditionalToolbox: 'not-bundled',
       },
       {
-        feature: 'One-click private GitHub backup for notes with conflict prompts',
+        feature: 'Private GitHub backup with per-OS desktop prefs & commit restore',
         luremo: 'included',
         traditionalToolbox: 'not-bundled',
       },
@@ -100,12 +100,17 @@ const COMPARISON_GROUPS: {
         traditionalToolbox: 'not-bundled',
       },
       {
-        feature: 'Floating desktop pill with live CPU, GPU, AI usage & Now Playing',
+        feature: 'Per-process CPU, memory & GPU monitor with health checks',
         luremo: 'included',
         traditionalToolbox: 'not-bundled',
       },
       {
-        feature: '22 themes with custom backgrounds & ambient light',
+        feature: 'Floating desktop pill with live stats, top apps & Now Playing',
+        luremo: 'included',
+        traditionalToolbox: 'not-bundled',
+      },
+      {
+        feature: '36 themes with custom backgrounds & 14 ambient light effects',
         luremo: 'included',
         traditionalToolbox: 'not-bundled',
       },
@@ -144,9 +149,8 @@ export function FeatureComparison() {
         <p className="compare-lede">
           Traditional coding toolboxes grew up around editors, files, and extensions.{' '}
           <strong className="compare-lede-emphasis">Luremo is born for AI and vibe coding:</strong>{' '}
-          launch AI coding agents from quick terminals, track usage across them, and keep notes and
-          everyday tools in one calm, free workspace. Every Luremo feature below is included in the
-          free download.
+          launch AI coding agents from quick terminals, and keep notes and everyday tools in one
+          calm, free workspace. Every Luremo feature below is included in the free download.
         </p>
       </div>
 
@@ -225,8 +229,8 @@ export function FeatureComparison() {
           <div className="compare-promise-copy">
             <h3 className="compare-promise-title">Free means all of it.</h3>
             <p className="compare-promise-text">
-              No subscription. No paid upgrade for the notes vault, GitHub sync, AI usage tracking,
-              offline tools, or Desktop Pill.
+              No subscription. No paid upgrade for the notes vault, GitHub sync, offline tools,
+              screenshots, or Desktop Pill.
             </p>
           </div>
           <Link to="/download" className="text-link-action compare-promise-link">

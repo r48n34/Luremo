@@ -1,5 +1,6 @@
 import type { DocVisualId } from '~/components/DocsVisuals';
 import { FLAT_DOC_ENTRIES } from './docs-manifest';
+import { SITE } from './luremo';
 
 export type InlineSegment =
   | string
@@ -119,7 +120,7 @@ const DOC_PAGES: Record<string, DocPage> = {
               ],
               [
                 { strong: 'Customizable layout' },
-                ' — Switch among 22 built-in themes, add custom backgrounds, reorder the left Activity Ribbon, and hide anything you do not use.',
+                ' — Switch among 36 built-in themes, add custom backgrounds, reorder the left Activity Ribbon, and hide anything you do not use.',
               ],
             ],
           },
@@ -139,7 +140,7 @@ const DOC_PAGES: Record<string, DocPage> = {
                 [
                   'Edit, Split, and Preview views, ',
                   { code: '[[wikilinks]]' },
-                  ', floating detached note windows, and global ',
+                  ', live cross-window draft sync, tab restore, PDF/TXT/DOCX export, and global ',
                   { kbd: 'Ctrl+Shift+Space' },
                   ' Quick Scratchpad.',
                 ],
@@ -163,19 +164,25 @@ const DOC_PAGES: Record<string, DocPage> = {
               [
                 [{ strong: 'Desktop Pill' }],
                 [
-                  'Always-on-top floating bar showing clock, CPU, GPU, RAM, network speed, storage, uptime, and Now Playing in 16 styles and 6 shapes.',
+                  'Always-on-top floating bar showing clock, CPU, GPU, RAM, Top CPU & Memory apps, network speed, storage, uptime, and Now Playing in 3 refined UI designs and 6 shapes.',
                 ],
               ],
               [
-                [{ strong: '11 Offline Tools' }],
+                [{ strong: 'System Monitor' }],
                 [
-                  'File Converter, Image Editor, Image Optimizer & EXIF Scrubber, PDF Studio, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
+                  'Live CPU, GPU, memory, network, and storage overview with Top 5 apps or processes, health checks, and row inspection.',
+                ],
+              ],
+              [
+                [{ strong: '12 Offline Tools' }],
+                [
+                  'File Converter, Image Editor, Image Optimizer & EXIF Scrubber, GIF Studio, PDF Studio, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
                 ],
               ],
               [
                 [{ strong: 'Optional GitHub Sync' }],
                 [
-                  'Back up notes, bookmarks, and preferences directly to your own private GitHub repository using a Personal Access Token.',
+                  'Back up notes, bookmarks, settings, and per-OS desktop preferences directly to your own private GitHub repository using a Personal Access Token.',
                 ],
               ],
             ],
@@ -259,11 +266,13 @@ const DOC_PAGES: Record<string, DocPage> = {
     description:
       'Install Luremo on Windows or macOS from GitHub Releases, or build locally from source.',
     lead: [
-      'Luremo v0.1.0 supports ',
+      `Luremo v${SITE.version} supports `,
       { strong: 'Windows 10 / 11' },
-      ' and ',
+      ' (prebuilt installers) and ',
       { strong: 'macOS' },
-      '. You can install a prebuilt release from GitHub Releases or compile Luremo directly from source.',
+      ' (build from source; prebuilt ',
+      { code: '.dmg' },
+      ' installers coming soon).',
     ],
     introBlocks: [
       {
@@ -350,13 +359,11 @@ const DOC_PAGES: Record<string, DocPage> = {
           {
             type: 'paragraph',
             content: [
-              'Check ',
-              {
-                link: 'GitHub Releases',
-                to: 'https://github.com/r48n34/Luremo/releases',
-                external: true,
-              },
-              ' for available macOS builds, or build locally from source for Apple Silicon or Intel Macs.',
+              'Prebuilt macOS ',
+              { code: '.dmg' },
+              ' installers are coming soon. Today you can build Luremo natively from source on Apple Silicon or Intel Macs using the commands below (see ',
+              { link: 'Build from Source', to: '#build-from-source' },
+              ').',
             ],
           },
           {
@@ -378,6 +385,13 @@ const DOC_PAGES: Record<string, DocPage> = {
                 'macOS will ask for ',
                 { strong: 'Screen Recording' },
                 ' permission only when you use region screenshots or the eyedropper.',
+              ],
+              [
+                'Installed app launchers use native macOS app icon extraction (bundle ',
+                { code: '.icns' },
+                ' fallback via ',
+                { code: 'sips' },
+                ').',
               ],
             ],
           },
@@ -420,7 +434,7 @@ bun run tauri build`,
             title: 'Verify your local build',
             content: [
               'You can run frontend tests with ',
-              { code: 'bun test tests' },
+              { code: 'bun test' },
               ', frontend build with ',
               { code: 'bun run build' },
               ', and Rust backend tests with ',
@@ -896,7 +910,7 @@ bun run tauri build`,
             items: [
               [
                 { strong: 'Switch theme' },
-                ' — Pick from 22 built-in dark and light themes under ',
+                ' — Pick from 36 built-in dark and light themes under ',
                 { strong: 'Settings → Appearance & Editor' },
                 '.',
               ],
@@ -982,8 +996,26 @@ bun run tauri build`,
                 ' to search across every note in your vault.',
               ],
               [
-                { strong: 'Floating detached notes' },
-                ' — Drag any note tab outside the main window to pop it out into its own always-available window.',
+                { strong: 'Floating detached notes & live sync' },
+                ' — Drag any note tab outside the main window to pop it out into its own window. Edits, unsaved drafts, and saves stay synchronized in real time across the main window and detached note windows.',
+              ],
+              [
+                { strong: 'Restore open note tabs' },
+                ' — Luremo can reopen your last open note tabs on launch. Toggle this in ',
+                { strong: 'Settings → Workspace & OS' },
+                ' (the on/off preference syncs with GitHub; open tab paths stay local per vault).',
+              ],
+              [
+                { strong: 'Export notes (PDF, TXT, DOCX)' },
+                ' — Right-click any note in the vault tree and choose ',
+                { strong: 'Export' },
+                ': ',
+                { code: '.pdf' },
+                ' (cross-platform native WebView printing on Windows, macOS, Linux, and BSD), ',
+                { code: '.txt' },
+                ' (clean plain text), or ',
+                { code: '.docx' },
+                ' (pure-Rust Word document supporting headings, fenced code blocks, GFM tables, lists, and links/wikilinks).',
               ],
             ],
           },
@@ -1431,7 +1463,7 @@ bun run tauri build`,
     slug: 'desktop-pill',
     title: 'Desktop Pill',
     description:
-      'Configure the floating always-on-top bar with live stats, Now Playing, 16 styles, and 6 shapes.',
+      'Configure the floating bar with live stats, Top CPU & Memory apps, 3 UI designs, and 6 shapes.',
     lead: [
       'Enable ',
       { strong: 'Desktop Pill' },
@@ -1443,12 +1475,13 @@ bun run tauri build`,
       {
         type: 'visual',
         visualId: 'desktop-pill-controls',
-        caption: 'Desktop Pill metric layout, 6 shapes, 9 dock presets, and pointer controls.',
+        caption:
+          'Desktop Pill metric layout, 3 UI designs, 6 shapes, 9 dock presets, and pointer controls.',
         callouts: [
           {
             index: 1,
-            label: '6 Shapes',
-            detail: 'Capsule, Rounded, Squircle, Sharp, Chamfer, or Split Chips.',
+            label: '3 UI Designs & 6 Shapes',
+            detail: 'Obsidian Instrument, Liquid Glass, or Adaptive Minimal in 6 silhouettes.',
           },
           {
             index: 2,
@@ -1458,7 +1491,7 @@ bun run tauri build`,
           {
             index: 3,
             label: 'Interactions',
-            detail: 'Drag & lock position, hover for cards, double-click to open.',
+            detail: 'Drag & lock position, hover for Top CPU & RAM apps, double-click to open.',
           },
         ],
       },
@@ -1475,6 +1508,10 @@ bun run tauri build`,
               [
                 { strong: 'Live items' },
                 ' — Clock (12h/24h), CPU, GPU, RAM, Upload speed, Download speed, Storage, Uptime, and Now Playing media.',
+              ],
+              [
+                { strong: 'Status dot & load colors' },
+                ' — A subtle indicator dot and load-colored utilization readouts/mini bars highlight elevated CPU, GPU, or RAM load at a glance.',
               ],
               [
                 { strong: 'Order presets' },
@@ -1496,7 +1533,7 @@ bun run tauri build`,
       },
       {
         id: 'styles-and-shapes',
-        title: 'Styles, Shapes & Animations',
+        title: 'UI Designs, Shapes & Animations',
         level: 2,
         blocks: [
           {
@@ -1504,9 +1541,9 @@ bun run tauri build`,
             headers: ['Property', 'Options'],
             rows: [
               [
-                '16 Styles',
+                '3 UI Designs',
                 [
-                  'Cosmic, Aurora, Cyberpunk, Sakura, Frosted Glass, Terminal, Ember, Lavender, Dark Mode, Light Mode, Sky Mode, Ocean Mode, Sunset Mode, Forest Mode, Minimal Slate, App Theme',
+                  'Obsidian Instrument (matte charcoal, monochrome ink & Bento cards), Liquid Glass (spatial translucent frost with specular rim), Adaptive Minimal (theme-adaptive porcelain & obsidian)',
                 ],
               ],
               ['6 Shapes', ['Capsule, Rounded, Squircle, Sharp, Chamfer, Split Chips']],
@@ -1541,7 +1578,7 @@ bun run tauri build`,
                 'Pick the metrics to display (Clock, CPU, GPU, RAM, Network, Storage, Uptime, Now Playing) and choose an order preset.',
               ],
               [
-                'Select a style, shape, and dock preset — then drag anywhere and lock its position if you like.',
+                'Choose Obsidian Instrument, Liquid Glass, or Adaptive Minimal, select a shape and dock preset, then drag anywhere and lock its position if you like.',
               ],
             ],
           },
@@ -1549,12 +1586,18 @@ bun run tauri build`,
       },
       {
         id: 'hover-and-docking',
-        title: 'Hover Panel & Positioning',
+        title: 'Hover Panel, Sync & Positioning',
         level: 2,
         blocks: [
           {
             type: 'list',
             items: [
+              [
+                { strong: 'Top CPU & Memory apps' },
+                ' — Toggle ',
+                { strong: 'Top CPU & Memory apps' },
+                ' to view the busiest apps right inside the System Monitor hover card (with a monitor view menu and right-click options).',
+              ],
               [
                 { strong: 'Hover cards' },
                 ' — Hover the pill to browse System Monitor, Media controls, pinned Notes, Bookmarks, Terminals, Applications, Tools, and GitHub Sync status.',
@@ -1562,6 +1605,10 @@ bun run tauri build`,
               [
                 { strong: '9 Dock presets' },
                 ' — Top Left, Top Center, Top Right, Left Edge, Taskbar, Right Edge, Bottom Left, Bottom Center, and Bottom Right.',
+              ],
+              [
+                { strong: 'Per-OS GitHub Sync' },
+                ' — Desktop Pill design, metrics, and toggles sync separately for Windows, macOS, and Linux, while monitor-specific coordinates stay local to each machine.',
               ],
               [
                 { strong: 'Quick interactions' },
@@ -1574,11 +1621,125 @@ bun run tauri build`,
     ],
   },
 
+  'system-monitor': {
+    slug: 'system-monitor',
+    title: 'System Monitor',
+    description:
+      'Track CPU, GPU, memory, storage, and Top 5 apps or processes with health checks and inspection.',
+    lead: [
+      'Open ',
+      { strong: 'System Monitor' },
+      ' to check live CPU, GPU, memory, network speed, and disk capacity alongside the ',
+      { strong: 'Top 5 consumers' },
+      ' on your machine.',
+    ],
+    introBlocks: [
+      {
+        type: 'visual',
+        visualId: 'system-monitor-overview',
+        caption: 'Overview cards, Top 5 consumers table, View menu controls, and row inspector.',
+        callouts: [
+          {
+            index: 1,
+            label: 'Clickable Sector Cards',
+            detail: 'Click Memory, CPU, or GPU cards to focus the Top 5 table.',
+          },
+          {
+            index: 2,
+            label: 'Top 5 Apps or Processes',
+            detail: 'Group by Application or inspect individual PIDs.',
+          },
+          {
+            index: 3,
+            label: 'Row Inspector',
+            detail: 'Click any row to see PID, process count, CPU, GPU, RAM, and uptime.',
+          },
+        ],
+      },
+    ],
+    sections: [
+      {
+        id: 'overview-and-consumers',
+        title: 'Overview Cards & Top 5 Consumers',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            items: [
+              [
+                { strong: 'Live overview cards' },
+                ' — Sparkline cards for ',
+                { strong: 'CPU' },
+                ', ',
+                { strong: 'GPU' },
+                ', ',
+                { strong: 'Memory' },
+                ' (including swap when details are enabled), ',
+                { strong: 'Network ↓' },
+                ', and ',
+                { strong: 'Network ↑' },
+                '. Click Memory, CPU, or GPU to jump to its Top 5 list.',
+              ],
+              [
+                { strong: 'Group by Application or Process' },
+                ' — Switch between aggregated app usage (showing process counts like ',
+                { code: '×16' },
+                ') and individual OS processes.',
+              ],
+              [
+                { strong: 'Row Inspector' },
+                ' — Click any row (or right-click → Inspect details) to view PID, process count, memory, CPU, GPU, and uptime.',
+              ],
+              [
+                { strong: 'Per-process GPU telemetry' },
+                ' — Uses ',
+                { strong: 'Windows PDH' },
+                ' on Windows and ',
+                { strong: 'macOS IOAccelerator' },
+                ' (',
+                { code: 'ioreg' },
+                ') on macOS, showing clear status notes if telemetry is warming up or unavailable on your OS.',
+              ],
+            ],
+          },
+        ],
+      },
+      {
+        id: 'view-menu-and-checks',
+        title: 'View Menu, Health Checks & Storage',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            items: [
+              [
+                { strong: 'Detailed columns' },
+                ' — Toggle extra CPU, GPU, Memory, and Uptime columns alongside the primary metric.',
+              ],
+              [
+                { strong: 'Performance health checks' },
+                ' — Optional cards summarizing Memory, CPU, GPU, and Storage pressure levels (Normal, Elevated, High, Unavailable).',
+              ],
+              [
+                { strong: 'Storage & Status Bar toggles' },
+                ' — Show or hide disk usage cards, choose which metrics appear in the bottom Status Bar, and move the Status Bar readout left or right.',
+              ],
+              [
+                { strong: 'Pause & manual refresh' },
+                ' — Pause live polling anytime or trigger an instant snapshot refresh from the header toolbar.',
+              ],
+            ],
+          },
+        ],
+      },
+    ],
+  },
+
   'built-in-tools': {
     slug: 'built-in-tools',
     title: 'Built-in Offline Tools',
     description:
-      'Reference for all 11 pure-Rust offline utilities across Images, PDF, Audio, Everyday, and Developer.',
+      'Reference for all 12 pure-Rust offline utilities across Images, PDF, Audio, Everyday, and Developer.',
     lead: [
       'Open ',
       { strong: 'Tools' },
@@ -1588,7 +1749,7 @@ bun run tauri build`,
       {
         type: 'visual',
         visualId: 'tools-hub-map',
-        caption: 'All 11 built-in offline tools organized across 5 categories.',
+        caption: 'All 12 built-in offline tools organized across 5 categories.',
         callouts: [
           {
             index: 1,
@@ -1597,8 +1758,8 @@ bun run tauri build`,
           },
           {
             index: 2,
-            label: 'Quick Launch',
-            detail: 'Press Ctrl+K and type = to open any tool from the keyboard.',
+            label: 'Quick Utilities',
+            detail: 'Press Ctrl+K and type = to open Dev utilities & Clipboard History.',
           },
         ],
       },
@@ -1606,7 +1767,7 @@ bun run tauri build`,
     sections: [
       {
         id: 'tools-catalog',
-        title: 'At a Glance: All 11 Tools',
+        title: 'At a Glance: All 12 Tools',
         level: 2,
         blocks: [
           {
@@ -1615,7 +1776,7 @@ bun run tauri build`,
             rows: [
               [
                 [{ strong: 'Images' }],
-                'File Converter · Image Editor · Image Optimizer & EXIF Scrubber',
+                'File Converter · Image Editor · Image Optimizer & EXIF Scrubber · GIF Studio',
                 'PNG, JPEG, WebP, BMP, TIFF, GIF, ICO',
               ],
               [[{ strong: 'PDF' }], 'PDF Studio', 'Merge, split, organize, sign, lock, export'],
@@ -1644,7 +1805,7 @@ bun run tauri build`,
               { kbd: 'Ctrl+K' },
               ' and type ',
               { code: '=' },
-              ' to launch any tool directly.',
+              ' to jump straight to Dev utilities & Clipboard History.',
             ],
           },
         ],
@@ -1754,6 +1915,44 @@ bun run tauri build`,
               ['Add images you want to shrink or clean before sharing online.'],
               ['Set a quality slider or target KB limit, and toggle EXIF/GPS metadata removal.'],
               ['Compare before/after visually, then export the smaller optimized copies.'],
+            ],
+          },
+        ],
+      },
+      {
+        id: 'tool-gif-studio',
+        title: 'GIF Studio',
+        level: 3,
+        blocks: [
+          {
+            type: 'paragraph',
+            content: [
+              'Turn ',
+              { code: 'MP4' },
+              ', ',
+              { code: 'MOV' },
+              ', ',
+              { code: 'WebM' },
+              ', and ',
+              { code: 'MKV' },
+              ' videos, animated GIFs, or image sequences into compact, optimized GIFs locally with one-click presets, a size-vs-speed slider, delta optimization, and palette/dither controls.',
+            ],
+          },
+          {
+            type: 'list',
+            ordered: true,
+            items: [
+              [
+                'Drop a video clip, existing GIF, or sequence of images into ',
+                { strong: 'GIF Studio' },
+                '.',
+              ],
+              [
+                'Pick a preset or tune resolution, frame rate, speed, palette colors, and dithering.',
+              ],
+              [
+                'Export the optimized GIF directly to disk — processed completely offline in pure Rust.',
+              ],
             ],
           },
         ],
@@ -2037,11 +2236,11 @@ bun run tauri build`,
             content: [
               'Open ',
               { strong: 'Tools → Developer' },
-              ' (or press ',
+              ' for local API testing, text transforms, and private clipboard history (or press ',
               { kbd: 'Ctrl+K' },
               ' and type ',
               { code: '=' },
-              ') for local API testing, text transforms, and private clipboard history.',
+              ' for Dev utilities & Clipboard History).',
             ],
           },
         ],
@@ -2134,7 +2333,7 @@ bun run tauri build`,
           {
             index: 1,
             label: 'Settings Sections',
-            detail: 'Navigate Appearance, Toolbar, Left Menu, Pill, OS, and Sync.',
+            detail: 'Navigate Appearance, Left Menu, Pill, OS, Sync, and Updates.',
           },
           {
             index: 2,
@@ -2144,7 +2343,8 @@ bun run tauri build`,
           {
             index: 3,
             label: 'Local Only',
-            detail: 'Backgrounds, opacity, zoom, tray close behavior, and vault path.',
+            detail:
+              'Wallpaper image file, tray close behavior, startup, Explorer menu, and vault path.',
           },
         ],
       },
@@ -2162,7 +2362,7 @@ bun run tauri build`,
               [
                 'Theme',
                 [
-                  '22 built-in themes (14 Dark including Dark, Ocean, Nord, Dracula, Tokyo Night, Catppuccin Mocha, Gruvbox Dark; 8 Light including Light, Paper, Sakura, Arctic Sky)',
+                  '36 built-in themes (22 Dark including Dark, Ocean, Nord, Dracula, Tokyo Night, Catppuccin Mocha, Gruvbox Dark, Kanagawa, Everforest; 14 Light including Light, Paper, Sakura, Arctic Sky, Matcha Cream)',
                 ],
                 ['Syncs with GitHub'],
               ],
@@ -2170,7 +2370,22 @@ bun run tauri build`,
               [
                 'Font Size & Reading Style',
                 ['Font size, family, line spacing, reading width'],
-                ['Syncs with GitHub'],
+                ['Syncs per OS'],
+              ],
+              [
+                'Border Radius',
+                [
+                  '4 presets: ',
+                  { strong: 'Sharp' },
+                  ', ',
+                  { strong: 'Subtle' },
+                  ', ',
+                  { strong: 'Default' },
+                  ', ',
+                  { strong: 'Rounded' },
+                  ' (coordinates native Windows corner rounding & drops to 0 px when maximized)',
+                ],
+                ['Syncs per OS'],
               ],
               [
                 'Custom Background',
@@ -2180,16 +2395,16 @@ bun run tauri build`,
                   ', blur ',
                   { code: '0–24 px' },
                 ],
-                ['Local only'],
+                ['Settings sync per OS; image file local'],
               ],
               [
                 'Ambient Light Animations',
                 [
-                  '6 effects: Aurora Drift, Ambient Orbs, Prism Beams, Starlight, Silk Mesh, Soft Halo',
+                  '14 effects including Aurora Drift, Ambient Orbs, Prism Beams, Starlight, Silk Mesh, Soft Halo, Horizon Glow, Nebula Swirl, and more',
                 ],
-                ['Local only'],
+                ['Syncs per OS'],
               ],
-              ['Window Opacity', [{ code: '45%–100%' }, ' translucency'], ['Local only']],
+              ['Window Opacity', [{ code: '45%–100%' }, ' translucency'], ['Syncs per OS']],
               [
                 'Interface Zoom',
                 [
@@ -2202,7 +2417,7 @@ bun run tauri build`,
                   { kbd: 'Ctrl+0' },
                   ')',
                 ],
-                ['Local only'],
+                ['Syncs per OS'],
               ],
             ],
           },
@@ -2210,7 +2425,7 @@ bun run tauri build`,
       },
       {
         id: 'left-menu-toolbar',
-        title: 'Left Menu & Top Toolbar',
+        title: 'Left Menu & Status Bar',
         level: 2,
         blocks: [
           {
@@ -2238,14 +2453,20 @@ bun run tauri build`,
           {
             type: 'paragraph',
             content: [
-              'All items in ',
+              'Most items in ',
               { strong: 'Settings → Workspace & OS' },
-              ' stay strictly on this device:',
+              ' stay strictly on this device (only the ',
+              { strong: 'Restore Open Note Tabs' },
+              ' on/off toggle syncs with GitHub):',
             ],
           },
           {
             type: 'list',
             items: [
+              [
+                { strong: 'Restore Open Note Tabs' },
+                ' — Reopen the note tabs you left open on next launch (on/off setting syncs with GitHub; open tab paths stay local per vault).',
+              ],
               [
                 { strong: 'Notes Vault Path' },
                 ' — Change or open the local folder holding your Markdown notes.',
@@ -2302,7 +2523,7 @@ bun run tauri build`,
             content: [
               'Use ',
               { strong: 'Settings → Desktop Pill' },
-              ' to toggle visibility, reorder metrics, pick styles/shapes/animations, and snap to 9 dock presets. See the full ',
+              ' to toggle visibility, reorder metrics, pick UI designs/shapes/animations, enable Top CPU & Memory apps, and snap to 9 dock presets. Desktop Pill preferences sync per OS (Windows, macOS, Linux), while monitor-specific coordinates stay local. See the full ',
               { link: 'Desktop Pill guide', to: '/docs/desktop-pill' },
               '.',
             ],
@@ -2507,12 +2728,37 @@ bun run tauri build`,
                 'Bookmarks (titles, URLs, groups, notes, pins)',
                 'Hidden items & empty folders (e.g. .obsidian)',
               ],
-              ['Theme, editor mode, and font size', 'Local vault path & terminal directory roots'],
-              ['Automatic sync settings', 'Desktop Pill, window opacity, backdrop & zoom'],
+              [
+                'Theme, editor mode, font size & restore note tabs toggle',
+                'Local vault path, open tab lists & terminal directory roots',
+              ],
+              [
+                'Desktop preferences (per OS: Pill, opacity, backdrop settings, border radius, typography, zoom)',
+                'Custom wallpaper image file & monitor-specific pill coordinates',
+              ],
+              ['Automatic sync settings', 'GitHub sign-in token & OAuth client ID'],
               [
                 'Terminal profiles (layouts, shells, commands, env)',
-                'GitHub sign-in token & OAuth client ID',
+                'Terminal snippets & Clipboard History',
               ],
+            ],
+          },
+          {
+            type: 'callout',
+            tone: 'info',
+            title: 'Per-OS desktop profiles & commit restore',
+            content: [
+              'Desktop preferences are stored separately per OS at ',
+              { code: 'settings/desktop-preferences.windows.json' },
+              ', ',
+              { code: 'settings/desktop-preferences.macos.json' },
+              ', and ',
+              { code: 'settings/desktop-preferences.linux.json' },
+              ' so each operating system keeps its own setup. Under ',
+              { strong: 'Branch History' },
+              ', you can selectively restore ',
+              { strong: 'Desktop Preferences' },
+              ' for your current OS alongside Appearance, Workspace, and Sync Options while keeping local vault paths and pill coordinates untouched.',
             ],
           },
           {
@@ -2700,7 +2946,7 @@ bun run tauri build`,
             type: 'list',
             items: [
               [
-                'All 11 built-in tools run natively in Rust on your machine with zero hidden file uploads.',
+                'All 12 built-in tools run natively in Rust on your machine with zero hidden file uploads.',
               ],
               [
                 'Image optimization includes lossless EXIF/GPS metadata scrubbing before you share photos.',
@@ -2755,6 +3001,28 @@ bun run tauri build`,
                 external: true,
               },
               '.',
+            ],
+          },
+        ],
+      },
+      {
+        id: 'website-privacy',
+        title: 'Documentation Website Privacy',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            items: [
+              [
+                'This website uses no analytics scripts, advertising trackers, or tracking cookies.',
+              ],
+              [
+                'Typography loads ',
+                { code: 'Geist' },
+                ' and ',
+                { code: 'JetBrains Mono' },
+                ' from Google Fonts (your browser requests those font files directly from Google).',
+              ],
             ],
           },
         ],

@@ -1,5 +1,7 @@
 # Luremo 0.1.0 beta readiness
 
+> **Historical snapshot:** Review of the desktop app at `12223c5`. For current `0.1.0` status and changes, see [CHANGELOG.md](./CHANGELOG.md).
+
 Review of the desktop app at `12223c5` with the fixes in this working tree. The website is outside this review. No release was published.
 
 | Platform | Verdict | What remains before inviting testers |
@@ -47,6 +49,6 @@ One 60-second browser idle sample recorded 262 ms of main-thread work. JavaScrip
 
 1. Run the platform checks above with one instance running. The test instance could not claim Ctrl+Shift+Space while the existing desktop app was open. Verify the shortcut with a single installed instance.
 2. With a dedicated test account and private repository, check sign-in, upload, a conflicting edit, offline retry and restart. Live credentials and cloud changes were excluded from the local tests.
-3. Check the [release workflow](.github/workflows/release.yml) before publishing. It sets `prerelease: false`. If the beta should be marked as a GitHub prerelease, change that setting for the beta or mark the draft as a prerelease before publishing.
+3. Check the [release workflow](.github/workflows/release.yml) before publishing. It now derives `prerelease` dynamically from the version string via `scripts/check-version.mjs` (and creates drafts by default on tag pushes). Verify the draft release flags and assets before publishing.
 
 To repeat the focused browser checks, build with `bun run build`, then run `node scripts/benchmark.cjs dist 6 notes,detached,long,tools,save,selection,template,offline`. The script needs Playwright Core and its Chromium browser. Set `PLAYWRIGHT_CORE` to the local package path if installed outside this project.

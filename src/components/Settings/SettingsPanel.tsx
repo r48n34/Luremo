@@ -1351,7 +1351,7 @@ export function SettingsPanel({
                   <div>
                     <h3 className="aui-card-title">Shape, Style & Visuals</h3>
                     <p className="aui-card-desc">
-                      Combine silhouettes, color palettes, borders, opacity, and micro-indicators.
+                      Combine silhouettes, color palettes, borders, and micro-indicators.
                     </p>
                   </div>
                 </div>
@@ -1613,7 +1613,7 @@ export function SettingsPanel({
               <div className="aui-card">
                 <div className="aui-card-header">
                   <div>
-                    <h3 className="aui-card-title">Hover Panel Carousel (POC)</h3>
+                    <h3 className="aui-card-title">Hover Panel Cards</h3>
                     <p className="aui-card-desc">
                       Choose which left-panel features appear when you hover the desktop pill.
                       Scroll your mouse wheel, click arrows, or tap dots to switch pages.
@@ -2130,6 +2130,22 @@ export function SettingsPanel({
                               ? 'Active in Windows classic menu ("Show more options"). No admin rights needed.'
                               : "Add right-click support on folders and folder backgrounds to open them in Luremo Code Editor."}
                         </div>
+                        {!ctxMenuStatus.modernRegistered &&
+                          !ctxMenuStatus.modernPackageAvailable &&
+                          ctxMenuMsg && (
+                            <div
+                              className="settings-row-desc"
+                              style={{
+                                color:
+                                  ctxMenuMsg.kind === "error"
+                                    ? "var(--aui-danger, #f87171)"
+                                    : "var(--aui-success, #4ade80)",
+                                marginTop: 6,
+                              }}
+                            >
+                              {ctxMenuMsg.text}
+                            </div>
+                          )}
                       </div>
                       <button
                         type="button"
@@ -2149,49 +2165,46 @@ export function SettingsPanel({
                       />
                     </div>
 
-                    <div className="settings-row">
-                      <div className="settings-row-info">
-                        <div className="settings-row-title">Windows 11 Top-Level Menu</div>
-                        <div className="settings-row-desc">
-                          {ctxMenuStatus.modernRegistered
-                            ? "Registered via sparse MSIX package (Open in Luremo appears next to Open in Terminal and VS Code)."
-                            : ctxMenuStatus.modernPackageAvailable
-                              ? "Package files detected next to Luremo. Register to show Open in Luremo directly on the top-level menu."
-                              : "To appear directly on the top-level menu, run scripts/install-context-menu.ps1 once (self-signed dev cert trust requires a one-time prompt)."}
-                        </div>
-                        {ctxMenuMsg && (
-                          <div
-                            className="settings-row-desc"
-                            style={{
-                              color:
-                                ctxMenuMsg.kind === "error"
-                                  ? "var(--aui-danger, #f87171)"
-                                  : "var(--aui-success, #4ade80)",
-                              marginTop: 6,
-                            }}
-                          >
-                            {ctxMenuMsg.text}
+                    {(ctxMenuStatus.modernRegistered || ctxMenuStatus.modernPackageAvailable) && (
+                      <div className="settings-row">
+                        <div className="settings-row-info">
+                          <div className="settings-row-title">Windows 11 Top-Level Menu</div>
+                          <div className="settings-row-desc">
+                            {ctxMenuStatus.modernRegistered
+                              ? "Registered via sparse MSIX package (Open in Luremo appears next to Open in Terminal and VS Code)."
+                              : "Package files detected next to Luremo. Register to show Open in Luremo directly on the top-level menu."}
                           </div>
-                        )}
+                          {ctxMenuMsg && (
+                            <div
+                              className="settings-row-desc"
+                              style={{
+                                color:
+                                  ctxMenuMsg.kind === "error"
+                                    ? "var(--aui-danger, #f87171)"
+                                    : "var(--aui-success, #4ade80)",
+                                marginTop: 6,
+                              }}
+                            >
+                              {ctxMenuMsg.text}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className={`aui-btn aui-btn-sm ${ctxMenuStatus.modernRegistered ? "" : "aui-btn-primary"}`}
+                          disabled={ctxMenuBusy}
+                          onClick={() =>
+                            void handleToggleModernContextMenu(!ctxMenuStatus.modernRegistered)
+                          }
+                        >
+                          {ctxMenuBusy
+                            ? "Working…"
+                            : ctxMenuStatus.modernRegistered
+                              ? "Remove"
+                              : "Enable"}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        className={`aui-btn aui-btn-sm ${ctxMenuStatus.modernRegistered ? "" : "aui-btn-primary"}`}
-                        disabled={
-                          ctxMenuBusy ||
-                          (!ctxMenuStatus.modernRegistered && !ctxMenuStatus.modernPackageAvailable)
-                        }
-                        onClick={() =>
-                          void handleToggleModernContextMenu(!ctxMenuStatus.modernRegistered)
-                        }
-                      >
-                        {ctxMenuBusy
-                          ? "Working…"
-                          : ctxMenuStatus.modernRegistered
-                            ? "Remove"
-                            : "Enable"}
-                      </button>
-                    </div>
+                    )}
                   </>
                 )}
               </div>

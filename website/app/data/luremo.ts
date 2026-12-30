@@ -2,10 +2,51 @@ export const SITE = {
   name: 'Luremo',
   version: '0.1.0',
   tagline: 'Your calm, fast desktop workspace',
+  url: (import.meta.env.VITE_SITE_URL || 'https://luremo.vercel.app').replace(/\/$/, ''),
   githubUrl: 'https://github.com/r48n34/Luremo',
   releasesUrl: 'https://github.com/r48n34/Luremo/releases',
   issuesUrl: 'https://github.com/r48n34/Luremo/issues',
+  licenseUrl: 'https://github.com/r48n34/Luremo/blob/main/LICENSE',
+  changelogUrl: 'https://github.com/r48n34/Luremo/blob/main/CHANGELOG.md',
+  securityUrl: 'https://github.com/r48n34/Luremo/blob/main/SECURITY.md',
 } as const;
+
+export function buildPageMeta({
+  title,
+  description,
+  path,
+  noIndex = false,
+}: {
+  title: string;
+  description: string;
+  path: string;
+  noIndex?: boolean;
+}) {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const canonicalUrl = `${SITE.url}${normalizedPath === '/' ? '' : normalizedPath}`;
+  const ogImageUrl = `${SITE.url}/og-image.png`;
+  const meta = [
+    { title },
+    { name: 'description', content: description },
+    { property: 'og:site_name', content: SITE.name },
+    { property: 'og:type', content: 'website' },
+    { property: 'og:title', content: title },
+    { property: 'og:description', content: description },
+    { property: 'og:url', content: canonicalUrl },
+    { property: 'og:image', content: ogImageUrl },
+    { property: 'og:image:width', content: '1200' },
+    { property: 'og:image:height', content: '630' },
+    { name: 'twitter:card', content: 'summary_large_image' },
+    { name: 'twitter:title', content: title },
+    { name: 'twitter:description', content: description },
+    { name: 'twitter:image', content: ogImageUrl },
+    { tagName: 'link', rel: 'canonical', href: canonicalUrl },
+  ];
+  if (noIndex) {
+    meta.push({ name: 'robots', content: 'noindex' });
+  }
+  return meta;
+}
 
 export type BuiltInTool = {
   id: string;
@@ -43,6 +84,15 @@ export const BUILT_IN_TOOLS: BuiltInTool[] = [
     details:
       'TinyPNG-style palette quantization with oxipng, target file-size binary search, a before/after comparison slider, and lossless EXIF/GPS metadata removal right on your machine.',
     formats: 'PNG, JPEG, WebP, EXIF',
+  },
+  {
+    id: 'gif-studio',
+    name: 'GIF Studio',
+    category: 'Images',
+    summary: 'Turn videos, animated GIFs, and image sequences into optimized GIFs.',
+    details:
+      'Convert MP4, MOV, WebM, and MKV videos, existing GIFs, or image sequences into compact GIFs locally with one-click presets, a size-vs-speed slider, delta optimization, and palette/dither controls.',
+    formats: 'MP4, MOV, WebM, MKV, PNG, JPEG, WebP → GIF',
   },
   {
     id: 'pdf-studio',
@@ -121,6 +171,7 @@ export const BUILT_IN_TOOLS: BuiltInTool[] = [
 export type PillStyleOption = {
   id: string;
   label: string;
+  description: string;
   bg: string;
   border: string;
   text: string;
@@ -136,162 +187,62 @@ export type PillStyleOption = {
 
 export const PILL_STYLES: PillStyleOption[] = [
   {
-    id: 'cosmic',
-    label: 'Cosmic',
-    bg: 'linear-gradient(105deg, #070a14 0%, #141436 50%, #1d1b4b 100%)',
-    border: 'rgba(165, 180, 252, 0.36)',
-    text: '#f8fafc',
-    muted: 'rgba(226, 232, 240, 0.72)',
-    accent: '#5eead4',
-    cpu: '#5eead4',
-    gpu: '#c4b5fd',
+    id: 'obsidian',
+    label: 'Obsidian Instrument',
+    description: 'Matte charcoal precision, monochrome ink & Bento cards',
+    bg: 'linear-gradient(180deg, #1b1b20 0%, #111115 100%)',
+    border: 'rgba(255, 255, 255, 0.14)',
+    text: '#f4f4f6',
+    muted: 'rgba(228, 228, 231, 0.68)',
+    accent: '#34d399',
+    cpu: '#34d399',
+    gpu: '#a1a1aa',
     ram: '#fbbf24',
-    net: '#60a5fa',
-    divider: 'rgba(255, 255, 255, 0.14)',
+    net: '#7dd3fc',
+    divider: 'rgba(255, 255, 255, 0.12)',
     meterTrack: 'rgba(255, 255, 255, 0.14)',
   },
   {
-    id: 'aurora',
-    label: 'Aurora',
-    bg: 'linear-gradient(120deg, #061821 0%, #0d4b4a 38%, #1e3a8a 72%, #4c1d95 100%)',
-    border: 'rgba(94, 234, 212, 0.44)',
-    text: '#ecfeff',
-    muted: 'rgba(207, 250, 254, 0.78)',
-    accent: '#5eead4',
-    cpu: '#5eead4',
+    id: 'liquid-glass',
+    label: 'Liquid Glass',
+    description: 'Spatial translucent frost with specular rim lighting',
+    bg: 'linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, transparent 50%), linear-gradient(150deg, rgba(28, 34, 48, 0.78) 0%, rgba(18, 22, 34, 0.82) 100%)',
+    border: 'rgba(255, 255, 255, 0.34)',
+    text: '#ffffff',
+    muted: 'rgba(226, 232, 240, 0.78)',
+    accent: '#7dd3fc',
+    cpu: '#34d399',
     gpu: '#c4b5fd',
     ram: '#fde047',
     net: '#7dd3fc',
-    divider: 'rgba(255, 255, 255, 0.18)',
-    meterTrack: 'rgba(255, 255, 255, 0.16)',
-  },
-  {
-    id: 'cyberpunk',
-    label: 'Cyberpunk',
-    bg: 'linear-gradient(125deg, #0c0618 0%, #2b0b38 52%, #0e2444 100%)',
-    border: 'rgba(244, 114, 182, 0.52)',
-    text: '#fdf4ff',
-    muted: 'rgba(245, 208, 254, 0.75)',
-    accent: '#22d3ee',
-    cpu: '#22d3ee',
-    gpu: '#f472b6',
-    ram: '#fde047',
-    net: '#60a5fa',
-    divider: 'rgba(244, 114, 182, 0.24)',
-    meterTrack: 'rgba(255, 255, 255, 0.16)',
-  },
-  {
-    id: 'sakura',
-    label: 'Sakura',
-    bg: 'linear-gradient(120deg, #271224 0%, #59203f 54%, #9d3b66 100%)',
-    border: 'rgba(251, 207, 232, 0.42)',
-    text: '#fff1f2',
-    muted: 'rgba(254, 205, 211, 0.8)',
-    accent: '#fbcfe8',
-    cpu: '#fbcfe8',
-    gpu: '#f9a8d4',
-    ram: '#fde68a',
-    net: '#bae6fd',
-    divider: 'rgba(255, 255, 255, 0.18)',
-    meterTrack: 'rgba(255, 255, 255, 0.16)',
-  },
-  {
-    id: 'glass',
-    label: 'Frosted Glass',
-    bg: 'linear-gradient(135deg, rgba(255, 255, 255, 0.2) 0%, rgba(148, 163, 184, 0.12) 100%)',
-    border: 'rgba(255, 255, 255, 0.34)',
-    text: '#f8fafc',
-    muted: 'rgba(226, 232, 240, 0.8)',
-    accent: '#e0f2fe',
-    cpu: '#7dd3fc',
-    gpu: '#c4b5fd',
-    ram: '#fde047',
-    net: '#93c5fd',
     divider: 'rgba(255, 255, 255, 0.2)',
     meterTrack: 'rgba(255, 255, 255, 0.18)',
   },
   {
-    id: 'terminal',
-    label: 'Terminal',
-    bg: 'linear-gradient(180deg, #071109 0%, #030804 100%)',
-    border: 'rgba(74, 222, 128, 0.42)',
-    text: '#bbf7d0',
-    muted: 'rgba(134, 239, 172, 0.72)',
-    accent: '#4ade80',
-    cpu: '#4ade80',
-    gpu: '#86efac',
-    ram: '#bef264',
-    net: '#5eead4',
-    divider: 'rgba(74, 222, 128, 0.22)',
-    meterTrack: 'rgba(74, 222, 128, 0.16)',
-  },
-  {
-    id: 'ember',
-    label: 'Ember',
-    bg: 'linear-gradient(120deg, #160c0a 0%, #431407 52%, #9a3412 100%)',
-    border: 'rgba(251, 146, 60, 0.44)',
-    text: '#fff7ed',
-    muted: 'rgba(254, 215, 170, 0.8)',
-    accent: '#fb923c',
-    cpu: '#fde047',
-    gpu: '#fb923c',
-    ram: '#fca5a5',
-    net: '#fdba74',
-    divider: 'rgba(255, 255, 255, 0.16)',
-    meterTrack: 'rgba(255, 255, 255, 0.16)',
-  },
-  {
-    id: 'ocean',
-    label: 'Ocean',
-    bg: 'linear-gradient(125deg, #071929 0%, #0c3550 60%, #0f4c6e 100%)',
-    border: 'rgba(69, 184, 221, 0.4)',
-    text: '#ecfeff',
-    muted: 'rgba(186, 230, 253, 0.8)',
-    accent: '#67e8f9',
-    cpu: '#67e8f9',
-    gpu: '#7dd3fc',
-    ram: '#fcd34d',
-    net: '#38bdf8',
-    divider: 'rgba(255, 255, 255, 0.16)',
-    meterTrack: 'rgba(255, 255, 255, 0.16)',
-  },
-  {
-    id: 'light',
-    label: 'Light Mode',
-    bg: 'linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(235, 241, 248, 0.98) 100%)',
+    id: 'adaptive-minimal',
+    label: 'Adaptive Minimal',
+    description: 'Calm theme-adaptive porcelain & obsidian minimalism',
+    bg: 'linear-gradient(135deg, rgba(248, 250, 252, 0.96) 0%, rgba(235, 240, 246, 0.96) 100%)',
     border: 'rgba(15, 23, 42, 0.16)',
     text: '#0f172a',
     muted: '#475569',
-    accent: '#2563eb',
+    accent: '#0d9488',
     cpu: '#0d9488',
-    gpu: '#7c3aed',
+    gpu: '#6366f1',
     ram: '#d97706',
     net: '#2563eb',
     divider: 'rgba(15, 23, 42, 0.12)',
     meterTrack: 'rgba(15, 23, 42, 0.12)',
   },
-  {
-    id: 'minimal',
-    label: 'Minimal Slate',
-    bg: 'linear-gradient(180deg, #20232a 0%, #181b20 100%)',
-    border: 'rgba(226, 232, 240, 0.24)',
-    text: '#e2e8f0',
-    muted: '#94a3b8',
-    accent: '#60a5fa',
-    cpu: '#93c5fd',
-    gpu: '#cbd5e1',
-    ram: '#fde68a',
-    net: '#7dd3fc',
-    divider: 'rgba(255, 255, 255, 0.12)',
-    meterTrack: 'rgba(255, 255, 255, 0.12)',
-  },
 ];
 
-export type PillShapeId = 'capsule' | 'squircle' | 'chamfer' | 'split';
+export type PillShapeId = 'capsule' | 'rounded' | 'squircle' | 'sharp' | 'chamfer' | 'split';
 
 export const PILL_SHAPES: { id: PillShapeId; label: string }[] = [
   { id: 'capsule', label: 'Capsule' },
+  { id: 'rounded', label: 'Rounded' },
   { id: 'squircle', label: 'Squircle' },
+  { id: 'sharp', label: 'Sharp' },
   { id: 'chamfer', label: 'Chamfer' },
   { id: 'split', label: 'Split Chips' },
 ];
@@ -342,10 +293,11 @@ export const PLATFORM_SPECS = [
     id: 'windows',
     label: 'Windows',
     headline: 'Windows 10 and Windows 11',
-    note: 'Installers are published through GitHub Releases. Includes optional launch at login, system tray background mode, and Explorer right-click menu integration.',
+    note: 'Installers are published through GitHub Releases. Includes optional launch at login, system tray background mode, and classic Explorer right-click menu integration.',
     requirements: [
       'Windows 10 (64-bit) or Windows 11',
       'WebView2 Runtime (preinstalled on Windows 11)',
+      'v0.1.0 installers are currently unsigned — SmartScreen may prompt once on first install (More info → Run anyway)',
       'Credentials stored securely in Windows Credential Manager',
       'Offline support for notes, screenshots, PDF, image, and audio tools',
     ],
@@ -355,15 +307,15 @@ export const PLATFORM_SPECS = [
   {
     id: 'macos',
     label: 'macOS',
-    headline: 'macOS desktop support',
-    note: 'Check GitHub Releases for current macOS builds, or build locally from source with Rust and Bun.',
+    headline: 'macOS desktop support (source build)',
+    note: 'Prebuilt macOS .dmg installers are coming soon. Today you can build Luremo natively on Apple Silicon or Intel Macs from source with Rust and Bun.',
     requirements: [
       'macOS with Apple Silicon or Intel (build from source for your architecture)',
       'Use Cmd in place of Ctrl for global and window shortcuts',
       'Credentials stored securely in macOS Keychain',
       'Screen recording permission required only for region screenshots',
     ],
-    ctaLabel: 'View macOS releases on GitHub',
+    ctaLabel: 'Build on macOS from source',
     buildHint: 'Run bun run tauri build on macOS to produce a native app bundle.',
   },
 ] as const;

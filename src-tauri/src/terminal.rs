@@ -264,9 +264,21 @@ fn shell_command(
     }
     let mut cmd = CommandBuilder::new(match pane.shell.as_str() {
         "powershell" => "powershell.exe",
-        "pwsh" => "pwsh.exe",
+        "pwsh" => {
+            if cfg!(windows) {
+                "pwsh.exe"
+            } else {
+                "pwsh"
+            }
+        }
         "cmd" => "cmd.exe",
-        "bash" => "/bin/bash",
+        "bash" => {
+            if cfg!(windows) {
+                "bash.exe"
+            } else {
+                "/bin/bash"
+            }
+        }
         "zsh" => "/bin/zsh",
         _ => return Err("Unsupported shell".into()),
     });

@@ -258,6 +258,9 @@ pub struct GifVideoSessionStartRequest {
     pub overwrite: bool,
 }
 
+const MAX_ACTIVE_VIDEO_SESSIONS: usize = 4;
+const MAX_VIDEO_SESSION_BYTES: usize = 512 * 1024 * 1024;
+
 struct ActiveVideoSession {
     source_name: String,
     width: u32,
@@ -267,6 +270,7 @@ struct ActiveVideoSession {
     overwrite: bool,
     cancel_flag: Arc<AtomicBool>,
     frames: Vec<RawFrame>,
+    total_bytes: usize,
 }
 
 #[derive(Default)]
@@ -1859,6 +1863,12 @@ pub fn gif_video_session_start(
     if sessions.contains_key(&request.session_id) {
         return Err("A video GIF session with this ID already exists.".to_string());
     }
+    if sessions.len() >= MAX_ACTIVE_VIDEO_SESSIONS {
+        return Err(
+            "Too many active video GIF sessions. Finish or cancel an existing session first."
+                .to_string(),
+        );
+    }
     sessions.insert(
         request.session_id.clone(),
         ActiveVideoSession {
@@ -1870,6 +1880,7 @@ pub fn gif_video_session_start(
             overwrite: request.overwrite,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             frames: Vec::new(),
+            total_bytes: 0,
         },
     );
     Ok(request.session_id)
@@ -1923,6 +1934,9 @@ pub fn gif_video_session_push_frame(
     }
     let fw = if width > 0 { width } else { session.width };
     let fh = if height > 0 { height } else { session.height };
+    if fw == 0 || fh == 0 || fw > MAX_GIF_DIMENSION || fh > MAX_GIF_DIMENSION {
+        return Err("Invalid frame dimensions.".to_string());
+    }
     let expected = (fw as usize)
         .checked_mul(fh as usize)
         .and_then(|n| n.checked_mul(4))
@@ -1934,8 +1948,16 @@ pub fn gif_video_session_push_frame(
             expected
         ));
     }
+    let next_bytes = session.total_bytes.saturating_add(raw_bytes.len());
+    if next_bytes > MAX_VIDEO_SESSION_BYTES {
+        return Err(
+            "Video GIF session memory limit (512 MiB) reached. Lower the resolution, FPS, or clip duration."
+                .to_string(),
+        );
+    }
     let rgba = RgbaImage::from_raw(fw, fh, raw_bytes)
         .ok_or_else(|| "Failed to build frame image buffer.".to_string())?;
+    session.total_bytes = next_bytes;
     session.frames.push(RawFrame { rgba, delay_ms });
     Ok(session.frames.len())
 }

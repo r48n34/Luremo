@@ -11,17 +11,15 @@ import { CtaWireframe, HeroAtmosphere } from '~/components/Artwork';
 import { GitHubMark } from '~/components/BrandMark';
 import { FeatureComparison } from '~/components/FeatureComparison';
 import { HeroWorkspacePreview } from '~/components/HeroWorkspacePreview';
-import { SITE } from '~/data/luremo';
+import { buildPageMeta } from '~/data/luremo';
 
 export function meta() {
-  return [
-    { title: 'Luremo | Your calm, fast desktop workspace' },
-    {
-      name: 'description',
-      content:
-        'Obsidian-like markdown notes synced to private GitHub, multi-pane quick terminals, a built-in code editor, region screenshots, 11 offline tools, and floating system pills in one lightweight desktop app.',
-    },
-  ];
+  return buildPageMeta({
+    title: 'Luremo | Your calm, fast desktop workspace',
+    description:
+      'Obsidian-like markdown notes synced to private GitHub, multi-pane quick terminals, a built-in code editor, region screenshots, 12 offline tools, and floating system pills in one lightweight desktop app.',
+    path: '/',
+  });
 }
 
 const CORE_HIGHLIGHTS = [
@@ -49,9 +47,9 @@ const CORE_HIGHLIGHTS = [
   {
     id: 'extras',
     label: 'Extras',
-    title: '11 offline built-in tools',
+    title: '12 offline built-in tools',
     description:
-      'Beyond the core workspace, Luremo packs PDF Studio, File Converter, Image Editor, Image Optimizer & EXIF Scrubber, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
+      'Beyond the core workspace, Luremo packs PDF Studio, File Converter, Image Editor, Image Optimizer & EXIF Scrubber, GIF Studio, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
   },
 ] as const;
 
@@ -73,7 +71,7 @@ export default function HomePage() {
           </h1>
           <p className="hero-subtitle">
             Obsidian-like notes synced with GitHub, quick terminals, a built-in code editor,
-            screenshots, 11 offline tools, and floating system pills.
+            screenshots, 12 offline tools, and floating system pills.
           </p>
           <div className="hero-actions">
             <Link to="/download" className="btn-primary">
@@ -105,8 +103,9 @@ export default function HomePage() {
             <div className="bento-copy">
               <h2 className="bento-heading">Obsidian-like notes with GitHub</h2>
               <p className="bento-text">
-                Plain local markdown files with wikilinks, Edit/Split/Preview views, floating note
-                tabs, a global Quick Scratchpad, and private GitHub backup with conflict safety.
+                Plain local markdown files with wikilinks, Edit/Split/Preview views, live draft sync
+                across floating windows, tab restore, PDF/TXT/DOCX export, a global Quick
+                Scratchpad, and private GitHub backup.
               </p>
             </div>
           </article>
@@ -142,8 +141,8 @@ export default function HomePage() {
             <div className="asymmetric-caption">
               <h3 className="asymmetric-title">Floating system pills</h3>
               <p className="asymmetric-desc">
-                Dock live CPU, GPU, memory, network speed, clock, and Now Playing anywhere on screen
-                in 16 styles, 6 shapes, and 7 ambient animations.
+                Dock live CPU, GPU, memory, top apps, network speed, clock, and Now Playing anywhere
+                on screen in 3 refined UI designs, 6 shapes, and 7 ambient animations.
               </p>
             </div>
           </article>
@@ -156,8 +155,8 @@ export default function HomePage() {
             <div className="asymmetric-caption">
               <h3 className="asymmetric-title">Private GitHub sync</h3>
               <p className="asymmetric-desc">
-                Back up and sync your markdown vault, bookmarks, and preferences directly to your
-                own private GitHub repository with conflict prompts.
+                Back up and sync your markdown vault, bookmarks, and per-OS desktop preferences to
+                your own private GitHub repository with conflict prompts and commit restore.
               </p>
             </div>
           </article>
@@ -174,7 +173,7 @@ export default function HomePage() {
             </p>
             <div className="staircase-links">
               <Link to="/tools" className="text-link-action">
-                See all 11 built-in tools &amp; shortcuts
+                See all 12 built-in tools &amp; shortcuts
               </Link>
               <Link to="/docs/basic-settings" className="text-link-action">
                 Explore setup &amp; settings guide
@@ -229,15 +228,10 @@ export default function HomePage() {
               <Wrench size={20} aria-hidden="true" />
               <span>Extras</span>
             </button>
-            <a
-              href={SITE.githubUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="stair-tile stair-tile-wide"
-            >
+            <Link to="/docs/github-sync" className="stair-tile stair-tile-wide">
               <GitHubMark size={20} />
               <span>GitHub Sync</span>
-            </a>
+            </Link>
           </fieldset>
         </div>
       </section>
@@ -248,8 +242,8 @@ export default function HomePage() {
           <div className="cta-copy">
             <h2 className="section-heading">Write, build, and capture locally</h2>
             <p className="cta-desc">
-              Download Luremo for Windows or macOS, follow the quickstart guide, or explore the
-              source on GitHub.
+              Download Luremo for Windows, build on macOS from source, follow the quickstart guide,
+              or explore the source on GitHub.
             </p>
             <div className="hero-actions" style={{ marginTop: '0.25rem' }}>
               <Link to="/download" className="btn-primary">

@@ -47,7 +47,7 @@
     <text x="510" y="112" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">Simple, automatic, safe</text>
     <text x="462" y="144" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ Connect with a personal access token</text>
     <text x="462" y="162" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ Asks you before overwriting changes</text>
-    <text x="462" y="180" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ Password kept in your OS keychain</text>
+    <text x="462" y="180" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="12">✓ Token kept in your OS keychain</text>
 
     <!-- Node 3: Private GitHub -->
     <rect x="874" y="66" width="262" height="118" rx="14" fill="#16171c" stroke="rgba(255,255,255,0.10)"/>
@@ -56,7 +56,7 @@
     <path d="M909 98 V95 A4 4 0 0 1 917 95 V98" stroke="#4ade80" stroke-width="1.6" fill="none"/>
     <text x="942" y="101" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="15" font-weight="700">Your Private Repo</text>
     <text x="942" y="119" fill="#8e8e98" font-family="Segoe UI, Inter, sans-serif" font-size="12">Stored on your own GitHub</text>
-    <text x="896" y="150" fill="#c4c4cc" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">• One-click private repo setup</text>
+    <text x="896" y="150" fill="#c4c4cc" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">• Per-OS prefs &amp; commit history</text>
     <text x="896" y="168" fill="#c4c4cc" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">• Keep Windows &amp; Mac in sync</text>
 
     <rect x="0.5" y="0.5" width="1199" height="223" rx="15.5" stroke="rgba(255,255,255,0.11)"/>

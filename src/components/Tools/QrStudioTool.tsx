@@ -326,8 +326,12 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
   const handleCopyPng = async () => {
     if (!result) return;
     try {
-      const res = await fetch(result.pngDataUrl);
-      const blob = await res.blob();
+      const binary = atob(result.pngBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const blob = new Blob([bytes], { type: "image/png" });
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       onNotify("success", "QR image copied to clipboard.");
     } catch {

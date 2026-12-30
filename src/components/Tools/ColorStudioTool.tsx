@@ -179,8 +179,11 @@ export function ColorStudioTool({
             ctx.strokeRect(mid - 1, mid - 1, cell + 2, cell + 2);
           }
         })
-        .catch(() => {
-          if (active) setLoupeActive(false);
+        .catch((err) => {
+          if (active) {
+            setLoupeActive(false);
+            onNotify("error", String(err));
+          }
         })
         .finally(() => {
           inFlight = false;
@@ -206,7 +209,7 @@ export function ColorStudioTool({
       window.clearInterval(id);
       window.removeEventListener("keydown", onKey);
     };
-  }, [commitColor, copyValue, loupeActive]);
+  }, [commitColor, copyValue, loupeActive, onNotify]);
 
   const extractFromPath = useCallback(
     async (path: string) => {

@@ -1013,6 +1013,7 @@ pub fn clear_app_icon_cache(window: tauri::WebviewWindow) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn rejects_non_app_and_relative_paths() {
@@ -1072,19 +1073,27 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn extracts_vscode_and_7zip_exe_icons_as_valid_png() {
-        let candidates = [
-            r"C:\Users\devre\AppData\Local\Programs\Microsoft VS Code\Code.exe",
-            r"C:\Program Files\Microsoft VS Code\Code.exe",
-            r"C:\Program Files\7-Zip\7zFM.exe",
+        let mut candidates: Vec<PathBuf> = vec![
+            PathBuf::from(r"C:\Program Files\Microsoft VS Code\Code.exe"),
+            PathBuf::from(r"C:\Program Files\7-Zip\7zFM.exe"),
+            PathBuf::from(r"C:\Windows\System32\notepad.exe"),
         ];
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            candidates.insert(
+                0,
+                PathBuf::from(local_app_data)
+                    .join("Programs")
+                    .join("Microsoft VS Code")
+                    .join("Code.exe"),
+            );
+        }
 
         let mut extracted_count = 0usize;
-        for raw in candidates {
-            let target = Path::new(raw);
+        for target in candidates {
             if !target.is_file() {
                 continue;
             }
-            let (rgba, w, h) = extract_rgba(target).expect("icon rgba");
+            let (rgba, w, h) = extract_rgba(&target).expect("icon rgba");
             let mut opaque = 0usize;
             let mut unique_rgb = HashSet::new();
             for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
@@ -1093,7 +1102,7 @@ mod tests {
                     unique_rgb.insert((r, g, b));
                 }
             }
-            let url = extract_icon_data_url(target).expect("icon data url");
+            let url = extract_icon_data_url(&target).expect("icon data url");
             assert!(url.starts_with("data:image/png;base64,"));
             let bytes = BASE64_STANDARD
                 .decode(&url["data:image/png;base64,".len()..])
@@ -1104,8 +1113,8 @@ mod tests {
             assert!(info.width > 0 && info.width <= ICON_SIZE);
             assert!(info.height > 0 && info.height <= ICON_SIZE);
             assert_eq!(info.color_type, png::ColorType::Rgba);
-            assert!(opaque > 0, "Expected non-empty alpha for {raw}");
-            assert!(unique_rgb.len() >= 2, "Expected multi-color icon for {raw}");
+            assert!(opaque > 0, "Expected non-empty alpha for {}", target.display());
+            assert!(unique_rgb.len() >= 2, "Expected multi-color icon for {}", target.display());
             println!(
                 "OK: {} -> {}x{} ({} bytes, opaque={}/{}, colors={})",
                 target.file_name().unwrap_or_default().to_string_lossy(),

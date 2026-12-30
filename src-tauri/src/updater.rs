@@ -236,14 +236,16 @@ pub async fn check_app_update(window: WebviewWindow) -> Result<UpdateCheckResult
     if let Ok(resp) = client.get(LATEST_MANIFEST_URL).send().await {
         if resp.status().is_success() {
             if let Ok(manifest) = resp.json::<LatestManifest>().await {
-                return build_check_result(
+                if let Ok(res) = build_check_result(
                     &current,
                     &manifest.version,
                     manifest.notes,
                     manifest.pub_date,
                     manifest.url.as_deref(),
                     "manifest",
-                );
+                ) {
+                    return Ok(res);
+                }
             }
         }
     }

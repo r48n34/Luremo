@@ -18,7 +18,7 @@ import { PILL_SHAPES, PILL_STYLES, type PillShapeId } from '~/data/luremo';
 
 export function NotesBentoVisual() {
   return (
-    <div className="visual-notes-scene" aria-label="Luremo Notes Vault and Quick Scratchpad">
+    <div className="visual-notes-scene">
       <div className="mini-app-frame mini-notes-frame">
         <div className="mini-tab-row">
           <span className="mini-tab is-active">
@@ -66,7 +66,9 @@ export function NotesBentoVisual() {
           </span>
           <kbd className="luremo-kbd">Ctrl+Shift+Space</kbd>
         </div>
-        <p className="mini-scratch-text">Always-on-top draft ready to save into your vault.</p>
+        <p className="mini-scratch-text">
+          Live draft sync across windows · Export PDF, TXT, or DOCX.
+        </p>
       </div>
     </div>
   );
@@ -74,7 +76,7 @@ export function NotesBentoVisual() {
 
 export function DevWorkspaceBentoVisual() {
   return (
-    <div className="visual-dev-scene" aria-label="Luremo Code Editor and integrated terminal">
+    <div className="visual-dev-scene">
       <div className="mini-app-frame mini-code-frame">
         <div className="mini-tab-row">
           <span className="mini-tab is-active">src/App.tsx</span>
@@ -142,7 +144,7 @@ export function DesktopPillShowcase() {
   return (
     <div className="pill-showcase-stage">
       <div className="pill-showcase-controls">
-        <Menu shadow="md" width={186} position="bottom-start" offset={6} withinPortal>
+        <Menu shadow="md" width={248} position="bottom-start" offset={6} withinPortal>
           <Menu.Target>
             <UnstyledButton type="button" className="pill-control-btn">
               <SlidersHorizontal size={13} aria-hidden="true" />
@@ -157,7 +159,10 @@ export function DesktopPillShowcase() {
                 onClick={() => setSelectedPillId(opt.id)}
                 className={`pill-menu-item${opt.id === selectedPillId ? ' is-selected' : ''}`}
               >
-                {opt.label}
+                <span className="pill-menu-option">
+                  <span>{opt.label}</span>
+                  <span className="pill-menu-option-desc">{opt.description}</span>
+                </span>
               </Menu.Item>
             ))}
           </Menu.Dropdown>
@@ -202,6 +207,23 @@ export function DesktopPillShowcase() {
           </span>
         </div>
         <div className="pill-hover-divider" style={{ backgroundColor: style.divider }} />
+        <div className="pill-hover-top-apps">
+          <div className="pill-hover-top-row">
+            <span className="pill-hover-top-label">
+              <span style={{ color: style.cpu }}>CPU</span>
+              <span>Chrome</span>
+            </span>
+            <span style={{ color: style.muted }}>18.4%</span>
+          </div>
+          <div className="pill-hover-top-row">
+            <span className="pill-hover-top-label">
+              <span style={{ color: style.ram }}>RAM</span>
+              <span>Code</span>
+            </span>
+            <span style={{ color: style.muted }}>2.6 GiB</span>
+          </div>
+        </div>
+        <div className="pill-hover-divider" style={{ backgroundColor: style.divider }} />
         <div className="pill-hover-pins">
           <span className="pill-pin-chip" style={{ borderColor: style.divider }}>
             <FileText size={10} aria-hidden="true" />
@@ -226,8 +248,14 @@ export function DesktopPillShowcase() {
                 color: style.text,
               }
         }
-        aria-label={`Desktop Pill preview in ${style.label} style and ${selectedShape} shape`}
       >
+        {selectedShape !== 'split' && (
+          <span
+            className="rp-status-dot"
+            style={{ backgroundColor: style.accent }}
+            aria-hidden="true"
+          />
+        )}
         <span
           className="rp-segment rp-clock-seg"
           style={
@@ -336,7 +364,7 @@ export function DesktopPillShowcase() {
 
       {/* Subtle simulated Windows taskbar edge */}
       <div className="pill-taskbar-edge" aria-hidden="true">
-        <span>16 styles · 6 shapes · 7 animations · 9 dock presets</span>
+        <span>3 UI designs · 6 shapes · 7 animations · Top CPU &amp; RAM apps</span>
       </div>
     </div>
   );
@@ -344,7 +372,7 @@ export function DesktopPillShowcase() {
 
 export function GitHubSyncVisual() {
   return (
-    <div className="sync-visual-stage" aria-label="Private GitHub Sync flow preview">
+    <div className="sync-visual-stage">
       <div className="sync-visual-card">
         <div className="sync-vis-top">
           <span className="sync-repo-badge">
@@ -388,7 +416,7 @@ export function GitHubSyncVisual() {
         <div className="sync-vis-badges">
           <span className="sync-vis-chip">
             <ShieldCheck size={12} aria-hidden="true" />
-            <span>Ask on conflict</span>
+            <span>Per-OS desktop prefs</span>
           </span>
           <span className="sync-vis-chip">
             <Lock size={12} aria-hidden="true" />

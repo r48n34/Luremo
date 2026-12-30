@@ -92,35 +92,32 @@ async fn render_html_to_pdf(
     html: &str,
     output_path: &Path,
 ) -> Result<(), String> {
+    use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
     use tauri::webview::PageLoadEvent;
     use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-    let temp_html_path = std::env::temp_dir().join(format!(
-        "luremo-note-pdf-{}.html",
-        uuid::Uuid::new_v4().simple()
-    ));
-    fs::write(&temp_html_path, html)
+    let mut temp_file = tempfile::Builder::new()
+        .prefix("luremo-note-pdf-")
+        .suffix(".html")
+        .tempfile()
         .map_err(|e| format!("Failed to prepare temporary HTML for PDF export: {e}"))?;
+    temp_file
+        .write_all(html.as_bytes())
+        .and_then(|()| temp_file.flush())
+        .map_err(|e| format!("Failed to prepare temporary HTML for PDF export: {e}"))?;
+    let temp_path = temp_file.into_temp_path();
 
-    struct TempFileGuard(PathBuf);
-    impl Drop for TempFileGuard {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
-    let _temp_guard = TempFileGuard(temp_html_path.clone());
-
-    let file_url = Url::from_file_path(&temp_html_path)
+    let file_url = Url::from_file_path(&temp_path)
         .map_err(|_| "Failed to construct file URL for PDF export.".to_string())?;
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let tx: PdfResultSlot = Arc::new(Mutex::new(Some(tx)));
     let started = Arc::new(AtomicBool::new(false));
     let out_path_buf = output_path.to_path_buf();
-    let label = format!("note-pdf-export-{}", uuid::Uuid::new_v4().simple());
+    let label = format!("pdf-export-{}", uuid::Uuid::new_v4().simple());
 
     let tx_load = Arc::clone(&tx);
     let started_load = Arc::clone(&started);

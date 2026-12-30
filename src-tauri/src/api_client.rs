@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tauri::{State, WebviewWindow};
 
 const MAX_RESPONSE_PREVIEW_BYTES: usize = 5 * 1024 * 1024;
+const MAX_MULTIPART_FILE_BYTES: u64 = 50 * 1024 * 1024;
 const WORKSPACE_FILE_NAME: &str = "api_client.json";
 const MAX_HISTORY_ITEMS: usize = 50;
 
@@ -264,15 +265,68 @@ fn secret_entry(env_id: &str, var_id: &str) -> Result<keyring::Entry, String> {
         return Err("Invalid environment or variable identifier.".to_string());
     }
     #[cfg(not(test))]
-    let service = "dev-rbox";
+    let service = "luremo";
     #[cfg(test)]
-    let service = &format!("dev-rbox-apiclient-test-{}", std::process::id());
+    let service = &format!("luremo-apiclient-test-{}", std::process::id());
     keyring::Entry::new(service, &format!("apiclient_{env_id}_{var_id}"))
         .map_err(|_| "Credential store unavailable.".to_string())
 }
 
 fn workspace_path(state: &AppState) -> PathBuf {
     state.storage.app_data_dir().join(WORKSPACE_FILE_NAME)
+}
+
+fn is_template_only(val: &str) -> bool {
+    let mut trimmed = val.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("bearer ") {
+        trimmed = trimmed[7..].trim();
+    } else if lower.starts_with("basic ") {
+        trimmed = trimmed[6..].trim();
+    }
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed.starts_with("{{")
+        && trimmed.ends_with("}}")
+        && trimmed.len() > 4
+        && trimmed[2..trimmed.len() - 2]
+            .find("}}")
+            .is_none()
+        && !trimmed[2..trimmed.len() - 2].contains("{{")
+}
+
+fn is_sensitive_header_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "authorization"
+            | "proxy-authorization"
+            | "x-api-key"
+            | "api-key"
+            | "cookie"
+            | "set-cookie"
+            | "x-auth-token"
+    )
+}
+
+fn sanitize_saved_request(req: &mut ApiSavedRequest) {
+    if !is_template_only(&req.auth.token) {
+        req.auth.token.clear();
+    }
+    if !is_template_only(&req.auth.password) {
+        req.auth.password.clear();
+    }
+    if !is_template_only(&req.auth.key_value) {
+        req.auth.key_value.clear();
+    }
+    for header in &mut req.headers {
+        if is_sensitive_header_name(&header.key) && !is_template_only(&header.value) {
+            header.value.clear();
+        }
+    }
 }
 
 fn strip_secret_values(mut ws: ApiWorkspace) -> ApiWorkspace {
@@ -282,6 +336,14 @@ fn strip_secret_values(mut ws: ApiWorkspace) -> ApiWorkspace {
                 var.value.clear();
             }
         }
+    }
+    for col in &mut ws.collections {
+        for req in &mut col.requests {
+            sanitize_saved_request(req);
+        }
+    }
+    for entry in &mut ws.history {
+        sanitize_saved_request(&mut entry.request);
     }
     if ws.history.len() > MAX_HISTORY_ITEMS {
         ws.history.truncate(MAX_HISTORY_ITEMS);
@@ -401,23 +463,30 @@ pub(crate) fn interpolate_template(input: &str, vars: &HashMap<String, String>) 
     out
 }
 
-fn build_env_map(env_id: Option<&str>, vars: &[ApiKeyValue]) -> HashMap<String, String> {
-    let mut map = HashMap::new();
+fn build_env_maps(
+    env_id: Option<&str>,
+    vars: &[ApiKeyValue],
+) -> (HashMap<String, String>, HashMap<String, String>) {
+    let mut real = HashMap::new();
+    let mut masked = HashMap::new();
     for v in vars {
         if !v.enabled || v.key.trim().is_empty() {
             continue;
         }
-        let val = if v.secret {
-            env_id
+        let key = v.key.trim().to_string();
+        if v.secret {
+            let val = env_id
                 .and_then(|eid| secret_entry(eid, &v.id).ok())
                 .and_then(|e| e.get_password().ok())
-                .unwrap_or_default()
+                .unwrap_or_default();
+            masked.insert(key.clone(), "***".to_string());
+            real.insert(key, val);
         } else {
-            v.value.clone()
-        };
-        map.insert(v.key.trim().to_string(), val);
+            masked.insert(key.clone(), v.value.clone());
+            real.insert(key, v.value.clone());
+        }
     }
-    map
+    (real, masked)
 }
 
 #[tauri::command]
@@ -433,16 +502,17 @@ pub async fn api_client_send(
     let handle = tokio::spawn(async move {
         let env_vars = request.env_variables.clone();
         let env_id = request.env_id.clone();
-        let vars = tauri::async_runtime::spawn_blocking(move || {
-            build_env_map(env_id.as_deref(), &env_vars)
+        let (vars, masked_vars) = tauri::async_runtime::spawn_blocking(move || {
+            build_env_maps(env_id.as_deref(), &env_vars)
         })
         .await
         .map_err(|_| "Failed loading environment variables.".to_string())?;
 
         let r = request.request;
         let raw_url = interpolate_template(r.url.trim(), &vars);
+        let masked_raw_url = interpolate_template(r.url.trim(), &masked_vars);
         let parsed_url =
-            reqwest::Url::parse(&raw_url).map_err(|e| format!("Invalid URL \"{raw_url}\": {e}"))?;
+            reqwest::Url::parse(&raw_url).map_err(|e| format!("Invalid URL \"{masked_raw_url}\": {e}"))?;
         if !matches!(parsed_url.scheme(), "http" | "https") {
             return Err("Only http:// and https:// URLs are supported.".to_string());
         }
@@ -453,13 +523,19 @@ pub async fn api_client_send(
         let timeout = Duration::from_millis(r.timeout_ms.clamp(1_000, 120_000));
 
         let mut url = parsed_url;
+        let mut masked_url = reqwest::Url::parse(&masked_raw_url).unwrap_or_else(|_| url.clone());
         {
             let mut pairs = url.query_pairs_mut();
+            let mut masked_pairs = masked_url.query_pairs_mut();
             for p in &r.params {
                 if p.enabled && !p.key.trim().is_empty() {
                     pairs.append_pair(
                         &interpolate_template(p.key.trim(), &vars),
                         &interpolate_template(&p.value, &vars),
+                    );
+                    masked_pairs.append_pair(
+                        &interpolate_template(p.key.trim(), &masked_vars),
+                        &interpolate_template(&p.value, &masked_vars),
                     );
                 }
             }
@@ -471,9 +547,13 @@ pub async fn api_client_send(
                     &interpolate_template(r.auth.key_name.trim(), &vars),
                     &interpolate_template(&r.auth.key_value, &vars),
                 );
+                masked_pairs.append_pair(
+                    &interpolate_template(r.auth.key_name.trim(), &masked_vars),
+                    "***",
+                );
             }
         }
-        let resolved_url = url.to_string();
+        let resolved_url = masked_url.to_string();
 
         let mut headers = HeaderMap::new();
         for h in &r.headers {
@@ -566,6 +646,14 @@ pub async fn api_client_send(
                         let file_path = PathBuf::from(raw_p);
                         if !file_path.is_absolute() || !file_path.is_file() {
                             return Err(format!("Multipart file not found: {raw_p}"));
+                        }
+                        let file_size = fs::metadata(&file_path)
+                            .map_err(|e| format!("Could not inspect upload file {raw_p}: {e}"))?
+                            .len();
+                        if file_size > MAX_MULTIPART_FILE_BYTES {
+                            return Err(format!(
+                                "Multipart file exceeds the 50 MiB upload limit: {raw_p}"
+                            ));
                         }
                         let file_name = file_path
                             .file_name()
@@ -815,5 +903,116 @@ mod tests {
         assert!(truncated);
         assert_eq!(buf.len(), MAX_RESPONSE_PREVIEW_BYTES);
         server.await.unwrap();
+    }
+
+    #[test]
+    fn strip_secret_values_clears_raw_auth_headers_and_history_secrets() {
+        let make_req = || ApiSavedRequest {
+            id: "r1".into(),
+            name: "Test".into(),
+            method: "GET".into(),
+            url: "https://example.com".into(),
+            params: vec![],
+            headers: vec![
+                ApiKeyValue {
+                    id: "h1".into(),
+                    key: "Authorization".into(),
+                    value: "Bearer super-secret".into(),
+                    enabled: true,
+                    secret: false,
+                },
+                ApiKeyValue {
+                    id: "h2".into(),
+                    key: "X-API-Key".into(),
+                    value: "{{API_KEY}}".into(),
+                    enabled: true,
+                    secret: false,
+                },
+                ApiKeyValue {
+                    id: "h3".into(),
+                    key: "Content-Type".into(),
+                    value: "application/json".into(),
+                    enabled: true,
+                    secret: false,
+                },
+            ],
+            auth: ApiAuthConfig {
+                kind: "bearer".into(),
+                token: "raw-bearer-token".into(),
+                username: "alice".into(),
+                password: "raw-password".into(),
+                key_name: "X-API-Key".into(),
+                key_value: "raw-key".into(),
+                add_to: "header".into(),
+            },
+            body: ApiBodyConfig::default(),
+            timeout_ms: 30_000,
+            follow_redirects: true,
+        };
+
+        let mut placeholder_req = make_req();
+        placeholder_req.auth.token = "{{API_TOKEN}}".into();
+        placeholder_req.auth.password = "{{API_PASS}}".into();
+        placeholder_req.auth.key_value = "{{API_KEY}}".into();
+        placeholder_req.headers[0].value = "Bearer {{API_TOKEN}}".into();
+
+        let ws = ApiWorkspace {
+            collections: vec![ApiCollection {
+                id: "c1".into(),
+                name: "Col".into(),
+                requests: vec![make_req(), placeholder_req],
+            }],
+            environments: vec![ApiEnvironment {
+                id: "e1".into(),
+                name: "Prod".into(),
+                variables: vec![ApiKeyValue {
+                    id: "v1".into(),
+                    key: "API_TOKEN".into(),
+                    value: "do-not-save".into(),
+                    enabled: true,
+                    secret: true,
+                }],
+            }],
+            active_env_id: Some("e1".into()),
+            history: vec![ApiHistoryEntry {
+                id: "hist1".into(),
+                timestamp: 1,
+                status: Some(200),
+                duration_ms: Some(12),
+                request: make_req(),
+            }],
+        };
+
+        let cleaned = strip_secret_values(ws);
+        assert_eq!(cleaned.environments[0].variables[0].value, "");
+
+        let raw = &cleaned.collections[0].requests[0];
+        assert_eq!(raw.auth.token, "");
+        assert_eq!(raw.auth.password, "");
+        assert_eq!(raw.auth.key_value, "");
+        assert_eq!(raw.headers[0].value, "");
+        assert_eq!(raw.headers[1].value, "{{API_KEY}}");
+        assert_eq!(raw.headers[2].value, "application/json");
+
+        let templated = &cleaned.collections[0].requests[1];
+        assert_eq!(templated.auth.token, "{{API_TOKEN}}");
+        assert_eq!(templated.auth.password, "{{API_PASS}}");
+        assert_eq!(templated.auth.key_value, "{{API_KEY}}");
+        assert_eq!(templated.headers[0].value, "Bearer {{API_TOKEN}}");
+
+        let hist = &cleaned.history[0].request;
+        assert_eq!(hist.auth.token, "");
+        assert_eq!(hist.auth.password, "");
+        assert_eq!(hist.auth.key_value, "");
+        assert_eq!(hist.headers[0].value, "");
+    }
+
+    #[test]
+    fn interpolate_template_masks_secret_env_vars_for_display() {
+        let mut masked = HashMap::new();
+        masked.insert("HOST".to_string(), "api.example.com".to_string());
+        masked.insert("TOKEN".to_string(), "***".to_string());
+        let url = interpolate_template("https://{{HOST}}/v1/items?token={{TOKEN}}", &masked);
+        assert_eq!(url, "https://api.example.com/v1/items?token=***");
     }
 }

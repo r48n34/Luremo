@@ -36,3 +36,32 @@ test("stable tags stay stable and mismatched tags cannot emit release metadata",
   expect(verify("0.2.0+test-build")).toEqual(stable);
   expect(verify("0.2.0", "v0.2.0-beta.1")).toEqual({ code: 1, output: "" });
 });
+
+test("catches version drift in optional website and Cargo.lock manifests", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "luremo-version-ext-"));
+  try {
+    mkdirSync(join(cwd, "src-tauri"));
+    mkdirSync(join(cwd, "website"));
+    writeFileSync(join(cwd, "package.json"), JSON.stringify({ version: "0.3.0" }));
+    writeFileSync(join(cwd, "src-tauri/tauri.conf.json"), JSON.stringify({ version: "0.3.0" }));
+    writeFileSync(join(cwd, "src-tauri/Cargo.toml"), `[package]\nversion = "0.3.0"\n`);
+    writeFileSync(
+      join(cwd, "src-tauri/Cargo.lock"),
+      `[[package]]\nname = "luremo"\nversion = "0.3.0"\n`,
+    );
+    writeFileSync(join(cwd, "website/package.json"), JSON.stringify({ version: "0.2.0" }));
+
+    const mismatch = Bun.spawnSync([process.execPath, resolve("scripts/check-version.mjs")], {
+      cwd,
+    });
+    expect(mismatch.exitCode).toBe(1);
+
+    writeFileSync(join(cwd, "website/package.json"), JSON.stringify({ version: "0.3.0" }));
+    const aligned = Bun.spawnSync([process.execPath, resolve("scripts/check-version.mjs")], {
+      cwd,
+    });
+    expect(aligned.exitCode).toBe(0);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

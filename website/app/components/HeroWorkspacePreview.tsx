@@ -21,6 +21,7 @@ import {
   Menu,
   Minus,
   Monitor,
+  Music,
   Pencil,
   Pin,
   Plus,
@@ -93,6 +94,13 @@ const HERO_TOOLS = [
     summary: 'Zero-CORS Rust requests with local collections & OS keyring secrets.',
     icon: Globe,
   },
+  {
+    name: 'Audio Extractor',
+    category: 'Audio',
+    formats: 'MP4 · MOV → MP3 · FLAC',
+    summary: 'Pure-Rust audio extraction and conversion with zero FFmpeg install.',
+    icon: Music,
+  },
 ];
 
 export function HeroWorkspacePreview() {
@@ -107,38 +115,61 @@ export function HeroWorkspacePreview() {
     view === 'notes'
       ? '24 words · 10 lines · Saved'
       : view === 'terminal'
-        ? '2 panes · dev-rbox'
+        ? '2 panes · luremo-app'
         : view === 'screenshot'
           ? 'Region: 1280 × 720 · PNG'
           : view === 'tools'
-            ? '11 offline tools · Pure Rust'
+            ? '12 offline tools · Pure Rust'
             : 'main · Last sync 2m ago';
 
   return (
     <div className="hero-app-wrap">
       {/* Compact mobile view switcher */}
       <div className="hero-mobile-switcher" role="tablist" aria-label="Preview Luremo views">
-        {[
-          { id: 'notes' as const, label: 'Notes' },
-          { id: 'terminal' as const, label: 'Terminals' },
-          { id: 'screenshot' as const, label: 'Shots' },
-          { id: 'tools' as const, label: 'Tools' },
-          { id: 'sync' as const, label: 'Sync' },
-        ].map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={view === item.id}
-            className={`hero-mobile-tab${view === item.id ? ' is-active' : ''}`}
-            onClick={() => setView(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
+        {(['notes', 'terminal', 'screenshot', 'tools', 'sync'] as const).map((tabId, idx, list) => {
+          const labels: Record<ShellView, string> = {
+            notes: 'Notes',
+            terminal: 'Terminals',
+            screenshot: 'Shots',
+            tools: 'Tools',
+            sync: 'Sync',
+          };
+          return (
+            <button
+              key={tabId}
+              id={`hero-tab-${tabId}`}
+              type="button"
+              role="tab"
+              aria-selected={view === tabId}
+              aria-controls="hero-preview-panel"
+              tabIndex={view === tabId ? 0 : -1}
+              className={`hero-mobile-tab${view === tabId ? ' is-active' : ''}`}
+              onClick={() => setView(tabId)}
+              onKeyDown={(event) => {
+                if (event.key === 'ArrowRight') {
+                  event.preventDefault();
+                  const next = list[(idx + 1) % list.length];
+                  setView(next);
+                  document.getElementById(`hero-tab-${next}`)?.focus();
+                } else if (event.key === 'ArrowLeft') {
+                  event.preventDefault();
+                  const prev = list[(idx - 1 + list.length) % list.length];
+                  setView(prev);
+                  document.getElementById(`hero-tab-${prev}`)?.focus();
+                }
+              }}
+            >
+              {labels[tabId]}
+            </button>
+          );
+        })}
       </div>
 
-      <div className="luremo-shell" aria-label="Interactive Luremo desktop application preview">
+      <section
+        id="hero-preview-panel"
+        className="luremo-shell"
+        aria-label="Interactive Luremo desktop application preview"
+      >
         {/* 1. Top Command Center Bar (matching TopBar.tsx & AppMenu.tsx) */}
         <div className="luremo-topbar">
           <div className="luremo-topbar-left">
@@ -177,7 +208,7 @@ export function HeroWorkspacePreview() {
         {/* 2. Main 3-zone body: Activity Ribbon + Content */}
         <div className="luremo-body">
           {/* Left Activity Ribbon (matching ActivityRibbon.tsx default 7 + bottom Settings & Sync) */}
-          <div className="luremo-ribbon" aria-label="Workspace navigation preview">
+          <div className="luremo-ribbon">
             <button
               type="button"
               className={`luremo-ribbon-btn${view === 'notes' ? ' is-active' : ''}`}
@@ -338,7 +369,7 @@ export function HeroWorkspacePreview() {
 
                   <div className={`luremo-editor-grid is-${editorMode}`}>
                     {editorMode !== 'preview' && (
-                      <div className="luremo-md-source" aria-label="Markdown source">
+                      <div className="luremo-md-source">
                         <p className="md-h"># My Workspace</p>
                         <p className="md-plain">Simple notes saved right on my PC.</p>
                         <p className="md-plain">
@@ -355,19 +386,20 @@ export function HeroWorkspacePreview() {
                           <span className="md-sym">- [ ]</span> Pin favorite tools &amp; apps
                         </p>
                         <p className="md-quote">
-                          &gt; Tip: Press Ctrl+Shift+Space anytime for the floating Scratchpad.
+                          &gt; Tip: Press Ctrl+Shift+Space anytime for the floating Quick
+                          Scratchpad.
                         </p>
                       </div>
                     )}
 
                     {editorMode !== 'edit' && (
-                      <div className="luremo-md-preview" aria-label="Rendered markdown preview">
-                        <h3 className="mdp-h1">My Workspace</h3>
+                      <div className="luremo-md-preview">
+                        <p className="mdp-h1">My Workspace</p>
                         <p className="mdp-p">Simple notes saved right on my PC.</p>
                         <p className="mdp-p">
                           Link thoughts like <span className="mdp-chip">desktop-pill</span>
                         </p>
-                        <h4 className="mdp-h2">This Week</h4>
+                        <p className="mdp-h2">This Week</p>
                         <div className="mdp-check is-done">
                           <span className="mdp-box">
                             <Check size={9} strokeWidth={3} aria-hidden="true" />
@@ -411,7 +443,7 @@ export function HeroWorkspacePreview() {
                     </div>
                     <div className="luremo-tree-item is-active is-nested">
                       <SquareTerminal size={12} aria-hidden="true" />
-                      <span>dev-rbox</span>
+                      <span>luremo-app</span>
                     </div>
                     <div className="luremo-tree-item is-nested">
                       <Code2 size={12} aria-hidden="true" />
@@ -441,7 +473,7 @@ export function HeroWorkspacePreview() {
                     <div className="luremo-tabs">
                       <span className="luremo-tab is-active">
                         <SquareTerminal size={12} aria-hidden="true" />
-                        <span>dev-rbox · split</span>
+                        <span>luremo-app · split</span>
                       </span>
                       <span className="luremo-tab">
                         <span>api-server</span>
@@ -453,7 +485,7 @@ export function HeroWorkspacePreview() {
                   <div className="luremo-term-split">
                     <div className="luremo-term-pane">
                       <div className="term-line">
-                        <span className="term-prompt">PS dev-rbox&gt;</span> bun run tauri dev
+                        <span className="term-prompt">PS luremo-app&gt;</span> bun run tauri dev
                       </div>
                       <div className="term-line is-muted">
                         VITE v6.2.0 ready in <span className="term-ok">214 ms</span>
@@ -467,7 +499,7 @@ export function HeroWorkspacePreview() {
 
                     <div className="luremo-term-pane">
                       <div className="term-line">
-                        <span className="term-prompt">PS dev-rbox&gt;</span> git status -sb
+                        <span className="term-prompt">PS luremo-app&gt;</span> git status -sb
                       </div>
                       <div className="term-line is-muted">## main...origin/main</div>
                       <div className="term-line is-accent">
@@ -476,13 +508,13 @@ export function HeroWorkspacePreview() {
                       </div>
                       <div className="term-line is-accent"> M website/app/routes/home.tsx</div>
                       <div className="term-line">
-                        <span className="term-prompt">PS dev-rbox&gt;</span>{' '}
+                        <span className="term-prompt">PS luremo-app&gt;</span>{' '}
                         <span className="term-cursor" aria-hidden="true" />
                       </div>
                     </div>
                   </div>
 
-                  <div className="luremo-snippets-bar" aria-label="Local terminal snippets">
+                  <div className="luremo-snippets-bar">
                     <span className="snippet-label">Snippets</span>
                     <span className="snippet-chip">dev</span>
                     <span className="snippet-chip">build</span>
@@ -554,7 +586,7 @@ export function HeroWorkspacePreview() {
                     </div>
                     <div className="shot-hist-card">
                       <div className="shot-hist-thumb is-two" aria-hidden="true" />
-                      <span>pill-cosmic.png</span>
+                      <span>pill-obsidian.png</span>
                     </div>
                     <div className="shot-hist-card">
                       <div className="shot-hist-thumb is-three" aria-hidden="true" />
@@ -572,7 +604,7 @@ export function HeroWorkspacePreview() {
                     <span>TOOLS HUB</span>
                   </div>
                   <div className="luremo-tree">
-                    {['All', 'Images', 'PDF', 'Everyday', 'Developer'].map((cat) => (
+                    {['All', 'Images', 'PDF', 'Audio', 'Everyday', 'Developer'].map((cat) => (
                       <button
                         key={cat}
                         type="button"
@@ -708,10 +740,10 @@ export function HeroWorkspacePreview() {
             <span>luremo-sync</span>
           </button>
         </div>
-      </div>
+      </section>
 
       {/* Subtle caption listing interactive views */}
-      <div className="hero-view-hints" aria-label="Workspace view shortcuts">
+      <div className="hero-view-hints">
         {RIBBON_TABS.map((tab) => {
           const Icon = tab.icon;
           return (

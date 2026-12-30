@@ -105,6 +105,7 @@ jobs:
           "args=--config windows-version.json" >> $env:GITHUB_OUTPUT
 
       - name: Build Tauri app & upload release installers
+        id: tauri
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -115,7 +116,7 @@ jobs:
           releaseDraft: ${{ github.event_name != 'workflow_dispatch' || inputs.draft }}
           prerelease: ${{ needs.verify.outputs.prerelease == 'true' }}
           uploadUpdaterJson: false
-          args: ${{ matrix.args }} ${{ steps.installer.outputs.args }}
+          args: ${{ matrix.args }} ${{ steps.installer.outputs.args }} -- --locked
 
       - name: Upload latest.json version manifest
         if: matrix.platform == 'windows-latest' && needs.verify.outputs.prerelease == 'false'
@@ -128,9 +129,9 @@ jobs:
           $tag = "v$version"
           $manifest = [ordered]@{
             version  = $version
-            notes    = "Download Luremo $tag from GitHub Releases."
+            notes    = "Download Luremo $tag from GitHub Releases. See CHANGELOG.md for details."
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
             url      = "https://github.com/${{ github.repository }}/releases/tag/$tag"
           } | ConvertTo-Json
           $manifest | Set-Content -Path latest.json -Encoding utf8
-          gh release upload $tag latest.json --clobber
+          gh release upload $tag latest.json --clobber --repo "${{ github.repository }}"

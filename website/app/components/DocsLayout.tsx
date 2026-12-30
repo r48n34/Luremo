@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyButton, Drawer } from '@mantine/core';
 import {
   AlertTriangle,
@@ -14,7 +14,7 @@ import {
   Lightbulb,
   Menu,
 } from 'lucide-react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import {
   extractTocHeadings,
   type DocBlock,
@@ -254,18 +254,54 @@ function DocsSidebarNav({ activeSlug, onNavigate }: SidebarNavProps) {
 }
 
 export function DocsLayout({ page }: { page: DocPage }) {
-  return <DocsLayoutBody key={page.slug} page={page} />;
-}
-
-function DocsLayoutBody({ page }: { page: DocPage }) {
+  const location = useLocation();
+  const outlineWrapRef = useRef<HTMLDivElement>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [outlineOpen, setOutlineOpen] = useState(false);
+  const routeKey = `${page.slug}${location.hash}`;
+  const [outlineOpenFor, setOutlineOpenFor] = useState<string | null>(null);
+  const outlineOpen = outlineOpenFor === routeKey;
   const headings = useMemo(() => extractTocHeadings(page), [page]);
-  const [activeId, setActiveId] = useState<string>(headings[0]?.id ?? '');
+  const [activeEntry, setActiveEntry] = useState<{ key: string; id: string } | null>(null);
   const { prev, next } = getPrevNextDoc(page.slug);
   const metaEntry = getDocEntry(page.slug);
   const updatedIso = metaEntry?.updatedAt ?? '2026-12-29';
   const updatedLabel = formatDocDate(updatedIso);
+
+  const hashId = location.hash ? location.hash.slice(1) : '';
+  let decodedHash = hashId;
+  try {
+    decodedHash = decodeURIComponent(hashId);
+  } catch {
+    // keep raw hash
+  }
+  const activeId =
+    activeEntry?.key === routeKey
+      ? activeEntry.id
+      : decodedHash && headings.some((h) => h.id === decodedHash)
+        ? decodedHash
+        : (headings[0]?.id ?? '');
+  const setActiveId = (id: string) => setActiveEntry({ key: routeKey, id });
+  const closeOutline = () => setOutlineOpenFor(null);
+
+  useEffect(() => {
+    if (!outlineOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (outlineWrapRef.current && !outlineWrapRef.current.contains(event.target as Node)) {
+        setOutlineOpenFor(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOutlineOpenFor(null);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [outlineOpen]);
 
   useEffect(() => {
     if (headings.length === 0) return;
@@ -282,7 +318,7 @@ function DocsLayoutBody({ page }: { page: DocPage }) {
           .filter((entry) => entry.isIntersecting)
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
         if (visible[0]?.target.id) {
-          setActiveId(visible[0].target.id);
+          setActiveEntry({ key: routeKey, id: visible[0].target.id });
         }
       },
       { rootMargin: '-88px 0px -65% 0px', threshold: 0 },
@@ -290,7 +326,7 @@ function DocsLayoutBody({ page }: { page: DocPage }) {
 
     for (const el of elements) observer.observe(el);
     return () => observer.disconnect();
-  }, [headings]);
+  }, [headings, routeKey]);
 
   return (
     <div className="docs-shell">
@@ -307,11 +343,13 @@ function DocsLayoutBody({ page }: { page: DocPage }) {
         </button>
 
         {headings.length > 0 && (
-          <div className="docs-local-outline-wrap">
+          <div className="docs-local-outline-wrap" ref={outlineWrapRef}>
             <button
               type="button"
               className="docs-local-btn"
-              onClick={() => setOutlineOpen((open) => !open)}
+              onClick={() =>
+                setOutlineOpenFor((prevKey) => (prevKey === routeKey ? null : routeKey))
+              }
               aria-expanded={outlineOpen}
             >
               <span>On this page</span>
@@ -337,7 +375,7 @@ function DocsLayoutBody({ page }: { page: DocPage }) {
                         }
                         onClick={() => {
                           setActiveId(h.id);
-                          setOutlineOpen(false);
+                          closeOutline();
                         }}
                       >
                         {h.title}

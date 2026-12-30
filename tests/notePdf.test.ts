@@ -26,6 +26,8 @@ describe("notePdf & note export helpers", () => {
     expect(html).toContain("<!doctype html>");
     expect(html).toContain("<title>Project &lt;Spec&gt; &amp; &quot;Plan&quot;</title>");
     expect(html).toContain("Content-Security-Policy");
+    expect(html).toContain("img-src data:;");
+    expect(html).not.toMatch(/Content-Security-Policy[^>]*https?:/i);
     expect(html).toContain("@page");
     expect(html).toContain("<h1>Hello PDF</h1>");
     expect(html).toContain("<mark>highlighted</mark>");

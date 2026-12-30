@@ -1,34 +1,36 @@
+import { useState } from 'react';
 import { CopyButton, Tabs } from '@mantine/core';
 import { Check, Copy, Download, ExternalLink, Lock, ShieldCheck, Terminal } from 'lucide-react';
+import { Link } from 'react-router';
 import { GitHubMark } from '~/components/BrandMark';
-import { BUILD_COMMANDS, PLATFORM_SPECS, SITE } from '~/data/luremo';
+import { BUILD_COMMANDS, buildPageMeta, PLATFORM_SPECS, SITE } from '~/data/luremo';
 
 export function meta() {
-  return [
-    { title: 'Download Luremo | Windows, macOS, and source' },
-    {
-      name: 'description',
-      content:
-        'Download Luremo v0.1.0 from GitHub Releases for Windows and macOS, or build directly from source with Rust and Bun.',
-    },
-  ];
+  return buildPageMeta({
+    title: 'Download Luremo | Windows, macOS source build, and GitHub',
+    description: `Download Luremo v${SITE.version} Windows installers from GitHub Releases, or build directly from source on Windows and macOS with Rust and Bun.`,
+    path: '/download',
+  });
 }
 
 export default function DownloadPage() {
+  const [activeTab, setActiveTab] = useState<string | null>('windows');
+
   return (
     <div className="subpage-flow">
       <section className="section-container subpage-hero">
         <h1 className="subpage-title">Download Luremo</h1>
         <p className="subpage-subtitle">
-          Current release v{SITE.version}. Get official installers from GitHub Releases or build
-          from source locally.
+          Current release v{SITE.version}. Get official Windows installers from GitHub Releases, or
+          build from source on Windows or macOS.
         </p>
       </section>
 
       <section className="section-container section-band-tight">
         <div className="download-panel">
           <Tabs
-            defaultValue="windows"
+            value={activeTab}
+            onChange={setActiveTab}
             classNames={{
               list: 'luremo-tabs-list',
               tab: 'luremo-tab',
@@ -53,24 +55,42 @@ export default function DownloadPage() {
                     <h2 className="platform-heading">{platform.headline}</h2>
                     <p className="platform-desc">{platform.note}</p>
                     <div className="platform-actions">
-                      <a
-                        href={SITE.releasesUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn-primary"
-                      >
-                        <Download size={16} aria-hidden="true" />
-                        <span>{platform.ctaLabel}</span>
-                      </a>
-                      <a
-                        href={SITE.githubUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn-secondary"
-                      >
-                        <GitHubMark size={16} />
-                        <span>Source repository</span>
-                      </a>
+                      {platform.id === 'macos' ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('source')}
+                            className="btn-primary"
+                          >
+                            <Terminal size={16} aria-hidden="true" />
+                            <span>{platform.ctaLabel}</span>
+                          </button>
+                          <Link to="/docs/installation#macos" className="btn-secondary">
+                            <span>macOS install guide</span>
+                          </Link>
+                        </>
+                      ) : (
+                        <>
+                          <a
+                            href={SITE.releasesUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-primary"
+                          >
+                            <Download size={16} aria-hidden="true" />
+                            <span>{platform.ctaLabel}</span>
+                          </a>
+                          <a
+                            href={SITE.githubUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-secondary"
+                          >
+                            <GitHubMark size={16} />
+                            <span>Source repository</span>
+                          </a>
+                        </>
+                      )}
                     </div>
                   </div>
 

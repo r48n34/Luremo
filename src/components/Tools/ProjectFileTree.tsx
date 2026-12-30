@@ -24,6 +24,7 @@ import {
 import { fuzzyScore } from "../../lib/fuzzy";
 import { api, pendingProjectIndex } from "../../lib/tauri";
 import { confirmDialog } from "../../lib/dialogs";
+import { localOsLabel } from "../../lib/platform";
 import type { ProjectFileEntry } from "../../types";
 
 interface ProjectFileTreeProps {
@@ -238,13 +239,18 @@ export function ProjectFileTree({
   }, [menu]);
 
   const runDelete = async (relPath: string, name: string, isDir: boolean) => {
-    const label = isDir
-      ? `Move folder "${name}" and its contents to the Recycle Bin?`
-      : `Move "${name}" to the Recycle Bin?`;
+    const usesRecycleBin = localOsLabel === "Windows";
+    const label = usesRecycleBin
+      ? isDir
+        ? `Move folder "${name}" and its contents to the Recycle Bin?`
+        : `Move "${name}" to the Recycle Bin?`
+      : isDir
+        ? `Permanently delete folder "${name}" and its contents? This cannot be undone.`
+        : `Permanently delete "${name}"? This cannot be undone.`;
     const ok = await confirmDialog({
       title: isDir ? "Delete folder?" : "Delete file?",
       message: label,
-      confirmLabel: "Move to Recycle Bin",
+      confirmLabel: usesRecycleBin ? "Move to Recycle Bin" : "Delete Permanently",
       tone: "danger",
     });
     if (!ok) return;
@@ -266,7 +272,7 @@ export function ProjectFileTree({
       const parent = parentDirOf(relPath);
       await loadDir(parent);
       onEntryDeleted?.(relPath, isDir);
-      notify("success", `Moved "${name}" to Recycle Bin`);
+      notify("success", usesRecycleBin ? `Moved "${name}" to Recycle Bin` : `Deleted "${name}"`);
     } catch (err) {
       notify("error", String(err));
     }

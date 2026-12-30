@@ -24,14 +24,14 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'What is Luremo?',
         description:
           'Overview of Luremo, its local-first workspace design, and what is included out of the box.',
-        updatedAt: '2026-12-29',
+        updatedAt: '2026-12-30',
       },
       {
         slug: 'installation',
         title: 'Installation',
         description:
           'Install Luremo on Windows or macOS from GitHub Releases, or build locally from source.',
-        updatedAt: '2026-12-29',
+        updatedAt: '2026-12-30',
       },
       {
         slug: 'quick-start',
@@ -57,8 +57,8 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         slug: 'notes-vault',
         title: 'Notes Vault & Scratchpad',
         description:
-          'Work with plain local Markdown files, Edit/Split/Preview views, wikilinks, and floating tabs.',
-        updatedAt: '2026-12-29',
+          'Work with local Markdown files, live cross-window draft sync, tab restore, and PDF/TXT/DOCX export.',
+        updatedAt: '2026-12-30',
       },
       {
         slug: 'terminals-and-editor',
@@ -78,15 +78,22 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         slug: 'desktop-pill',
         title: 'Desktop Pill',
         description:
-          'Configure the floating always-on-top bar with live stats, Now Playing, 16 styles, and 6 shapes.',
-        updatedAt: '2026-12-29',
+          'Configure the floating bar with live stats, Top CPU & Memory apps, 3 UI designs, and 6 shapes.',
+        updatedAt: '2026-12-30',
+      },
+      {
+        slug: 'system-monitor',
+        title: 'System Monitor',
+        description:
+          'Track CPU, GPU, memory, storage, and Top 5 apps or processes with health checks and inspection.',
+        updatedAt: '2026-12-30',
       },
       {
         slug: 'built-in-tools',
         title: 'Built-in Offline Tools',
         description:
-          'Reference for all 11 pure-Rust offline utilities across Images, PDF, Audio, Everyday, and Developer.',
-        updatedAt: '2026-12-29',
+          'Reference for all 12 pure-Rust offline utilities across Images, PDF, Audio, Everyday, and Developer.',
+        updatedAt: '2026-12-30',
       },
     ],
   },
@@ -98,15 +105,15 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         slug: 'basic-settings',
         title: 'Basic Settings',
         description:
-          'Customize themes, backgrounds, opacity, zoom, navigation menus, startup behavior, and close options.',
-        updatedAt: '2026-12-29',
+          'Customize themes, border radius, backgrounds, opacity, zoom, tab restore, and startup behavior.',
+        updatedAt: '2026-12-30',
       },
       {
         slug: 'github-sync',
         title: 'GitHub Sync',
         description:
-          'Set up private repository backup with a Fine-Grained Personal Access Token and conflict safety.',
-        updatedAt: '2026-12-29',
+          'Back up notes, per-OS desktop preferences, and settings to a private GitHub repo with commit restore.',
+        updatedAt: '2026-12-30',
       },
     ],
   },
@@ -126,7 +133,7 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'Privacy & Local Data',
         description:
           'Learn what runs offline, what stays local, and how credentials are protected in your OS keychain.',
-        updatedAt: '2026-12-29',
+        updatedAt: '2026-12-30',
       },
     ],
   },

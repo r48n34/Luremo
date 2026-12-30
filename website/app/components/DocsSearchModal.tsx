@@ -12,6 +12,7 @@ interface DocsSearchModalProps {
 export function DocsSearchModal({ opened, onClose }: DocsSearchModalProps) {
   const navigate = useNavigate();
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -40,6 +41,11 @@ export function DocsSearchModal({ opened, onClose }: DocsSearchModalProps) {
     }, 30);
     return () => window.clearTimeout(timer);
   }, [opened]);
+
+  useEffect(() => {
+    if (!opened) return;
+    itemRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+  }, [activeIndex, opened]);
 
   const handleClose = () => {
     setQuery('');
@@ -113,6 +119,9 @@ export function DocsSearchModal({ opened, onClose }: DocsSearchModalProps) {
             {results.map((item, idx) => (
               <li key={item.id}>
                 <button
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
                   type="button"
                   aria-current={idx === activeIndex ? 'true' : undefined}
                   className={`docs-search-result${idx === activeIndex ? ' is-active' : ''}`}
@@ -124,7 +133,11 @@ export function DocsSearchModal({ opened, onClose }: DocsSearchModalProps) {
                   </span>
                   <span className="docs-sr-copy">
                     <span className="docs-sr-title">
-                      <span className="docs-sr-group">{item.groupTitle}</span>
+                      <span className="docs-sr-group">
+                        {item.sectionId
+                          ? `${item.groupTitle} / ${item.pageTitle}`
+                          : item.groupTitle}
+                      </span>
                       <span className="docs-sr-sep" aria-hidden="true">
                         /
                       </span>

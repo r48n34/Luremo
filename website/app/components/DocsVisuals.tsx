@@ -26,7 +26,6 @@ import {
   Music2,
   Palette,
   PanelLeft,
-  PanelTop,
   Pencil,
   Pin,
   QrCode,
@@ -49,6 +48,7 @@ export type DocVisualId =
   | 'terminals-editor'
   | 'screenshots-controls'
   | 'desktop-pill-controls'
+  | 'system-monitor-overview'
   | 'tools-hub-map'
   | 'settings-overview'
   | 'github-sync-controls'
@@ -69,7 +69,7 @@ function PinBadge({ n }: { n: number }) {
 
 function WorkspaceShellVisual() {
   return (
-    <div className="dv-window" aria-label="Annotated Luremo three-zone desktop shell">
+    <div className="dv-window">
       <div className="dv-topbar">
         <span className="dv-brand">
           <span className="dv-lr">LR</span>
@@ -172,14 +172,14 @@ function WorkspaceShellVisual() {
 
 function InstallationFlowVisual() {
   return (
-    <div className="dv-flow-grid" aria-label="Three-step installation and setup flow">
+    <div className="dv-flow-grid">
       <div className="dv-step-card">
         <div className="dv-step-top">
           <PinBadge n={1} />
           <Download size={16} aria-hidden="true" className="dv-step-icon" />
         </div>
         <strong>Get Luremo</strong>
-        <p>Download .msi / .exe on Windows, check macOS builds, or build locally from source.</p>
+        <p>Download .msi / .exe on Windows, or build on macOS from source.</p>
         <div className="dv-pill-row">
           <span>Windows 10/11</span>
           <span>macOS</span>
@@ -226,7 +226,7 @@ function InstallationFlowVisual() {
 
 function QuickStartSearchVisual() {
   return (
-    <div className="dv-palette-card" aria-label="Luremo Quick Search command palette prefixes">
+    <div className="dv-palette-card">
       <div className="dv-palette-input">
         <Search size={14} aria-hidden="true" />
         <span>&gt; switch theme or run command…</span>
@@ -269,8 +269,8 @@ function QuickStartSearchVisual() {
         </div>
         <div className="dv-palette-row">
           <Wrench size={13} aria-hidden="true" />
-          <span>= PDF Studio · Image Optimizer</span>
-          <span className="dv-row-meta">Offline tool</span>
+          <span>= JSON Format · JWT Decode · Clipboard</span>
+          <span className="dv-row-meta">Dev utilities</span>
         </div>
       </div>
     </div>
@@ -279,7 +279,7 @@ function QuickStartSearchVisual() {
 
 function NotesScratchpadVisual() {
   return (
-    <div className="dv-notes-layout" aria-label="Notes Vault split editor and Quick Scratchpad">
+    <div className="dv-notes-layout">
       <div className="dv-window">
         <div className="dv-body is-compact">
           <div className="dv-sidebar">
@@ -344,13 +344,13 @@ function NotesScratchpadVisual() {
 
 function TerminalsEditorVisual() {
   return (
-    <div className="dv-window" aria-label="Multi-pane Terminals and Code Editor layout">
+    <div className="dv-window">
       <div className="dv-body is-compact">
         <div className="dv-sidebar">
           <div className="dv-sec-label">
             <PinBadge n={1} /> GROUPS
           </div>
-          <div className="dv-row is-active">dev-rbox</div>
+          <div className="dv-row is-active">luremo-app</div>
           <div className="dv-row">api-server</div>
           <div className="dv-row is-muted">docs-site</div>
           <div className="dv-mini-launcher">
@@ -360,7 +360,7 @@ function TerminalsEditorVisual() {
         </div>
         <div className="dv-main">
           <div className="dv-tabbar">
-            <span className="dv-tab is-active">dev-rbox · Code Editor</span>
+            <span className="dv-tab is-active">luremo-app · Code Editor</span>
             <span className="dv-tab-badge">Split Ctrl+\</span>
           </div>
           <div className="dv-split">
@@ -397,7 +397,7 @@ function TerminalsEditorVisual() {
 
 function ScreenshotsControlsVisual() {
   return (
-    <div className="dv-window" aria-label="Screenshots capture overlay and toast controls">
+    <div className="dv-window">
       <div className="dv-shot-bar">
         <div className="dv-shot-tabs">
           <PinBadge n={1} />
@@ -455,9 +455,10 @@ function ScreenshotsControlsVisual() {
 
 function DesktopPillControlsVisual() {
   return (
-    <div className="dv-pill-guide" aria-label="Desktop Pill anatomy, shapes, and dock positions">
+    <div className="dv-pill-guide">
       <div className="dv-pill-preview-row">
         <div className="dv-pill-sample">
+          <span className="dv-p-dot" aria-hidden="true" />
           <strong className="dv-p-clock">13:45</strong>
           <span className="dv-p-div" />
           <span className="dv-p-media">
@@ -482,7 +483,7 @@ function DesktopPillControlsVisual() {
       <div className="dv-pill-meta-grid">
         <div className="dv-pill-box">
           <div className="dv-box-title">
-            <PinBadge n={1} /> 6 Shapes
+            <PinBadge n={1} /> 3 UI Designs &amp; 6 Shapes
           </div>
           <div className="dv-shape-chips">
             <span className="is-capsule">Capsule</span>
@@ -492,13 +493,16 @@ function DesktopPillControlsVisual() {
             <span className="is-chamfer">Chamfer</span>
             <span className="is-split">Split</span>
           </div>
+          <span className="dv-mini-note">
+            Obsidian Instrument · Liquid Glass · Adaptive Minimal
+          </span>
         </div>
 
         <div className="dv-pill-box">
           <div className="dv-box-title">
             <PinBadge n={2} /> 9 Dock Presets
           </div>
-          <div className="dv-dock-grid" aria-label="Screen anchor grid">
+          <div className="dv-dock-grid">
             <span>TL</span>
             <span>TC</span>
             <span>TR</span>
@@ -517,11 +521,79 @@ function DesktopPillControlsVisual() {
           </div>
           <ul className="dv-mini-list">
             <li>Drag anywhere &amp; lock</li>
-            <li>Hover for quick cards</li>
+            <li>Hover for Top CPU &amp; RAM apps</li>
             <li>Double-click to open app</li>
             <li>Right-click for actions</li>
           </ul>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function SystemMonitorVisual() {
+  const rows = [
+    { rank: '01', name: 'Google Chrome', meta: '×16', value: '4.2 GiB', pct: 76 },
+    { rank: '02', name: 'Code', meta: '×9', value: '2.6 GiB', pct: 48 },
+    { rank: '03', name: 'Discord', meta: '×6', value: '920 MiB', pct: 22 },
+  ];
+
+  return (
+    <div
+      className="dv-mon-guide"
+      aria-label="System Monitor overview cards, Top 5 consumers, and row inspector"
+    >
+      <div className="dv-mon-cards">
+        <div className="dv-mon-kpi is-selected">
+          <span className="dv-mon-k">
+            <PinBadge n={1} /> MEMORY
+          </span>
+          <strong>12.0 GiB</strong>
+          <span className="dv-mon-sub">of 32.0 GiB</span>
+        </div>
+        <div className="dv-mon-kpi">
+          <span className="dv-mon-k">CPU</span>
+          <strong>38.0%</strong>
+          <span className="dv-mon-sub">16 cores</span>
+        </div>
+        <div className="dv-mon-kpi">
+          <span className="dv-mon-k">GPU</span>
+          <strong>24.0%</strong>
+          <span className="dv-mon-sub">PDH / IOAccel</span>
+        </div>
+        <div className="dv-mon-kpi">
+          <span className="dv-mon-k">NET</span>
+          <strong>1.2 MiB/s</strong>
+          <span className="dv-mon-sub">↑ 240 KiB/s</span>
+        </div>
+      </div>
+
+      <div className="dv-mon-table-box">
+        <div className="dv-mon-table-head">
+          <span>
+            <PinBadge n={2} /> MEMORY · TOP 5 APPS
+          </span>
+          <span className="dv-mon-pill-hint">View · Group by Process · Health Checks</span>
+        </div>
+        {rows.map((row) => (
+          <div key={row.rank} className="dv-mon-row">
+            <span className="dv-mon-rank">{row.rank}</span>
+            <span className="dv-mon-name">
+              {row.name} <small>{row.meta}</small>
+            </span>
+            <span className="dv-mon-bar" aria-hidden="true">
+              <span style={{ width: `${row.pct}%` }} />
+            </span>
+            <strong className="dv-mon-val">{row.value}</strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="dv-mon-foot">
+        <PinBadge n={3} />
+        <span>
+          Click any row to open the inspector (PID, process count, CPU, GPU, memory &amp; uptime).
+        </span>
       </div>
     </div>
   );
@@ -532,7 +604,7 @@ function ToolsHubMapVisual() {
     {
       name: 'Images',
       icon: ImageIcon,
-      tools: ['File Converter', 'Image Editor', 'Image Optimizer & EXIF'],
+      tools: ['File Converter', 'Image Editor', 'Image Optimizer & EXIF', 'GIF Studio'],
     },
     {
       name: 'PDF',
@@ -557,7 +629,7 @@ function ToolsHubMapVisual() {
   ];
 
   return (
-    <div className="dv-tools-map" aria-label="All 11 offline tools grouped by category">
+    <div className="dv-tools-map">
       <div className="dv-tools-drop">
         <PinBadge n={1} />
         <Wrench size={13} aria-hidden="true" />
@@ -588,7 +660,7 @@ function ToolsHubMapVisual() {
         <PinBadge n={2} />
         <span>
           <Mic size={11} aria-hidden="true" /> Pure Rust local processing · Press <kbd>Ctrl+K</kbd>{' '}
-          then type <code>=</code> to jump to any tool.
+          then type <code>=</code> for Dev utilities &amp; Clipboard.
         </span>
       </div>
     </div>
@@ -597,7 +669,7 @@ function ToolsHubMapVisual() {
 
 function SettingsOverviewVisual() {
   return (
-    <div className="dv-window" aria-label="Luremo Settings panel navigation and sync scopes">
+    <div className="dv-window">
       <div className="dv-body is-compact">
         <div className="dv-sidebar dv-settings-nav">
           <div className="dv-sec-label">
@@ -607,7 +679,7 @@ function SettingsOverviewVisual() {
             <Palette size={12} aria-hidden="true" /> Appearance
           </div>
           <div className="dv-row">
-            <PanelTop size={12} aria-hidden="true" /> Top Toolbar
+            <Download size={12} aria-hidden="true" /> Updates
           </div>
           <div className="dv-row">
             <PanelLeft size={12} aria-hidden="true" /> Left Menu
@@ -626,8 +698,8 @@ function SettingsOverviewVisual() {
         <div className="dv-main dv-settings-body">
           <div className="dv-setting-row">
             <div>
-              <strong>22 Built-in Themes &amp; Default View</strong>
-              <span>Dark, Light, Ocean, Nord, Dracula, Tokyo Night…</span>
+              <strong>36 Themes, Editor &amp; Border Radius</strong>
+              <span>Dark, Light, Nord, Dracula · Sharp / Subtle / Default / Rounded</span>
             </div>
             <span className="dv-scope is-sync">
               <PinBadge n={2} /> Syncs
@@ -636,20 +708,20 @@ function SettingsOverviewVisual() {
 
           <div className="dv-setting-row">
             <div>
-              <strong>Background, Opacity &amp; Zoom</strong>
-              <span>Custom image · 45%–100% opacity · 50%–200% zoom</span>
+              <strong>Desktop Pill, Opacity, Backdrop &amp; Zoom</strong>
+              <span>Synced per OS (Windows, macOS, Linux) · coords local</span>
             </div>
-            <span className="dv-scope is-local">
-              <PinBadge n={3} /> Local
-            </span>
+            <span className="dv-scope is-sync">Per-OS</span>
           </div>
 
           <div className="dv-setting-row">
             <div>
-              <strong>Close Behavior &amp; Startup</strong>
-              <span>Close to tray · Save &amp; close · Explorer menu</span>
+              <strong>Wallpaper File, Close Behavior &amp; Startup</strong>
+              <span>Background image file · Close to tray · Explorer menu</span>
             </div>
-            <span className="dv-scope is-local">Local</span>
+            <span className="dv-scope is-local">
+              <PinBadge n={3} /> Local
+            </span>
           </div>
 
           <div className="dv-setting-row">
@@ -667,7 +739,7 @@ function SettingsOverviewVisual() {
 
 function GitHubSyncControlsVisual() {
   return (
-    <div className="dv-sync-layout" aria-label="GitHub Sync private repo, token, and link flow">
+    <div className="dv-sync-layout">
       <div className="dv-sync-steps">
         <div className="dv-sync-step">
           <PinBadge n={1} />
@@ -707,7 +779,7 @@ function GitHubSyncControlsVisual() {
 
 function GitHubCreateRepoVisual() {
   return (
-    <div className="dv-gh-browser" aria-label="GitHub create a new private repository screen">
+    <div className="dv-gh-browser">
       <div className="dv-gh-bar">
         <span className="dv-gh-dots" aria-hidden="true">
           <span />
@@ -772,7 +844,7 @@ function GitHubCreateRepoVisual() {
 
 function GitHubCreateTokenVisual() {
   return (
-    <div className="dv-gh-browser" aria-label="GitHub fine-grained personal access token screen">
+    <div className="dv-gh-browser">
       <div className="dv-gh-bar">
         <span className="dv-gh-dots" aria-hidden="true">
           <span />
@@ -857,7 +929,7 @@ function GitHubCreateTokenVisual() {
 
 function LuremoConnectTokenVisual() {
   return (
-    <div className="dv-window" aria-label="Luremo GitHub Sync Step 1 Sign in with Token screen">
+    <div className="dv-window">
       <div className="dv-body is-compact">
         <div className="dv-ribbon">
           <span className="dv-r-icon" title="Notes Vault">
@@ -913,7 +985,7 @@ function LuremoConnectTokenVisual() {
 
 function LuremoLinkRepoVisual() {
   return (
-    <div className="dv-window" aria-label="Luremo Connect Existing Repo and Sync Now screen">
+    <div className="dv-window">
       <div className="dv-main dv-sync-screen">
         <div className="dv-sync-acct">
           <span className="dv-sync-avatar" aria-hidden="true">
@@ -963,7 +1035,7 @@ function LuremoLinkRepoVisual() {
 
 function ShortcutsMapVisual() {
   return (
-    <div className="dv-shortcuts-grid" aria-label="Visual summary of Luremo keyboard shortcuts">
+    <div className="dv-shortcuts-grid">
       <div className="dv-sc-card">
         <div className="dv-sc-head">
           <Keyboard size={14} aria-hidden="true" />
@@ -1022,17 +1094,17 @@ function ShortcutsMapVisual() {
 
 function PrivacyBoundariesVisual() {
   return (
-    <div className="dv-privacy-grid" aria-label="Luremo local data and privacy boundaries">
+    <div className="dv-privacy-grid">
       <div className="dv-priv-card is-ok">
         <div className="dv-priv-head">
           <HardDrive size={14} aria-hidden="true" />
           <strong>Local Only (Never Synced)</strong>
         </div>
         <ul>
-          <li>Vault folder path</li>
+          <li>Vault path &amp; open tab lists</li>
+          <li>Wallpaper file &amp; pill coords</li>
           <li>Clipboard History (RAM only)</li>
           <li>Terminal snippets</li>
-          <li>Background, opacity &amp; zoom</li>
         </ul>
       </div>
 
@@ -1057,8 +1129,8 @@ function PrivacyBoundariesVisual() {
         <ul>
           <li>Markdown notes (.md / .mdx)</li>
           <li>Saved bookmarks</li>
-          <li>Theme, editor mode &amp; font</li>
-          <li>Sync interval &amp; policy</li>
+          <li>Theme, editor &amp; restore tabs</li>
+          <li>Per-OS desktop preferences</li>
         </ul>
       </div>
     </div>
@@ -1081,6 +1153,8 @@ export function DocVisual({ id }: { id: DocVisualId }) {
       return <ScreenshotsControlsVisual />;
     case 'desktop-pill-controls':
       return <DesktopPillControlsVisual />;
+    case 'system-monitor-overview':
+      return <SystemMonitorVisual />;
     case 'tools-hub-map':
       return <ToolsHubMapVisual />;
     case 'settings-overview':

@@ -1,0 +1,21 @@
+{
+  "name": "Luremo",
+  "short_name": "Luremo",
+  "description": "Your calm, fast developer workspace for local Markdown notes, quick terminals, screenshots, 12 offline tools, and floating system pills.",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "/luremo-icon.png",
+      "sizes": "256x256",
+      "type": "image/png"
+    }
+  ]
+}

@@ -19,7 +19,7 @@ export function SiteFooter() {
 
         <nav aria-label="Footer" className="footer-links-grid">
           <div className="footer-col">
-            <h3 className="footer-col-title">Product</h3>
+            <p className="footer-col-title">Product</p>
             <ul className="footer-col-list">
               <li>
                 <Link to="/#features">Features</Link>
@@ -36,11 +36,14 @@ export function SiteFooter() {
               <li>
                 <Link to="/tools">Extras &amp; shortcuts</Link>
               </li>
+              <li>
+                <Link to="/docs/privacy">Privacy</Link>
+              </li>
             </ul>
           </div>
 
           <div className="footer-col">
-            <h3 className="footer-col-title">Source</h3>
+            <p className="footer-col-title">Source</p>
             <ul className="footer-col-list">
               <li>
                 <a href={SITE.githubUrl} target="_blank" rel="noreferrer">
@@ -54,8 +57,23 @@ export function SiteFooter() {
                 </a>
               </li>
               <li>
+                <a href={SITE.changelogUrl} target="_blank" rel="noreferrer">
+                  Changelog
+                </a>
+              </li>
+              <li>
                 <a href={SITE.issuesUrl} target="_blank" rel="noreferrer">
                   Report an issue
+                </a>
+              </li>
+              <li>
+                <a href={SITE.securityUrl} target="_blank" rel="noreferrer">
+                  Security
+                </a>
+              </li>
+              <li>
+                <a href={SITE.licenseUrl} target="_blank" rel="noreferrer">
+                  MIT License
                 </a>
               </li>
             </ul>
@@ -65,7 +83,7 @@ export function SiteFooter() {
 
       <div className="section-container footer-bottom">
         <p className="footer-copyright">Luremo desktop workspace. Local files stay yours.</p>
-        <p className="footer-platform">Windows and macOS</p>
+        <p className="footer-platform">Windows installers · macOS from source · MIT License</p>
       </div>
     </footer>
   );

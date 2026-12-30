@@ -142,6 +142,7 @@ fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String>
     let label = window.label();
     if label == "main"
         || label == pill::PILL_LABEL
+        || label == pill::panel::LABEL
         || label == scratchpad::SCRATCHPAD_LABEL
         || label == screenshot::toast::TOAST_LABEL
         || label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX)

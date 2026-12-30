@@ -368,7 +368,7 @@ export function CommandPalette({
           id: "cmd:settings",
           section: "Sync & App",
           title: "Open Settings",
-          subtitle: "Vault folder, tray behavior, OAuth",
+          subtitle: "Vault folder, themes, tray behavior, and updates",
           icon: <Settings size={15} />,
           searchText: "settings preferences config vault tray",
           run: () => {
