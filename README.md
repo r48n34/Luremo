@@ -1,3 +1,6 @@
+> [!NOTE]
+> **This software is currently in beta.** You may run into occasional bugs or changes between releases. Please see the [beta and independent developer notice](#in-beta-built-independently) at the end of this README.
+
 <div align="center">
 
 <img src="./assets/banner.svg" alt="Luremo — Your calm, fast desktop workspace" width="100%" />
@@ -8,6 +11,7 @@
 
 <br />
 
+[![Status: Beta](https://img.shields.io/badge/status-beta-f59e0b?style=flat-square&labelColor=131317)](#in-beta-built-independently)
 [![Version](https://img.shields.io/badge/version-0.1.0-4462e8?style=flat-square&labelColor=131317)](./package.json)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(source)-34d399?style=flat-square&labelColor=131317)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e4e4e7?style=flat-square&labelColor=131317)](./LICENSE)
@@ -125,3 +129,14 @@ bun run tauri build        # Production build
 ```
 
 </details>
+
+---
+
+## In beta, built independently
+
+Thank you for trying Luremo early. Sorry for any rough edges or slower responses you run into along the way.
+
+- **Beta software:** Luremo is currently in beta and still actively evolving. You may encounter occasional bugs, unfinished corners, or changes between releases. I am sorry for any inconvenience this causes, and please keep backups of important files while using early builds.
+- **Solo independent developer:** This software is currently built and maintained by one independent developer. Because of that, updates, new features, and bug fixes will take relatively longer to arrive. I am sorry for the wait when you report a problem or request a change, and I truly appreciate your patience.
+
+If you run into a bug or want to share feedback, please [report an issue on GitHub](https://github.com/r48n34/Luremo/issues).
