@@ -33,13 +33,6 @@ if (existsSync(websitePkgPath)) {
   versions["website/package.json"] = String(webPkg.version ?? "").trim();
 }
 
-const websiteDataPath = resolve(root, "website/app/data/luremo.ts");
-if (existsSync(websiteDataPath)) {
-  const webData = readFileSync(websiteDataPath, "utf8");
-  const webDataMatch = webData.match(/version:\s*'([^']+)'/);
-  versions["website/app/data/luremo.ts"] = webDataMatch?.[1]?.trim() ?? "";
-}
-
 const shellCargoPath = resolve(root, "src-tauri/shell-ext/Cargo.toml");
 if (existsSync(shellCargoPath)) {
   const shellCargo = readFileSync(shellCargoPath, "utf8");
