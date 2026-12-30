@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   addProjectRoot,
+  addProjectRoots,
   assignProfileGroup,
   assignRootGroup,
   clampDelaySecs,
@@ -8,11 +9,17 @@ import {
   createRootGroup,
   defaultPlatformShell,
   detectShellOs,
+  expandRootGroupWithAncestorsById,
   extractLegacyProfileRoots,
   filterProfiles,
+  filterRootGroupsAndRoots,
   findTerminalUrls,
+  flattenRootGroupTree,
   getPaneSteps,
+  getRootGroupAncestors,
+  getRootGroupDescendants,
   getRootGroupId,
+  getRootGroupPathLabel,
   hasCustomPaneShell,
   hasProfileGroupName,
   hasRootGroupName,
@@ -28,6 +35,8 @@ import {
   moveProfileInSection,
   moveProfileToGroupInList,
   moveProjectRootInSection,
+  moveRootGroupInList,
+  moveRootGroupToParent,
   nextRun,
   normalizeProfiles,
   normalizeRootGroupMap,
@@ -49,6 +58,7 @@ import {
   reorderProfileGroupsList,
   reorderProfilesList,
   reorderProjectRoots,
+  reorderRootGroupsList,
   resolvePaneCwd,
   resolvePaneShell,
   resolveProfileDropSlot,
@@ -1582,4 +1592,187 @@ test("terminal profiles support grouping, synced implicit groups, drag reorderin
   expect(moveProfileGroupInList(groupList, "g3", 1)).toBe(groupList);
   expect(moveProfileGroupInList(groupList, "g2", -1).map((g) => g.id)).toEqual(["g2", "g1", "g3"]);
   expect(moveProfileGroupInList(groupList, "g2", 1).map((g) => g.id)).toEqual(["g1", "g3", "g2"]);
+});
+
+test("addProjectRoots adds multiple folders while deduplicating and skipping blanks", () => {
+  const initial = ["C:/work/app-a", "/Users/dev/existing"];
+  const res = addProjectRoots(initial, [
+    "  ",
+    "C:\\work\\app-a\\",
+    "C:\\work\\app-b\\",
+    "c:/work/app-b",
+    "/Users/dev/new-one/",
+    "/Users/dev/existing",
+  ]);
+  expect(res.roots).toEqual([
+    "C:/work/app-a",
+    "/Users/dev/existing",
+    "C:\\work\\app-b",
+    "/Users/dev/new-one",
+  ]);
+  expect(res.paths).toEqual([
+    "C:/work/app-a",
+    "C:\\work\\app-b",
+    "/Users/dev/new-one",
+    "/Users/dev/existing",
+  ]);
+  expect(res.added).toEqual(["C:\\work\\app-b", "/Users/dev/new-one"]);
+  expect(initial).toEqual(["C:/work/app-a", "/Users/dev/existing"]);
+
+  const emptyRes = addProjectRoots(initial, ["", "   "]);
+  expect(emptyRes.roots).toEqual(initial);
+  expect(emptyRes.paths).toEqual([]);
+  expect(emptyRes.added).toEqual([]);
+});
+
+test("reorderRootGroupsList and moveRootGroupInList reorder directory groups immutably", () => {
+  const groups = [
+    { id: "g1", name: "Frontend" },
+    { id: "g2", name: "Backend" },
+    { id: "g3", name: "Infra" },
+  ];
+  expect(reorderRootGroupsList(groups, "g3", "g1", "before").map((g) => g.id)).toEqual([
+    "g3",
+    "g1",
+    "g2",
+  ]);
+  expect(reorderRootGroupsList(groups, "g1", "g3", "after").map((g) => g.id)).toEqual([
+    "g2",
+    "g3",
+    "g1",
+  ]);
+  expect(groups.map((g) => g.id)).toEqual(["g1", "g2", "g3"]);
+  expect(reorderRootGroupsList(groups, "g1", "g2", "before")).toBe(groups);
+  expect(reorderRootGroupsList(groups, "g2", "g2", "after")).toBe(groups);
+  expect(moveRootGroupInList(groups, "g1", -1)).toBe(groups);
+  expect(moveRootGroupInList(groups, "g3", 1)).toBe(groups);
+  expect(moveRootGroupInList(groups, "g2", -1).map((g) => g.id)).toEqual(["g2", "g1", "g3"]);
+  expect(moveRootGroupInList(groups, "g2", 1).map((g) => g.id)).toEqual(["g1", "g3", "g2"]);
+});
+
+test("directory subgroups support nesting, sibling uniqueness, cycle stripping, moves, and promotion", () => {
+  // Sibling-scoped creation allows same subgroup name under different parents
+  let state = createRootGroup([], "Client A", "a").groups;
+  state = createRootGroup(state, "Client B", "b").groups;
+  state = createRootGroup(state, "Frontend", "a-fe", "a").groups;
+  state = createRootGroup(state, "Backend", "a-be", "a").groups;
+  state = createRootGroup(state, "Frontend", "b-fe", "b").groups;
+  expect(state.length).toBe(5);
+  // Duplicate sibling rejected
+  expect(createRootGroup(state, "frontend", "a-fe-dup", "a").group).toBeNull();
+  // Deep subgroup
+  state = createRootGroup(state, "Web", "a-fe-web", "a-fe").groups;
+
+  expect(getRootGroupAncestors(state, "a-fe-web")).toEqual(["a-fe", "a"]);
+  expect(getRootGroupDescendants(state, "a")).toEqual(["a-fe", "a-fe-web", "a-be"]);
+  expect(getRootGroupPathLabel(state, "a-fe-web")).toBe("Client A / Frontend / Web");
+  expect(flattenRootGroupTree(state).map((e) => [e.group.id, e.depth])).toEqual([
+    ["a", 0],
+    ["a-fe", 1],
+    ["a-fe-web", 2],
+    ["a-be", 1],
+    ["b", 0],
+    ["b-fe", 1],
+  ]);
+
+  // Moving a subgroup between siblings stays within the parent scope
+  const siblingMoved = moveRootGroupInList(state, "a-be", -1);
+  expect(flattenRootGroupTree(siblingMoved).map((e) => e.group.id)).toEqual([
+    "a",
+    "a-be",
+    "a-fe",
+    "a-fe-web",
+    "b",
+    "b-fe",
+  ]);
+
+  // Moving a group into itself or its own descendant is rejected (no cycles)
+  expect(moveRootGroupToParent(state, "a", "a")).toBe(state);
+  expect(moveRootGroupToParent(state, "a", "a-fe-web")).toBe(state);
+
+  // Move subgroup "a-be" into "b" and promote "b-fe" to top level
+  const movedIntoB = moveRootGroupToParent(state, "a-be", "b");
+  expect(movedIntoB.find((g) => g.id === "a-be")?.parentId).toBe("b");
+  const promoted = moveRootGroupToParent(movedIntoB, "b-fe", null, "a", "before");
+  expect(promoted.find((g) => g.id === "b-fe")?.parentId).toBeUndefined();
+  expect(flattenRootGroupTree(promoted).map((e) => e.group.id)[0]).toBe("b-fe");
+
+  // Expanding a collapsed subgroup expands its entire ancestor chain
+  const collapsed = state.map((g) =>
+    g.id === "a" || g.id === "a-fe" || g.id === "a-fe-web" ? { ...g, collapsed: true } : g,
+  );
+  const expanded = expandRootGroupWithAncestorsById(collapsed, "a-fe-web");
+  expect(expanded.find((g) => g.id === "a")?.collapsed).toBeUndefined();
+  expect(expanded.find((g) => g.id === "a-fe")?.collapsed).toBeUndefined();
+  expect(expanded.find((g) => g.id === "a-fe-web")?.collapsed).toBeUndefined();
+
+  // Deleting a parent group promotes direct child subgroups up one level
+  const removed = removeRootGroupById(state, { "/work/a": "a", "/work/fe": "a-fe" }, "a");
+  expect(removed.groupMap).toEqual({ "/work/fe": "a-fe" });
+  expect(removed.groups.find((g) => g.id === "a-fe")?.parentId).toBeUndefined();
+  expect(removed.groups.find((g) => g.id === "a-fe-web")?.parentId).toBe("a-fe");
+
+  // Normalization strips dangling, self-referencing, and cyclic parentIds
+  const normalized = normalizeRootGroups([
+    { id: "x", name: "X", parentId: "y" },
+    { id: "y", name: "Y", parentId: "x" },
+    { id: "z", name: "Z", parentId: "missing" },
+    { id: "s", name: "S", parentId: "s" },
+  ]);
+  expect(normalized.every((g) => g.parentId === undefined)).toBe(true);
+});
+
+test("filterRootGroupsAndRoots searches directories, groups, subgroups, and empty matches", () => {
+  let groups = createRootGroup([], "Client A", "a").groups;
+  groups = createRootGroup(groups, "Client B", "b").groups;
+  groups = createRootGroup(groups, "Frontend", "a-fe", "a").groups;
+  groups = createRootGroup(groups, "Backend", "a-be", "a").groups;
+  groups = createRootGroup(groups, "Staging", "a-st", "a").groups;
+  groups = createRootGroup(groups, "Frontend", "b-fe", "b").groups;
+
+  const roots = [
+    "C:/code/web-portal",
+    "C:/code/api-server",
+    "C:/code/admin-ui",
+    "C:/code/scratch",
+  ];
+  const groupMap = {
+    "c:\\code\\web-portal": "a-fe",
+    "c:\\code\\api-server": "a-be",
+    "c:\\code\\admin-ui": "b-fe",
+  };
+
+  // Search by subgroup name keeps matching subgroups, their directories, and ancestors
+  const feRes = filterRootGroupsAndRoots(roots, groups, groupMap, "frontend");
+  expect([...feRes.matchedGroupIds]).toEqual(["a-fe", "b-fe"]);
+  expect(feRes.visibleGroupIds.has("a")).toBe(true);
+  expect(feRes.visibleGroupIds.has("b")).toBe(true);
+  expect(feRes.visibleGroupIds.has("a-be")).toBe(false);
+  expect(feRes.visibleGroupIds.has("a-st")).toBe(false);
+  expect(feRes.visibleRoots).toEqual(["C:/code/web-portal", "C:/code/admin-ui"]);
+
+  // Search by parent group path label ("Client A / Front") narrows to only Client A's Frontend
+  const pathRes = filterRootGroupsAndRoots(roots, groups, groupMap, "client a / front");
+  expect([...pathRes.matchedGroupIds]).toEqual(["a-fe"]);
+  expect(pathRes.visibleGroupIds.has("a")).toBe(true);
+  expect(pathRes.visibleGroupIds.has("b")).toBe(false);
+  expect(pathRes.visibleRoots).toEqual(["C:/code/web-portal"]);
+
+  // Search by empty subgroup name keeps that subgroup and its parent visible
+  const emptyGroupRes = filterRootGroupsAndRoots(roots, groups, groupMap, "staging");
+  expect([...emptyGroupRes.matchedGroupIds]).toEqual(["a-st"]);
+  expect(emptyGroupRes.visibleGroupIds.has("a")).toBe(true);
+  expect(emptyGroupRes.visibleRoots).toEqual([]);
+
+  // Search by directory name expands its ancestor group chain only
+  const dirRes = filterRootGroupsAndRoots(roots, groups, groupMap, "api");
+  expect([...dirRes.matchedGroupIds]).toEqual([]);
+  expect([...dirRes.visibleGroupIds]).toEqual(["a-be", "a"]);
+  expect(dirRes.visibleRoots).toEqual(["C:/code/api-server"]);
+
+  // Search matching nothing returns empty sets
+  const noneRes = filterRootGroupsAndRoots(roots, groups, groupMap, "zzz-nothing");
+  expect(noneRes.matchedGroupIds.size).toBe(0);
+  expect(noneRes.visibleGroupIds.size).toBe(0);
+  expect(noneRes.visibleRoots).toEqual([]);
 });

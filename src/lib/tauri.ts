@@ -492,6 +492,15 @@ export const api = {
     });
     return typeof selected === "string" ? selected : null;
   },
+  pickFolders: async (title = "Select Folders"): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: true,
+      multiple: true,
+      title,
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
+  },
   pickExecutable: async (title = "Select IDE Executable"): Promise<string | null> => {
     const selected = await openDialog({
       directory: false,

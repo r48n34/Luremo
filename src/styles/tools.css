@@ -3097,9 +3097,32 @@ button.tool-card:hover,
   gap: 3px;
 }
 .term-group-folder {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: opacity var(--aui-dur-fast) var(--aui-ease);
+}
+.term-group-folder.is-dragging {
+  opacity: 0.45;
+}
+.term-group-header.is-drop-before::before,
+.term-group-header.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--aui-accent);
+  pointer-events: none;
+  z-index: 3;
+}
+.term-group-header.is-drop-before::before {
+  top: -2px;
+}
+.term-group-header.is-drop-after::after {
+  bottom: -2px;
 }
 .term-group-header {
   position: relative;
@@ -3116,6 +3139,32 @@ button.tool-card:hover,
   transition:
     background var(--aui-dur-fast) var(--aui-ease),
     border-color var(--aui-dur-fast) var(--aui-ease);
+}
+.term-group-header.is-draggable,
+.term-group-header.is-draggable .term-group-toggle {
+  cursor: grab;
+}
+.term-group-header.is-draggable:active,
+.term-group-header.is-draggable .term-group-toggle:active {
+  cursor: grabbing;
+}
+.term-group-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  margin-right: -3px;
+  color: var(--aui-ink-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+  transition:
+    opacity var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
+}
+.term-group-header:hover .term-group-drag-handle,
+.term-group-header:focus-within .term-group-drag-handle {
+  opacity: 0.9;
+  color: var(--aui-ink-secondary);
 }
 .term-group-header:hover {
   background: var(--aui-hover);
@@ -3189,7 +3238,7 @@ button.tool-card:hover,
 .term-group-actions {
   display: none;
   align-items: center;
-  gap: 1px;
+  gap: 0;
   flex-shrink: 0;
 }
 .term-group-header:hover .term-group-actions,
@@ -3286,11 +3335,15 @@ button.tool-card:hover,
 }
 .term-ungroup-hint {
   margin-left: auto;
+  min-width: 0;
   font-size: 10px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
   color: var(--aui-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .term-root-row.is-dragging {
   opacity: 0.4;
@@ -5029,6 +5082,7 @@ body.is-term-profile-dragging * {
 .term-sidebar-tabs .segmented-btn {
   flex: 1 1 0;
   justify-content: center;
+  padding-inline: 6px;
   white-space: nowrap;
 }
 
@@ -5036,8 +5090,19 @@ body.is-term-profile-dragging * {
    on the Files tab. */
 .term-sidebar-actions {
   flex-shrink: 0;
-  min-width: 54px;
+  min-width: 82px;
   justify-content: flex-end;
+}
+
+.term-sidebar-more-btn[aria-expanded="true"] {
+  background: var(--aui-accent-soft);
+  color: var(--aui-accent);
+}
+
+.term-sidebar-header-menu {
+  width: 236px;
+  padding: 4px;
+  gap: 1px;
 }
 
 .proj-file-tree {

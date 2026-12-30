@@ -34,6 +34,7 @@ export type RootGroup = {
   id: string;
   name: string;
   collapsed?: boolean;
+  parentId?: string;
 };
 export type ProfileGroup = RootGroup;
 export type CommandAction = "run" | "type";
@@ -759,6 +760,38 @@ export function addProjectRoot(
   return { roots: [...roots, norm], path: norm };
 }
 
+export function addProjectRoots(
+  roots: readonly string[],
+  rawPaths: readonly string[],
+): { roots: string[]; paths: string[]; added: string[] } {
+  const next = [...roots];
+  const existingByKey = new Map<string, string>();
+  for (const r of roots) {
+    const key = rootKey(r);
+    if (key && !existingByKey.has(key)) existingByKey.set(key, r);
+  }
+  const paths: string[] = [];
+  const added: string[] = [];
+  const seen = new Set<string>();
+  for (const rawPath of rawPaths) {
+    const norm = normalizeRootPath(rawPath);
+    if (!norm) continue;
+    const key = rootKey(norm);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const existing = existingByKey.get(key);
+    if (existing) {
+      paths.push(existing);
+    } else {
+      existingByKey.set(key, norm);
+      next.push(norm);
+      added.push(norm);
+      paths.push(norm);
+    }
+  }
+  return { roots: next, paths, added };
+}
+
 export function removeProjectRoot(roots: readonly string[], path: string): string[] {
   const key = rootKey(path);
   return roots.filter((r) => rootKey(r) !== key);
@@ -781,9 +814,29 @@ export function normalizeRootGroups(raw: unknown): RootGroup[] {
       id: g.id,
       name,
       ...(g.collapsed ? { collapsed: true } : {}),
+      ...(typeof g.parentId === "string" && g.parentId.trim() ? { parentId: g.parentId } : {}),
     });
   }
-  return out;
+  const byId = new Map(out.map((g) => [g.id, g]));
+  // Strip dangling, self-referencing, or cyclic parentId links.
+  return out.map((g) => {
+    if (!g.parentId) return g;
+    if (g.parentId === g.id || !byId.has(g.parentId)) {
+      const { parentId: _, ...rest } = g;
+      return rest;
+    }
+    const visited = new Set<string>([g.id]);
+    let cur: string | undefined = g.parentId;
+    while (cur) {
+      if (visited.has(cur)) {
+        const { parentId: _, ...rest } = g;
+        return rest;
+      }
+      visited.add(cur);
+      cur = byId.get(cur)?.parentId;
+    }
+    return g;
+  });
 }
 
 export function normalizeRootGroupMap(
@@ -806,21 +859,35 @@ export function hasRootGroupName(
   groups: readonly RootGroup[],
   rawName: string,
   excludeId?: string,
+  parentId: string | null = null,
 ): boolean {
   const target = rawName.trim().toLowerCase();
   if (!target) return false;
-  return groups.some((g) => g.id !== excludeId && g.name.trim().toLowerCase() === target);
+  const scope = parentId ?? null;
+  return groups.some(
+    (g) =>
+      g.id !== excludeId &&
+      (g.parentId ?? null) === scope &&
+      g.name.trim().toLowerCase() === target,
+  );
 }
 
 export function createRootGroup(
   groups: readonly RootGroup[],
   rawName: string,
   id = crypto.randomUUID(),
+  parentId: string | null = null,
 ): { groups: RootGroup[]; group: RootGroup | null } {
   const name = rawName.trim();
-  if (!name || hasRootGroupName(groups, name))
+  const validParentId =
+    parentId && groups.some((g) => g.id === parentId) ? parentId : null;
+  if (!name || hasRootGroupName(groups, name, undefined, validParentId))
     return { groups: groups as RootGroup[], group: null };
-  const group: RootGroup = { id, name };
+  const group: RootGroup = {
+    id,
+    name,
+    ...(validParentId ? { parentId: validParentId } : {}),
+  };
   return { groups: [...groups, group], group };
 }
 
@@ -834,7 +901,9 @@ export function renameRootGroupById(
   const idx = groups.findIndex((g) => g.id === id);
   if (idx === -1) return groups as RootGroup[];
   if (groups[idx].name === name) return groups as RootGroup[];
-  if (hasRootGroupName(groups, name, id)) return groups as RootGroup[];
+  if (hasRootGroupName(groups, name, id, groups[idx].parentId ?? null)) {
+    return groups as RootGroup[];
+  }
   return groups.map((g, i) => (i === idx ? { ...g, name } : g));
 }
 
@@ -843,7 +912,9 @@ export function removeRootGroupById(
   groupMap: Readonly<Record<string, string>>,
   id: string,
 ): { groups: RootGroup[]; groupMap: Record<string, string> } {
-  const hasGroup = groups.some((g) => g.id === id);
+  const target = groups.find((g) => g.id === id);
+  const hasGroup = Boolean(target);
+  const promotedParentId = target?.parentId ?? undefined;
   let removedFromMap = false;
   const nextMap: Record<string, string> = {};
   for (const [k, v] of Object.entries(groupMap)) {
@@ -856,10 +927,209 @@ export function removeRootGroupById(
   if (!hasGroup && !removedFromMap) {
     return { groups: groups as RootGroup[], groupMap: groupMap as Record<string, string> };
   }
+  const nextGroups = hasGroup
+    ? groups
+        .filter((g) => g.id !== id)
+        .map((g) => {
+          if (g.parentId !== id) return g;
+          if (promotedParentId) return { ...g, parentId: promotedParentId };
+          const { parentId: _, ...rest } = g;
+          return rest;
+        })
+    : (groups as RootGroup[]);
   return {
-    groups: hasGroup ? groups.filter((g) => g.id !== id) : (groups as RootGroup[]),
+    groups: nextGroups,
     groupMap: removedFromMap ? nextMap : (groupMap as Record<string, string>),
   };
+}
+
+export function getRootGroupAncestors(groups: readonly RootGroup[], id: string): string[] {
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const ancestors: string[] = [];
+  const visited = new Set<string>([id]);
+  let cur = byId.get(id)?.parentId;
+  while (cur && !visited.has(cur) && byId.has(cur)) {
+    visited.add(cur);
+    ancestors.push(cur);
+    cur = byId.get(cur)?.parentId;
+  }
+  return ancestors;
+}
+
+export function getRootGroupDescendants(groups: readonly RootGroup[], id: string): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const g of groups) {
+    if (!g.parentId) continue;
+    const list = childrenByParent.get(g.parentId);
+    if (list) list.push(g.id);
+    else childrenByParent.set(g.parentId, [g.id]);
+  }
+  const result: string[] = [];
+  const visited = new Set<string>([id]);
+  const stack = [...(childrenByParent.get(id) ?? [])];
+  while (stack.length > 0) {
+    const cur = stack.shift()!;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    result.push(cur);
+    const kids = childrenByParent.get(cur);
+    if (kids) stack.unshift(...kids);
+  }
+  return result;
+}
+
+export function getRootGroupPathLabel(groups: readonly RootGroup[], id: string): string {
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const group = byId.get(id);
+  if (!group) return "";
+  const ancestorNames = getRootGroupAncestors(groups, id)
+    .reverse()
+    .map((aid) => byId.get(aid)?.name ?? "")
+    .filter(Boolean);
+  return [...ancestorNames, group.name].join(" / ");
+}
+
+export function flattenRootGroupTree(
+  groups: readonly RootGroup[],
+): { group: RootGroup; depth: number; pathLabel: string }[] {
+  const byParent = new Map<string | null, RootGroup[]>();
+  const validIds = new Set(groups.map((g) => g.id));
+  for (const g of groups) {
+    const pid = g.parentId && validIds.has(g.parentId) && g.parentId !== g.id ? g.parentId : null;
+    const list = byParent.get(pid);
+    if (list) list.push(g);
+    else byParent.set(pid, [g]);
+  }
+  const out: { group: RootGroup; depth: number; pathLabel: string }[] = [];
+  const visited = new Set<string>();
+  const visit = (parentId: string | null, depth: number, prefix: string) => {
+    const list = byParent.get(parentId) ?? [];
+    for (const g of list) {
+      if (visited.has(g.id)) continue;
+      visited.add(g.id);
+      const pathLabel = prefix ? `${prefix} / ${g.name}` : g.name;
+      out.push({ group: g, depth, pathLabel });
+      visit(g.id, depth + 1, pathLabel);
+    }
+  };
+  visit(null, 0, "");
+  return out;
+}
+
+export function expandRootGroupWithAncestorsById(
+  groups: readonly RootGroup[],
+  id: string,
+): RootGroup[] {
+  const ids = new Set<string>([id, ...getRootGroupAncestors(groups, id)]);
+  let changed = false;
+  const next = groups.map((g) => {
+    if (!ids.has(g.id) || !g.collapsed) return g;
+    changed = true;
+    const { collapsed: _, ...rest } = g;
+    return rest;
+  });
+  return changed ? next : (groups as RootGroup[]);
+}
+
+export function filterRootGroupsAndRoots(
+  roots: readonly string[],
+  groups: readonly RootGroup[],
+  groupMap: Readonly<Record<string, string>>,
+  rawQuery: string,
+): {
+  matchedGroupIds: Set<string>;
+  visibleGroupIds: Set<string>;
+  visibleRoots: string[];
+} {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) {
+    return {
+      matchedGroupIds: new Set<string>(),
+      visibleGroupIds: new Set<string>(groups.map((g) => g.id)),
+      visibleRoots: [...roots],
+    };
+  }
+
+  // Build single-pass indices so filtering stays O(G + R).
+  const byId = new Map<string, RootGroup>();
+  const childrenByParent = new Map<string, string[]>();
+  for (const g of groups) {
+    byId.set(g.id, g);
+    if (g.parentId) {
+      const list = childrenByParent.get(g.parentId);
+      if (list) list.push(g.id);
+      else childrenByParent.set(g.parentId, [g.id]);
+    }
+  }
+
+  const labelCache = new Map<string, string>();
+  const getLabel = (id: string, visiting = new Set<string>()): string => {
+    const cached = labelCache.get(id);
+    if (cached !== undefined) return cached;
+    const g = byId.get(id);
+    if (!g || visiting.has(id)) return "";
+    visiting.add(id);
+    const parentLabel = g.parentId && byId.has(g.parentId) ? getLabel(g.parentId, visiting) : "";
+    const label = parentLabel ? `${parentLabel} / ${g.name}` : g.name;
+    labelCache.set(id, label);
+    return label;
+  };
+
+  const addAncestors = (id: string, target: Set<string>) => {
+    const visited = new Set<string>([id]);
+    let cur = byId.get(id)?.parentId;
+    while (cur && !visited.has(cur) && byId.has(cur)) {
+      visited.add(cur);
+      target.add(cur);
+      cur = byId.get(cur)?.parentId;
+    }
+  };
+
+  const addDescendants = (id: string, target: Set<string>) => {
+    const stack = [...(childrenByParent.get(id) ?? [])];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (target.has(cur)) continue;
+      target.add(cur);
+      const kids = childrenByParent.get(cur);
+      if (kids) stack.push(...kids);
+    }
+  };
+
+  const matchedGroupIds = new Set<string>();
+  const descendantMatchedGroupIds = new Set<string>();
+  for (const g of groups) {
+    const label = getLabel(g.id).toLowerCase();
+    if (g.name.toLowerCase().includes(q) || label.includes(q)) {
+      matchedGroupIds.add(g.id);
+      descendantMatchedGroupIds.add(g.id);
+      addDescendants(g.id, descendantMatchedGroupIds);
+    }
+  }
+
+  const visibleGroupIds = new Set<string>(descendantMatchedGroupIds);
+  for (const gid of matchedGroupIds) {
+    addAncestors(gid, visibleGroupIds);
+  }
+
+  const visibleRoots: string[] = [];
+  for (const r of roots) {
+    const key = rootKey(r);
+    const rawGid =
+      key && Object.prototype.hasOwnProperty.call(groupMap, key) ? groupMap[key] : undefined;
+    const gid = rawGid && byId.has(rawGid) ? rawGid : null;
+    const matchesRoot = r.toLowerCase().includes(q) || pathBaseName(r).toLowerCase().includes(q);
+    const inMatchedGroup = Boolean(gid && descendantMatchedGroupIds.has(gid));
+    if (matchesRoot || inMatchedGroup) {
+      visibleRoots.push(r);
+      if (gid) {
+        visibleGroupIds.add(gid);
+        addAncestors(gid, visibleGroupIds);
+      }
+    }
+  }
+
+  return { matchedGroupIds, visibleGroupIds, visibleRoots };
 }
 
 export function assignRootGroup(
@@ -921,6 +1191,88 @@ export function setRootGroupCollapsedById(
     const { collapsed: _, ...rest } = g;
     return rest;
   });
+}
+
+export function reorderRootGroupsList(
+  groups: readonly RootGroup[],
+  fromId: string,
+  toId: string,
+  position: "before" | "after" = "before",
+): RootGroup[] {
+  return reorderProfileGroupsList(groups, fromId, toId, position);
+}
+
+export function moveRootGroupInList(
+  groups: readonly RootGroup[],
+  groupId: string,
+  delta: -1 | 1,
+): RootGroup[] {
+  const target = groups.find((g) => g.id === groupId);
+  if (!target) return groups as RootGroup[];
+  const scope = target.parentId ?? null;
+  const siblings = groups.filter((g) => (g.parentId ?? null) === scope);
+  const idx = siblings.findIndex((g) => g.id === groupId);
+  const targetIdx = idx + delta;
+  if (idx === -1 || targetIdx < 0 || targetIdx >= siblings.length) {
+    return groups as RootGroup[];
+  }
+  const neighbor = siblings[targetIdx];
+  return reorderRootGroupsList(groups, groupId, neighbor.id, delta < 0 ? "before" : "after");
+}
+
+export function moveRootGroupToParent(
+  groups: readonly RootGroup[],
+  fromId: string,
+  targetParentId: string | null,
+  targetGroupId?: string,
+  position: "before" | "after" = "after",
+): RootGroup[] {
+  const fromIdx = groups.findIndex((g) => g.id === fromId);
+  if (fromIdx === -1) return groups as RootGroup[];
+  const validParentId =
+    targetParentId && groups.some((g) => g.id === targetParentId) ? targetParentId : null;
+  if (validParentId === fromId) return groups as RootGroup[];
+  if (validParentId && getRootGroupDescendants(groups, fromId).includes(validParentId)) {
+    return groups as RootGroup[];
+  }
+  if (targetGroupId === fromId) return groups as RootGroup[];
+  if (targetGroupId && getRootGroupDescendants(groups, fromId).includes(targetGroupId)) {
+    return groups as RootGroup[];
+  }
+
+  const moving = groups[fromIdx];
+  const updated: RootGroup = validParentId
+    ? { ...moving, parentId: validParentId }
+    : (() => {
+        const { parentId: _, ...rest } = moving;
+        return rest;
+      })();
+
+  const remaining = groups.filter((g) => g.id !== fromId);
+  let insertIdx = remaining.length;
+  if (targetGroupId) {
+    const tIdx = remaining.findIndex((g) => g.id === targetGroupId);
+    if (tIdx !== -1) {
+      insertIdx = position === "after" ? tIdx + 1 : tIdx;
+    }
+  }
+  remaining.splice(insertIdx, 0, updated);
+
+  // If moving into a parent group, ensure the parent is expanded so the moved group stays visible.
+  const expanded =
+    validParentId && !targetGroupId
+      ? expandRootGroupWithAncestorsById(remaining, validParentId)
+      : remaining;
+
+  const unchanged =
+    expanded.length === groups.length &&
+    expanded.every(
+      (g, i) =>
+        g.id === groups[i].id &&
+        (g.parentId ?? null) === (groups[i].parentId ?? null) &&
+        Boolean(g.collapsed) === Boolean(groups[i].collapsed),
+    );
+  return unchanged ? (groups as RootGroup[]) : expanded;
 }
 
 export function partitionRootsByGroup(
@@ -1560,7 +1912,7 @@ export function useWorkbench(
       }
       if (validGroup) {
         setRootGroups((prev) => {
-          const next = setRootGroupCollapsedById(prev, validGroup, false);
+          const next = expandRootGroupWithAncestorsById(prev, validGroup);
           rootGroupsRef.current = next;
           return next;
         });
@@ -1583,6 +1935,42 @@ export function useWorkbench(
       return res.path;
     },
     [applyRootGroupChange, setRawSelectedRoot],
+  );
+  const addRoots = useCallback(
+    (rawPaths: readonly string[], groupId?: string | null) => {
+      const res = addProjectRoots(rootsRef.current, rawPaths);
+      if (res.paths.length === 0) return res;
+      if (res.added.length > 0) {
+        rootsRef.current = res.roots;
+        setRoots(res.roots);
+      }
+      const nextSelected = res.added[0] ?? res.paths[0];
+      if (nextSelected) {
+        selectedRootRef.current = nextSelected;
+        setRawSelectedRoot(nextSelected);
+      }
+      if (groupId !== undefined) {
+        const validGroup =
+          groupId && rootGroupsRef.current.some((g) => g.id === groupId) ? groupId : null;
+        if (validGroup) {
+          let nextMap = rootGroupMapRef.current;
+          for (const p of res.paths) {
+            nextMap = assignRootGroup(nextMap, p, validGroup);
+          }
+          if (nextMap !== rootGroupMapRef.current) {
+            rootGroupMapRef.current = nextMap;
+            setRawRootGroupMap(nextMap);
+          }
+          setRootGroups((prev) => {
+            const next = expandRootGroupWithAncestorsById(prev, validGroup);
+            rootGroupsRef.current = next;
+            return next;
+          });
+        }
+      }
+      return res;
+    },
+    [setRawRootGroupMap, setRawSelectedRoot, setRootGroups],
   );
   const removeRoot = useCallback(
     (path: string) => {
@@ -1607,11 +1995,14 @@ export function useWorkbench(
     [setPinnedRoots, setRawRootGroupMap, setRawSelectedRoot],
   );
   const addRootGroup = useCallback(
-    (rawName: string) => {
-      const res = createRootGroup(rootGroupsRef.current, rawName);
+    (rawName: string, parentId?: string | null) => {
+      const res = createRootGroup(rootGroupsRef.current, rawName, undefined, parentId ?? null);
       if (!res.group) return null;
-      rootGroupsRef.current = res.groups;
-      setRootGroups(res.groups);
+      const nextGroups = res.group.parentId
+        ? expandRootGroupWithAncestorsById(res.groups, res.group.parentId)
+        : res.groups;
+      rootGroupsRef.current = nextGroups;
+      setRootGroups(nextGroups);
       return res.group;
     },
     [setRootGroups],
@@ -1653,7 +2044,42 @@ export function useWorkbench(
   const expandRootGroup = useCallback(
     (id: string) => {
       setRootGroups((prev) => {
-        const next = setRootGroupCollapsedById(prev, id, false);
+        const next = expandRootGroupWithAncestorsById(prev, id);
+        rootGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setRootGroups],
+  );
+  const reorderRootGroups = useCallback(
+    (fromId: string, toId: string, position: "before" | "after" = "before") => {
+      setRootGroups((prev) => {
+        const next = reorderRootGroupsList(prev, fromId, toId, position);
+        rootGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setRootGroups],
+  );
+  const moveRootGroup = useCallback(
+    (groupId: string, delta: -1 | 1) => {
+      setRootGroups((prev) => {
+        const next = moveRootGroupInList(prev, groupId, delta);
+        rootGroupsRef.current = next;
+        return next;
+      });
+    },
+    [setRootGroups],
+  );
+  const moveRootGroupParent = useCallback(
+    (
+      fromId: string,
+      targetParentId: string | null,
+      targetGroupId?: string,
+      position: "before" | "after" = "after",
+    ) => {
+      setRootGroups((prev) => {
+        const next = moveRootGroupToParent(prev, fromId, targetParentId, targetGroupId, position);
         rootGroupsRef.current = next;
         return next;
       });
@@ -1675,14 +2101,16 @@ export function useWorkbench(
     ) => {
       applyRootGroupChange(fromPath, targetGroupId);
       if (toPath && rootKey(fromPath) !== rootKey(toPath)) {
-        setRoots((prev) =>
-          reorderProjectRoots(
+        setRoots((prev) => {
+          const next = reorderProjectRoots(
             sortRootsPinnedFirst(prev, pinnedRootsRef.current),
             fromPath,
             toPath,
             position,
-          ),
-        );
+          );
+          rootsRef.current = next;
+          return next;
+        });
       }
     },
     [applyRootGroupChange],
@@ -1700,22 +2128,31 @@ export function useWorkbench(
         const fromPinned = isRootPinned(pinned, fromPath);
         const toPinned = isRootPinned(pinned, toPath);
         if (fromPinned !== toPinned) return prev;
-        return reorderProjectRoots(sortRootsPinnedFirst(prev, pinned), fromPath, toPath, position);
+        const next = reorderProjectRoots(
+          sortRootsPinnedFirst(prev, pinned),
+          fromPath,
+          toPath,
+          position,
+        );
+        rootsRef.current = next;
+        return next;
       });
     },
     [],
   );
   const moveRoot = useCallback((path: string, delta: -1 | 1) => {
-    setRoots((prev) =>
-      moveProjectRootInSection(
+    setRoots((prev) => {
+      const next = moveProjectRootInSection(
         prev,
         pinnedRootsRef.current,
         path,
         delta,
         rootGroupsRef.current,
         rootGroupMapRef.current,
-      ),
-    );
+      );
+      rootsRef.current = next;
+      return next;
+    });
   }, []);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [active, setActive] = useState("");
@@ -1925,11 +2362,15 @@ export function useWorkbench(
     removeRootGroup,
     toggleRootGroup,
     expandRootGroup,
+    reorderRootGroups,
+    moveRootGroup,
+    moveRootGroupParent,
     setRootGroup,
     moveRootToGroup,
     selectedRoot,
     setSelectedRoot,
     addRoot,
+    addRoots,
     removeRoot,
     togglePinRoot,
     reorderRoots,
