@@ -5,6 +5,8 @@ use serde::Serialize;
 pub struct ContextMenuStatus {
     pub supported: bool,
     pub classic_registered: bool,
+    pub file_registered: bool,
+    pub directory_registered: bool,
     pub modern_registered: bool,
     pub modern_package_available: bool,
     pub exe_path: String,
@@ -12,6 +14,8 @@ pub struct ContextMenuStatus {
 
 #[allow(dead_code)]
 const MENU_LABEL: &str = "Open in Luremo";
+#[allow(dead_code)]
+const FILE_KEY: &str = r"Software\Classes\*\shell\Luremo";
 #[allow(dead_code)]
 const BG_KEY: &str = r"Software\Classes\Directory\Background\shell\Luremo";
 #[allow(dead_code)]
@@ -251,18 +255,32 @@ mod imp {
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let classic_registered = key_has_default_value(&format!("{BG_KEY}\\command"))
+        let file_registered = key_has_default_value(&format!("{FILE_KEY}\\command"));
+        let directory_registered = key_has_default_value(&format!("{BG_KEY}\\command"))
             && key_has_default_value(&format!("{DIR_KEY}\\command"));
         let modern_registered = is_modern_registered();
         let modern_package_available = exe_path.as_deref().and_then(modern_artifacts).is_some();
 
         ContextMenuStatus {
             supported: true,
-            classic_registered,
+            classic_registered: directory_registered,
+            file_registered,
+            directory_registered,
             modern_registered,
             modern_package_available,
             exe_path: exe_str,
         }
+    }
+
+    pub fn set_file(enabled: bool) -> Result<ContextMenuStatus, String> {
+        if enabled {
+            let exe = current_exe_path()?;
+            let exe_str = exe.to_string_lossy();
+            write_verb_key(FILE_KEY, &exe_str, "%1")?;
+        } else {
+            delete_tree(FILE_KEY)?;
+        }
+        Ok(get_status())
     }
 
     pub fn set_classic(enabled: bool) -> Result<ContextMenuStatus, String> {
@@ -338,10 +356,16 @@ mod imp {
         ContextMenuStatus {
             supported: false,
             classic_registered: false,
+            file_registered: false,
+            directory_registered: false,
             modern_registered: false,
             modern_package_available: false,
             exe_path: String::new(),
         }
+    }
+
+    pub fn set_file(_enabled: bool) -> Result<ContextMenuStatus, String> {
+        Err("Windows Explorer context menu integration is only supported on Windows.".to_string())
     }
 
     pub fn set_classic(_enabled: bool) -> Result<ContextMenuStatus, String> {
@@ -370,6 +394,17 @@ pub async fn set_classic_context_menu(
 ) -> Result<ContextMenuStatus, String> {
     crate::require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || imp::set_classic(enabled))
+        .await
+        .map_err(|_| "Context menu task failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn set_file_context_menu(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+) -> Result<ContextMenuStatus, String> {
+    crate::require_main_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || imp::set_file(enabled))
         .await
         .map_err(|_| "Context menu task failed.".to_string())?
 }
@@ -407,6 +442,10 @@ mod tests {
         assert_eq!(
             format_context_menu_command(r#""D:\Luremo\luremo.exe""#, r"%1\."),
             r#""D:\Luremo\luremo.exe" --open-editor "%1\.""#
+        );
+        assert_eq!(
+            format_context_menu_command(r"C:\Program Files\Luremo\luremo.exe", "%1"),
+            r#""C:\Program Files\Luremo\luremo.exe" --open-editor "%1""#
         );
         assert_eq!(
             format_context_menu_icon(r"C:\Program Files\Luremo\luremo.exe"),

@@ -493,6 +493,25 @@ export function SettingsPanel({
     };
   }, [activeSection]);
 
+  const handleToggleFileContextMenu = async (enabled: boolean) => {
+    setCtxMenuBusy(true);
+    setCtxMenuMsg(null);
+    try {
+      const next = await api.setFileContextMenu(enabled);
+      setCtxMenuStatus(next);
+      setCtxMenuMsg({
+        kind: "success",
+        text: enabled
+          ? 'Added "Open in Luremo" to Windows Explorer file context menu.'
+          : 'Removed "Open in Luremo" from Windows Explorer file context menu.',
+      });
+    } catch (err) {
+      setCtxMenuMsg({ kind: "error", text: String(err) });
+    } finally {
+      setCtxMenuBusy(false);
+    }
+  };
+
   const handleToggleClassicContextMenu = async (enabled: boolean) => {
     setCtxMenuBusy(true);
     setCtxMenuMsg(null);
@@ -502,8 +521,8 @@ export function SettingsPanel({
       setCtxMenuMsg({
         kind: "success",
         text: enabled
-          ? 'Added "Open in Luremo" to Windows classic context menu.'
-          : 'Removed "Open in Luremo" from Windows classic context menu.',
+          ? 'Added "Open in Luremo" to Windows Explorer directory context menu.'
+          : 'Removed "Open in Luremo" from Windows Explorer directory context menu.',
       });
     } catch (err) {
       setCtxMenuMsg({ kind: "error", text: String(err) });
@@ -2121,13 +2140,38 @@ export function SettingsPanel({
                     <div className="settings-row">
                       <div className="settings-row-info">
                         <div className="settings-row-title">
-                          Explorer Context Menu (“Open in Luremo”)
+                          File Context Menu (“Open in Luremo”)
+                        </div>
+                        <div className="settings-row-desc">
+                          {ctxMenuStatus.fileRegistered
+                            ? 'Active on right-clicking files (under "Show more options" on Windows 11). Opens the file in a tab inside its parent folder workspace.'
+                            : "Add right-click support on files to open them directly in Luremo Code Editor. No admin rights needed."}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={ctxMenuStatus.fileRegistered}
+                        aria-label="Enable Windows file context menu"
+                        disabled={ctxMenuBusy}
+                        title="Toggle per-user HKCU file context menu (no admin rights required)."
+                        className={`aui-switch ${ctxMenuStatus.fileRegistered ? "is-on" : ""}`}
+                        onClick={() =>
+                          void handleToggleFileContextMenu(!ctxMenuStatus.fileRegistered)
+                        }
+                      />
+                    </div>
+
+                    <div className="settings-row">
+                      <div className="settings-row-info">
+                        <div className="settings-row-title">
+                          Directory Context Menu (“Open in Luremo”)
                         </div>
                         <div className="settings-row-desc">
                           {ctxMenuStatus.modernRegistered
                             ? "Active in both the Windows 11 top-level menu and classic menu."
-                            : ctxMenuStatus.classicRegistered
-                              ? 'Active in Windows classic menu ("Show more options"). No admin rights needed.'
+                            : ctxMenuStatus.directoryRegistered
+                              ? 'Active on folders and folder backgrounds (under "Show more options" on Windows 11). No admin rights needed.'
                               : "Add right-click support on folders and folder backgrounds to open them in Luremo Code Editor."}
                         </div>
                         {!ctxMenuStatus.modernRegistered &&
@@ -2150,17 +2194,17 @@ export function SettingsPanel({
                       <button
                         type="button"
                         role="switch"
-                        aria-checked={ctxMenuStatus.classicRegistered}
-                        aria-label="Enable classic Windows context menu"
+                        aria-checked={ctxMenuStatus.directoryRegistered}
+                        aria-label="Enable classic Windows directory context menu"
                         disabled={ctxMenuBusy || ctxMenuStatus.modernRegistered}
                         title={
                           ctxMenuStatus.modernRegistered
                             ? "Suppressed automatically while the Windows 11 top-level package is registered to prevent duplicate entries."
-                            : "Toggle per-user HKCU classic context menu (no admin rights required)."
+                            : "Toggle per-user HKCU directory context menu (no admin rights required)."
                         }
-                        className={`aui-switch ${ctxMenuStatus.classicRegistered ? "is-on" : ""}`}
+                        className={`aui-switch ${ctxMenuStatus.directoryRegistered ? "is-on" : ""}`}
                         onClick={() =>
-                          void handleToggleClassicContextMenu(!ctxMenuStatus.classicRegistered)
+                          void handleToggleClassicContextMenu(!ctxMenuStatus.directoryRegistered)
                         }
                       />
                     </div>

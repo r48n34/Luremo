@@ -35,8 +35,14 @@ bun scripts/check-version.mjs
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $core = ($version -split '[-+]')[0]
 $config = Join-Path $env:TEMP "luremo-windows-$([guid]::NewGuid()).json"
-@{ bundle = @{ windows = @{ wix = @{ version = $core } } } } |
-  ConvertTo-Json -Depth 4 | Set-Content -Path $config -Encoding utf8
+@{
+  bundle = @{
+    windows = @{
+      wix  = @{ version = $core; template = "windows/main.wxs" }
+      nsis = @{ template = "windows/installer.nsi" }
+    }
+  }
+} | ConvertTo-Json -Depth 5 | Set-Content -Path $config -Encoding utf8
 bun run tauri build --ci --config $config -- --locked
 ```
 

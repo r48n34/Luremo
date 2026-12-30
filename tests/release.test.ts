@@ -65,3 +65,29 @@ test("catches version drift in optional website and Cargo.lock manifests", () =>
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test("Windows installer templates are wired and contain additional task options", () => {
+  const conf = JSON.parse(readFileSync(resolve("src-tauri/tauri.conf.json"), "utf8"));
+  const wixTemplatePath = conf?.bundle?.windows?.wix?.template;
+  const nsisTemplatePath = conf?.bundle?.windows?.nsis?.template;
+  expect(wixTemplatePath).toBe("windows/main.wxs");
+  expect(nsisTemplatePath).toBe("windows/installer.nsi");
+
+  const wxs = readFileSync(resolve("src-tauri", wixTemplatePath), "utf8");
+  expect(wxs).toContain('Id="AdditionalTasksDlg"');
+  expect(wxs).toContain('Id="CREATE_DESKTOP_ICON"');
+  expect(wxs).toContain('Id="ADD_FILE_CONTEXT_MENU" Value="1"');
+  expect(wxs).toContain('Id="ADD_DIR_CONTEXT_MENU"');
+  expect(wxs).toContain(String.raw`Software\Classes\*\shell\Luremo`);
+  expect(wxs).toContain(String.raw`Software\Classes\Directory\shell\Luremo`);
+  expect(wxs).toContain(String.raw`Software\Classes\Directory\Background\shell\Luremo`);
+
+  const nsi = readFileSync(resolve("src-tauri", nsisTemplatePath), "utf8");
+  expect(nsi).toContain("PageAdditionalTasks");
+  expect(nsi).toContain("StrCpy $TaskDesktopIcon 0");
+  expect(nsi).toContain("StrCpy $TaskFileCtxMenu 1");
+  expect(nsi).toContain("StrCpy $TaskDirCtxMenu 0");
+  expect(nsi).toContain(String.raw`Software\Classes\*\shell\Luremo`);
+  expect(nsi).toContain(String.raw`Software\Classes\Directory\shell\Luremo`);
+  expect(nsi).toContain(String.raw`Software\Classes\Directory\Background\shell\Luremo`);
+});

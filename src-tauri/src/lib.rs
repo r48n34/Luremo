@@ -570,6 +570,74 @@ fn strip_matching_quotes(raw: &str) -> &str {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EditorTarget {
+    pub(crate) display_root: String,
+    pub(crate) folder_name: String,
+    pub(crate) initial_file: Option<String>,
+}
+
+fn format_display_path(path: &std::path::Path) -> String {
+    let s = path.to_string_lossy().into_owned();
+    #[cfg(windows)]
+    {
+        s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+    }
+    #[cfg(not(windows))]
+    {
+        s
+    }
+}
+
+fn folder_name_for_root(display_root: &str) -> String {
+    std::path::Path::new(display_root)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| display_root.to_string())
+}
+
+pub(crate) fn resolve_editor_target(raw: &str) -> Result<EditorTarget, String> {
+    let trimmed = strip_matching_quotes(raw.trim());
+    if trimmed.is_empty() {
+        return Err("Project root is empty.".to_string());
+    }
+    if app_icons::is_unc_or_device_path(trimmed) {
+        return Err("Network/UNC project roots are not allowed.".to_string());
+    }
+    let path = std::path::Path::new(trimmed);
+    if !path.is_absolute() {
+        return Err("Selected project root folder or file does not exist.".to_string());
+    }
+    if path.is_dir() {
+        let root_canon = std::fs::canonicalize(path)
+            .map_err(|_| "Selected project root folder could not be resolved.".to_string())?;
+        let display_root = format_display_path(&root_canon);
+        let folder_name = folder_name_for_root(&display_root);
+        return Ok(EditorTarget {
+            display_root,
+            folder_name,
+            initial_file: None,
+        });
+    }
+    if path.is_file() {
+        let file_canon = std::fs::canonicalize(path)
+            .map_err(|_| "Selected file could not be resolved.".to_string())?;
+        let parent = file_canon
+            .parent()
+            .ok_or_else(|| "Selected file has no parent folder.".to_string())?;
+        let display_root = format_display_path(parent);
+        let folder_name = folder_name_for_root(&display_root);
+        let initial_file = Some(format_display_path(&file_canon));
+        return Ok(EditorTarget {
+            display_root,
+            folder_name,
+            initial_file,
+        });
+    }
+    Err("Selected project root folder or file does not exist.".to_string())
+}
+
 pub(crate) fn resolve_editor_root(raw: &str) -> Result<(String, String), String> {
     let trimmed = strip_matching_quotes(raw.trim());
     if trimmed.is_empty() {
@@ -584,22 +652,8 @@ pub(crate) fn resolve_editor_root(raw: &str) -> Result<(String, String), String>
     }
     let root_canon = std::fs::canonicalize(root_path)
         .map_err(|_| "Selected project root folder could not be resolved.".to_string())?;
-    let display_root = {
-        let s = root_canon.to_string_lossy().into_owned();
-        #[cfg(windows)]
-        {
-            s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
-        }
-        #[cfg(not(windows))]
-        {
-            s
-        }
-    };
-    let folder_name = std::path::Path::new(&display_root)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| display_root.clone());
+    let display_root = format_display_path(&root_canon);
+    let folder_name = folder_name_for_root(&display_root);
     Ok((display_root, folder_name))
 }
 
@@ -630,13 +684,23 @@ pub(crate) fn build_main_window(
 }
 
 pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> Result<(), String> {
-    let (display_root, folder_name) = if root.is_empty() {
-        (String::new(), "Code".to_owned())
+    let target = if root.is_empty() {
+        EditorTarget {
+            display_root: String::new(),
+            folder_name: "Code".to_owned(),
+            initial_file: None,
+        }
     } else {
-        resolve_editor_root(root)?
+        resolve_editor_target(root)?
     };
+    let display_root = target.display_root;
+    let folder_name = target.folder_name;
+    let initial_files: Vec<String> = target.initial_file.into_iter().collect();
     let label = editor_window_label(&display_root);
     if let Some(existing) = app.get_webview_window(&label) {
+        if !initial_files.is_empty() {
+            let _ = existing.emit_to(existing.label(), "editor-files", initial_files);
+        }
         let _ = existing.unminimize();
         let _ = existing.show();
         let _ = existing.set_focus();
@@ -644,8 +708,9 @@ pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> R
     }
 
     let init_script = format!(
-        "window.__RBOX_WINDOW__ = 'editor'; window.__RBOX_EDITOR_ROOT__ = {};",
-        serde_json::to_string(&display_root).map_err(|e| e.to_string())?
+        "window.__RBOX_WINDOW__ = 'editor'; window.__RBOX_EDITOR_ROOT__ = {}; window.__RBOX_EDITOR_FILES__ = {};",
+        serde_json::to_string(&display_root).map_err(|e| e.to_string())?,
+        serde_json::to_string(&initial_files).map_err(|e| e.to_string())?,
     );
 
     let mut builder = WebviewWindowBuilder::new(
@@ -1775,6 +1840,7 @@ pub fn run() {
             consume_pending_terminal_focus,
             context_menu::get_context_menu_status,
             context_menu::set_classic_context_menu,
+            context_menu::set_file_context_menu,
             context_menu::register_modern_context_menu,
             context_menu::unregister_modern_context_menu,
             confirm_exit_app,
@@ -1850,5 +1916,25 @@ mod tests {
         let file = dir.path().join("file.txt");
         std::fs::write(&file, "x").expect("write file");
         assert!(resolve_editor_root(&file.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn resolve_editor_target_supports_files_and_dirs() {
+        assert!(resolve_editor_target("").is_err());
+        assert!(resolve_editor_target("relative/file.rs").is_err());
+        assert!(resolve_editor_target(r"\\server\share\file.rs").is_err());
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dir_target = resolve_editor_target(&dir.path().to_string_lossy()).expect("dir target");
+        assert!(dir_target.initial_file.is_none());
+        assert!(!dir_target.folder_name.is_empty());
+
+        let file = dir.path().join("hello.md");
+        std::fs::write(&file, "# hi").expect("write file");
+        let file_target = resolve_editor_target(&file.to_string_lossy()).expect("file target");
+        assert_eq!(file_target.display_root, dir_target.display_root);
+        assert_eq!(file_target.folder_name, dir_target.folder_name);
+        let initial = file_target.initial_file.expect("initial file");
+        assert!(initial.ends_with("hello.md"));
     }
 }

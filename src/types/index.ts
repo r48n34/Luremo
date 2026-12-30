@@ -736,6 +736,8 @@ export interface HotkeyStatus {
 export interface ContextMenuStatus {
   supported: boolean;
   classicRegistered: boolean;
+  fileRegistered: boolean;
+  directoryRegistered: boolean;
   modernRegistered: boolean;
   modernPackageAvailable: boolean;
   exePath: string;

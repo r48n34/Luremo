@@ -85,6 +85,7 @@ const CodeEditorTerminal = lazy(() =>
 type EditorFile = ProjectFilePreview & FileTarget & { reason: string | null };
 interface CodeEditorWindowProps {
   root: string;
+  initialFiles?: string[];
 }
 
 interface EditorTab {
@@ -318,8 +319,9 @@ function renderHighlightedSnippet(text: string, col?: number, matchLen?: number)
   );
 }
 
-export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
+export function CodeEditorWindow({ root, initialFiles }: CodeEditorWindowProps) {
   const folderName = pathBaseName(root) || "Code Editor";
+  const openedInitialFilesRef = useRef(false);
   const [theme, setTheme] = useState<ThemeMode>("dark");
   const [sidebarOpen, setSidebarOpen] = useState(Boolean(root));
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>("files");
@@ -750,6 +752,11 @@ export function CodeEditorWindow({ root }: CodeEditorWindowProps) {
       void off.then((stop) => stop());
     };
   }, [openPaths]);
+  useEffect(() => {
+    if (openedInitialFilesRef.current || !initialFiles?.length) return;
+    openedInitialFilesRef.current = true;
+    openPaths(initialFiles);
+  }, [initialFiles, openPaths]);
   useEffect(() => {
     setTool(null);
   }, [activeTabId]);
