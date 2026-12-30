@@ -699,6 +699,7 @@ pub(crate) fn open_or_focus_code_editor(app: &tauri::AppHandle, root: &str) -> R
     let label = editor_window_label(&display_root);
     if let Some(existing) = app.get_webview_window(&label) {
         if !initial_files.is_empty() {
+            editor::queue_pending_files(app, existing.label(), &initial_files);
             let _ = existing.emit_to(existing.label(), "editor-files", initial_files);
         }
         let _ = existing.unminimize();
@@ -1830,6 +1831,7 @@ pub fn run() {
             open_note_window,
             open_code_editor_window,
             editor::editor_pick_files,
+            editor::editor_take_pending_files,
             editor::editor_pick_save,
             editor::read_editor_file,
             editor::save_editor_file,

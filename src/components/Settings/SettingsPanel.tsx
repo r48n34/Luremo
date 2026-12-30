@@ -471,9 +471,11 @@ export function SettingsPanel({
   const [newLauncherCmd, setNewLauncherCmd] = useState("");
   const [ctxMenuStatus, setCtxMenuStatus] = useState<ContextMenuStatus | null>(null);
   const [ctxMenuBusy, setCtxMenuBusy] = useState(false);
-  const [ctxMenuMsg, setCtxMenuMsg] = useState<{ kind: "success" | "error"; text: string } | null>(
-    null,
-  );
+  const [ctxMenuMsg, setCtxMenuMsg] = useState<{
+    target: "file" | "directory" | "modern";
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
   useEffect(() => {
     setShortcutDraft(scratchpadShortcut);
   }, [scratchpadShortcut]);
@@ -500,13 +502,14 @@ export function SettingsPanel({
       const next = await api.setFileContextMenu(enabled);
       setCtxMenuStatus(next);
       setCtxMenuMsg({
+        target: "file",
         kind: "success",
         text: enabled
           ? 'Added "Open in Luremo" to Windows Explorer file context menu.'
           : 'Removed "Open in Luremo" from Windows Explorer file context menu.',
       });
     } catch (err) {
-      setCtxMenuMsg({ kind: "error", text: String(err) });
+      setCtxMenuMsg({ target: "file", kind: "error", text: String(err) });
     } finally {
       setCtxMenuBusy(false);
     }
@@ -519,13 +522,14 @@ export function SettingsPanel({
       const next = await api.setClassicContextMenu(enabled);
       setCtxMenuStatus(next);
       setCtxMenuMsg({
+        target: "directory",
         kind: "success",
         text: enabled
           ? 'Added "Open in Luremo" to Windows Explorer directory context menu.'
           : 'Removed "Open in Luremo" from Windows Explorer directory context menu.',
       });
     } catch (err) {
-      setCtxMenuMsg({ kind: "error", text: String(err) });
+      setCtxMenuMsg({ target: "directory", kind: "error", text: String(err) });
     } finally {
       setCtxMenuBusy(false);
     }
@@ -540,13 +544,14 @@ export function SettingsPanel({
         : await api.unregisterModernContextMenu();
       setCtxMenuStatus(next);
       setCtxMenuMsg({
+        target: "modern",
         kind: "success",
         text: enable
           ? 'Registered "Open in Luremo" on the Windows 11 top-level context menu.'
           : 'Removed "Open in Luremo" from the Windows 11 top-level context menu.',
       });
     } catch (err) {
-      setCtxMenuMsg({ kind: "error", text: String(err) });
+      setCtxMenuMsg({ target: "modern", kind: "error", text: String(err) });
     } finally {
       setCtxMenuBusy(false);
     }
@@ -2147,6 +2152,20 @@ export function SettingsPanel({
                             ? 'Active on right-clicking files (under "Show more options" on Windows 11). Opens the file in a tab inside its parent folder workspace.'
                             : "Add right-click support on files to open them directly in Luremo Code Editor. No admin rights needed."}
                         </div>
+                        {ctxMenuMsg?.target === "file" && (
+                          <div
+                            className="settings-row-desc"
+                            style={{
+                              color:
+                                ctxMenuMsg.kind === "error"
+                                  ? "var(--aui-danger, #f87171)"
+                                  : "var(--aui-success, #4ade80)",
+                              marginTop: 6,
+                            }}
+                          >
+                            {ctxMenuMsg.text}
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -2174,22 +2193,20 @@ export function SettingsPanel({
                               ? 'Active on folders and folder backgrounds (under "Show more options" on Windows 11). No admin rights needed.'
                               : "Add right-click support on folders and folder backgrounds to open them in Luremo Code Editor."}
                         </div>
-                        {!ctxMenuStatus.modernRegistered &&
-                          !ctxMenuStatus.modernPackageAvailable &&
-                          ctxMenuMsg && (
-                            <div
-                              className="settings-row-desc"
-                              style={{
-                                color:
-                                  ctxMenuMsg.kind === "error"
-                                    ? "var(--aui-danger, #f87171)"
-                                    : "var(--aui-success, #4ade80)",
-                                marginTop: 6,
-                              }}
-                            >
-                              {ctxMenuMsg.text}
-                            </div>
-                          )}
+                        {ctxMenuMsg?.target === "directory" && (
+                          <div
+                            className="settings-row-desc"
+                            style={{
+                              color:
+                                ctxMenuMsg.kind === "error"
+                                  ? "var(--aui-danger, #f87171)"
+                                  : "var(--aui-success, #4ade80)",
+                              marginTop: 6,
+                            }}
+                          >
+                            {ctxMenuMsg.text}
+                          </div>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -2218,7 +2235,7 @@ export function SettingsPanel({
                               ? "Registered via sparse MSIX package (Open in Luremo appears next to Open in Terminal and VS Code)."
                               : "Package files detected next to Luremo. Register to show Open in Luremo directly on the top-level menu."}
                           </div>
-                          {ctxMenuMsg && (
+                          {ctxMenuMsg?.target === "modern" && (
                             <div
                               className="settings-row-desc"
                               style={{

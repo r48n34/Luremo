@@ -747,6 +747,11 @@ export function CodeEditorWindow({ root, initialFiles }: CodeEditorWindowProps) 
     const off = getCurrentWindow().listen<string[]>("editor-files", (e) => {
       if (active) openPaths(e.payload);
     });
+    void invoke<string[]>("editor_take_pending_files")
+      .then((pending) => {
+        if (active && pending.length > 0) openPaths(pending);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       void off.then((stop) => stop());

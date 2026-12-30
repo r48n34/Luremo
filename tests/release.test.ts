@@ -76,8 +76,10 @@ test("Windows installer templates are wired and contain additional task options"
   const wxs = readFileSync(resolve("src-tauri", wixTemplatePath), "utf8");
   expect(wxs).toContain('Id="AdditionalTasksDlg"');
   expect(wxs).toContain('Id="CREATE_DESKTOP_ICON"');
-  expect(wxs).toContain('Id="ADD_FILE_CONTEXT_MENU" Value="1"');
+  expect(wxs).toContain('Id="ADD_FILE_CONTEXT_MENU"');
+  expect(wxs).toContain('SetProperty Id="ADD_FILE_CONTEXT_MENU" Value="1"');
   expect(wxs).toContain('Id="ADD_DIR_CONTEXT_MENU"');
+  expect(wxs).toContain('Id="RemoveFileCtxMenu"');
   expect(wxs).toContain(String.raw`Software\Classes\*\shell\Luremo`);
   expect(wxs).toContain(String.raw`Software\Classes\Directory\shell\Luremo`);
   expect(wxs).toContain(String.raw`Software\Classes\Directory\Background\shell\Luremo`);
@@ -87,6 +89,7 @@ test("Windows installer templates are wired and contain additional task options"
   expect(nsi).toContain("StrCpy $TaskDesktopIcon 0");
   expect(nsi).toContain("StrCpy $TaskFileCtxMenu 1");
   expect(nsi).toContain("StrCpy $TaskDirCtxMenu 0");
+  expect(nsi).toContain('Delete "$DESKTOP\\${PRODUCTNAME}.lnk"');
   expect(nsi).toContain(String.raw`Software\Classes\*\shell\Luremo`);
   expect(nsi).toContain(String.raw`Software\Classes\Directory\shell\Luremo`);
   expect(nsi).toContain(String.raw`Software\Classes\Directory\Background\shell\Luremo`);

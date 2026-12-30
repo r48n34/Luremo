@@ -92,8 +92,8 @@ jobs:
         run: cargo test --locked
 
       # WiX rejects non-numeric prerelease identifiers such as beta.1.
-      # Override the MSI product version only, preserving the app version, tag,
-      # and custom Windows installer templates (tauri --config deep-merges).
+      # Override the MSI product version only; Tauri deep-merges onto tauri.conf.json
+      # so the app version, tag, and custom Windows installer templates are preserved.
       - name: Prepare Windows prerelease installer
         id: installer
         if: matrix.platform == 'windows-latest' && needs.verify.outputs.prerelease == 'true'
@@ -101,14 +101,8 @@ jobs:
         env:
           MSI_VERSION: ${{ needs.verify.outputs.msi_version }}
         run: |
-          @{
-            bundle = @{
-              windows = @{
-                wix  = @{ version = $env:MSI_VERSION; template = "windows/main.wxs" }
-                nsis = @{ template = "windows/installer.nsi" }
-              }
-            }
-          } | ConvertTo-Json -Depth 5 | Set-Content -Path windows-version.json -Encoding utf8
+          @{ bundle = @{ windows = @{ wix = @{ version = $env:MSI_VERSION } } } } |
+            ConvertTo-Json -Depth 4 | Set-Content -Path windows-version.json -Encoding utf8
           "args=--config windows-version.json" >> $env:GITHUB_OUTPUT
 
       - name: Build Tauri app & upload release installers

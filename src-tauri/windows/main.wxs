@@ -39,7 +39,7 @@
 
         <!-- Additional tasks (defaults match VS Code-style setup: file context menu checked, desktop & directory unchecked) -->
         <Property Id="CREATE_DESKTOP_ICON" Secure="yes" />
-        <Property Id="ADD_FILE_CONTEXT_MENU" Value="1" Secure="yes" />
+        <Property Id="ADD_FILE_CONTEXT_MENU" Secure="yes" />
         <Property Id="ADD_DIR_CONTEXT_MENU" Secure="yes" />
 
         <!-- Remember previous task choices during major upgrades -->
@@ -54,13 +54,13 @@
         </Property>
 
         <SetProperty Id="CREATE_DESKTOP_ICON" Value="1" After="AppSearch" Sequence="first">
-            <![CDATA[WIX_UPGRADE_DETECTED AND EXISTING_DESKTOP_ICON]]>
+            <![CDATA[NOT CREATE_DESKTOP_ICON AND WIX_UPGRADE_DETECTED AND EXISTING_DESKTOP_ICON]]>
         </SetProperty>
-        <SetProperty Id="ADD_FILE_CONTEXT_MENU" Value="{}" After="AppSearch" Sequence="first">
-            <![CDATA[WIX_UPGRADE_DETECTED AND NOT EXISTING_FILE_CTX]]>
+        <SetProperty Id="ADD_FILE_CONTEXT_MENU" Value="1" After="AppSearch" Sequence="first">
+            <![CDATA[NOT ADD_FILE_CONTEXT_MENU AND ((NOT WIX_UPGRADE_DETECTED AND NOT Installed) OR (WIX_UPGRADE_DETECTED AND EXISTING_FILE_CTX))]]>
         </SetProperty>
         <SetProperty Id="ADD_DIR_CONTEXT_MENU" Value="1" After="AppSearch" Sequence="first">
-            <![CDATA[WIX_UPGRADE_DETECTED AND EXISTING_DIR_CTX]]>
+            <![CDATA[NOT ADD_DIR_CONTEXT_MENU AND WIX_UPGRADE_DETECTED AND EXISTING_DIR_CTX]]>
         </SetProperty>
 
         {{#if allow_downgrades}}
@@ -202,6 +202,10 @@
                 <RegistryKey Root="HKCU" Key="Software\\{{manufacturer}}\\{{product_name}}">
                     <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
                 </RegistryKey>
+                <!-- Ensure context menu entries are cleaned up on uninstall even if toggled later in-app -->
+                <RemoveRegistryKey Id="RemoveFileCtxMenu" Root="HKCU" Key="Software\Classes\*\shell\Luremo" Action="removeOnUninstall" />
+                <RemoveRegistryKey Id="RemoveDirCtxMenu" Root="HKCU" Key="Software\Classes\Directory\shell\Luremo" Action="removeOnUninstall" />
+                <RemoveRegistryKey Id="RemoveBgCtxMenu" Root="HKCU" Key="Software\Classes\Directory\Background\shell\Luremo" Action="removeOnUninstall" />
                 <!-- Change the Root to HKCU for perUser installations -->
                 {{#each deep_link_protocols as |protocol| ~}}
                 <RegistryKey Root="HKLM" Key="Software\Classes\\{{protocol}}">

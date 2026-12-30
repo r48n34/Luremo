@@ -12,6 +12,7 @@ if ($Pkg) {
     Remove-AppxPackage -Package $Pkg.PackageFullName
 }
 
+Remove-Item -Path "HKCU:\Software\Classes\*\shell\Luremo" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Classes\Directory\Background\shell\Luremo" -Recurse -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "HKCU:\Software\Classes\Directory\shell\Luremo" -Recurse -Force -ErrorAction SilentlyContinue
 

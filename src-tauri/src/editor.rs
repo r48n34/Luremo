@@ -25,6 +25,7 @@ struct Access {
 #[derive(Default)]
 pub struct Editors {
     windows: Mutex<HashMap<String, Access>>,
+    pending_files: Mutex<HashMap<String, Vec<String>>>,
     quitting: Mutex<Option<String>>,
     saves: Mutex<()>,
     recents: Mutex<()>,
@@ -63,12 +64,35 @@ pub fn request_quit(app: &tauri::AppHandle, closed: Option<&str>) -> bool {
 pub fn closed(app: &tauri::AppHandle, label: &str) -> bool {
     let state = app.state::<Editors>();
     state.windows.lock().unwrap().remove(label);
+    state.pending_files.lock().unwrap().remove(label);
     let mut pending = state.quitting.lock().unwrap();
     if pending.as_deref() == Some(label) {
         *pending = None;
         return true;
     }
     false
+}
+
+pub fn queue_pending_files(app: &tauri::AppHandle, label: &str, files: &[String]) {
+    if files.is_empty() {
+        return;
+    }
+    let state = app.state::<Editors>();
+    let mut pending = state.pending_files.lock().unwrap();
+    let entry = pending.entry(label.to_owned()).or_default();
+    for file in files {
+        if !entry.contains(file) {
+            entry.push(file.clone());
+        }
+    }
+}
+
+#[tauri::command]
+pub fn editor_take_pending_files(window: WebviewWindow) -> Result<Vec<String>, String> {
+    check(&window)?;
+    let state = window.state::<Editors>();
+    let mut pending = state.pending_files.lock().unwrap();
+    Ok(pending.remove(window.label()).unwrap_or_default())
 }
 
 #[tauri::command]
