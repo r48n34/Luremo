@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { BookOpen, Camera, Code2, Download, Lock, Terminal, Wrench } from 'lucide-react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Camera,
+  Code2,
+  Download,
+  Lock,
+  Terminal,
+  Wrench,
+} from 'lucide-react';
 import { Link } from 'react-router';
 import {
   DesktopPillShowcase,
@@ -11,7 +20,7 @@ import { CtaWireframe, HeroAtmosphere } from '~/components/Artwork';
 import { GitHubMark } from '~/components/BrandMark';
 import { FeatureComparison } from '~/components/FeatureComparison';
 import { HeroWorkspacePreview } from '~/components/HeroWorkspacePreview';
-import { buildPageMeta } from '~/data/luremo';
+import { buildPageMeta, SITE } from '~/data/luremo';
 
 export function meta() {
   return buildPageMeta({
@@ -255,6 +264,51 @@ export default function HomePage() {
             </div>
           </div>
           <CtaWireframe />
+        </div>
+      </section>
+
+      {/* 7. Beta & independent developer notice */}
+      <section
+        aria-labelledby="indie-beta-heading"
+        className="section-container section-band indie-beta-band"
+      >
+        <div className="indie-beta-grid">
+          <div className="indie-beta-lead">
+            <h2 id="indie-beta-heading" className="section-heading">
+              In beta, built independently
+            </h2>
+            <p className="indie-beta-summary">
+              Thank you for trying Luremo early. Sorry for any rough edges or slower responses you
+              run into along the way.
+            </p>
+            <a href={SITE.issuesUrl} target="_blank" rel="noreferrer" className="indie-beta-action">
+              <GitHubMark size={15} />
+              <span>Report an issue on GitHub</span>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          </div>
+
+          <div className="indie-beta-notes">
+            <div className="indie-beta-note">
+              <h3 className="indie-beta-note-title">Beta software</h3>
+              <p className="indie-beta-note-text">
+                Luremo is currently in beta and still actively evolving. You may encounter
+                occasional bugs, unfinished corners, or changes between releases. I am sorry for any
+                inconvenience this causes, and please keep backups of important files while using
+                early builds.
+              </p>
+            </div>
+
+            <div className="indie-beta-note">
+              <h3 className="indie-beta-note-title">Solo independent developer</h3>
+              <p className="indie-beta-note-text">
+                This software is currently built and maintained by one independent developer.
+                Because of that, updates, new features, and bug fixes will take relatively longer to
+                arrive. I am sorry for the wait when you report a problem or request a change, and I
+                truly appreciate your patience.
+              </p>
+            </div>
+          </div>
         </div>
       </section>
     </div>

@@ -1,162 +1,122 @@
-<svg width="1200" height="360" viewBox="0 0 1200 360" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo — Your calm, fast desktop workspace">
+<svg width="1200" height="320" viewBox="0 0 1200 320" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo — Your calm, fast desktop workspace">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f1014"/>
-      <stop offset="52%" stop-color="#131520"/>
-      <stop offset="100%" stop-color="#0f1014"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090b"/>
+      <stop offset="55%" stop-color="#0e1018"/>
+      <stop offset="100%" stop-color="#09090b"/>
     </linearGradient>
-    <radialGradient id="glowBlue" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(240 120) rotate(20) scale(520 340)">
-      <stop offset="0%" stop-color="#2f6bff" stop-opacity="0.28"/>
-      <stop offset="55%" stop-color="#2f6bff" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#2f6bff" stop-opacity="0"/>
+    <radialGradient id="glowHero" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(360 160) scale(520 260)">
+      <stop offset="0%" stop-color="#4462e8" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#4462e8" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#4462e8" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowPurple" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(970 190) rotate(-14) scale(400 280)">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.18"/>
-      <stop offset="60%" stop-color="#6366f1" stop-opacity="0.04"/>
-      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
+    <radialGradient id="glowRight" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(940 165) scale(340 210)">
+      <stop offset="0%" stop-color="#8ea8ff" stop-opacity="0.14"/>
+      <stop offset="60%" stop-color="#4462e8" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#09090b" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="glowTeal" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 320) rotate(-10) scale(360 180)">
-      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.13"/>
-      <stop offset="100%" stop-color="#22c55e" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="accentLine" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2f6bff" stop-opacity="0"/>
-      <stop offset="28%" stop-color="#2f6bff" stop-opacity="0.8"/>
-      <stop offset="65%" stop-color="#818cf8" stop-opacity="0.5"/>
-      <stop offset="100%" stop-color="#22c55e" stop-opacity="0"/>
+    <linearGradient id="topRim" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4462e8" stop-opacity="0"/>
+      <stop offset="30%" stop-color="#5a7cff" stop-opacity="0.7"/>
+      <stop offset="62%" stop-color="#a5b4fc" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#34d399" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="cosmicPill" x1="0" y1="0" x2="360" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#070a14"/>
-      <stop offset="48%" stop-color="#141436"/>
-      <stop offset="100%" stop-color="#1d1b4b"/>
+    <linearGradient id="pillFill" x1="0" y1="0" x2="0" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1d1e26"/>
+      <stop offset="100%" stop-color="#121318"/>
     </linearGradient>
-    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255,255,255,0.03)" stroke-width="1"/>
+    <linearGradient id="gridFade" x1="0" y1="0" x2="1200" y2="320" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.032"/>
+      <stop offset="72%" stop-color="#ffffff" stop-opacity="0.032"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M 48 0 L 0 0 0 48" fill="none" stroke="url(#gridFade)" stroke-width="1"/>
     </pattern>
     <clipPath id="cardClip">
-      <rect x="0" y="0" width="1200" height="360" rx="20"/>
+      <rect width="1200" height="320" rx="20"/>
     </clipPath>
   </defs>
 
   <g clip-path="url(#cardClip)">
-    <rect width="1200" height="360" fill="url(#bg)"/>
-    <rect width="1200" height="360" fill="url(#grid)"/>
-    <rect width="1200" height="360" fill="url(#glowBlue)"/>
-    <rect width="1200" height="360" fill="url(#glowPurple)"/>
-    <rect width="1200" height="360" fill="url(#glowTeal)"/>
-    <rect x="0" y="0" width="1200" height="2" fill="url(#accentLine)"/>
+    <rect width="1200" height="320" fill="url(#bg)"/>
+    <rect width="1200" height="320" fill="url(#grid)"/>
+    <rect width="1200" height="320" fill="url(#glowHero)"/>
+    <rect width="1200" height="320" fill="url(#glowRight)"/>
+    <rect x="0" y="0" width="1200" height="1.5" fill="url(#topRim)"/>
 
-    <!-- Left identity -->
-    <g transform="translate(64 56)">
-      <!-- Eyebrow pill -->
-      <rect x="0" y="0" width="224" height="26" rx="13" fill="rgba(47,107,255,0.14)" stroke="rgba(47,107,255,0.34)"/>
-      <circle cx="14" cy="13" r="3.5" fill="#22c55e"/>
-      <text x="26" y="17" fill="#c7d8ff" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.3">WINDOWS · MACOS (SRC)</text>
+    <!-- Left: Brand identity -->
+    <g transform="translate(76 74)">
+      <!-- Authentic Luremo cube icon matching src-tauri/icons/icon.png -->
+      <rect width="68" height="68" rx="16" fill="#141418" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.25"/>
+      <polygon points="34,13.5 52,24 52,44 34,54.5 16,44 16,24" fill="none" stroke="#ececf0" stroke-width="4.8" stroke-linejoin="round"/>
+      <path d="M16 24 L34 34 L52 24 M34 34 L34 54.5" fill="none" stroke="#3b6bff" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
 
-      <!-- Real Luremo cube icon + wordmark -->
-      <g transform="translate(0 48)">
-        <rect width="70" height="70" rx="17" fill="#161618" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
-        <!-- Hexagon outline matching src-tauri/icons/icon.png -->
-        <polygon points="35,14 53.5,24.5 53.5,45.5 35,56 16.5,45.5 16.5,24.5" fill="none" stroke="#e5e5e7" stroke-width="5.2" stroke-linejoin="round"/>
-        <!-- Blue Y center lines -->
-        <path d="M16.5 24.5 L35 35 L53.5 24.5 M35 35 L35 56" fill="none" stroke="#2f6bff" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
-
-        <text x="88" y="46" fill="#f3f4f6" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="56" font-weight="800" letter-spacing="-1.6">Luremo</text>
-        <text x="90" y="70" fill="#8e8e98" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="13.5" font-weight="500">All-in-one desktop workspace  ·  v0.1.0</text>
+      <!-- Wordmark + version chip -->
+      <text x="86" y="48" fill="#f5f5f7" font-family="Inter, Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif" font-size="56" font-weight="700" letter-spacing="-2">Luremo</text>
+      <g transform="translate(302 22)">
+        <rect width="58" height="24" rx="12" fill="#4462e8" fill-opacity="0.16" stroke="#8ea8ff" stroke-opacity="0.32"/>
+        <text x="29" y="16" text-anchor="middle" fill="#a8bcff" font-family="JetBrains Mono, Cascadia Code, Consolas, monospace" font-size="11" font-weight="600">v0.1.0</text>
       </g>
 
-      <!-- Friendly non-technical tagline -->
-      <text x="2" y="158" fill="#d4d4db" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="20" font-weight="400">
-        Your calm, fast home for notes, screenshots,
-      </text>
-      <text x="2" y="186" fill="#d4d4db" font-family="Segoe UI, Inter, -apple-system, sans-serif" font-size="20" font-weight="400">
-        everyday tools, live PC stats, and easy backups.
+      <!-- Clean tagline -->
+      <text x="2" y="114" fill="#e4e4e7" font-family="Inter, Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif" font-size="22" font-weight="400" letter-spacing="-0.3">
+        Your calm, fast desktop workspace.
       </text>
 
-      <!-- Friendly feature pills -->
-      <g transform="translate(0 216)">
-        <rect x="0" y="0" width="124" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="62" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Notes Vault</text>
+      <!-- Minimal feature summary line -->
+      <text x="2" y="148" fill="#a1a1aa" font-family="Inter, Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="400">
+        Notes  ·  Screenshots  ·  12 Offline Tools  ·  Desktop Pill
+      </text>
 
-        <rect x="134" y="0" width="128" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="198" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Screenshots</text>
-
-        <rect x="272" y="0" width="132" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="338" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Desktop Pill</text>
-
-        <rect x="414" y="0" width="132" height="32" rx="9" fill="#17181d" stroke="rgba(255,255,255,0.10)"/>
-        <text x="480" y="20" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">Local Tools</text>
+      <!-- Quiet platform & privacy indicator -->
+      <g transform="translate(2 174)">
+        <circle cx="5" cy="0" r="3.5" fill="#34d399"/>
+        <text x="16" y="4" fill="#71717a" font-family="Inter, Segoe UI, -apple-system, BlinkMacSystemFont, sans-serif" font-size="12.5" font-weight="500">
+          Local-first  ·  Rust + Tauri  ·  Windows &amp; macOS (source)
+        </text>
       </g>
     </g>
 
-    <!-- Right side visual stack: Quick Search + Scratchpad + Floating Desktop Pill -->
-    <g transform="translate(760 54)">
-      <!-- Quick Search card -->
-      <rect x="24" y="0" width="352" height="106" rx="14" fill="#16171c" stroke="rgba(255,255,255,0.11)"/>
-      <rect x="40" y="16" width="320" height="34" rx="8" fill="#101116" stroke="rgba(47,107,255,0.48)"/>
-      <circle cx="57" cy="33" r="5" stroke="#5a8dff" stroke-width="1.5" fill="none"/>
-      <line x1="61" y1="37" x2="65" y2="41" stroke="#5a8dff" stroke-width="1.5" stroke-linecap="round"/>
-      <text x="74" y="37" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12.5">Search notes, apps, or tools…</text>
-      <rect x="307" y="24" width="44" height="18" rx="4" fill="rgba(255,255,255,0.08)"/>
-      <text x="329" y="36.5" text-anchor="middle" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600">Ctrl+K</text>
+    <!-- Right: Calm floating Command Search + Desktop Pill preview -->
+    <g transform="translate(756 96)">
+      <!-- Subtle backdrop glass card -->
+      <rect x="0" y="0" width="368" height="58" rx="14" fill="#13141b" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1"/>
+      <rect x="1" y="1" width="366" height="1" rx="0.5" fill="#ffffff" fill-opacity="0.08"/>
+      <circle cx="29" cy="29" r="6.5" stroke="#8ea8ff" stroke-width="1.6" fill="none"/>
+      <line x1="34" y1="34" x2="38.5" y2="38.5" stroke="#8ea8ff" stroke-width="1.6" stroke-linecap="round"/>
+      <text x="52" y="33.5" fill="#d4d4d8" font-family="Inter, Segoe UI, -apple-system, sans-serif" font-size="14">Search notes, apps, or tools…</text>
+      <rect x="298" y="18" width="52" height="22" rx="6" fill="#ffffff" fill-opacity="0.07" stroke="#ffffff" stroke-opacity="0.08"/>
+      <text x="324" y="33" text-anchor="middle" fill="#a1a1aa" font-family="JetBrains Mono, Cascadia Code, Consolas, monospace" font-size="10.5" font-weight="600">Ctrl+K</text>
 
-      <!-- Mini row hints -->
-      <rect x="40" y="62" width="98" height="28" rx="7" fill="rgba(47,107,255,0.14)" stroke="rgba(47,107,255,0.28)"/>
-      <text x="89" y="80" text-anchor="middle" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="500">Notes</text>
-      <rect x="148" y="62" width="102" height="28" rx="7" fill="rgba(255,255,255,0.05)" stroke="rgba(255,255,255,0.08)"/>
-      <text x="199" y="80" text-anchor="middle" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">Converters</text>
-      <rect x="260" y="62" width="100" height="28" rx="7" fill="rgba(34,197,94,0.12)" stroke="rgba(34,197,94,0.26)"/>
-      <text x="310" y="80" text-anchor="middle" fill="#86efac" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="500">Backup</text>
+      <!-- Floating Desktop Pill -->
+      <g transform="translate(0 82)">
+        <rect width="368" height="48" rx="24" fill="url(#pillFill)" stroke="#ffffff" stroke-opacity="0.15" stroke-width="1.1"/>
+        <circle cx="26" cy="24" r="3.5" fill="#34d399"/>
+        <text x="41" y="29" fill="#f5f5f7" font-family="Inter, Segoe UI, -apple-system, sans-serif" font-size="14.5" font-weight="600">13:45</text>
+        <line x1="97" y1="15" x2="97" y2="33" stroke="#ffffff" stroke-opacity="0.1"/>
 
-      <!-- Floating Scratchpad mini card -->
-      <rect x="0" y="122" width="234" height="66" rx="12" fill="#181920" stroke="rgba(255,255,255,0.12)"/>
-      <text x="16" y="144" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">Quick Scratchpad</text>
-      <rect x="134" y="131" width="84" height="17" rx="4" fill="rgba(255,255,255,0.07)"/>
-      <text x="176" y="143" text-anchor="middle" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="9.2">Ctrl+Shift+Space</text>
-      <text x="16" y="169" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11">Jot a quick thought from anywhere</text>
+        <!-- Minimal audio equalizer -->
+        <rect x="115" y="21" width="2.6" height="6" rx="1.3" fill="#e4e4e7" fill-opacity="0.7"/>
+        <rect x="121" y="16" width="2.6" height="16" rx="1.3" fill="#f5f5f7"/>
+        <rect x="127" y="19" width="2.6" height="10" rx="1.3" fill="#e4e4e7" fill-opacity="0.85"/>
+        <rect x="133" y="15" width="2.6" height="18" rx="1.3" fill="#f5f5f7"/>
+        <rect x="139" y="20" width="2.6" height="8" rx="1.3" fill="#e4e4e7" fill-opacity="0.7"/>
+        <line x1="158" y1="15" x2="158" y2="33" stroke="#ffffff" stroke-opacity="0.1"/>
 
-      <!-- Offline tools badge card -->
-      <rect x="248" y="122" width="136" height="66" rx="12" fill="#181920" stroke="rgba(255,255,255,0.12)"/>
-      <text x="264" y="144" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="600">12 Offline Tools</text>
-      <text x="264" y="162" fill="#93c5fd" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">PDF · Img · GIF · QR</text>
-      <text x="264" y="177" fill="#86efac" font-family="Segoe UI, Inter, sans-serif" font-size="10.2">API · Audio · Local</text>
+        <!-- Metrics (balanced edge-to-edge rhythm) -->
+        <text x="178" y="21" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.4">CPU</text>
+        <text x="178" y="33.5" fill="#34d399" font-family="JetBrains Mono, Cascadia Code, Consolas, monospace" font-size="11.5" font-weight="600">18%</text>
 
-      <!-- Floating Desktop Pill (Obsidian Instrument theme) -->
-      <g transform="translate(8 206)">
-        <text x="4" y="-6" fill="#8e8e98" font-family="Segoe UI, Inter, sans-serif" font-size="10" font-weight="600" letter-spacing="0.4">FLOATING DESKTOP PILL</text>
-        <rect width="368" height="46" rx="23" fill="url(#cosmicPill)" stroke="rgba(165,180,252,0.34)" stroke-width="1.2"/>
-        <!-- Subtle stars -->
-        <circle cx="44" cy="14" r="1.2" fill="#818cf8" opacity="0.6"/>
-        <circle cx="148" cy="34" r="1.4" fill="#a78bfa" opacity="0.5"/>
-        <circle cx="268" cy="13" r="1.2" fill="#93c5fd" opacity="0.55"/>
-        <circle cx="332" cy="32" r="1.3" fill="#c4b5fd" opacity="0.45"/>
+        <text x="231" y="21" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.4">RAM</text>
+        <text x="231" y="33.5" fill="#e4e4e7" font-family="JetBrains Mono, Cascadia Code, Consolas, monospace" font-size="11.5" font-weight="600">42%</text>
 
-        <text x="26" y="28" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="14" font-weight="700">13:45</text>
-        <line x1="80" y1="14" x2="80" y2="32" stroke="rgba(255,255,255,0.16)"/>
-
-        <!-- Audio visualizer bars -->
-        <rect x="98" y="20" width="3" height="8" rx="1.5" fill="#ffffff" opacity="0.88"/>
-        <rect x="104" y="14" width="3" height="19" rx="1.5" fill="#ffffff" opacity="0.95"/>
-        <rect x="110" y="17" width="3" height="13" rx="1.5" fill="#ffffff" opacity="0.9"/>
-        <rect x="116" y="12" width="3" height="22" rx="1.5" fill="#ffffff" opacity="0.95"/>
-        <rect x="122" y="19" width="3" height="10" rx="1.5" fill="#ffffff" opacity="0.82"/>
-        <line x1="140" y1="14" x2="140" y2="32" stroke="rgba(255,255,255,0.16)"/>
-
-        <!-- CPU / GPU / RAM / NET -->
-        <text x="158" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">CPU</text>
-        <text x="158" y="32" fill="#5eead4" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">18%</text>
-
-        <text x="206" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">GPU</text>
-        <text x="206" y="32" fill="#c4b5fd" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">9%</text>
-
-        <text x="250" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">RAM</text>
-        <text x="250" y="32" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="700">42%</text>
-
-        <text x="298" y="20" fill="#cbd5e1" font-family="Segoe UI, Inter, sans-serif" font-size="8.5" font-weight="600">NET</text>
-        <text x="298" y="32" fill="#60a5fa" font-family="Segoe UI, Inter, sans-serif" font-size="10.8" font-weight="700">↓1.2M</text>
+        <text x="284" y="21" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="8.5" font-weight="600" letter-spacing="0.4">NET</text>
+        <text x="284" y="33.5" fill="#93b4ff" font-family="JetBrains Mono, Cascadia Code, Consolas, monospace" font-size="11.5" font-weight="600">↓1.2M/s</text>
       </g>
     </g>
 
-    <rect x="0.5" y="0.5" width="1199" height="359" rx="19.5" stroke="rgba(255,255,255,0.12)"/>
+    <rect x="0.5" y="0.5" width="1199" height="319" rx="19.5" stroke="#ffffff" stroke-opacity="0.1"/>
   </g>
 </svg>

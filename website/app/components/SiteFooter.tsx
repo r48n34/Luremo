@@ -13,7 +13,7 @@ export function SiteFooter() {
           </Link>
           <p className="footer-note">
             Local-first desktop workspace for markdown notes, terminals, code editing, screenshots,
-            and system pills. Version {SITE.version}.
+            and system pills.
           </p>
         </div>
 
@@ -82,8 +82,19 @@ export function SiteFooter() {
       </div>
 
       <div className="section-container footer-bottom">
-        <p className="footer-copyright">Luremo desktop workspace. Local files stay yours.</p>
-        <p className="footer-platform">Windows installers · macOS from source · MIT License</p>
+        <p className="footer-copyright">Luremo desktop</p>
+        <p className="footer-platform">
+          <a href={SITE.githubUrl} target="_blank" rel="noreferrer" className="footer-meta-link">
+            <GitHubMark size={14} />
+            <span>r48n34/Luremo</span>
+          </a>
+          <span className="footer-meta-sep" aria-hidden="true">
+            ·
+          </span>
+          <a href={SITE.licenseUrl} target="_blank" rel="noreferrer" className="footer-meta-link">
+            MIT License
+          </a>
+        </p>
       </div>
     </footer>
   );

@@ -1805,6 +1805,99 @@ a {
   }
 }
 
+/* 7. Beta & independent developer notice */
+.indie-beta-band {
+  padding-top: clamp(2.5rem, 4.5vw, 3.5rem);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.indie-beta-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: clamp(2rem, 4vw, 3.5rem);
+  align-items: start;
+}
+
+@media (min-width: 780px) {
+  .indie-beta-grid {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr);
+    gap: clamp(2.5rem, 5vw, 4.5rem);
+  }
+}
+
+.indie-beta-lead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.9rem;
+}
+
+.indie-beta-summary {
+  margin: 0;
+  max-width: 34ch;
+  font-size: var(--text-body);
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.indie-beta-action {
+  margin-top: 0.35rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  text-decoration: none;
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid var(--border-strong);
+  transition:
+    color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out);
+}
+
+.indie-beta-action:hover {
+  color: var(--accent-text);
+  border-color: var(--accent-text);
+}
+
+.indie-beta-notes {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+
+.indie-beta-note {
+  padding-block: 1.25rem;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  gap: 0.45rem;
+}
+
+.indie-beta-note:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.indie-beta-note:last-child {
+  padding-bottom: 0;
+}
+
+.indie-beta-note-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-primary);
+}
+
+.indie-beta-note-text {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--text-body);
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
 /* Footer */
 .site-footer {
   border-top: 1px solid var(--border-subtle);
@@ -1893,6 +1986,31 @@ a {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-soft);
+}
+
+.footer-platform {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.footer-meta-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--text-soft);
+  text-decoration: none;
+  transition: color 160ms var(--ease-out);
+}
+
+.footer-meta-link:hover {
+  color: var(--text-primary);
+}
+
+.footer-meta-sep {
+  color: var(--text-soft);
+  opacity: 0.65;
 }
 
 /* Subpages (/download, /tools) */

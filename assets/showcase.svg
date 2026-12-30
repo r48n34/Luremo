@@ -1,219 +1,230 @@
-<svg width="1200" height="500" viewBox="0 0 1200 500" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo Workspace Preview">
+<svg width="1200" height="490" viewBox="0 0 1200 490" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Luremo desktop workspace preview">
   <defs>
     <clipPath id="winClip">
-      <rect x="0" y="0" width="1200" height="500" rx="18"/>
+      <rect width="1200" height="490" rx="16"/>
     </clipPath>
-    <linearGradient id="topGlow" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2f6bff" stop-opacity="0"/>
-      <stop offset="50%" stop-color="#2f6bff" stop-opacity="0.65"/>
-      <stop offset="100%" stop-color="#2f6bff" stop-opacity="0"/>
+    <linearGradient id="topHighlight" x1="0" y1="0" x2="1200" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4462e8" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#5a7cff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#4462e8" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="cosmicPill" x1="0" y1="0" x2="340" y2="38" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#070a14"/>
-      <stop offset="50%" stop-color="#141436"/>
-      <stop offset="100%" stop-color="#1d1b4b"/>
-    </linearGradient>
-    <filter id="pillShadow" x="-10%" y="-25%" width="120%" height="170%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.55"/>
-    </filter>
   </defs>
 
   <g clip-path="url(#winClip)">
     <!-- Canvas -->
-    <rect width="1200" height="500" fill="#101012"/>
-    <rect width="1200" height="2" fill="url(#topGlow)"/>
+    <rect width="1200" height="490" fill="#0d0d10"/>
+    <rect width="1200" height="1.5" fill="url(#topHighlight)"/>
 
-    <!-- Top Command Center Bar (matching TopBar.tsx) -->
-    <rect y="0" width="1200" height="40" fill="#161618"/>
-    <line x1="0" y1="40" x2="1200" y2="40" stroke="rgba(255,255,255,0.08)"/>
+    <!-- Top Command Bar (matching TopBar.tsx & AppMenu.tsx) -->
+    <rect width="1200" height="40" fill="#131317"/>
+    <line x1="0" y1="40" x2="1200" y2="40" stroke="#ffffff" stroke-opacity="0.07"/>
 
-    <!-- Brand mark (LR + Luremo) -->
-    <rect x="14" y="9" width="22" height="22" rx="5" fill="rgba(47,107,255,0.16)" stroke="rgba(47,107,255,0.38)"/>
-    <text x="25" y="23.5" text-anchor="middle" fill="#467cff" font-family="Segoe UI, Inter, sans-serif" font-size="9.5" font-weight="800">LR</text>
-    <text x="44" y="24.5" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="13" font-weight="600">Luremo</text>
+    <!-- Brand menu trigger -->
+    <rect x="12" y="9" width="22" height="22" rx="6" fill="#4462e8" fill-opacity="0.18" stroke="#8ea8ff" stroke-opacity="0.34"/>
+    <text x="23" y="23.5" text-anchor="middle" fill="#9eb5ff" font-family="Inter, Segoe UI, sans-serif" font-size="9" font-weight="700">LR</text>
+    <text x="42" y="24.5" fill="#e4e4e7" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="600">Luremo</text>
 
-    <!-- Centered Quick Search button -->
-    <rect x="378" y="8" width="444" height="24" rx="7" fill="#101012" stroke="rgba(255,255,255,0.10)"/>
-    <circle cx="395" cy="20" r="4.2" stroke="#86868f" stroke-width="1.35" fill="none"/>
-    <line x1="398" y1="23" x2="401" y2="26" stroke="#86868f" stroke-width="1.35" stroke-linecap="round"/>
-    <text x="410" y="24" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">Search notes, commands…</text>
-    <rect x="774" y="12" width="40" height="16" rx="4" fill="rgba(255,255,255,0.07)"/>
-    <text x="794" y="23.5" text-anchor="middle" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="9.5" font-weight="600">Ctrl+K</text>
+    <!-- Centered Quick Search -->
+    <rect x="384" y="8" width="432" height="24" rx="7" fill="#0d0d10" stroke="#ffffff" stroke-opacity="0.09"/>
+    <circle cx="401" cy="20" r="4" stroke="#71717a" stroke-width="1.3" fill="none"/>
+    <line x1="404" y1="23" x2="406.8" y2="25.8" stroke="#71717a" stroke-width="1.3" stroke-linecap="round"/>
+    <text x="416" y="24" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="11.5">Search notes, commands…</text>
+    <rect x="767" y="12" width="42" height="16" rx="4" fill="#ffffff" fill-opacity="0.06"/>
+    <text x="788" y="23" text-anchor="middle" fill="#a1a1aa" font-family="JetBrains Mono, Consolas, monospace" font-size="9" font-weight="600">Ctrl+K</text>
 
-    <!-- Top-right refresh + window controls -->
-    <rect x="1056" y="9" width="22" height="22" rx="5" fill="rgba(255,255,255,0.04)" stroke="rgba(255,255,255,0.07)"/>
-    <circle cx="1067" cy="20" r="4.2" stroke="#86868f" stroke-width="1.3" fill="none" stroke-dasharray="19 6"/>
-    <!-- Custom WindowControls (Win style) -->
-    <line x1="1102" y1="20" x2="1112" y2="20" stroke="#9ca3af" stroke-width="1.2" stroke-linecap="round"/>
-    <rect x="1138" y="15.5" width="9" height="9" rx="1" stroke="#9ca3af" stroke-width="1.15" fill="none"/>
-    <path d="M1173 15.5 L1182 24.5 M1182 15.5 L1173 24.5" stroke="#9ca3af" stroke-width="1.2" stroke-linecap="round"/>
+    <!-- Right: Menu + Window controls -->
+    <g stroke="#71717a" stroke-width="1.35" stroke-linecap="round">
+      <line x1="1062" y1="16" x2="1074" y2="16"/>
+      <line x1="1062" y1="20" x2="1074" y2="20"/>
+      <line x1="1062" y1="24" x2="1074" y2="24"/>
+    </g>
+    <g stroke="#a1a1aa" stroke-width="1.15" stroke-linecap="round">
+      <line x1="1104" y1="20" x2="1114" y2="20"/>
+      <rect x="1139" y="15.5" width="9" height="9" rx="1" fill="none"/>
+      <path d="M1173 15.5 L1182 24.5 M1182 15.5 L1173 24.5"/>
+    </g>
 
-    <!-- Left Activity Ribbon (7 active items + bottom settings & GitHub Sync) -->
-    <rect x="0" y="40" width="48" height="430" fill="#141416"/>
-    <line x1="48" y1="40" x2="48" y2="470" stroke="rgba(255,255,255,0.07)"/>
+    <!-- Left Activity Ribbon (matching ActivityRibbon.tsx) -->
+    <rect y="40" width="48" height="420" fill="#111115"/>
+    <line x1="48" y1="40" x2="48" y2="460" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <!-- 1. Notes Vault (Active) -->
-    <rect x="8" y="48" width="32" height="30" rx="8" fill="rgba(47,107,255,0.16)" stroke="rgba(47,107,255,0.40)"/>
-    <rect x="18" y="55" width="12" height="16" rx="2" stroke="#5a8dff" stroke-width="1.5" fill="none"/>
-    <line x1="21" y1="60" x2="27" y2="60" stroke="#5a8dff" stroke-width="1.3"/>
-    <line x1="21" y1="64" x2="27" y2="64" stroke="#5a8dff" stroke-width="1.3"/>
-    <line x1="21" y1="68" x2="25" y2="68" stroke="#5a8dff" stroke-width="1.3"/>
+    <!-- 1. Notes (Active) -->
+    <rect x="8" y="50" width="32" height="32" rx="8" fill="#4462e8" fill-opacity="0.16" stroke="#5a7cff" stroke-opacity="0.38"/>
+    <g stroke="#8ea8ff" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="18" y="58" width="12" height="16" rx="2"/>
+      <line x1="21" y1="63" x2="27" y2="63"/>
+      <line x1="21" y1="67" x2="27" y2="67"/>
+      <line x1="21" y1="71" x2="25" y2="71"/>
+    </g>
 
-    <!-- 2. Applications -->
-    <rect x="17" y="92" width="14" height="12" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <line x1="17" y1="96" x2="31" y2="96" stroke="#86868f" stroke-width="1.3"/>
+    <!-- 2. Apps -->
+    <g stroke="#71717a" stroke-width="1.45" fill="none">
+      <rect x="17" y="96" width="14" height="12" rx="2"/>
+      <line x1="17" y1="100" x2="31" y2="100"/>
+    </g>
 
     <!-- 3. Bookmarks -->
-    <path d="M19 124 H29 V138 L24 134 L19 138 Z" stroke="#86868f" stroke-width="1.4" fill="none" stroke-linejoin="round"/>
+    <path d="M19 128 H29 V142 L24 138 L19 142 Z" stroke="#71717a" stroke-width="1.45" fill="none" stroke-linejoin="round"/>
 
     <!-- 4. Terminals -->
-    <rect x="17" y="158" width="14" height="12" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <path d="M20 162 L23 164.5 L20 167" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <g stroke="#71717a" stroke-width="1.45" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="17" y="162" width="14" height="12" rx="2"/>
+      <path d="M20.5 166 L23.5 168.5 L20.5 171"/>
+    </g>
 
     <!-- 5. System monitor -->
-    <path d="M16 198 H20 L22 192 L25 204 L28 196 H32" stroke="#86868f" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M16 202 H20 L22 196 L25 208 L28 200 H32" stroke="#71717a" stroke-width="1.45" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
 
     <!-- 6. Screenshots -->
-    <rect x="16.5" y="227" width="15" height="11" rx="2" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <circle cx="24" cy="232.5" r="2.6" stroke="#86868f" stroke-width="1.3" fill="none"/>
+    <g stroke="#71717a" stroke-width="1.45" fill="none">
+      <rect x="16.5" y="230" width="15" height="11.5" rx="2"/>
+      <circle cx="24" cy="235.8" r="2.7"/>
+    </g>
 
     <!-- 7. Tools -->
-    <path d="M18 270 L23 265 M25 263 C26.5 260 30 260 30.5 262.5 L28 265 L29.5 266.5 L32 264 C32 267 29.5 269.5 27 268 L21 274 C19.5 275.5 17 273 18 270 Z" stroke="#86868f" stroke-width="1.3" fill="none" stroke-linejoin="round"/>
+    <path d="M18.5 273 L23 268.5 M25.2 266.2 C26.6 263.6 29.8 263.6 30.2 265.8 L27.8 268.2 L29.4 269.8 L31.8 267.4 C31.8 270.2 29.3 272.4 27 271 L21.4 276.6 C20 278 17.5 275.6 18.5 273 Z" stroke="#71717a" stroke-width="1.3" fill="none" stroke-linejoin="round"/>
 
-    <!-- Bottom Settings + GitHub Sync (with green dot) -->
-    <circle cx="24" cy="408" r="6" stroke="#86868f" stroke-width="1.4" fill="none"/>
-    <circle cx="24" cy="408" r="2.1" fill="#86868f"/>
-    <circle cx="24" cy="442" r="6.4" stroke="#86868f" stroke-width="1.4" fill="none" stroke-dasharray="15 6"/>
-    <circle cx="31.5" cy="448" r="3" fill="#22c55e" stroke="#141416" stroke-width="1.2"/>
+    <!-- Bottom: Settings + GitHub Sync -->
+    <g stroke="#71717a" stroke-width="1.45" fill="none">
+      <circle cx="24" cy="400" r="5.5"/>
+      <circle cx="24" cy="400" r="2"/>
+      <circle cx="24" cy="434" r="6" stroke-dasharray="15 5.5"/>
+    </g>
+    <circle cx="31" cy="440" r="3" fill="#34d399" stroke="#111115" stroke-width="1.4"/>
 
-    <!-- Sidebar (Notes Vault) -->
-    <rect x="48" y="40" width="232" height="430" fill="#161618"/>
-    <line x1="280" y1="40" x2="280" y2="470" stroke="rgba(255,255,255,0.08)"/>
+    <!-- Notes Vault Sidebar -->
+    <rect x="48" y="40" width="224" height="420" fill="#131317"/>
+    <line x1="272" y1="40" x2="272" y2="460" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <text x="64" y="68" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5" font-weight="700" letter-spacing="0.8">NOTES VAULT</text>
-    <!-- Small search / new note icons -->
-    <rect x="226" y="54" width="18" height="18" rx="4" fill="rgba(255,255,255,0.05)"/>
-    <text x="235" y="67" text-anchor="middle" fill="#b5b5bc" font-family="Segoe UI, sans-serif" font-size="12">+</text>
-    <rect x="248" y="54" width="18" height="18" rx="4" fill="rgba(255,255,255,0.04)"/>
-    <circle cx="256.5" cy="62.5" r="3.4" stroke="#86868f" stroke-width="1.2" fill="none"/>
+    <text x="64" y="67" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="10" font-weight="700" letter-spacing="0.9">NOTES VAULT</text>
+    <!-- + icon -->
+    <g stroke="#a1a1aa" stroke-width="1.4" stroke-linecap="round">
+      <line x1="227" y1="63" x2="235" y2="63"/>
+      <line x1="231" y1="59" x2="231" y2="67"/>
+    </g>
+    <!-- search icon -->
+    <g stroke="#71717a" stroke-width="1.3" stroke-linecap="round" fill="none">
+      <circle cx="250" cy="62.5" r="3.2"/>
+      <line x1="252.5" y1="65" x2="255" y2="67.5"/>
+    </g>
 
-    <!-- Vault entries -->
-    <rect x="58" y="82" width="212" height="30" rx="6" fill="rgba(47,107,255,0.14)" stroke="rgba(47,107,255,0.22)"/>
-    <text x="76" y="101" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="12.5" font-weight="500">welcome.md</text>
-    <text x="76" y="131" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12.5">weekend-ideas.md</text>
-    <text x="76" y="159" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12.5">reading-list.md</text>
+    <!-- Active file row -->
+    <rect x="58" y="84" width="204" height="30" rx="7" fill="#4462e8" fill-opacity="0.14"/>
+    <rect x="68" y="93" width="9.5" height="12" rx="1.5" stroke="#8ea8ff" stroke-width="1.2" fill="none"/>
+    <text x="85" y="103" fill="#f5f5f7" font-family="Inter, Segoe UI, sans-serif" font-size="12.5" font-weight="500">welcome.md</text>
 
-    <text x="64" y="191" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">▾  Travel</text>
-    <text x="84" y="218" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12">tokyo-checklist.md</text>
-    <text x="84" y="244" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12">packing-list.md</text>
+    <!-- File 2 -->
+    <rect x="68" y="124" width="9.5" height="12" rx="1.5" stroke="#71717a" stroke-width="1.2" fill="none"/>
+    <text x="85" y="134" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12.5">architecture.md</text>
 
-    <text x="64" y="276" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">▾  Daily</text>
-    <text x="84" y="303" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="12">today.md</text>
+    <!-- File 3 -->
+    <rect x="68" y="155" width="9.5" height="12" rx="1.5" stroke="#71717a" stroke-width="1.2" fill="none"/>
+    <text x="85" y="165" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12.5">reading-list.md</text>
 
-    <!-- Subtle hint card at bottom of sidebar -->
-    <rect x="60" y="394" width="208" height="60" rx="10" fill="#1c1d22" stroke="rgba(255,255,255,0.07)"/>
-    <text x="74" y="416" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="11.5" font-weight="600">Everything in one place</text>
-    <text x="74" y="434" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">Notes · Shots · PDF · Tools</text>
-    <text x="74" y="447" fill="#5c5c66" font-family="Segoe UI, Inter, sans-serif" font-size="10">Drag any tab out to float</text>
+    <!-- Folder: Travel -->
+    <path d="M65 194 L68.5 197.5 L72 194" stroke="#71717a" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <path d="M77 192 H81 L82.5 194 H88 V201 H77 Z" stroke="#71717a" stroke-width="1.2" fill="none" stroke-linejoin="round"/>
+    <text x="95" y="200" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12">Travel</text>
+    <rect x="85" y="218" width="9.5" height="12" rx="1.5" stroke="#52525b" stroke-width="1.2" fill="none"/>
+    <text x="102" y="228" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12">tokyo-checklist.md</text>
 
-    <!-- Tab Bar -->
-    <rect x="280" y="40" width="920" height="36" fill="#141416"/>
-    <line x1="280" y1="76" x2="1200" y2="76" stroke="rgba(255,255,255,0.08)"/>
-    <rect x="280" y="40" width="144" height="36" fill="#101012"/>
-    <line x1="280" y1="75" x2="424" y2="75" stroke="#2f6bff" stroke-width="2"/>
-    <text x="300" y="62" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="500">welcome.md</text>
-    <text x="406" y="62" fill="#5c5c66" font-family="Segoe UI, sans-serif" font-size="12">×</text>
-    <text x="444" y="62" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="12">weekend-ideas.md</text>
+    <!-- Folder: Daily -->
+    <path d="M65 256 L68.5 259.5 L72 256" stroke="#71717a" stroke-width="1.3" fill="none" stroke-linecap="round"/>
+    <path d="M77 254 H81 L82.5 256 H88 V263 H77 Z" stroke="#71717a" stroke-width="1.2" fill="none" stroke-linejoin="round"/>
+    <text x="95" y="262" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12">Daily</text>
+    <rect x="85" y="280" width="9.5" height="12" rx="1.5" stroke="#52525b" stroke-width="1.2" fill="none"/>
+    <text x="102" y="290" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="12">today.md</text>
 
-    <!-- Editor mode segmented control -->
-    <rect x="1014" y="47" width="170" height="22" rx="6" fill="#1c1c1f" stroke="rgba(255,255,255,0.08)"/>
-    <text x="1042" y="61.5" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">Edit</text>
-    <rect x="1072" y="49" width="52" height="18" rx="4" fill="rgba(47,107,255,0.24)"/>
-    <text x="1098" y="61.5" text-anchor="middle" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="10.5" font-weight="600">Split</text>
-    <text x="1154" y="61.5" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">Preview</text>
+    <!-- Bottom sidebar quiet note -->
+    <rect x="60" y="400" width="200" height="46" rx="9" fill="#18181f" stroke="#ffffff" stroke-opacity="0.06"/>
+    <text x="74" y="420" fill="#d4d4d8" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="600">Plain .md files on disk</text>
+    <text x="74" y="436" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="10.5">Drag any tab out to float</text>
 
-    <!-- Left Editor Pane -->
-    <g font-family="Cascadia Code, Consolas, ui-monospace, monospace" font-size="13">
-      <text x="308" y="114" fill="#5a8dff"># My Workspace</text>
-      <text x="308" y="144" fill="#b5b5bc">Simple notes saved right on my PC.</text>
-      <text x="308" y="170" fill="#b5b5bc">Link thoughts like</text>
-      <text x="462" y="170" fill="#4ade80">[[weekend-ideas]]</text>
-      <text x="308" y="210" fill="#5a8dff">## This Week</text>
-      <text x="308" y="240" fill="#86868f">- [x]</text>
-      <text x="358" y="240" fill="#b5b5bc">Sort vacation photos</text>
-      <text x="308" y="268" fill="#86868f">- [x]</text>
-      <text x="358" y="268" fill="#b5b5bc">Turn on Desktop Pill</text>
-      <text x="308" y="296" fill="#86868f">- [ ]</text>
-      <text x="358" y="296" fill="#ededed">Plan Tokyo trip checklist</text>
-      <text x="308" y="336" fill="#5c5c66">&gt; Tip: Press Ctrl+Shift+Space anytime</text>
-      <text x="308" y="358" fill="#5c5c66">  for the floating Quick Scratchpad.</text>
+    <!-- Tab bar -->
+    <rect x="272" y="40" width="928" height="36" fill="#111115"/>
+    <line x1="272" y1="76" x2="1200" y2="76" stroke="#ffffff" stroke-opacity="0.06"/>
+
+    <rect x="272" y="40" width="144" height="36" fill="#0d0d10"/>
+    <line x1="272" y1="75" x2="416" y2="75" stroke="#4462e8" stroke-width="2"/>
+    <text x="292" y="62" fill="#f5f5f7" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="500">welcome.md</text>
+    <path d="M397 55 L403 61 M403 55 L397 61" stroke="#71717a" stroke-width="1.2" stroke-linecap="round"/>
+
+    <text x="436" y="62" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="12">architecture.md</text>
+
+    <!-- Mode switcher -->
+    <rect x="1018" y="47" width="166" height="22" rx="6" fill="#18181f" stroke="#ffffff" stroke-opacity="0.07"/>
+    <text x="1045" y="61.5" text-anchor="middle" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="10.5">Edit</text>
+    <rect x="1074" y="49" width="52" height="18" rx="4.5" fill="#4462e8" fill-opacity="0.28"/>
+    <text x="1100" y="61.5" text-anchor="middle" fill="#f5f5f7" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600">Split</text>
+    <text x="1156" y="61.5" text-anchor="middle" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="10.5">Preview</text>
+
+    <!-- Left Markdown Editor Pane -->
+    <g font-family="JetBrains Mono, Cascadia Code, Consolas, monospace" font-size="12.5">
+      <text x="306" y="122" fill="#8ea8ff" font-weight="600"># My Workspace</text>
+      <text x="306" y="156" fill="#a1a1aa">Plain Markdown saved locally.</text>
+      <text x="306" y="182" fill="#a1a1aa">Link notes with</text>
+      <text x="434" y="182" fill="#34d399">[[tokyo-checklist]]</text>
+
+      <text x="306" y="226" fill="#8ea8ff" font-weight="600">## This Week</text>
+      <text x="306" y="258" fill="#52525b">- [x]</text>
+      <text x="356" y="258" fill="#a1a1aa">Set up local vault folder</text>
+      <text x="306" y="286" fill="#52525b">- [x]</text>
+      <text x="356" y="286" fill="#a1a1aa">Enable Desktop Pill</text>
+      <text x="306" y="314" fill="#52525b">- [ ]</text>
+      <text x="356" y="314" fill="#e4e4e7">Review Tokyo packing list</text>
+
+      <text x="306" y="362" fill="#71717a">&gt; Press Ctrl+Shift+Space anytime</text>
+      <text x="306" y="384" fill="#71717a">  for the Quick Scratchpad.</text>
     </g>
 
     <!-- Split divider -->
-    <line x1="734" y1="76" x2="734" y2="470" stroke="rgba(255,255,255,0.08)"/>
+    <line x1="734" y1="76" x2="734" y2="460" stroke="#ffffff" stroke-opacity="0.06"/>
 
-    <!-- Right Preview Pane -->
-    <g transform="translate(766 96)">
-      <text x="0" y="20" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="22" font-weight="700">My Workspace</text>
-      <line x1="0" y1="32" x2="400" y2="32" stroke="rgba(255,255,255,0.08)"/>
-      <text x="0" y="58" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="13.5">Simple notes saved right on my PC.</text>
-      <text x="0" y="83" fill="#b5b5bc" font-family="Segoe UI, Inter, sans-serif" font-size="13.5">Link thoughts like</text>
-      <rect x="116" y="68" width="124" height="22" rx="5" fill="rgba(47,107,255,0.16)" stroke="rgba(47,107,255,0.34)"/>
-      <text x="178" y="83" text-anchor="middle" fill="#86b0ff" font-family="Segoe UI, Inter, sans-serif" font-size="12" font-weight="500">weekend-ideas</text>
+    <!-- Right Rendered Preview Pane -->
+    <g transform="translate(772 104)">
+      <text x="0" y="22" fill="#f5f5f7" font-family="Inter, Segoe UI, sans-serif" font-size="24" font-weight="700" letter-spacing="-0.4">My Workspace</text>
+      <line x1="0" y1="36" x2="390" y2="36" stroke="#ffffff" stroke-opacity="0.07"/>
 
-      <text x="0" y="122" fill="#f3f4f6" font-family="Segoe UI, Inter, sans-serif" font-size="16" font-weight="700">This Week</text>
-      <rect x="0" y="138" width="14" height="14" rx="3.5" fill="#2f6bff"/>
-      <path d="M3.5 145 L6 147.5 L10.5 142" stroke="#ffffff" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-      <text x="22" y="150" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="13">Sort vacation photos</text>
+      <text x="0" y="66" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="13.5">Plain Markdown saved locally.</text>
+      <text x="0" y="92" fill="#a1a1aa" font-family="Inter, Segoe UI, sans-serif" font-size="13.5">Link notes with</text>
+      <rect x="104" y="76" width="124" height="22" rx="6" fill="#4462e8" fill-opacity="0.16" stroke="#8ea8ff" stroke-opacity="0.28"/>
+      <text x="166" y="91.5" text-anchor="middle" fill="#a8bcff" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="500">tokyo-checklist</text>
 
-      <rect x="0" y="164" width="14" height="14" rx="3.5" fill="#2f6bff"/>
-      <path d="M3.5 171 L6 173.5 L10.5 168" stroke="#ffffff" stroke-width="1.6" fill="none" stroke-linecap="round"/>
-      <text x="22" y="176" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="13">Turn on Desktop Pill</text>
+      <text x="0" y="138" fill="#f5f5f7" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="600">This Week</text>
 
-      <rect x="0" y="190" width="14" height="14" rx="3.5" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.3"/>
-      <text x="22" y="202" fill="#ededed" font-family="Segoe UI, Inter, sans-serif" font-size="13">Plan Tokyo trip checklist</text>
+      <rect x="0" y="156" width="14" height="14" rx="4" fill="#4462e8"/>
+      <path d="M3.5 163 L6 165.5 L10.5 160.5" stroke="#ffffff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="24" y="167.5" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="13.5">Set up local vault folder</text>
 
-      <!-- Callout tip box -->
-      <rect x="0" y="226" width="398" height="50" rx="8" fill="#17181e" stroke="rgba(255,255,255,0.08)"/>
-      <rect x="0" y="226" width="3.5" height="50" rx="2" fill="#2f6bff"/>
-      <text x="16" y="247" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="12">Tip: Press <tspan font-weight="600" fill="#f3f4f6">Ctrl+Shift+Space</tspan> anytime</text>
-      <text x="16" y="264" fill="#9ca3af" font-family="Segoe UI, Inter, sans-serif" font-size="11.5">for the floating Quick Scratchpad.</text>
+      <rect x="0" y="184" width="14" height="14" rx="4" fill="#4462e8"/>
+      <path d="M3.5 191 L6 193.5 L10.5 188.5" stroke="#ffffff" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="24" y="195.5" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="13.5">Enable Desktop Pill</text>
 
-      <!-- Floating Desktop Pill Preview inside workspace corner -->
-      <g transform="translate(56 306)" filter="url(#pillShadow)">
-        <text x="172" y="-8" text-anchor="middle" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="9.5" font-weight="600" letter-spacing="0.6">OPTIONAL FLOATING DESKTOP PILL</text>
-        <rect width="342" height="40" rx="20" fill="url(#cosmicPill)" stroke="rgba(165,180,252,0.38)" stroke-width="1.1"/>
-        <circle cx="22" cy="20" r="3.5" fill="#34d399"/>
-        <text x="36" y="24.5" fill="#f8fafc" font-family="Segoe UI, Inter, sans-serif" font-size="13" font-weight="700">13:45</text>
-        <line x1="86" y1="12" x2="86" y2="28" stroke="rgba(255,255,255,0.16)"/>
-        <rect x="100" y="17" width="2.6" height="7" rx="1.3" fill="#fff" opacity="0.85"/>
-        <rect x="105" y="12" width="2.6" height="17" rx="1.3" fill="#fff"/>
-        <rect x="110" y="15" width="2.6" height="11" rx="1.3" fill="#fff" opacity="0.9"/>
-        <rect x="115" y="11" width="2.6" height="19" rx="1.3" fill="#fff"/>
-        <rect x="120" y="16" width="2.6" height="9" rx="1.3" fill="#fff" opacity="0.82"/>
-        <line x1="138" y1="12" x2="138" y2="28" stroke="rgba(255,255,255,0.16)"/>
-        <text x="154" y="24" fill="#5eead4" font-family="Segoe UI, Inter, sans-serif" font-size="11" font-weight="700">CPU 18%</text>
-        <text x="216" y="24" fill="#c4b5fd" font-family="Segoe UI, Inter, sans-serif" font-size="11" font-weight="700">GPU 9%</text>
-        <text x="272" y="24" fill="#fbbf24" font-family="Segoe UI, Inter, sans-serif" font-size="11" font-weight="700">RAM 42%</text>
-      </g>
+      <rect x="0" y="212" width="14" height="14" rx="4" fill="none" stroke="#ffffff" stroke-opacity="0.26" stroke-width="1.3"/>
+      <text x="24" y="223.5" fill="#e4e4e7" font-family="Inter, Segoe UI, sans-serif" font-size="13.5">Review Tokyo packing list</text>
+
+      <!-- Callout -->
+      <rect x="0" y="256" width="390" height="54" rx="9" fill="#15151c" stroke="#ffffff" stroke-opacity="0.07"/>
+      <rect x="0" y="256" width="3.5" height="54" rx="2" fill="#4462e8"/>
+      <text x="18" y="279" fill="#d4d4d8" font-family="Inter, Segoe UI, sans-serif" font-size="12.5">Press <tspan fill="#f5f5f7" font-weight="600" font-family="JetBrains Mono, Consolas, monospace" font-size="11.5">Ctrl+Shift+Space</tspan> anytime</text>
+      <text x="18" y="297" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="12">to open the floating Quick Scratchpad.</text>
     </g>
 
     <!-- Bottom Status Bar (matching StatusBar.tsx) -->
-    <rect y="470" width="1200" height="30" fill="#161618"/>
-    <line x1="0" y1="470" x2="1200" y2="470" stroke="rgba(255,255,255,0.08)"/>
+    <rect y="460" width="1200" height="30" fill="#131317"/>
+    <line x1="0" y1="460" x2="1200" y2="460" stroke="#ffffff" stroke-opacity="0.07"/>
 
-    <!-- Status Bar Monitor readout on left -->
-    <path d="M14 485 H17 L18.5 481 L20.5 489 L22 484 H25" stroke="#5a8dff" stroke-width="1.3" fill="none" stroke-linecap="round"/>
-    <text x="32" y="489" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">CPU <tspan fill="#ededed" font-weight="600">18%</tspan>  GPU <tspan fill="#ededed" font-weight="600">9%</tspan>  RAM <tspan fill="#ededed" font-weight="600">42%</tspan>  ↓ <tspan fill="#ededed" font-weight="600">1.2M/s</tspan>  ↑ <tspan fill="#ededed" font-weight="600">240K/s</tspan></text>
+    <path d="M14 475 H17 L18.5 471 L20.5 479 L22 474 H25" stroke="#8ea8ff" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="33" y="479" fill="#71717a" font-family="JetBrains Mono, Consolas, monospace" font-size="10.2">
+      CPU <tspan fill="#e4e4e7" font-weight="600">18%</tspan>   GPU <tspan fill="#e4e4e7" font-weight="600">9%</tspan>   RAM <tspan fill="#e4e4e7" font-weight="600">42%</tspan>   ↓ <tspan fill="#93b4ff" font-weight="600">1.2M/s</tspan>   ↑ <tspan fill="#a1a1aa" font-weight="600">240K/s</tspan>
+    </text>
 
-    <line x1="286" y1="478" x2="286" y2="492" stroke="rgba(255,255,255,0.10)"/>
-    <text x="298" y="489" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">Windows</text>
-    <text x="358" y="489" fill="#86868f" font-family="Segoe UI, Inter, sans-serif" font-size="10.5">·  24 words · 10 lines · Saved</text>
+    <line x1="322" y1="469" x2="322" y2="481" stroke="#ffffff" stroke-opacity="0.09"/>
+    <text x="336" y="479" fill="#71717a" font-family="Inter, Segoe UI, sans-serif" font-size="10.5">Windows  ·  24 words  ·  Saved</text>
 
-    <!-- Status Bar Sync pill on right -->
-    <circle cx="1116" cy="485" r="4" fill="#22c55e"/>
-    <text x="1126" y="489" fill="#d4d4db" font-family="Segoe UI, Inter, sans-serif" font-size="10.8" font-weight="500">Synced</text>
+    <circle cx="1126" cy="475" r="3.5" fill="#34d399"/>
+    <text x="1136" y="479" fill="#d4d4d8" font-family="Inter, Segoe UI, sans-serif" font-size="10.8" font-weight="500">Synced</text>
 
-    <rect x="0.5" y="0.5" width="1199" height="499" rx="17.5" stroke="rgba(255,255,255,0.12)"/>
+    <rect x="0.5" y="0.5" width="1199" height="489" rx="15.5" stroke="#ffffff" stroke-opacity="0.1"/>
   </g>
 </svg>
