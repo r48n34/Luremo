@@ -52,8 +52,12 @@ const isPinWindow = injectedWindow === "pin" || queryWindow === "pin";
 const isScreenshotToastWindow =
   injectedWindow === "screenshot-toast" || queryWindow === "screenshot-toast";
 const injectedEditorRoot = (window as { __RBOX_EDITOR_ROOT__?: string }).__RBOX_EDITOR_ROOT__;
+const injectedEditorFiles = (window as { __RBOX_EDITOR_FILES__?: unknown }).__RBOX_EDITOR_FILES__;
 const queryEditorRoot = queryParams.get("root");
 const editorRoot = injectedEditorRoot || queryEditorRoot || "";
+const editorInitialFiles = Array.isArray(injectedEditorFiles)
+  ? injectedEditorFiles.filter((p): p is string => typeof p === "string" && p.length > 0)
+  : [];
 const injectedPinId = (window as { __RBOX_PIN_ID__?: string }).__RBOX_PIN_ID__;
 const pinId = injectedPinId || queryParams.get("pinId") || "";
 
@@ -94,7 +98,7 @@ async function loadWindow() {
   }
   if (isEditorWindow) {
     const { CodeEditorWindow } = await import("./components/CodeEditor/CodeEditorWindow");
-    return <CodeEditorWindow root={editorRoot} />;
+    return <CodeEditorWindow root={editorRoot} initialFiles={editorInitialFiles} />;
   }
   if (detachedNotePath) {
     const { DetachedNoteWindow } = await import("./components/Notes/DetachedNoteWindow");

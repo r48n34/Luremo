@@ -151,6 +151,8 @@ export const api = {
   getContextMenuStatus: () => invoke<ContextMenuStatus>("get_context_menu_status"),
   setClassicContextMenu: (enabled: boolean) =>
     invoke<ContextMenuStatus>("set_classic_context_menu", { enabled }),
+  setFileContextMenu: (enabled: boolean) =>
+    invoke<ContextMenuStatus>("set_file_context_menu", { enabled }),
   registerModernContextMenu: () => invoke<ContextMenuStatus>("register_modern_context_menu"),
   unregisterModernContextMenu: () => invoke<ContextMenuStatus>("unregister_modern_context_menu"),
   confirmExitApp: () => invoke<void>("confirm_exit_app"),

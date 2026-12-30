@@ -56,6 +56,21 @@ jobs:
         working-directory: src-tauri
         run: cargo test --locked
 
+      - name: Validate Windows installer templates
+        shell: pwsh
+        run: |
+          $wxsPath = "src-tauri/windows/main.wxs"
+          $nsiPath = "src-tauri/windows/installer.nsi"
+          if (-not (Test-Path $wxsPath)) { throw "Missing $wxsPath" }
+          if (-not (Test-Path $nsiPath)) { throw "Missing $nsiPath" }
+          # Strip WiX preprocessor directives and Handlebars blocks to validate XML structure.
+          $wxs = Get-Content $wxsPath -Raw
+          $wxsClean = [regex]::Replace($wxs, '<\?(?:if|elseif|else|endif|define|error)[^>]*\?>', '')
+          $wxsClean = [regex]::Replace($wxsClean, '\{\{[#/^][^}]*\}\}', '')
+          $wxsClean = [regex]::Replace($wxsClean, '\{\{[^}]*\}\}', 'placeholder')
+          [void]([xml]$wxsClean)
+          Write-Host "Validated $wxsPath XML structure and $nsiPath presence."
+
   website:
     name: Website checks & build
     runs-on: ubuntu-latest
