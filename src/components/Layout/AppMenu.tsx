@@ -1,5 +1,6 @@
 import { Check, Menu } from "lucide-react";
 import { useRef } from "react";
+import appIcon from "../../../src-tauri/icons/128x128.png";
 import { handleMenuKey } from "../../lib/contextMenu";
 import { AI_USAGE_ENABLED } from "../../lib/featureFlags";
 import { APP_MENU_PAGES, type TopBarConfig } from "../../lib/preferences";
@@ -45,9 +46,15 @@ export function AppMenu({
       >
         {systemMenu ? (
           <>
-            <span className="top-bar-mark" aria-hidden="true">
-              LR
-            </span>
+            <img
+              src={appIcon}
+              alt=""
+              width={22}
+              height={22}
+              className="top-bar-mark"
+              aria-hidden="true"
+              draggable={false}
+            />
             <span className="top-bar-name">Luremo</span>
           </>
         ) : (

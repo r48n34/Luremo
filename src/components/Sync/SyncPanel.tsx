@@ -557,46 +557,23 @@ export function SyncPanel({
         {/* Signed In Account Banner */}
         {syncStatus?.connected && syncStatus.user && (
           <div className="aui-card">
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 12,
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div className="sync-account-banner">
+              <div className="sync-account-identity">
                 <img
                   src={syncStatus.user.avatarUrl}
                   alt={syncStatus.user.login}
-                  style={{
-                    width: 38,
-                    height: 38,
-                    borderRadius: 99,
-                    border: "1px solid var(--aui-border-strong)",
-                  }}
+                  className="sync-account-avatar"
                 />
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 14 }}>
+                <div className="sync-account-info">
+                  <div className="sync-account-name">
                     {syncStatus.user.name || syncStatus.user.login}
-                    <span style={{ color: "var(--aui-ink-muted)", fontWeight: 400, marginLeft: 6 }}>
-                      @{syncStatus.user.login}
-                    </span>
+                    <span className="sync-account-login">@{syncStatus.user.login}</span>
                   </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: "var(--aui-ink-muted)",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 8,
-                      marginTop: 2,
-                    }}
-                  >
+                  <div className="sync-account-meta">
                     <span className="aui-badge success">Connected</span>
                     <span className="aui-badge accent">{currentOsLabel} profile</span>
                     {syncStatus.repo && (
-                      <span style={{ fontFamily: "var(--aui-font-mono)" }}>
+                      <span className="sync-account-repo">
                         {syncStatus.repo.owner}/{syncStatus.repo.repo} ({syncStatus.repo.branch})
                       </span>
                     )}
@@ -607,7 +584,7 @@ export function SyncPanel({
                 </div>
               </div>
 
-              <div style={{ display: "flex", gap: 8 }}>
+              <div className="sync-account-actions">
                 {syncStatus.repo && (
                   <>
                     <button
