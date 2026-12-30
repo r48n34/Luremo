@@ -85,6 +85,7 @@ test("Windows installer templates are wired and contain additional task options"
   expect(wxs).toContain(String.raw`Software\Classes\Directory\Background\shell\Luremo`);
 
   const nsi = readFileSync(resolve("src-tauri", nsisTemplatePath), "utf8");
+  expect(nsi).toContain('!include "Win\\RestartManager.nsh"');
   expect(nsi).toContain("PageAdditionalTasks");
   expect(nsi).toContain("StrCpy $TaskDesktopIcon 0");
   expect(nsi).toContain("StrCpy $TaskFileCtxMenu 1");
