@@ -1,3 +1,4 @@
+import { ArrowUpRight } from 'lucide-react';
 import { useState } from 'react';
 import { SegmentedControl } from '@mantine/core';
 import { Link } from 'react-router';
@@ -8,14 +9,15 @@ import {
   SHORTCUT_GROUPS,
   SITE,
   THEMES_PREVIEW,
+  WORKSPACE_GUIDES,
 } from '~/data/luremo';
 
 export function meta() {
   const description =
-    'Explore all 12 pure-Rust offline tools in Luremo: PDF Studio, Image Optimizer, GIF Studio, Color Studio, Archive Encryptor, QR Studio, Audio Extractor, Local API Client, plus shortcuts and 36 themes.';
+    'Find the Screen Recorder, Git panel, Ports Inspector, and terminal subgroups in Luremo. Browse 12 offline utilities, keyboard shortcuts, and 36 themes.';
 
   return buildPageMeta({
-    title: '12 Offline Built-in Tools & Shortcuts | Luremo',
+    title: 'Workspace Features, 12 Offline Tools & Shortcuts | Luremo',
     description,
     path: '/tools',
     keywords: [
@@ -63,14 +65,29 @@ export default function ToolsPage() {
     <div className="subpage-flow">
       <section className="section-container subpage-hero">
         <p className="subpage-eyebrow">Pure-Rust Utilities · Zero Cloud Uploads · 36 Themes</p>
-        <h1 className="subpage-title">12 offline tools &amp; shortcuts</h1>
+        <h1 className="subpage-title">Workspace features &amp; tools</h1>
         <p className="subpage-subtitle">
-          Alongside notes with GitHub sync, quick terminals, code editing, screenshots, and system
-          pills, Luremo includes these offline everyday utilities.
+          Explore project tools in Terminals, Screenshots, and System Monitor, or browse the 12
+          utilities in the Tools hub.
         </p>
       </section>
 
       <section className="section-container section-band-tight">
+        <nav className="workspace-guides" aria-label="Workspace guides">
+          {WORKSPACE_GUIDES.map((guide) => (
+            <Link key={guide.path} to={guide.path}>
+              <span className="tool-ledger-formats">{guide.location}</span>
+              <strong className="tool-ledger-name">
+                {guide.title} <ArrowUpRight size={16} aria-hidden="true" />
+              </strong>
+              <span className="tool-ledger-desc">{guide.summary}</span>
+            </Link>
+          ))}
+        </nav>
+      </section>
+
+      <section className="section-container section-band">
+        <h2 className="section-heading">12 offline utilities</h2>
         <div className="filter-bar">
           <SegmentedControl
             withItemsBorders={false}
@@ -86,7 +103,7 @@ export default function ToolsPage() {
           {filteredTools.map((tool) => (
             <article key={tool.id} className="tool-ledger-row">
               <div className="tool-ledger-head">
-                <h2 className="tool-ledger-name">{tool.name}</h2>
+                <h3 className="tool-ledger-name">{tool.name}</h3>
                 <span className="tool-ledger-formats">{tool.formats}</span>
               </div>
               <p className="tool-ledger-desc">{tool.details}</p>

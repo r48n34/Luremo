@@ -21,7 +21,6 @@ type MainNavItem = {
 
 const NAV_LINKS: MainNavItem[] = [
   { to: '/#features', label: 'Features', sectionId: 'features' },
-  { to: '/tools', label: 'Tools' },
   { to: '/#compare', label: 'Compare', sectionId: 'compare' },
   { to: '/#sync', label: 'GitHub Sync', sectionId: 'sync' },
   { to: '/docs', label: 'Docs' },
@@ -30,7 +29,6 @@ const NAV_LINKS: MainNavItem[] = [
 const DOCS_NAV_LINKS = [
   { to: '/', label: 'Home' },
   { to: '/docs', label: 'Guide' },
-  { to: '/tools', label: 'Tools' },
   { to: '/download', label: 'Download' },
 ];
 

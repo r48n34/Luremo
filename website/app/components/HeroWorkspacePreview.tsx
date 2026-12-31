@@ -14,6 +14,8 @@ import {
   FileText,
   Folder,
   FolderGit2,
+  GitBranch,
+  Video,
   FolderOpen,
   Globe,
   Image as ImageIcon,
@@ -37,7 +39,9 @@ import {
   X,
 } from 'lucide-react';
 
-type ShellView = 'notes' | 'terminal' | 'screenshot' | 'tools' | 'sync';
+import { GitPreview, PortsPreview, RecorderPreview } from './WorkspaceDemos';
+
+type ShellView = 'notes' | 'terminal' | 'git' | 'ports' | 'screenshot' | 'tools' | 'sync';
 type EditorViewMode = 'edit' | 'split' | 'preview';
 
 const RIBBON_TABS: {
@@ -47,8 +51,11 @@ const RIBBON_TABS: {
 }[] = [
   { id: 'notes', label: 'Notes', icon: FileText },
   { id: 'terminal', label: 'Terminals', icon: SquareTerminal },
-  { id: 'screenshot', label: 'Screenshots', icon: Camera },
+  { id: 'git', label: 'Git', icon: GitBranch },
+  { id: 'ports', label: 'Ports', icon: Activity },
+  { id: 'screenshot', label: 'Capture', icon: Camera },
   { id: 'tools', label: 'Tools', icon: Wrench },
+  { id: 'sync', label: 'GitHub Sync', icon: RefreshCw },
 ];
 
 const HERO_TOOLS = [
@@ -105,35 +112,30 @@ const HERO_TOOLS = [
 
 export function HeroWorkspacePreview() {
   const [view, setView] = useState<ShellView>('notes');
+  const [recording, setRecording] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   const [editorMode, setEditorMode] = useState<EditorViewMode>('split');
   const [toolCat, setToolCat] = useState<string>('All');
 
   const visibleTools =
     toolCat === 'All' ? HERO_TOOLS : HERO_TOOLS.filter((tool) => tool.category === toolCat);
 
-  const statusNoteText =
-    view === 'notes'
-      ? '24 words · 10 lines · Saved'
-      : view === 'terminal'
-        ? '2 panes · luremo-app'
-        : view === 'screenshot'
-          ? 'Region: 1280 × 720 · PNG'
-          : view === 'tools'
-            ? '12 offline tools · Pure Rust'
-            : 'main · Last sync 2m ago';
+  const statusByView: Record<ShellView, string> = {
+    notes: '24 words · 10 lines · Saved',
+    terminal: '2 panes · luremo-app',
+    git: 'luremo-app · main',
+    ports: '3 listening ports',
+    screenshot: recording ? '1280 × 720 · WebM' : 'Region: 1280 × 720 · PNG',
+    tools: '12 offline tools · Pure Rust',
+    sync: 'main · Last sync 2m ago',
+  };
+  const statusNoteText = statusByView[view];
 
   return (
     <div className="hero-app-wrap">
       {/* Compact mobile view switcher */}
       <div className="hero-mobile-switcher" role="tablist" aria-label="Preview Luremo views">
-        {(['notes', 'terminal', 'screenshot', 'tools', 'sync'] as const).map((tabId, idx, list) => {
-          const labels: Record<ShellView, string> = {
-            notes: 'Notes',
-            terminal: 'Terminals',
-            screenshot: 'Shots',
-            tools: 'Tools',
-            sync: 'Sync',
-          };
+        {RIBBON_TABS.map(({ id: tabId, label }, idx, list) => {
           return (
             <button
               key={tabId}
@@ -148,18 +150,18 @@ export function HeroWorkspacePreview() {
               onKeyDown={(event) => {
                 if (event.key === 'ArrowRight') {
                   event.preventDefault();
-                  const next = list[(idx + 1) % list.length];
+                  const next = list[(idx + 1) % list.length].id;
                   setView(next);
                   document.getElementById(`hero-tab-${next}`)?.focus();
                 } else if (event.key === 'ArrowLeft') {
                   event.preventDefault();
-                  const prev = list[(idx - 1 + list.length) % list.length];
+                  const prev = list[(idx - 1 + list.length) % list.length].id;
                   setView(prev);
                   document.getElementById(`hero-tab-${prev}`)?.focus();
                 }
               }}
             >
-              {labels[tabId]}
+              {tabId === 'sync' ? 'Sync' : label}
             </button>
           );
         })}
@@ -238,13 +240,16 @@ export function HeroWorkspacePreview() {
               <SquareTerminal size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
 
-            <span
-              className="luremo-ribbon-btn is-passive"
-              aria-hidden="true"
-              title="System monitor"
+            <button
+              type="button"
+              className={`luremo-ribbon-btn${view === 'ports' ? ' is-active' : ''}`}
+              aria-pressed={view === 'ports'}
+              title="System Monitor"
+              aria-label="Preview Ports Inspector"
+              onClick={() => setView('ports')}
             >
-              <Activity size={16} strokeWidth={1.75} />
-            </span>
+              <Activity size={16} strokeWidth={1.75} aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -453,14 +458,25 @@ export function HeroWorkspacePreview() {
                       <ChevronDown size={12} aria-hidden="true" />
                       <span>Projects</span>
                     </div>
-                    <div className="luremo-tree-item is-nested">
-                      <Folder size={12} aria-hidden="true" />
-                      <span>docs-site</span>
-                    </div>
-                    <div className="luremo-tree-item is-nested">
-                      <Folder size={12} aria-hidden="true" />
-                      <span>rust-audio</span>
-                    </div>
+                    <button
+                      type="button"
+                      className="luremo-tree-btn luremo-tree-item is-nested"
+                      aria-expanded={expanded}
+                      onClick={() => setExpanded(!expanded)}
+                    >
+                      <ChevronDown
+                        size={12}
+                        aria-hidden="true"
+                        style={{ transform: expanded ? undefined : 'rotate(-90deg)' }}
+                      />{' '}
+                      Websites
+                    </button>
+                    {expanded && (
+                      <div className="luremo-tree-item demo-directory">
+                        <Folder size={12} aria-hidden="true" />
+                        <span>docs-site</span>
+                      </div>
+                    )}
                   </div>
                   <div className="luremo-vault-hint">
                     <strong>IDE &amp; AI CLI Launchers</strong>
@@ -469,6 +485,20 @@ export function HeroWorkspacePreview() {
                 </div>
 
                 <div className="luremo-main-pane luremo-term-main">
+                  <button
+                    type="button"
+                    className="luremo-tree-btn luremo-tree-item demo-mobile-group"
+                    aria-expanded={expanded}
+                    onClick={() => setExpanded(!expanded)}
+                  >
+                    <ChevronDown
+                      size={12}
+                      aria-hidden="true"
+                      style={{ transform: expanded ? undefined : 'rotate(-90deg)' }}
+                    />{' '}
+                    Projects / Websites
+                    {expanded && <span> / docs-site</span>}
+                  </button>
                   <div className="luremo-tabbar">
                     <div className="luremo-tabs">
                       <span className="luremo-tab is-active">
@@ -479,7 +509,13 @@ export function HeroWorkspacePreview() {
                         <span>api-server</span>
                       </span>
                     </div>
-                    <span className="luremo-tabbar-pill">Open code editor</span>
+                    <button
+                      type="button"
+                      className="luremo-tabbar-pill demo-open-git"
+                      onClick={() => setView('git')}
+                    >
+                      <GitBranch size={12} /> Git
+                    </button>
                   </div>
 
                   <div className="luremo-term-split">
@@ -526,74 +562,96 @@ export function HeroWorkspacePreview() {
               </div>
             )}
 
+            {view === 'git' && <GitPreview />}
+            {view === 'ports' && <PortsPreview />}
             {view === 'screenshot' && (
               <div className="luremo-single-view">
                 <div className="luremo-shot-header">
                   <div className="luremo-shot-tabs">
-                    <span className="luremo-shot-tab is-active">History</span>
-                    <span className="luremo-shot-tab">Capture</span>
-                    <span className="luremo-shot-tab">Destinations</span>
-                    <span className="luremo-shot-tab">Hotkeys</span>
+                    <button
+                      type="button"
+                      className={`luremo-shot-tab${!recording ? ' is-active' : ''}`}
+                      aria-pressed={!recording}
+                      onClick={() => setRecording(false)}
+                    >
+                      Screenshots
+                    </button>
+                    <button
+                      type="button"
+                      className={`luremo-shot-tab${recording ? ' is-active' : ''}`}
+                      aria-pressed={recording}
+                      onClick={() => setRecording(true)}
+                    >
+                      Screen Recorder
+                    </button>
                   </div>
                   <span className="luremo-shot-hotkey">
-                    <Camera size={12} aria-hidden="true" />
-                    <span>Capture region</span>
-                    <kbd className="luremo-kbd">Ctrl+Alt+S</kbd>
+                    {recording ? (
+                      <Video size={12} aria-hidden="true" />
+                    ) : (
+                      <Camera size={12} aria-hidden="true" />
+                    )}
+                    <span>{recording ? 'Record region' : 'Capture region'}</span>
+                    <kbd className="luremo-kbd">{recording ? 'Ctrl+Alt+R' : 'Ctrl+Alt+S'}</kbd>
                   </span>
                 </div>
 
-                <div className="luremo-shot-grid">
-                  <div className="luremo-shot-stage">
-                    <div className="shot-selection-box">
-                      <span className="shot-badge">
-                        <Crosshair size={12} aria-hidden="true" />
-                        <span>1280 × 720 · Window snap</span>
-                      </span>
-                      <div className="shot-toast-preview">
-                        <span className="shot-toast-thumb">
-                          <ImageIcon size={14} aria-hidden="true" />
+                {recording ? (
+                  <RecorderPreview />
+                ) : (
+                  <div className="luremo-shot-grid">
+                    <div className="luremo-shot-stage">
+                      <div className="shot-selection-box">
+                        <span className="shot-badge">
+                          <Crosshair size={12} aria-hidden="true" />
+                          <span>1280 × 720 · Window snap</span>
                         </span>
-                        <span className="shot-toast-meta">
-                          <strong>screenshot_2026-12-29.png</strong>
-                          <span>Saved to Pictures/Luremo</span>
-                        </span>
-                        <span className="shot-toast-actions" aria-hidden="true">
-                          <span className="shot-toast-btn">
-                            <Copy size={11} />
-                            Copy
+                        <div className="shot-toast-preview">
+                          <span className="shot-toast-thumb">
+                            <ImageIcon size={14} aria-hidden="true" />
                           </span>
-                          <span className="shot-toast-btn">
-                            <Pin size={11} />
-                            Pin
+                          <span className="shot-toast-meta">
+                            <strong>screenshot_2026-12-29.png</strong>
+                            <span>Saved to Pictures/Luremo</span>
                           </span>
-                          <span className="shot-toast-btn">
-                            <Pencil size={11} />
-                            Edit
+                          <span className="shot-toast-actions" aria-hidden="true">
+                            <span className="shot-toast-btn">
+                              <Copy size={11} />
+                              Copy
+                            </span>
+                            <span className="shot-toast-btn">
+                              <Pin size={11} />
+                              Pin
+                            </span>
+                            <span className="shot-toast-btn">
+                              <Pencil size={11} />
+                              Edit
+                            </span>
+                            <span className="shot-toast-btn">
+                              <QrCode size={11} />
+                              QR
+                            </span>
                           </span>
-                          <span className="shot-toast-btn">
-                            <QrCode size={11} />
-                            QR
-                          </span>
-                        </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="luremo-shot-history">
+                      <div className="shot-hist-card">
+                        <div className="shot-hist-thumb is-one" aria-hidden="true" />
+                        <span>hero-layout.png</span>
+                      </div>
+                      <div className="shot-hist-card">
+                        <div className="shot-hist-thumb is-two" aria-hidden="true" />
+                        <span>pill-obsidian.png</span>
+                      </div>
+                      <div className="shot-hist-card">
+                        <div className="shot-hist-thumb is-three" aria-hidden="true" />
+                        <span>qr-wifi-card.png</span>
                       </div>
                     </div>
                   </div>
-
-                  <div className="luremo-shot-history">
-                    <div className="shot-hist-card">
-                      <div className="shot-hist-thumb is-one" aria-hidden="true" />
-                      <span>hero-layout.png</span>
-                    </div>
-                    <div className="shot-hist-card">
-                      <div className="shot-hist-thumb is-two" aria-hidden="true" />
-                      <span>pill-obsidian.png</span>
-                    </div>
-                    <div className="shot-hist-card">
-                      <div className="shot-hist-thumb is-three" aria-hidden="true" />
-                      <span>qr-wifi-card.png</span>
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -751,6 +809,7 @@ export function HeroWorkspacePreview() {
               key={tab.id}
               type="button"
               className={`hero-hint-btn${view === tab.id ? ' is-active' : ''}`}
+              aria-pressed={view === tab.id}
               onClick={() => setView(tab.id)}
             >
               <Icon size={13} aria-hidden="true" />
@@ -758,14 +817,6 @@ export function HeroWorkspacePreview() {
             </button>
           );
         })}
-        <button
-          type="button"
-          className={`hero-hint-btn${view === 'sync' ? ' is-active' : ''}`}
-          onClick={() => setView('sync')}
-        >
-          <RefreshCw size={13} aria-hidden="true" />
-          <span>GitHub Sync</span>
-        </button>
       </div>
     </div>
   );

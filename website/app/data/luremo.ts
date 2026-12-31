@@ -312,6 +312,37 @@ export const PILL_SHAPES: { id: PillShapeId; label: string }[] = [
   { id: 'split', label: 'Split Chips' },
 ];
 
+export const WORKSPACE_GUIDES = [
+  {
+    title: 'Screen Recorder',
+    location: 'Screenshots',
+    summary:
+      'Record a region in MP4, WebM, or GIF. Pause between steps and preview the result in Recordings.',
+    path: '/docs/screenshots#screen-recorder',
+  },
+  {
+    title: 'Git panel',
+    location: 'Terminals',
+    summary:
+      'Compare changes side by side, stage individual lines or hunks, and review commits on the timeline.',
+    path: '/docs/terminals-and-editor#git-panel',
+  },
+  {
+    title: 'Ports Inspector',
+    location: 'System Monitor',
+    summary:
+      'Find the process using a port, inspect its command, and open a local server in the browser or API Client.',
+    path: '/docs/system-monitor#ports-inspector',
+  },
+  {
+    title: 'Terminal subgroups',
+    location: 'Terminals',
+    summary:
+      'Nest project directories by client or service. Drag groups to reorganize them and search across collapsed folders.',
+    path: '/docs/terminals-and-editor#terminal-subgroups',
+  },
+] as const;
+
 export type ShortcutGroup = {
   title: string;
   description: string;
@@ -325,6 +356,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ['Ctrl', 'Shift', 'Space'], action: 'Toggle floating Quick Scratchpad' },
       { keys: ['Ctrl', 'Alt', 'S'], action: 'Capture a screen region with magnifier' },
+      { keys: ['Ctrl', 'Alt', 'R'], action: 'Select a screen region to record' },
     ],
   },
   {
@@ -378,7 +410,7 @@ export const PLATFORM_SPECS = [
       'macOS with Apple Silicon or Intel (build from source for your architecture)',
       'Use Cmd in place of Ctrl for global and window shortcuts',
       'Credentials stored securely in macOS Keychain',
-      'Screen recording permission required only for region screenshots',
+      'Allow Screen Recording for screenshots, video capture, and the eyedropper',
     ],
     ctaLabel: 'Build on macOS from source',
     buildHint: 'Run bun run tauri build on macOS to produce a native app bundle.',

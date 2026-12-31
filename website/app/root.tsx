@@ -22,7 +22,7 @@ export function meta() {
   return buildPageMeta({
     title: `${SITE.name} — Local-First Developer Workspace & Offline Tools`,
     description:
-      'Free, local-first desktop app built with Rust: Markdown notes with private GitHub sync, quick terminals, code editor, screenshots, 12 offline tools, and floating system pills.',
+      'Luremo brings Markdown notes, a Git panel, nested terminal groups, screen recording, a ports inspector, and 12 offline tools into one free desktop workspace.',
     path: '/',
   });
 }

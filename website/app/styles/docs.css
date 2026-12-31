@@ -124,6 +124,22 @@
   display: none;
 }
 
+@media (max-width: 399px) {
+  .docs-navbar-search .docs-kbd-sm {
+    display: none;
+  }
+
+  .docs-navbar-search {
+    width: 2.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .docs-header-main {
+    gap: 0.35rem;
+  }
+}
+
 @media (min-width: 560px) {
   .docs-navbar-search-label {
     display: inline;
@@ -925,13 +941,23 @@
 }
 
 .docs-sr-title {
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
   font-size: 0.875rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+}
+
+.docs-sr-sep {
+  margin-inline: 0.35rem;
+}
+
+@media (max-width: 559px) {
+  .docs-sr-group {
+    display: block;
+    font-size: 0.75rem;
+  }
+
+  .docs-sr-sep {
+    display: none;
+  }
 }
 
 .docs-sr-group,
@@ -960,6 +986,7 @@
 
 .docs-search-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
   padding: 0.6rem 1rem;
@@ -1515,6 +1542,7 @@
 
 .dv-palette-row {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 0.55rem;
   padding: 0.45rem 0.6rem;
@@ -2601,6 +2629,8 @@
 
 .dv-gh-token-box code {
   margin-right: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .dv-gh-copy-chip {
