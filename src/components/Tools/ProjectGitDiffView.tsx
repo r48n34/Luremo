@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Columns2,
   ExternalLink,
@@ -53,6 +53,11 @@ export function ProjectGitDiffView({
     setConfirmDiscard(false);
     setConfirmDiscardHunk(null);
   }, [diff?.path, mode]);
+
+  const splitRowsByHunk = useMemo(
+    () => (diff && layout === "split" ? diff.hunks.map((h) => buildSplitRows(h)) : []),
+    [diff, layout],
+  );
 
   if (loading && !diff) {
     return (
@@ -362,7 +367,7 @@ export function ProjectGitDiffView({
             {diff.hunks.map((hunk, hunkIdx) => {
               const isStaged = hunk.staged === "all";
               const busy = busyHunk === hunkIdx;
-              const splitRows = layout === "split" ? buildSplitRows(hunk) : [];
+              const splitRows = layout === "split" ? (splitRowsByHunk[hunkIdx] ?? []) : [];
               return (
                 <div className="git-hunk" key={`${hunkIdx}-${hunk.header}`}>
                   <div className="git-hunk-head">

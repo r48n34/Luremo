@@ -23,12 +23,13 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, Webvi
 pub const RECORDER_LABEL: &str = "screen-recorder";
 pub const RECORDER_STATE_EVENT: &str = "screen-recorder-state";
 pub const RECORDING_SAVED_EVENT: &str = "screen-recording-saved";
+pub const RECORDER_ERROR_EVENT: &str = "screen-recorder-error";
 
 const SETTINGS_FILE: &str = "screen-recorder-settings.json";
 const HISTORY_FILE: &str = "screen-recordings.json";
 
-const BAR_WIDTH: f64 = 396.0;
-const BAR_HEIGHT: f64 = 52.0;
+const BAR_WIDTH: f64 = 416.0;
+const BAR_HEIGHT: f64 = 64.0;
 
 const MIN_REGION_DIM: u32 = 64;
 const MAX_GIF_FRAMES: usize = 600;
@@ -369,6 +370,37 @@ fn exclude_window_from_capture(win: &WebviewWindow) {
 #[cfg(not(windows))]
 fn exclude_window_from_capture(_win: &WebviewWindow) {}
 
+#[cfg(windows)]
+fn apply_recorder_window_chrome(win: &WebviewWindow) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
+    };
+    if let Ok(hwnd) = win.hwnd() {
+        let hwnd = HWND(hwnd.0);
+        let corner = DWMWCP_DONOTROUND;
+        let border_color: u32 = DWMWA_COLOR_NONE;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const core::ffi::c_void,
+                std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border_color as *const u32 as *const core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_recorder_window_chrome(_win: &WebviewWindow) {}
+
 pub(crate) fn pack_frame_packet(seq: u64, width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
     // 16-byte aligned binary header: [u64 LE seq][u32 LE width][u32 LE height][RGBA...]
     let mut packet = Vec::with_capacity(16 + rgba.len());
@@ -397,13 +429,6 @@ fn find_monitor_for_region(app: &AppHandle, region: &SavedRegion) -> Option<taur
 }
 
 fn open_recorder_bar_window(app: &AppHandle, region: &SavedRegion) -> Result<(), String> {
-    if let Some(existing) = app.get_webview_window(RECORDER_LABEL) {
-        exclude_window_from_capture(&existing);
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
-    }
-
     let target_mon = find_monitor_for_region(app, region);
     let scale = target_mon
         .as_ref()
@@ -429,7 +454,18 @@ fn open_recorder_bar_window(app: &AppHandle, region: &SavedRegion) -> Result<(),
         }
     }
 
-    let win = WebviewWindowBuilder::new(
+    if let Some(existing) = app.get_webview_window(RECORDER_LABEL) {
+        let _ = existing.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
+            px, py,
+        )));
+        apply_recorder_window_chrome(&existing);
+        exclude_window_from_capture(&existing);
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let mut builder = WebviewWindowBuilder::new(
         app,
         RECORDER_LABEL,
         WebviewUrl::App("index.html?window=screen-recorder".into()),
@@ -441,17 +477,37 @@ fn open_recorder_bar_window(app: &AppHandle, region: &SavedRegion) -> Result<(),
     .minimizable(false)
     .decorations(false)
     .transparent(true)
+    .shadow(false)
     .always_on_top(true)
     .skip_taskbar(true)
-    .visible(true)
-    .initialization_script("window.__RBOX_WINDOW__ = 'screen-recorder';")
-    .build()
-    .map_err(|e| format!("Could not open screen recorder bar: {e}"))?;
+    .visible(false)
+    .initialization_script("window.__RBOX_WINDOW__ = 'screen-recorder';");
+
+    #[cfg(windows)]
+    {
+        builder = builder.no_redirection_bitmap(true);
+    }
+
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+
+    let win = builder
+        .build()
+        .map_err(|e| format!("Could not open screen recorder bar: {e}"))?;
 
     let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
         px, py,
     )));
+    apply_recorder_window_chrome(&win);
     exclude_window_from_capture(&win);
+    let _ = win.show();
     let _ = win.set_focus();
     Ok(())
 }
@@ -901,8 +957,13 @@ pub async fn finish_screen_recording(
 
     close_recorder_bar_window(&app);
 
-    if let Ok(ref item) = result {
-        let _ = app.emit(RECORDING_SAVED_EVENT, item);
+    match result {
+        Ok(ref item) => {
+            let _ = app.emit(RECORDING_SAVED_EVENT, item);
+        }
+        Err(ref err) => {
+            let _ = app.emit(RECORDER_ERROR_EVENT, err);
+        }
     }
     result
 }

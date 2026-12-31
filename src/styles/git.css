@@ -1087,6 +1087,13 @@ html[data-window-maximized="true"] .git-window-shell {
   min-width: 0;
 }
 
+.git-timeline-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
 .git-sha-pill {
   display: inline-flex;
   align-items: center;
@@ -1145,6 +1152,7 @@ html[data-window-maximized="true"] .git-window-shell {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex: 1;
   min-width: 0;
 }
 
@@ -1964,6 +1972,12 @@ html[data-window-maximized="true"] .git-window-shell {
 }
 
 /* ---- Narrow Window Responsiveness (760px min-width) ---- */
+@media (max-width: 960px) {
+  .git-studio-header {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+}
+
 @media (max-width: 900px) {
   .git-workspace {
     grid-template-columns: 236px minmax(0, 1fr);

@@ -682,6 +682,44 @@ fn snapshot_ports(sys: &mut System, include_udp: bool) -> PortSnapshot {
                 .with_cmd(UpdateKind::OnlyIfNotSet)
                 .with_cwd(UpdateKind::OnlyIfNotSet),
         );
+
+        // Ensure multi-hop ancestors of any msedgewebview2 processes are present
+        // in `sys` so `is_self_webview_descendant` catches indirect children too.
+        let mut to_check: Vec<Pid> = pids
+            .iter()
+            .copied()
+            .filter(|pid| {
+                sys.process(*pid)
+                    .map(|p| {
+                        p.name()
+                            .to_string_lossy()
+                            .trim()
+                            .to_ascii_lowercase()
+                            .starts_with("msedgewebview2")
+                    })
+                    .unwrap_or(false)
+            })
+            .filter_map(|pid| sys.process(pid).and_then(|p| p.parent()))
+            .collect();
+        let mut seen: HashSet<Pid> = pids.iter().copied().collect();
+        for _ in 0..4 {
+            let next_batch: Vec<Pid> = to_check
+                .into_iter()
+                .filter(|pid| seen.insert(*pid))
+                .collect();
+            if next_batch.is_empty() {
+                break;
+            }
+            sys.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&next_batch),
+                true,
+                ProcessRefreshKind::nothing(),
+            );
+            to_check = next_batch
+                .into_iter()
+                .filter_map(|pid| sys.process(pid).and_then(|p| p.parent()))
+                .collect();
+        }
     }
 
     let self_pid = std::process::id();

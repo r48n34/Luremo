@@ -26,12 +26,22 @@ export function ScreenRecorderBarWindow() {
   const elapsedRef = useRef(0);
   const framesRef = useRef(0);
   const lastSeqRef = useRef(0);
+  const lastDisplayedSecRef = useRef(-1);
   const lastTickRef = useRef(Date.now());
   const chunkChainRef = useRef<Promise<unknown>>(Promise.resolve());
   const chunkErrorRef = useRef<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const stopPromiseRef = useRef<Promise<void> | null>(null);
   const resolveStopRef = useRef<(() => void) | null>(null);
+
+  const stopStreamTracks = useCallback(() => {
+    const stream = streamRef.current;
+    if (stream) {
+      for (const track of stream.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     applyRadiusToRoot(document.documentElement, readStoredBorderRadius());
@@ -75,6 +85,7 @@ export function ScreenRecorderBarWindow() {
         }
       }
       await chunkChainRef.current;
+      stopStreamTracks();
       if (chunkErrorRef.current) {
         const reason = chunkErrorRef.current;
         await api.cancelScreenRecording().catch(() => undefined);
@@ -83,11 +94,13 @@ export function ScreenRecorderBarWindow() {
       }
       await api.finishScreenRecording(s.sessionId, elapsedRef.current, framesRef.current);
     } catch (err) {
+      stopStreamTracks();
       setStatus(String(err));
-      stoppingRef.current = false;
-      setStopping(false);
+      window.setTimeout(() => {
+        void getCurrentWindow().close();
+      }, 1500);
     }
-  }, []);
+  }, [stopStreamTracks]);
 
   const handleCancel = useCallback(async () => {
     if (stoppingRef.current) return;
@@ -99,11 +112,13 @@ export function ScreenRecorderBarWindow() {
       if (mr && mr.state !== "inactive") {
         mr.stop();
       }
+      stopStreamTracks();
       await api.cancelScreenRecording();
     } catch {
+      stopStreamTracks();
       void getCurrentWindow().close();
     }
-  }, []);
+  }, [stopStreamTracks]);
 
   const handleTogglePause = useCallback(async () => {
     if (stoppingRef.current || !sessionRef.current) return;
@@ -142,13 +157,18 @@ export function ScreenRecorderBarWindow() {
       lastTickRef.current = Date.now();
 
       // Local timer tick
+      lastDisplayedSecRef.current = Math.floor(elapsedRef.current / 1000);
       clockTimer = window.setInterval(() => {
         const now = Date.now();
         const dt = now - lastTickRef.current;
         lastTickRef.current = now;
         if (!pausedRef.current && !stoppingRef.current) {
           elapsedRef.current += dt;
-          setElapsedMs(elapsedRef.current);
+          const sec = Math.floor(elapsedRef.current / 1000);
+          if (sec !== lastDisplayedSecRef.current) {
+            lastDisplayedSecRef.current = sec;
+            setElapsedMs(elapsedRef.current);
+          }
         }
       }, 150);
 
@@ -192,6 +212,7 @@ export function ScreenRecorderBarWindow() {
       }
 
       const stream = canvas.captureStream(info.fps);
+      streamRef.current = stream;
       const bitrate = Math.min(12_000_000, Math.max(1_500_000, info.width * info.height * 4));
       const mr = new MediaRecorder(stream, {
         mimeType,
@@ -272,9 +293,10 @@ export function ScreenRecorderBarWindow() {
       active = false;
       window.clearInterval(pollTimer);
       window.clearInterval(clockTimer);
+      stopStreamTracks();
       unlistenState?.();
     };
-  }, [handleStop]);
+  }, [handleStop, stopStreamTracks]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

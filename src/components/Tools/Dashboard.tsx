@@ -1238,6 +1238,7 @@ export function Monitor({
   const [inspectedPortKey, setInspectedPortKey] = useState<string | null>(null);
   const [killingKey, setKillingKey] = useState<string | null>(null);
   const portsSeqRef = useRef(0);
+  const portsInFlightRef = useRef(false);
   const killRefreshTimerRef = useRef<number | undefined>(undefined);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -1257,7 +1258,9 @@ export function Monitor({
 
   const refreshPorts = useCallback(
     async (includeUdp = portsIncludeUdp, silent = false) => {
+      if (silent && portsInFlightRef.current) return;
       const seq = ++portsSeqRef.current;
+      portsInFlightRef.current = true;
       if (!silent) setPortsLoading(true);
       try {
         const snap = await api.machineListeningPorts(includeUdp);
@@ -1268,7 +1271,10 @@ export function Monitor({
         if (seq !== portsSeqRef.current) return;
         setPortsError(String(err));
       } finally {
-        if (!silent && seq === portsSeqRef.current) setPortsLoading(false);
+        if (seq === portsSeqRef.current) {
+          portsInFlightRef.current = false;
+          if (!silent) setPortsLoading(false);
+        }
       }
     },
     [portsIncludeUdp],
@@ -1287,11 +1293,16 @@ export function Monitor({
     return () => setProcessPollingEnabled(false);
   }, []);
 
-  // Fetch ports once on mount for the badge count, and silently poll every 3s while Ports tab is active.
+  // Fetch ports once on mount / UDP toggle for the badge count.
   useEffect(() => {
     if (paused) return;
     void refreshPorts(portsIncludeUdp, false);
-    if (prefs.sector !== "ports") return;
+  }, [paused, portsIncludeUdp, refreshPorts]);
+
+  // Silently poll every 3s only while the Ports tab is active.
+  useEffect(() => {
+    if (paused || prefs.sector !== "ports") return;
+    void refreshPorts(portsIncludeUdp, true);
     const id = window.setInterval(() => {
       if (!document.hidden) void refreshPorts(portsIncludeUdp, true);
     }, 3000);
@@ -1302,6 +1313,9 @@ export function Monitor({
     async (entry: ListeningPortEntry, force: boolean) => {
       const key = portRowKey(entry);
       const prevSnapshot = portsSnapshot;
+      // Invalidate any in-flight pre-kill poll so it cannot overwrite the optimistic removal.
+      ++portsSeqRef.current;
+      portsInFlightRef.current = false;
       setKillingKey(key);
       if (inspectedPort?.pid === entry.pid) {
         setInspectedPortKey(null);

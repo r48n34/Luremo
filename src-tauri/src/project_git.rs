@@ -677,9 +677,14 @@ pub(crate) fn parse_unified_diff(
     (hunks, is_binary, false, additions, deletions)
 }
 
-fn unpushed_shas(repo_root: &Path) -> std::collections::HashSet<String> {
+fn unpushed_shas(repo_root: &Path, has_upstream: bool) -> std::collections::HashSet<String> {
     let mut set = std::collections::HashSet::new();
-    let out = run_git(repo_root, &["log", "@{u}..HEAD", "--format=%H"], None);
+    let args: &[&str] = if has_upstream {
+        &["log", "@{u}..HEAD", "--format=%H"]
+    } else {
+        &["log", "HEAD", "--not", "--remotes", "--format=%H"]
+    };
+    let out = run_git(repo_root, args, None);
     if let Ok(res) = out {
         if res.ok {
             for line in String::from_utf8_lossy(&res.stdout).lines() {
@@ -815,9 +820,9 @@ fn overview_inner(root: &str) -> Result<GitRepoOverview, String> {
             if parts.len() >= 3 && !parts[0].trim().is_empty() {
                 let sha = parts[0].trim().to_string();
                 let unpushed = if upstream.is_some() {
-                    ahead > 0 && unpushed_shas(&repo_root).contains(&sha)
+                    ahead > 0 && unpushed_shas(&repo_root, true).contains(&sha)
                 } else {
-                    true
+                    unpushed_shas(&repo_root, false).contains(&sha)
                 };
                 Some(GitLastCommitInfo {
                     sha,
@@ -966,13 +971,17 @@ fn working_diff_inner(root: &str, rel_path: &str, ignore_ws: bool) -> Result<Git
         });
     }
 
-    let mut cached_args = vec!["diff", "--cached", "--no-ext-diff", "-U3"];
+    let mut cached_args = vec!["diff", "--cached", "--no-ext-diff", "-M", "-U3"];
     let mut work_args = vec!["diff", "--no-ext-diff", "-U3"];
     if ignore_ws {
         cached_args.push("-w");
         work_args.push("-w");
     }
-    cached_args.extend(["--", &clean_rel]);
+    cached_args.push("--");
+    if let Some(ref op) = old_path {
+        cached_args.push(op.as_str());
+    }
+    cached_args.push(&clean_rel);
     work_args.extend(["--", &clean_rel]);
 
     let cached_out = run_git(&repo_root, &cached_args, None)?;
@@ -1254,10 +1263,10 @@ fn workspace_snapshot_inner(
     let stashes = list_stashes_inner(&repo_root);
     let stash_count = stashes.len();
     let branches = list_branches_inner(&repo_root)?;
-    let unpushed = if unborn_head || upstream.is_none() {
+    let unpushed = if unborn_head {
         std::collections::HashSet::new()
     } else {
-        unpushed_shas(&repo_root)
+        unpushed_shas(&repo_root, upstream.is_some())
     };
     let commits = list_history_inner(&repo_root, unborn_head, &unpushed, history_limit, 0)?;
     let last_commit = commits.first().map(|c| GitLastCommitInfo {
@@ -1268,7 +1277,7 @@ fn workspace_snapshot_inner(
         unpushed: if upstream.is_some() {
             ahead > 0 && unpushed.contains(&c.sha)
         } else {
-            true
+            unpushed.contains(&c.sha)
         },
     });
 
@@ -1680,6 +1689,35 @@ pub async fn git_discard_files(
                 }
                 continue;
             }
+            if matches!(entry.map(|e| e.status), Some(GitFileStatus::Renamed)) {
+                let old_path = entry.and_then(|e| e.old_path.clone());
+                if has_head {
+                    let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", &clean], None);
+                    if let Some(ref op) = old_path {
+                        let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", op], None);
+                    }
+                }
+                if let Some(ref op) = old_path {
+                    if op != &clean {
+                        let target = repo_root.join(&clean);
+                        if target.exists() {
+                            trash_or_remove_path(&target)?;
+                        }
+                    }
+                    if has_head {
+                        let out = run_git(&repo_root, &["checkout", "--", op], None)?;
+                        if !out.ok {
+                            return Err(out.stderr);
+                        }
+                        continue;
+                    }
+                }
+                let out = run_git(&repo_root, &["checkout", "--", &clean], None)?;
+                if !out.ok {
+                    return Err(out.stderr);
+                }
+                continue;
+            }
             if has_head {
                 let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", &clean], None);
             }
@@ -1790,7 +1828,14 @@ pub async fn git_history(
         if !has_head {
             return Ok(Vec::new());
         }
-        let unpushed = unpushed_shas(&repo_root);
+        let has_upstream = run_git(
+            &repo_root,
+            &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+            None,
+        )
+        .map(|o| o.ok)
+        .unwrap_or(false);
+        let unpushed = unpushed_shas(&repo_root, has_upstream);
         let lim_arg = format!("-n{lim}");
         let skip_arg = format!("--skip={sk}");
         let out = run_git(
@@ -2427,6 +2472,8 @@ origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
             .collect();
         assert!(local_names.contains(&"main"));
         assert!(local_names.contains(&"dev"));
-        assert!(!branches.iter().any(|b| b.name == "origin" || b.name.ends_with("/HEAD")));
+        assert!(!branches
+            .iter()
+            .any(|b| b.name == "origin" || b.name.ends_with("/HEAD")));
     }
 }

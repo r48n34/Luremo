@@ -166,6 +166,7 @@ export function ProjectGitView({
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(null);
   const [commitFiles, setCommitFiles] = useState<GitCommitFile[]>([]);
+  const [commitFilesLoading, setCommitFilesLoading] = useState(false);
   const [selectedCommitFile, setSelectedCommitFile] = useState<string | null>(null);
 
   const [diff, setDiff] = useState<GitFileDiff | null>(null);
@@ -225,13 +226,19 @@ export function ProjectGitView({
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if (
-        e.target instanceof Element &&
-        e.target.closest(".git-drawer, .git-rail, .git-studio-header, .git-ctx-menu, .git-more-wrap")
-      ) {
-        return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target || !target.closest(".git-ctx-menu")) {
+        setCtxMenu(null);
+        setConfirmDiscardCtx(false);
       }
-      closeMenus();
+      if (!target || !target.closest(".git-more-wrap")) {
+        setMoreMenuOpen(false);
+        setConfirmDiscardAll(false);
+      }
+      if (!target || !target.closest(".git-drawer, .git-rail, .git-crumb-pill")) {
+        setActiveDrawer(null);
+        setRepoAddOpen(false);
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeMenus();
@@ -275,6 +282,16 @@ export function ProjectGitView({
           if (keepSelection && prev && snap.files.some((f) => f.path === prev)) return prev;
           return snap.files[0]?.path ?? null;
         });
+
+        setSelectedCommitSha((prev) => {
+          if (snap.commits.length === 0) return null;
+          if (prev && snap.commits.some((c) => c.sha === prev)) return prev;
+          return snap.commits[0]?.sha ?? null;
+        });
+        if (snap.commits.length === 0) {
+          setCommitFiles([]);
+          setSelectedCommitFile(null);
+        }
       } catch (err) {
         if (seq !== refreshSeqRef.current) return;
         setErrorBanner(String(err));
@@ -366,8 +383,18 @@ export function ProjectGitView({
 
   // Load commit files when selecting a commit
   useEffect(() => {
-    if (sideTab !== "history" || !overview?.isGitRepo || !selectedCommitSha) return;
+    if (sideTab !== "history" || !overview?.isGitRepo || !selectedCommitSha) {
+      if (!selectedCommitSha) {
+        setCommitFiles([]);
+        setSelectedCommitFile(null);
+        setCommitFilesLoading(false);
+      }
+      return;
+    }
     let active = true;
+    setCommitFiles([]);
+    setSelectedCommitFile(null);
+    setCommitFilesLoading(true);
     void api
       .gitCommitFiles(root, selectedCommitSha)
       .then((next) => {
@@ -377,6 +404,9 @@ export function ProjectGitView({
       })
       .catch((err) => {
         if (active) setErrorBanner(String(err));
+      })
+      .finally(() => {
+        if (active) setCommitFilesLoading(false);
       });
     return () => {
       active = false;
@@ -1794,7 +1824,7 @@ export function ProjectGitView({
                                 )}
                               </span>
                               <span className="git-timeline-meta">
-                                <span>{c.author}</span>
+                                <span className="git-timeline-author">{c.author}</span>
                                 <span>·</span>
                                 <span>{formatRelativeCommitTime(c.timestamp)}</span>
                                 <span className="git-sha-pill">{c.shortSha}</span>
@@ -1858,12 +1888,16 @@ export function ProjectGitView({
                         aria-expanded={commitFilesOpen}
                         onClick={() => setCommitFilesOpen((v) => !v)}
                       >
-                        {commitFilesOpen ? (
+                        {commitFilesLoading ? (
+                          <Loader2 size={11} className="spin" aria-hidden="true" />
+                        ) : commitFilesOpen ? (
                           <ChevronDown size={12} aria-hidden="true" />
                         ) : (
                           <ChevronRight size={12} aria-hidden="true" />
                         )}
-                        {commitFiles.length} {commitFiles.length === 1 ? "file" : "files"}
+                        {commitFilesLoading
+                          ? "Loading files…"
+                          : `${commitFiles.length} ${commitFiles.length === 1 ? "file" : "files"}`}
                       </button>
                     </div>
                   </div>

@@ -5701,7 +5701,7 @@ body.is-note-dragging * {
 html[data-glass],
 html[data-glass] body,
 html[data-glass] #root,
-html[data-glass] :is(.detached-shell, .ce-shell, .ce-pane, .ce-code-scroll, .ce-breadcrumb, .git-window-shell, .git-view, .git-diff-stage),
+html[data-glass] :is(.detached-shell, .ce-shell, .ce-pane, .ce-code-scroll, .ce-breadcrumb, .git-window-shell, .git-view, .git-stage-column, .git-diff-stage),
 html[data-glass] .ce-edit-host :is(.cm-editor, .cm-gutters) {
   background: transparent;
 }
@@ -5804,7 +5804,7 @@ html[data-has-backdrop="true"] .editor-preview-pane {
   background: color-mix(in srgb, var(--aui-canvas) 62%, transparent);
 }
 
-html[data-glass] :is(.ce-topbar, .ce-sidebar, .ce-group-tabbar, .detached-header),
+html[data-glass] :is(.ce-topbar, .ce-sidebar, .ce-group-tabbar, .detached-header, .git-studio-header, .git-rail, .git-nav-pane, .git-commit-dock, .git-status-bar, .git-diff-head, .git-commit-banner),
 html:is([data-has-backdrop="true"], [data-glass]) .top-bar,
 html:is([data-has-backdrop="true"], [data-glass]) .ribbon,
 html:is([data-has-backdrop="true"], [data-glass]) .sidebar,

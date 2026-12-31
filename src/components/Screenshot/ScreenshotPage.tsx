@@ -301,6 +301,7 @@ export function ScreenshotPage({
       .catch(() => undefined);
     void refreshRecordings();
     let unlistenSaved: (() => void) | undefined;
+    let unlistenRecError: (() => void) | undefined;
     void listen<ScreenRecordingItem>("screen-recording-saved", (e) => {
       if (!active) return;
       void refreshRecordings();
@@ -309,9 +310,17 @@ export function ScreenshotPage({
       if (!active) return fn();
       unlistenSaved = fn;
     });
+    void listen<string>("screen-recorder-error", (e) => {
+      if (!active) return;
+      onNotify("error", e.payload || "Screen recording failed.");
+    }).then((fn) => {
+      if (!active) return fn();
+      unlistenRecError = fn;
+    });
     return () => {
       active = false;
       unlistenSaved?.();
+      unlistenRecError?.();
     };
   }, [onNotify, refreshRecordings, supportedRecFormats]);
 
@@ -408,7 +417,6 @@ export function ScreenshotPage({
       setRecordings((prev) => prev.filter((r) => r.id !== item.id));
       if (recPreview?.item.id === item.id) {
         ++recPreviewSeqRef.current;
-        URL.revokeObjectURL(recPreview.url);
         setRecPreview(null);
       }
       try {
