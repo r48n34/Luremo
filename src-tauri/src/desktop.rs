@@ -663,7 +663,7 @@ fn extract_macos_app_name_from_exe(exe: &Path) -> Option<String> {
     }
 }
 
-fn app_display_name(raw_name: &str, exe: Option<&Path>) -> String {
+pub(crate) fn app_display_name(raw_name: &str, exe: Option<&Path>) -> String {
     if let Some(path) = exe {
         if let Some(app_name) = extract_macos_app_name_from_exe(path) {
             return app_name;

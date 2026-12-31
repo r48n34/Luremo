@@ -15,6 +15,7 @@ import {
   FolderOpen,
   FolderPlus,
   Folders,
+  GitBranch,
   GripVertical,
   MoreHorizontal,
   Pencil,
@@ -66,6 +67,8 @@ interface TerminalSidebarProps {
   onOpenExplorer: (path: string) => void;
   onOpenExternalTerminal: (path: string) => void;
   onOpenCodeEditor: (path: string) => void;
+  activeGitRoot?: string | null;
+  onOpenGit?: (path: string) => void;
   onOpenIde: (path: string, ide: IdeEntry) => void;
   onOpenIdeSettings: () => void;
   onCopyPath: (path: string) => void;
@@ -183,6 +186,8 @@ export function TerminalSidebar({
   onOpenExplorer,
   onOpenExternalTerminal,
   onOpenCodeEditor,
+  activeGitRoot,
+  onOpenGit,
   onOpenIde,
   onOpenIdeSettings,
   onCopyPath,
@@ -2273,6 +2278,24 @@ export function TerminalSidebar({
               <strong>Open code editor</strong>
             </span>
           </button>
+          {onOpenGit && (
+            <button
+              type="button"
+              className={`term-menu-item ${activeGitRoot === contextMenu.root ? "is-active" : ""}`}
+              role="menuitem"
+              onMouseEnter={scheduleSubmenuClose}
+              onClick={() => {
+                const target = contextMenu.root;
+                setContextMenu(null);
+                onOpenGit(target);
+              }}
+            >
+              <GitBranch size={14} />
+              <span className="term-menu-item-body">
+                <strong>Open Git view</strong>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={`term-menu-item ${submenu?.id === "profiles" ? "is-sub-open" : ""}`}
@@ -2943,6 +2966,23 @@ export function TerminalSidebar({
               <strong>Open code editor</strong>
             </span>
           </button>
+          {onOpenGit && (
+            <button
+              type="button"
+              className={`term-menu-item ${activeGitRoot === actionsRoot ? "is-active" : ""}`}
+              role="menuitem"
+              onClick={() => {
+                const target = actionsRoot;
+                setRootActionsMenu(null);
+                onOpenGit(target);
+              }}
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>Open Git view</strong>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="term-menu-item"

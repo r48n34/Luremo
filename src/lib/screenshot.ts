@@ -2,6 +2,7 @@ import { localOsLabel } from "./platform";
 import type {
   HotkeyBinding,
   PngCompression,
+  ScreenshotBeautifyConfig,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotFormat,
@@ -11,12 +12,15 @@ import type {
   SubfolderPattern,
 } from "../types";
 
-export type ScreenshotHotkeyActionId = "screenshot.region" | "screenshot.lastRegion";
+export type ScreenshotHotkeyActionId =
+  | "screenshot.region"
+  | "screenshot.lastRegion"
+  | "screenshot.recordRegion";
 
 export interface ScreenshotHotkeyMeta {
   actionId: ScreenshotHotkeyActionId;
   key: keyof ScreenshotHotkeys;
-  mode: ScreenshotMode;
+  mode?: ScreenshotMode;
   label: string;
   description: string;
   defaultBinding: HotkeyBinding;
@@ -38,6 +42,13 @@ export const SCREENSHOT_HOTKEY_META: readonly ScreenshotHotkeyMeta[] = [
     label: "Capture Last Region",
     description: "Re-capture your previous selection",
     defaultBinding: { enabled: false, shortcut: "" },
+  },
+  {
+    actionId: "screenshot.recordRegion",
+    key: "recordRegion",
+    label: "Record Region",
+    description: "Select a region and record video (MP4, WebM, or GIF)",
+    defaultBinding: { enabled: true, shortcut: "CmdOrCtrl+Alt+R" },
   },
 ] as const;
 
@@ -107,6 +118,31 @@ export const FILENAME_TOKENS: readonly {
   { token: "%rand", label: "Random Hex", example: "ab12" },
 ] as const;
 
+export interface ScreenshotBeautifyPreset {
+  id: string;
+  label: string;
+  background: string;
+  gradientEnd: string;
+}
+
+export const SCREENSHOT_BEAUTIFY_PRESETS: readonly ScreenshotBeautifyPreset[] = [
+  { id: "ocean", label: "Ocean", background: "#2563eb", gradientEnd: "#7c3aed" },
+  { id: "sunset", label: "Sunset", background: "#f97316", gradientEnd: "#ec4899" },
+  { id: "forest", label: "Forest", background: "#059669", gradientEnd: "#0d9488" },
+  { id: "slate", label: "Slate", background: "#334155", gradientEnd: "#0f172a" },
+  { id: "cream", label: "Cream", background: "#fef3c7", gradientEnd: "#fde68a" },
+  { id: "paper", label: "Paper", background: "#f8fafc", gradientEnd: "#e2e8f0" },
+] as const;
+
+export const DEFAULT_SCREENSHOT_BEAUTIFY: ScreenshotBeautifyConfig = {
+  presetId: "ocean",
+  padding: 48,
+  radius: 14,
+  shadow: true,
+  background: "#2563eb",
+  gradientEnd: "#7c3aed",
+};
+
 export function defaultScreenshotConfig(): ScreenshotConfig {
   return {
     copyImageToClipboard: true,
@@ -133,10 +169,12 @@ export function defaultScreenshotConfig(): ScreenshotConfig {
     multiFormatEnabled: false,
     additionalFormats: [],
     duplicateAction: "appendNumber",
+    beautify: { ...DEFAULT_SCREENSHOT_BEAUTIFY },
     lastRegion: null,
     hotkeys: {
       region: { enabled: true, shortcut: "CmdOrCtrl+Alt+S" },
       lastRegion: { enabled: false, shortcut: "" },
+      recordRegion: { enabled: true, shortcut: "CmdOrCtrl+Alt+R" },
     },
   };
 }

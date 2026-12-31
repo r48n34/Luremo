@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import { APP_MENU_PAGES, RIBBON_ITEMS } from "../src/lib/preferences";
 import {
+  DEFAULT_SCREENSHOT_BEAUTIFY,
+  SCREENSHOT_BEAUTIFY_PRESETS,
   clampLightboxZoom,
   defaultAdditionalFormat,
   defaultScreenshotConfig,
@@ -366,4 +368,18 @@ test("batch selection range, lightbox helpers, and rename stem stripping", () =>
   expect(stripFileExtension("shot.2026.png")).toBe("shot.2026");
   expect(stripFileExtension("noext")).toBe("noext");
   expect(stripFileExtension(".hidden")).toBe(".hidden");
+});
+
+test("defaultScreenshotConfig includes valid beautify preset defaults", () => {
+  const cfg = defaultScreenshotConfig();
+  expect(cfg.beautify).toEqual(DEFAULT_SCREENSHOT_BEAUTIFY);
+  expect(cfg.beautify.presetId).toBe("ocean");
+  expect(cfg.beautify.padding).toBe(48);
+  expect(cfg.beautify.radius).toBe(14);
+  expect(cfg.beautify.shadow).toBe(true);
+  expect(SCREENSHOT_BEAUTIFY_PRESETS.length).toBe(6);
+  const ocean = SCREENSHOT_BEAUTIFY_PRESETS.find((p) => p.id === "ocean");
+  expect(ocean).toBeDefined();
+  expect(ocean?.background).toBe(cfg.beautify.background);
+  expect(ocean?.gradientEnd).toBe(cfg.beautify.gradientEnd ?? "");
 });

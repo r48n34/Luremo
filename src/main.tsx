@@ -51,6 +51,8 @@ const isEditorWindow = injectedWindow === "editor" || queryWindow === "editor";
 const isPinWindow = injectedWindow === "pin" || queryWindow === "pin";
 const isScreenshotToastWindow =
   injectedWindow === "screenshot-toast" || queryWindow === "screenshot-toast";
+const isScreenRecorderWindow =
+  injectedWindow === "screen-recorder" || queryWindow === "screen-recorder";
 const injectedEditorRoot = (window as { __RBOX_EDITOR_ROOT__?: string }).__RBOX_EDITOR_ROOT__;
 const injectedEditorFiles = (window as { __RBOX_EDITOR_FILES__?: unknown }).__RBOX_EDITOR_FILES__;
 const queryEditorRoot = queryParams.get("root");
@@ -64,7 +66,7 @@ const pinId = injectedPinId || queryParams.get("pinId") || "";
 if (isPillWindow || isPillPanel) {
   document.documentElement.classList.add("is-pill-window");
 }
-if (isPinWindow || isScreenshotToastWindow) {
+if (isPinWindow || isScreenshotToastWindow || isScreenRecorderWindow) {
   document.documentElement.classList.add("is-screenshot-aux-window");
 }
 
@@ -95,6 +97,11 @@ async function loadWindow() {
   if (isScreenshotToastWindow) {
     const { ScreenshotToastWindow } = await import("./components/Screenshot/ScreenshotToastWindow");
     return <ScreenshotToastWindow />;
+  }
+  if (isScreenRecorderWindow) {
+    const { ScreenRecorderBarWindow } =
+      await import("./components/Screenshot/ScreenRecorderBarWindow");
+    return <ScreenRecorderBarWindow />;
   }
   if (isEditorWindow) {
     const { CodeEditorWindow } = await import("./components/CodeEditor/CodeEditorWindow");

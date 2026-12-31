@@ -1,18 +1,25 @@
 import { expect, test } from "bun:test";
 import {
+  buildLocalhostUrl,
   buildPerformanceChecks,
   classifyUsageLevel,
   defaultMonitorViewPrefs,
   entryBarPercent,
   entryDisplaySubtitle,
   entryPrimaryTooltip,
+  filterListeningPorts,
   formatBytes,
   formatPercent,
   formatRunTime,
   getSectorEntries,
   normalizeMonitorViewPrefs,
 } from "../src/lib/monitor";
-import type { MachineStats, ProcessEntry, ProcessSnapshot } from "../src/lib/preferences";
+import type {
+  ListeningPortEntry,
+  MachineStats,
+  ProcessEntry,
+  ProcessSnapshot,
+} from "../src/lib/preferences";
 
 const gib = 1073741824;
 
@@ -186,4 +193,74 @@ test("monitor view prefs default to simple hidden details and normalize safely",
     groupMode: "processes",
   });
   expect(normalizeMonitorViewPrefs({ sector: "invalid", groupMode: "nope" })).toEqual(defaults);
+  expect(normalizeMonitorViewPrefs({ sector: "ports" }).sector).toBe("ports");
+});
+
+test("filterListeningPorts filters dev/database vs all and searches port, name, and cmdline", () => {
+  const ports: ListeningPortEntry[] = [
+    {
+      port: 5173,
+      protocol: "tcp",
+      address: "127.0.0.1",
+      ipVersions: ["v4", "v6"],
+      pid: 1001,
+      name: "node",
+      rawName: "node.exe",
+      exePath: null,
+      cmdline: "node node_modules/vite/bin/vite.js --port 5173",
+      cwd: null,
+      memory: 120 * 1048576,
+      cpu: 1.2,
+      runTime: 600,
+      category: "dev",
+      isLoopback: true,
+      isSelf: false,
+      canTerminate: true,
+    },
+    {
+      port: 5432,
+      protocol: "tcp",
+      address: "127.0.0.1",
+      ipVersions: ["v4"],
+      pid: 2002,
+      name: "postgres",
+      rawName: "postgres.exe",
+      exePath: null,
+      cmdline: null,
+      cwd: null,
+      memory: 80 * 1048576,
+      cpu: 0.4,
+      runTime: 3600,
+      category: "database",
+      isLoopback: true,
+      isSelf: false,
+      canTerminate: true,
+    },
+    {
+      port: 135,
+      protocol: "tcp",
+      address: "0.0.0.0",
+      ipVersions: ["v4"],
+      pid: 400,
+      name: "svchost",
+      rawName: "svchost.exe",
+      exePath: null,
+      cmdline: null,
+      cwd: null,
+      memory: 20 * 1048576,
+      cpu: 0.1,
+      runTime: 7200,
+      category: "system",
+      isLoopback: false,
+      isSelf: false,
+      canTerminate: false,
+    },
+  ];
+
+  expect(buildLocalhostUrl(5173)).toBe("http://localhost:5173");
+  expect(filterListeningPorts(ports, "dev", "").map((p) => p.port)).toEqual([5173, 5432]);
+  expect(filterListeningPorts(ports, "all", "").map((p) => p.port)).toEqual([5173, 5432, 135]);
+  expect(filterListeningPorts(ports, "all", "vite").map((p) => p.port)).toEqual([5173]);
+  expect(filterListeningPorts(ports, "all", "135").map((p) => p.port)).toEqual([135]);
+  expect(filterListeningPorts(ports, "dev", "2002").map((p) => p.port)).toEqual([5432]);
 });

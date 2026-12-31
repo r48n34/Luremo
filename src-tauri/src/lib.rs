@@ -24,9 +24,12 @@ mod now_playing;
 mod os_nav;
 mod pdf_tools;
 mod pill;
+mod ports;
 mod project_fs;
+mod project_git;
 mod qr_tools;
 mod scratchpad;
+mod screen_recorder;
 mod screenshot;
 mod storage;
 mod terminal;
@@ -130,6 +133,7 @@ pub(crate) fn require_main_or_screenshot_aux_window(
     let label = window.label();
     if label == "main"
         || label == screenshot::toast::TOAST_LABEL
+        || label == screen_recorder::RECORDER_LABEL
         || label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX)
     {
         Ok(())
@@ -145,6 +149,7 @@ fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String>
         || label == pill::panel::LABEL
         || label == scratchpad::SCRATCHPAD_LABEL
         || label == screenshot::toast::TOAST_LABEL
+        || label == screen_recorder::RECORDER_LABEL
         || label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX)
         || label.starts_with("note-")
         || label.starts_with("editor-")
@@ -423,6 +428,8 @@ fn continue_shutdown(app: &tauri::AppHandle, closed: Option<&str>) {
     app.state::<api_client::ApiClientState>().stop_all();
     app.state::<terminal::Sessions>().close_all();
     screenshot::pin::close_all_pinned_windows(app);
+    app.state::<screen_recorder::ScreenRecorderState>()
+        .cancel_and_cleanup(app);
     if let Some(toast_win) = app.get_webview_window(screenshot::toast::TOAST_LABEL) {
         let _ = toast_win.close();
     }
@@ -1432,6 +1439,8 @@ pub fn run() {
         .manage(screenshot::ScreenshotRuntime::default())
         .manage(screenshot::pin::PinnedShots::default())
         .manage(screenshot::toast::ToastState::default())
+        .manage(screen_recorder::ScreenRecorderState::default())
+        .manage(ports::PortsState::default())
         .manage(media::MediaState::default())
         .manage(gif_tools::GifState::default())
         .manage(pdf_tools::PdfState::default())
@@ -1538,6 +1547,15 @@ pub fn run() {
                         api.prevent_close();
                         let _ = window.hide();
                     }
+                }
+                return;
+            }
+
+            if label == screen_recorder::RECORDER_LABEL {
+                if let WindowEvent::Destroyed = event {
+                    window
+                        .state::<screen_recorder::ScreenRecorderState>()
+                        .cancel_and_cleanup(window.app_handle());
                 }
                 return;
             }
@@ -1654,6 +1672,9 @@ pub fn run() {
             usage::read_usage,
             desktop::machine_stats,
             desktop::machine_processes,
+            ports::machine_listening_ports,
+            ports::terminate_local_process,
+            ports::reveal_process_executable,
             desktop::installed_apps,
             desktop::launch_app,
             app_icons::app_icons,
@@ -1695,6 +1716,32 @@ pub fn run() {
             project_fs::cancel_project_search,
             project_fs::search_project_global,
             project_fs::get_project_git_blame_line,
+            project_git::git_init_repo,
+            project_git::git_workspace_snapshot,
+            project_git::git_repo_overview,
+            project_git::git_status,
+            project_git::git_working_diff,
+            project_git::git_image_diff,
+            project_git::git_set_files_staged,
+            project_git::git_apply_patch,
+            project_git::git_discard_files,
+            project_git::git_ignore_pattern,
+            project_git::git_commit,
+            project_git::git_undo_last_commit,
+            project_git::git_history,
+            project_git::git_commit_files,
+            project_git::git_commit_file_diff,
+            project_git::git_list_branches,
+            project_git::git_checkout_branch,
+            project_git::git_create_branch,
+            project_git::git_delete_branch,
+            project_git::git_fetch,
+            project_git::git_pull,
+            project_git::git_push,
+            project_git::git_stash_list,
+            project_git::git_stash_push,
+            project_git::git_stash_apply,
+            project_git::git_stash_drop,
             clipboard::get_clipboard_history,
             clipboard::get_clipboard_paused,
             clipboard::set_clipboard_paused,
@@ -1724,6 +1771,7 @@ pub fn run() {
             screenshot::scan_screenshot_qr,
             screenshot::copy_screenshot_text,
             screenshot::copy_screenshot_image,
+            screenshot::copy_screenshot_beautified,
             screenshot::copy_screenshot_path,
             screenshot::reveal_screenshot_in_os,
             screenshot::open_screenshot_dir,
@@ -1733,6 +1781,7 @@ pub fn run() {
             screenshot::pin::pin_screenshot_entry,
             screenshot::pin::get_pinned_screenshot,
             screenshot::pin::copy_pinned_screenshot,
+            screenshot::pin::copy_pinned_screenshot_beautified,
             screenshot::pin::save_pinned_screenshot_as,
             screenshot::pin::resize_pinned_window,
             screenshot::pin::edit_pinned_screenshot,
@@ -1740,6 +1789,20 @@ pub fn run() {
             screenshot::toast::hide_screenshot_toast,
             screenshot::toast::open_screenshot_in_editor,
             screenshot::toast::open_screenshot_in_history,
+            screen_recorder::get_screen_recorder_settings,
+            screen_recorder::save_screen_recorder_settings,
+            screen_recorder::start_screen_recording,
+            screen_recorder::get_active_screen_recording,
+            screen_recorder::toggle_pause_screen_recording,
+            screen_recorder::recorder_take_latest_frame,
+            screen_recorder::recorder_append_chunk,
+            screen_recorder::finish_screen_recording,
+            screen_recorder::cancel_screen_recording,
+            screen_recorder::get_screen_recordings_history,
+            screen_recorder::delete_screen_recording,
+            screen_recorder::read_screen_recording_bytes,
+            screen_recorder::reveal_screen_recording_in_os,
+            screen_recorder::copy_screen_recording_path,
             media::probe_media_files,
             media::get_default_media_output_dir,
             media::check_audio_runtime,

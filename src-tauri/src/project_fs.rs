@@ -242,7 +242,7 @@ fn is_noisy_content_file(rel_path: &str) -> bool {
         || name_lower.ends_with(".min.css")
 }
 
-fn has_git_repo(start_dir: &Path) -> bool {
+pub(crate) fn has_git_repo(start_dir: &Path) -> bool {
     let mut cur = Some(start_dir);
     while let Some(dir) = cur {
         if dir.join(".git").exists() {
@@ -1105,23 +1105,27 @@ fn validate_deletable_target(root: &str, rel_path: &str) -> Result<(PathBuf, Str
     Ok((target, clean_rel))
 }
 
-fn delete_project_entry_inner(root: &str, rel_path: &str) -> Result<(), String> {
-    let (target, _clean_rel) = validate_deletable_target(root, rel_path)?;
-    let guard = crate::vault_guard::commit();
-    guard.ensure_saved(&target)?;
+pub(crate) fn trash_or_remove_path(target: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let display_target = strip_windows_extended_prefix(&target);
+        let display_target = strip_windows_extended_prefix(target);
         move_to_trash_win(&display_target)
     }
     #[cfg(not(windows))]
     {
         if target.is_dir() {
-            fs::remove_dir_all(&target).map_err(|e| format!("Failed to delete folder: {e}"))
+            fs::remove_dir_all(target).map_err(|e| format!("Failed to delete folder: {e}"))
         } else {
-            fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))
+            fs::remove_file(target).map_err(|e| format!("Failed to delete file: {e}"))
         }
     }
+}
+
+fn delete_project_entry_inner(root: &str, rel_path: &str) -> Result<(), String> {
+    let (target, _clean_rel) = validate_deletable_target(root, rel_path)?;
+    let guard = crate::vault_guard::commit();
+    guard.ensure_saved(&target)?;
+    trash_or_remove_path(&target)
 }
 
 #[tauri::command]

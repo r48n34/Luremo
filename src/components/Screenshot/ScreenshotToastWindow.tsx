@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Pin,
   QrCode,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,6 +26,7 @@ export function ScreenshotToastWindow() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [qrResults, setQrResults] = useState<QrDecodedItem[]>([]);
   const [scanningQr, setScanningQr] = useState(false);
+  const [beautifying, setBeautifying] = useState(false);
   const hoveredRef = useRef(false);
   const dismissedRef = useRef(false);
   const hideCalledForSeqRef = useRef<number | null>(null);
@@ -197,6 +199,16 @@ export function ScreenshotToastWindow() {
       .catch((err) => showStatus(String(err)));
   };
 
+  const handleCopyBeautified = () => {
+    if (beautifying || !item.filePath || !item.fileExists) return;
+    setBeautifying(true);
+    void api
+      .copyScreenshotBeautified(item.id)
+      .then(() => showStatus("Beautified copied"))
+      .catch((err) => showStatus(String(err)))
+      .finally(() => setBeautifying(false));
+  };
+
   return (
     <div
       className="ss-toast-shell"
@@ -207,6 +219,9 @@ export function ScreenshotToastWindow() {
         key={payload.seq}
         actions={[
           { label: "Open in history", icon: ImageIcon, run: openHistory },
+          ...(item.filePath && item.fileExists
+            ? [{ label: "Copy beautified", icon: Sparkles, run: handleCopyBeautified }]
+            : []),
           { label: "Scan QR code", icon: QrCode, run: handleScanQr },
           { label: "Dismiss", icon: X, run: () => dismiss(payload.seq) },
         ]}
@@ -280,20 +295,32 @@ export function ScreenshotToastWindow() {
 
           <div className="ss-toast-actions">
             {item.filePath && item.fileExists && (
-              <button
-                type="button"
-                className="ss-toast-btn"
-                title="Copy image"
-                aria-label="Copy image"
-                onClick={() =>
-                  void api
-                    .copyScreenshotImage(item.id)
-                    .then(() => showStatus("Image copied"))
-                    .catch((err) => showStatus(String(err)))
-                }
-              >
-                <Copy size={13} />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="ss-toast-btn"
+                  title="Copy image"
+                  aria-label="Copy image"
+                  onClick={() =>
+                    void api
+                      .copyScreenshotImage(item.id)
+                      .then(() => showStatus("Image copied"))
+                      .catch((err) => showStatus(String(err)))
+                  }
+                >
+                  <Copy size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="ss-toast-btn"
+                  title="Copy beautified"
+                  aria-label="Copy beautified"
+                  disabled={beautifying}
+                  onClick={handleCopyBeautified}
+                >
+                  <Sparkles size={13} />
+                </button>
+              </>
             )}
             <button
               type="button"

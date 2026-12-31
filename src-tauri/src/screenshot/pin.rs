@@ -357,6 +357,34 @@ pub async fn copy_pinned_screenshot(
 }
 
 #[tauri::command]
+pub async fn copy_pinned_screenshot_beautified(
+    window: WebviewWindow,
+    app: AppHandle,
+    pins: State<'_, PinnedShots>,
+    pin_id: String,
+) -> Result<(), String> {
+    require_pin_window_for(&window, &pin_id)?;
+    let bytes = {
+        let store = pins.inner.lock().unwrap_or_else(|e| e.into_inner());
+        store
+            .entries
+            .get(&pin_id)
+            .map(|e| e.png_bytes.clone())
+            .ok_or_else(|| "Pinned screenshot is no longer available.".to_string())?
+    };
+    let cfg = super::load_config(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let img = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Could not decode pinned image: {e}"))?
+            .into_rgba8();
+        let framed = super::beautify_rgba(img, &cfg.beautify)?;
+        copy_rgba_to_clipboard(&app, &framed)
+    })
+    .await
+    .map_err(|_| "Copy beautified pinned screenshot task failed.".to_string())?
+}
+
+#[tauri::command]
 pub async fn save_pinned_screenshot_as(
     window: WebviewWindow,
     pins: State<'_, PinnedShots>,

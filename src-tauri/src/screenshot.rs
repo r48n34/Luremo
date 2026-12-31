@@ -36,8 +36,10 @@ pub const CAPTURED_EVENT: &str = "screenshot-captured";
 
 pub const HOTKEY_REGION: &str = "screenshot.region";
 pub const HOTKEY_LAST_REGION: &str = "screenshot.lastRegion";
+pub const HOTKEY_RECORD_REGION: &str = "screenshot.recordRegion";
 
-pub const ALL_SCREENSHOT_HOTKEYS: &[&str] = &[HOTKEY_REGION, HOTKEY_LAST_REGION];
+pub const ALL_SCREENSHOT_HOTKEYS: &[&str] =
+    &[HOTKEY_REGION, HOTKEY_LAST_REGION, HOTKEY_RECORD_REGION];
 
 const MAX_HISTORY_ITEMS: usize = 500;
 const MAX_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
@@ -58,6 +60,109 @@ fn default_preview_popup_duration_secs() -> u32 {
 
 fn default_filename_pattern() -> String {
     "screenshot_%y-%mo-%d_%h-%mi-%s".to_string()
+}
+
+fn default_beautify_preset_id() -> String {
+    "ocean".to_string()
+}
+
+fn default_beautify_padding() -> u32 {
+    48
+}
+
+fn default_beautify_radius() -> u32 {
+    14
+}
+
+fn default_beautify_bg() -> String {
+    "#2563eb".to_string()
+}
+
+fn default_beautify_gradient_end() -> Option<String> {
+    Some("#7c3aed".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotBeautifyConfig {
+    #[serde(default = "default_beautify_preset_id")]
+    pub preset_id: String,
+    #[serde(default = "default_beautify_padding")]
+    pub padding: u32,
+    #[serde(default = "default_beautify_radius")]
+    pub radius: u32,
+    #[serde(default = "default_true")]
+    pub shadow: bool,
+    #[serde(default = "default_beautify_bg")]
+    pub background: String,
+    #[serde(default = "default_beautify_gradient_end")]
+    pub gradient_end: Option<String>,
+}
+
+impl Default for ScreenshotBeautifyConfig {
+    fn default() -> Self {
+        Self {
+            preset_id: default_beautify_preset_id(),
+            padding: default_beautify_padding(),
+            radius: default_beautify_radius(),
+            shadow: true,
+            background: default_beautify_bg(),
+            gradient_end: default_beautify_gradient_end(),
+        }
+    }
+}
+
+impl ScreenshotBeautifyConfig {
+    pub fn normalized(mut self) -> Self {
+        self.padding = self.padding.min(400);
+        self.radius = self.radius.min(128);
+        let preset = self.preset_id.trim();
+        self.preset_id = if preset.is_empty() {
+            default_beautify_preset_id()
+        } else {
+            preset.chars().take(32).collect()
+        };
+        let bg = self.background.trim();
+        self.background = if bg.is_empty() {
+            default_beautify_bg()
+        } else {
+            bg.chars().take(16).collect()
+        };
+        self.gradient_end = self
+            .gradient_end
+            .map(|s| s.trim().chars().take(16).collect::<String>())
+            .filter(|s| !s.is_empty());
+        self
+    }
+
+    pub fn to_frame_options(&self) -> crate::image_editor::EditorFrameOptions {
+        crate::image_editor::EditorFrameOptions {
+            enabled: true,
+            padding: self.padding,
+            radius: self.radius,
+            shadow: self.shadow,
+            background: self.background.clone(),
+            gradient_end: self.gradient_end.clone(),
+        }
+    }
+}
+
+pub(crate) fn beautify_rgba(
+    img: RgbaImage,
+    cfg: &ScreenshotBeautifyConfig,
+) -> Result<RgbaImage, String> {
+    let (w, h) = img.dimensions();
+    let max_edge = crate::image_editor::MAX_EDITOR_EDGE;
+    if w > max_edge || h > max_edge {
+        return Err("Screenshot exceeds maximum beautify dimensions.".to_string());
+    }
+    let norm = cfg.clone().normalized();
+    let max_pad_w = max_edge.saturating_sub(w) / 2;
+    let max_pad_h = max_edge.saturating_sub(h) / 2;
+    let safe_pad = norm.padding.min(max_pad_w).min(max_pad_h);
+    let mut frame_opts = norm.to_frame_options();
+    frame_opts.padding = safe_pad;
+    Ok(crate::image_editor::apply_frame(img, &frame_opts))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -82,6 +187,13 @@ fn default_hotkey_region() -> HotkeyBinding {
     HotkeyBinding {
         enabled: true,
         shortcut: "CmdOrCtrl+Alt+S".to_string(),
+    }
+}
+
+fn default_hotkey_record_region() -> HotkeyBinding {
+    HotkeyBinding {
+        enabled: true,
+        shortcut: "CmdOrCtrl+Alt+R".to_string(),
     }
 }
 
@@ -203,6 +315,8 @@ pub struct ScreenshotHotkeys {
     pub region: HotkeyBinding,
     #[serde(default)]
     pub last_region: HotkeyBinding,
+    #[serde(default = "default_hotkey_record_region")]
+    pub record_region: HotkeyBinding,
 }
 
 impl Default for ScreenshotHotkeys {
@@ -210,6 +324,7 @@ impl Default for ScreenshotHotkeys {
         Self {
             region: default_hotkey_region(),
             last_region: HotkeyBinding::default(),
+            record_region: default_hotkey_record_region(),
         }
     }
 }
@@ -219,6 +334,7 @@ impl ScreenshotHotkeys {
         match action_id {
             HOTKEY_REGION => Some(&self.region),
             HOTKEY_LAST_REGION => Some(&self.last_region),
+            HOTKEY_RECORD_REGION => Some(&self.record_region),
             _ => None,
         }
     }
@@ -227,6 +343,7 @@ impl ScreenshotHotkeys {
         match action_id {
             HOTKEY_REGION => Some(&mut self.region),
             HOTKEY_LAST_REGION => Some(&mut self.last_region),
+            HOTKEY_RECORD_REGION => Some(&mut self.record_region),
             _ => None,
         }
     }
@@ -287,6 +404,9 @@ pub struct ScreenshotConfig {
     pub additional_formats: Vec<ScreenshotFormat>,
     #[serde(default)]
     pub duplicate_action: DuplicateAction,
+    // Beautify preset for one-click copy
+    #[serde(default)]
+    pub beautify: ScreenshotBeautifyConfig,
     // Last captured region
     #[serde(default)]
     pub last_region: Option<SavedRegion>,
@@ -322,6 +442,7 @@ impl Default for ScreenshotConfig {
             multi_format_enabled: false,
             additional_formats: Vec::new(),
             duplicate_action: DuplicateAction::AppendNumber,
+            beautify: ScreenshotBeautifyConfig::default(),
             last_region: None,
             hotkeys: ScreenshotHotkeys::default(),
         }
@@ -347,6 +468,7 @@ impl ScreenshotConfig {
         self.jpeg_quality = self.jpeg_quality.clamp(10, 100);
         self.additional_formats =
             normalized_additional_formats(self.format, self.additional_formats);
+        self.beautify = self.beautify.normalized();
         if self.filename_pattern.trim().is_empty() {
             self.filename_pattern = default_filename_pattern();
         } else {
@@ -520,7 +642,7 @@ fn write_json_owner_only<T: Serialize>(path: &Path, value: &T) -> Result<(), Str
     replace_file(tmp, path).map_err(|e| e.to_string())
 }
 
-fn load_config(app: &AppHandle) -> Result<ScreenshotConfig, String> {
+pub(crate) fn load_config(app: &AppHandle) -> Result<ScreenshotConfig, String> {
     load_config_from_meta(&app.state::<AppState>().storage.meta_dir())
 }
 
@@ -582,7 +704,10 @@ pub fn default_screenshot_dir(app: &AppHandle) -> PathBuf {
     base.join("Luremo").join("Screenshots")
 }
 
-fn resolve_base_save_dir(app: &AppHandle, config: &ScreenshotConfig) -> Result<PathBuf, String> {
+pub(crate) fn resolve_base_save_dir(
+    app: &AppHandle,
+    config: &ScreenshotConfig,
+) -> Result<PathBuf, String> {
     if let Some(ref custom) = config.save_dir {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {
@@ -1753,7 +1878,7 @@ pub fn rasterize_highlighter_mask(
 // =========================================================================
 
 #[cfg(target_os = "windows")]
-mod platform {
+pub(crate) mod platform {
     use super::render::{self, BgraSurface, ShadowStyle};
     use super::win_snap::{enumerate_snap_windows, hit_test_snap_window, SnapWindow};
     use super::{
@@ -5967,7 +6092,7 @@ mod platform {
 }
 
 #[cfg(target_os = "macos")]
-mod platform {
+pub(crate) mod platform {
     use super::{OverlayAction, SavedRegion, ScreenshotConfig};
     use image::RgbaImage;
     use std::process::Command;
@@ -6068,7 +6193,7 @@ mod platform {
 }
 
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-mod platform {
+pub(crate) mod platform {
     use super::{OverlayAction, SavedRegion, ScreenshotConfig};
     use image::RgbaImage;
 
@@ -6233,7 +6358,16 @@ pub fn register_configured_hotkeys(app: &AppHandle) {
             continue;
         };
         if binding.enabled && !binding.shortcut.trim().is_empty() {
-            if let Some(mode) = mode_for_hotkey_id(action_id) {
+            if action_id == HOTKEY_RECORD_REGION {
+                if let Err(err) = crate::hotkeys::register_action(
+                    app,
+                    action_id,
+                    &binding.shortcut,
+                    crate::screen_recorder::trigger_hotkey_record_region,
+                ) {
+                    eprintln!("{err}");
+                }
+            } else if let Some(mode) = mode_for_hotkey_id(action_id) {
                 if let Err(err) = crate::hotkeys::register_action(
                     app,
                     action_id,
@@ -6578,6 +6712,31 @@ pub async fn copy_screenshot_image(
 }
 
 #[tauri::command]
+pub async fn copy_screenshot_beautified(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_main_or_screenshot_aux_window(&window)?;
+    if !is_valid_entry_id(&id) {
+        return Err("Invalid screenshot ID.".to_string());
+    }
+    let meta_dir = state.storage.meta_dir();
+    let cfg = load_config(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, _) = read_screenshot(&meta_dir, &id)?;
+        let rgba = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Could not decode screenshot image: {e}"))?
+            .into_rgba8();
+        let framed = beautify_rgba(rgba, &cfg.beautify)?;
+        copy_rgba_to_clipboard(&app, &framed)
+    })
+    .await
+    .map_err(|_| "Copy beautified image task failed.".to_string())?
+}
+
+#[tauri::command]
 pub fn copy_screenshot_path(
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -6655,9 +6814,11 @@ pub fn set_screenshot_hotkey(
     shortcut: String,
 ) -> Result<HotkeyStatus, String> {
     crate::require_main_window(&window)?;
-    let Some(mode) = mode_for_hotkey_id(&action_id) else {
+    let is_record = action_id == HOTKEY_RECORD_REGION;
+    let mode_opt = mode_for_hotkey_id(&action_id);
+    if !is_record && mode_opt.is_none() {
         return Err(format!("Unknown screenshot hotkey action: {action_id}"));
-    };
+    }
 
     let trimmed = shortcut.trim().to_string();
     if enabled && trimmed.is_empty() {
@@ -6667,9 +6828,18 @@ pub fn set_screenshot_hotkey(
     let previous = registry.status(&action_id);
     let apply = |shortcut: Option<&str>| {
         if let Some(key) = shortcut {
-            crate::hotkeys::register_action(&app, &action_id, key, move |handle| {
-                spawn_hotkey_capture(handle, mode)
-            })?;
+            if is_record {
+                crate::hotkeys::register_action(
+                    &app,
+                    &action_id,
+                    key,
+                    crate::screen_recorder::trigger_hotkey_record_region,
+                )?;
+            } else if let Some(mode) = mode_opt {
+                crate::hotkeys::register_action(&app, &action_id, key, move |handle| {
+                    spawn_hotkey_capture(handle, mode)
+                })?;
+            }
         } else {
             crate::hotkeys::unregister_action(&app, &action_id);
         }
@@ -7234,5 +7404,59 @@ mod tests {
         assert!(layout.card.2 <= 320 && layout.card.3 <= 200);
         assert!(layout.stay_btn.0 >= layout.card.0);
         assert!(layout.leave_btn.2 <= layout.card.2);
+    }
+
+    #[test]
+    fn legacy_screenshot_config_defaults_beautify_preset() {
+        let cfg: ScreenshotConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.beautify, ScreenshotBeautifyConfig::default());
+        assert_eq!(cfg.beautify.preset_id, "ocean");
+        assert_eq!(cfg.beautify.padding, 48);
+        assert_eq!(cfg.beautify.radius, 14);
+        assert!(cfg.beautify.shadow);
+    }
+
+    #[test]
+    fn beautify_config_normalizes_bounds_and_blank_strings() {
+        let raw = ScreenshotBeautifyConfig {
+            preset_id: "   ".to_string(),
+            padding: 999,
+            radius: 500,
+            shadow: false,
+            background: " ".to_string(),
+            gradient_end: Some("  ".to_string()),
+        };
+        let norm = raw.normalized();
+        assert_eq!(norm.preset_id, "ocean");
+        assert_eq!(norm.padding, 400);
+        assert_eq!(norm.radius, 128);
+        assert!(!norm.shadow);
+        assert_eq!(norm.background, "#2563eb");
+        assert_eq!(norm.gradient_end, None);
+    }
+
+    #[test]
+    fn beautify_rgba_applies_frame_padding_and_clamps_edge_limit() {
+        let img = RgbaImage::new(80, 40);
+        let cfg = ScreenshotBeautifyConfig {
+            padding: 12,
+            radius: 6,
+            shadow: true,
+            ..Default::default()
+        };
+        let framed = beautify_rgba(img, &cfg).unwrap();
+        assert_eq!(framed.dimensions(), (104, 64));
+
+        // Near MAX_EDITOR_EDGE: padding clamps safely so output never exceeds MAX_EDITOR_EDGE.
+        let near_edge = RgbaImage::new(crate::image_editor::MAX_EDITOR_EDGE - 6, 4);
+        let clamped_cfg = ScreenshotBeautifyConfig {
+            padding: 40,
+            radius: 0,
+            shadow: false,
+            ..Default::default()
+        };
+        let clamped = beautify_rgba(near_edge, &clamped_cfg).unwrap();
+        assert_eq!(clamped.width(), crate::image_editor::MAX_EDITOR_EDGE);
+        assert_eq!(clamped.height(), 10);
     }
 }

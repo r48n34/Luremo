@@ -1,6 +1,12 @@
-import type { MachineStats, ProcessEntry, ProcessSnapshot } from "./preferences";
+import type {
+  ListeningPortEntry,
+  MachineStats,
+  ProcessEntry,
+  ProcessSnapshot,
+} from "./preferences";
 
-export type MonitorSector = "all" | "memory" | "cpu" | "gpu";
+export type ConsumerSector = "memory" | "cpu" | "gpu";
+export type MonitorSector = "all" | ConsumerSector | "ports";
 export type MonitorGroupMode = "apps" | "processes";
 export type PerformanceLevel = "normal" | "elevated" | "high" | "unavailable";
 
@@ -32,7 +38,13 @@ export function normalizeMonitorViewPrefs(raw: unknown): MonitorViewPrefs {
   if (typeof r.showStorage === "boolean") base.showStorage = r.showStorage;
   if (typeof r.showDetails === "boolean") base.showDetails = r.showDetails;
   if (typeof r.showToggles === "boolean") base.showToggles = r.showToggles;
-  if (r.sector === "all" || r.sector === "memory" || r.sector === "cpu" || r.sector === "gpu") {
+  if (
+    r.sector === "all" ||
+    r.sector === "memory" ||
+    r.sector === "cpu" ||
+    r.sector === "gpu" ||
+    r.sector === "ports"
+  ) {
     base.sector = r.sector;
   }
   if (r.groupMode === "apps" || r.groupMode === "processes") {
@@ -93,7 +105,7 @@ export function formatSampleClock(timestamp: number | undefined): string {
 
 export function getSectorEntries(
   snapshot: ProcessSnapshot | null,
-  sector: Exclude<MonitorSector, "all">,
+  sector: ConsumerSector,
   groupMode: MonitorGroupMode,
 ): ProcessEntry[] {
   if (!snapshot) return [];
@@ -231,7 +243,7 @@ export function entryDisplaySubtitle(entry: ProcessEntry, groupMode: MonitorGrou
 
 export function entryBarPercent(
   entry: ProcessEntry,
-  sector: Exclude<MonitorSector, "all">,
+  sector: ConsumerSector,
 ): number {
   if (sector === "memory") return Math.max(0, Math.min(100, entry.memoryPercent));
   if (sector === "cpu") return Math.max(0, Math.min(100, entry.cpu));
@@ -248,4 +260,30 @@ export function entryPrimaryTooltip(entry: ProcessEntry): string {
   ];
   if (entry.runTime > 0) lines.push(`Uptime: ${formatRunTime(entry.runTime)}`);
   return lines.join("\n");
+}
+
+export function buildLocalhostUrl(port: number): string {
+  return `http://localhost:${port}`;
+}
+
+export function filterListeningPorts(
+  entries: readonly ListeningPortEntry[],
+  filter: "dev" | "all",
+  query: string,
+): ListeningPortEntry[] {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (filter === "dev" && entry.category !== "dev" && entry.category !== "database") {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      String(entry.port).includes(q) ||
+      String(entry.pid).includes(q) ||
+      entry.name.toLowerCase().includes(q) ||
+      entry.rawName.toLowerCase().includes(q) ||
+      entry.address.toLowerCase().includes(q) ||
+      (entry.cmdline?.toLowerCase().includes(q) ?? false)
+    );
+  });
 }

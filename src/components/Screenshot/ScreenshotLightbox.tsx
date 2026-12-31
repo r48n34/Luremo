@@ -11,6 +11,7 @@ import {
   Pin,
   Plus,
   QrCode,
+  Sparkles,
   Star,
   Trash2,
   X,
@@ -38,6 +39,8 @@ interface ScreenshotLightboxProps {
   onNavigate: (id: string) => void;
   onClose: () => void;
   onCopyImage: (item: ScreenshotHistoryItem) => void;
+  onCopyBeautified?: (item: ScreenshotHistoryItem) => void;
+  beautifying?: boolean;
   onCopyPath: (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => void;
   onReveal: (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => void;
   onPinToScreen: (item: ScreenshotHistoryItem) => void;
@@ -55,6 +58,8 @@ export function ScreenshotLightbox({
   onNavigate,
   onClose,
   onCopyImage,
+  onCopyBeautified,
+  beautifying = false,
   onCopyPath,
   onReveal,
   onPinToScreen,
@@ -670,6 +675,16 @@ export function ScreenshotLightbox({
                 >
                   <Copy size={13} /> Copy image
                 </button>
+                {onCopyBeautified && (
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    disabled={beautifying}
+                    onClick={() => onCopyBeautified(item)}
+                  >
+                    <Sparkles size={13} /> {beautifying ? "Beautifying…" : "Copy beautified"}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"

@@ -512,6 +512,130 @@ export interface ProjectGitBlameLine {
   commitSha: string;
 }
 
+export type GitMergeState = "none" | "merging" | "rebasing" | "cherryPicking";
+export type GitFileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+export type GitStageState = "all" | "partial" | "none";
+export type GitDiffLineKind = "context" | "add" | "del";
+
+export interface GitLastCommitInfo {
+  sha: string;
+  shortSha: string;
+  summary: string;
+  body: string;
+  unpushed: boolean;
+}
+
+export interface GitRepoOverview {
+  isGitRepo: boolean;
+  gitAvailable: boolean;
+  repoRoot: string;
+  branch: string;
+  detachedHead: boolean;
+  unbornHead: boolean;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  hasOrigin: boolean;
+  mergeState: GitMergeState;
+  stashCount: number;
+  lastCommit: GitLastCommitInfo | null;
+}
+
+export interface GitChangedFile {
+  path: string;
+  oldPath: string | null;
+  status: GitFileStatus;
+  staged: GitStageState;
+  indexCode: string;
+  worktreeCode: string;
+  isBinaryHint: boolean;
+}
+
+export interface GitDiffLine {
+  kind: GitDiffLineKind;
+  oldLine: number | null;
+  newLine: number | null;
+  content: string;
+  staged: boolean;
+}
+
+export interface GitDiffHunk {
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: GitDiffLine[];
+  staged: GitStageState;
+}
+
+export interface GitFileDiff {
+  path: string;
+  oldPath: string | null;
+  status: GitFileStatus;
+  isBinary: boolean;
+  isImage: boolean;
+  isTooLarge: boolean;
+  additions: number;
+  deletions: number;
+  hunks: GitDiffHunk[];
+}
+
+export interface GitImageDiff {
+  path: string;
+  mimeType: string;
+  beforeBase64: string | null;
+  afterBase64: string | null;
+}
+
+export interface GitCommitEntry {
+  sha: string;
+  shortSha: string;
+  summary: string;
+  body: string;
+  author: string;
+  email: string;
+  timestamp: number;
+  unpushed: boolean;
+}
+
+export interface GitCommitFile {
+  path: string;
+  oldPath: string | null;
+  status: GitFileStatus;
+  additions: number | null;
+  deletions: number | null;
+}
+
+export interface GitBranchEntry {
+  name: string;
+  isCurrent: boolean;
+  isRemote: boolean;
+  upstream: string | null;
+  lastCommitDate: number | null;
+}
+
+export interface GitStashEntry {
+  index: number;
+  reference: string;
+  message: string;
+  branch: string | null;
+  timestamp: number;
+}
+
+export interface GitUndoResult {
+  summary: string;
+  description: string;
+}
+
+export interface GitWorkspaceSnapshot {
+  overview: GitRepoOverview;
+  files: GitChangedFile[];
+  branches: GitBranchEntry[];
+  stashes: GitStashEntry[];
+  commits: GitCommitEntry[];
+}
+
 export interface ClipboardEntry {
   id: string;
   text: string;
@@ -640,6 +764,56 @@ export interface HotkeyBinding {
 export interface ScreenshotHotkeys {
   region: HotkeyBinding;
   lastRegion: HotkeyBinding;
+  recordRegion: HotkeyBinding;
+}
+
+export type ScreenRecordFormat = "mp4" | "webm" | "gif";
+
+export interface ScreenRecorderSettings {
+  format: ScreenRecordFormat;
+  fps: number;
+  includeCursor: boolean;
+  maxDurationSecs: number;
+  filenamePattern: string;
+}
+
+export interface ScreenRecordingItem {
+  id: string;
+  filePath: string;
+  fileName: string;
+  format: ScreenRecordFormat;
+  width: number;
+  height: number;
+  fps: number;
+  durationMs: number;
+  sizeBytes: number;
+  createdAt: string;
+  fileExists: boolean;
+}
+
+export interface ActiveRecorderSessionInfo {
+  sessionId: string;
+  format: ScreenRecordFormat;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fps: number;
+  maxDurationSecs: number;
+  paused: boolean;
+  startedAtMs: number;
+  elapsedMs: number;
+  frameCount: number;
+  encoding: boolean;
+}
+
+export interface ScreenshotBeautifyConfig {
+  presetId: string;
+  padding: number;
+  radius: number;
+  shadow: boolean;
+  background: string;
+  gradientEnd: string | null;
 }
 
 export interface ScreenshotConfig {
@@ -667,6 +841,7 @@ export interface ScreenshotConfig {
   multiFormatEnabled: boolean;
   additionalFormats: ScreenshotFormat[];
   duplicateAction: DuplicateAction;
+  beautify: ScreenshotBeautifyConfig;
   lastRegion: SavedRegion | null;
   hotkeys: ScreenshotHotkeys;
 }

@@ -155,6 +155,9 @@ const Console = onDemand(() => import("./components/Tools/Console").then((m) => 
 const TerminalSidebar = onDemand(() =>
   import("./components/Tools/TerminalSidebar").then((m) => m.TerminalSidebar),
 );
+const ProjectGitView = onDemand(() =>
+  import("./components/Tools/ProjectGitView").then((m) => m.ProjectGitView),
+);
 const Apps = lazy(() => import("./components/Tools/AppsPage").then((m) => ({ default: m.Apps })));
 const BookmarksPage = lazy(() =>
   import("./components/Tools/BookmarksPage").then((m) => ({ default: m.BookmarksPage })),
@@ -273,12 +276,14 @@ export function App() {
   );
   const [fileViewReq, setFileViewReq] = useState<ProjectFileViewRequest | null>(null);
   const [terminalFile, setTerminalFile] = useState<ProjectFileViewRequest | null>(null);
+  const [terminalGitRoot, setTerminalGitRoot] = useState<string | null>(null);
   const [utilRoute, setUtilRoute] = useState<{ tab: UtilitiesTab; tool: UtilityToolId }>({
     tab: "transforms",
     tool: "json",
   });
   const [mediaTool, setMediaTool] = useState<MediaToolId | null>(null);
   const [editorImagePath, setEditorImagePath] = useState<string | null>(null);
+  const [pendingApiUrl, setPendingApiUrl] = useState<{ url: string; seq: number } | null>(null);
   const [pendingScreenshotPreviewId, setPendingScreenshotPreviewId] = useState<string | null>(null);
   const [pdfTab, setPdfTab] = useState<PdfTab>("merge");
   const alertedQuotaKeysRef = useRef<Set<string>>(new Set());
@@ -683,6 +688,16 @@ export function App() {
   useEffect(() => {
     setTerminalFile(null);
   }, [mainView, work.active, work.selectedRoot, terminalFocusReq]);
+
+  useEffect(() => {
+    if (work.active) setTerminalGitRoot(null);
+  }, [work.active]);
+
+  useEffect(() => {
+    if (terminalGitRoot && work.selectedRoot && work.selectedRoot !== terminalGitRoot) {
+      setTerminalGitRoot(work.selectedRoot);
+    }
+  }, [terminalGitRoot, work.selectedRoot]);
   const [rawBookmarks, setRawBookmarks] = useLocal<Bookmark[]>("bookmarks", []);
   const bookmarks = useMemo(() => normalizeBookmarks(rawBookmarks), [rawBookmarks]);
   const setBookmarks = useCallback(
@@ -2752,6 +2767,12 @@ export function App() {
                       .openCodeEditorWindow(path)
                       .catch((err) => notify("error", String(err)));
                   }}
+                  activeGitRoot={terminalGitRoot}
+                  onOpenGit={(path) => {
+                    setTerminalFile(null);
+                    work.setActive("");
+                    setTerminalGitRoot(path);
+                  }}
                   onOpenIde={(path, ide) => {
                     void api
                       .openFolderInIde(path, ide.command, ide.args)
@@ -2839,6 +2860,12 @@ export function App() {
                 onChangeBarPosition={setMonitorBarPosition}
                 onToggleItem={toggleMonitorItem}
                 onShowAll={showAllMonitorItems}
+                onOpenApiUrl={(url) => {
+                  setPendingApiUrl({ url, seq: Date.now() });
+                  setMediaTool("api-client");
+                  setMainView("tools");
+                }}
+                onNotify={notify}
               />
             )}
             {mainView === "screenshot" && (
@@ -2858,6 +2885,7 @@ export function App() {
                 initialTool={mediaTool}
                 initialEditorImagePath={editorImagePath}
                 onConsumedEditorImagePath={() => setEditorImagePath(null)}
+                pendingApiUrl={pendingApiUrl}
                 initialPdfTab={pdfTab}
                 utilTab={utilRoute.tab}
                 utilTool={utilRoute.tool}
@@ -2895,7 +2923,7 @@ export function App() {
             {work.sessions.length > 0 && (
               <Console
                 work={work}
-                visible={mainView === "terminal" && !terminalFile && hasActiveSession}
+                visible={mainView === "terminal" && !terminalFile && !terminalGitRoot && hasActiveSession}
                 theme={settings.theme}
                 look={appearance.look}
                 onCloseSession={closeTerminalSession}
@@ -2918,12 +2946,37 @@ export function App() {
                 />
               </Suspense>
             )}
-            {mainView === "terminal" && !terminalFile && !hasActiveSession && (
+            {mainView === "terminal" && terminalGitRoot && !terminalFile && (
+              <Suspense fallback={null}>
+                <ProjectGitView
+                  root={terminalGitRoot}
+                  roots={work.roots}
+                  onSelectRoot={(nextRoot) => {
+                    work.setSelectedRoot(nextRoot);
+                    setTerminalGitRoot(nextRoot);
+                  }}
+                  onClose={() => setTerminalGitRoot(null)}
+                  onOpenFile={(root, relPath) => setTerminalFile({ root, relPath })}
+                  onOpenCodeEditor={(path) => {
+                    void api
+                      .openCodeEditorWindow(path)
+                      .catch((err) => notify("error", String(err)));
+                  }}
+                  onNotify={notify}
+                />
+              </Suspense>
+            )}
+            {mainView === "terminal" && !terminalFile && !terminalGitRoot && !hasActiveSession && (
               <Projects
                 work={work}
                 vault={vault}
                 openNewProfile={openNewProfile}
                 onConsumeNewProfile={consumeNewProfile}
+                onOpenGit={(path) => {
+                  setTerminalFile(null);
+                  work.setActive("");
+                  setTerminalGitRoot(path);
+                }}
               />
             )}
             {mainView === "sync" && (

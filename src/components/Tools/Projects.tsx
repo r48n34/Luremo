@@ -12,6 +12,7 @@ import {
   FolderOpen,
   FolderPlus,
   Folders,
+  GitBranch,
   GripVertical,
   MoreHorizontal,
   Pencil,
@@ -70,6 +71,7 @@ type Props = {
   vault: string;
   openNewProfile?: boolean;
   onConsumeNewProfile?: () => void;
+  onOpenGit?: (root: string) => void;
 };
 
 function makeEditablePane(pane: Pane): Pane {
@@ -588,7 +590,7 @@ interface PendingGroupDrag {
 
 const PROFILE_DRAG_THRESHOLD_PX = 4;
 
-export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile }: Props) {
+export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile, onOpenGit }: Props) {
   const {
     startOnRoot,
     profiles,
@@ -1839,15 +1841,29 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               the left to run them inside that root.
             </p>
           </div>
-          <button
-            type="button"
-            className="aui-btn aui-btn-primary tool-header-icon-btn"
-            title="New profile"
-            aria-label="New profile"
-            onClick={() => set(freshProfile())}
-          >
-            <Plus size={15} aria-hidden="true" />
-          </button>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            {onOpenGit && (selectedRoot || work.roots[0]) && (
+              <button
+                type="button"
+                className="aui-btn aui-btn-sm"
+                title="Open Git view for selected repository"
+                aria-label="Open Git view"
+                onClick={() => onOpenGit(selectedRoot || work.roots[0])}
+              >
+                <GitBranch size={14} aria-hidden="true" />
+                <span>Git</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="aui-btn aui-btn-primary tool-header-icon-btn"
+              title="New profile"
+              aria-label="New profile"
+              onClick={() => set(freshProfile())}
+            >
+              <Plus size={15} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         {!selectedRoot && (

@@ -38,6 +38,7 @@ import type {
 } from "../../types";
 
 interface ApiClientToolProps {
+  initialUrl?: { url: string; seq: number } | null;
   onBusyChange?: (busy: boolean) => void;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
 }
@@ -46,7 +47,7 @@ type ReqTab = "params" | "headers" | "auth" | "body" | "settings";
 type RespTab = "body" | "headers" | "code";
 type SideTab = "collections" | "history";
 
-export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
+export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: ApiClientToolProps) {
   const [workspace, setWorkspace] = useState<ApiWorkspace>({
     collections: [],
     environments: [],
@@ -95,6 +96,21 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
   useEffect(() => {
     onBusyChange?.(isBusy);
   }, [isBusy, onBusyChange]);
+
+  const appliedUrlSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialUrl || appliedUrlSeqRef.current === initialUrl.seq) return;
+    appliedUrlSeqRef.current = initialUrl.seq;
+    const nextReq = createBlankRequest();
+    nextReq.method = "GET";
+    nextReq.url = initialUrl.url;
+    nextReq.name = initialUrl.url;
+    nextReq.params = extractUrlQueryParams(initialUrl.url);
+    setRequest(nextReq);
+    setResponse(null);
+    setReqTab("params");
+    setRespTab("body");
+  }, [initialUrl]);
 
   useEffect(() => {
     let active = true;

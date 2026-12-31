@@ -630,6 +630,37 @@ export interface ProcessSnapshot {
   topGpuProcesses: ProcessEntry[];
 }
 
+export type PortProtocol = "tcp" | "udp";
+export type PortCategory = "dev" | "database" | "other" | "system";
+
+export interface ListeningPortEntry {
+  port: number;
+  protocol: PortProtocol;
+  address: string;
+  ipVersions: string[];
+  pid: number;
+  name: string;
+  rawName: string;
+  exePath: string | null;
+  cmdline: string | null;
+  cwd: string | null;
+  memory: number;
+  cpu: number;
+  runTime: number;
+  category: PortCategory;
+  isLoopback: boolean;
+  isSelf: boolean;
+  canTerminate: boolean;
+}
+
+export interface PortSnapshot {
+  timestamp: number;
+  entries: ListeningPortEntry[];
+  devCount: number;
+  totalCount: number;
+  note: string | null;
+}
+
 export interface StatusBarStatItem {
   id: MonitorItemId;
   label: string;

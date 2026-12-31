@@ -342,9 +342,9 @@ impl Drop for GifJobGuard<'_> {
 }
 
 #[derive(Clone)]
-struct RawFrame {
-    rgba: RgbaImage,
-    delay_ms: u32,
+pub(crate) struct RawFrame {
+    pub(crate) rgba: RgbaImage,
+    pub(crate) delay_ms: u32,
 }
 
 fn path_key(path: &Path) -> String {
@@ -808,7 +808,7 @@ fn encode_pending_frame(
     }
 }
 
-fn encode_frames_to_file<F>(
+pub(crate) fn encode_frames_to_file<F>(
     raw_frames: Vec<RawFrame>,
     dest: &Path,
     opts: &GifEncodeOptions,

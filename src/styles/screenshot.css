@@ -2308,3 +2308,412 @@ html.is-screenshot-aux-window #root {
   background: var(--aui-accent, #60a5fa);
   transition: width 0.06s linear;
 }
+
+/* Beautify Preset Settings Card */
+.ss-beautify-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(200px, 1fr);
+  gap: 18px;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .ss-beautify-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ss-beautify-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ss-beautify-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ss-beautify-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--aui-ink-2);
+}
+
+.ss-beautify-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ss-beautify-swatch {
+  position: relative;
+  min-width: 68px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--aui-radius-sm);
+  border: 2px solid transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.ss-beautify-swatch:hover {
+  transform: translateY(-1px);
+}
+
+.ss-beautify-swatch.is-active {
+  border-color: var(--aui-ink);
+  box-shadow: 0 0 0 2px var(--aui-surface) inset;
+}
+
+.ss-beautify-colors {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ss-beautify-color-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--aui-ink-2);
+}
+
+.ss-beautify-color-field input[type="color"] {
+  width: 30px;
+  height: 24px;
+  padding: 1px;
+  border-radius: var(--aui-radius-sm);
+  border: 1px solid var(--aui-line);
+  background: var(--aui-surface-2);
+  cursor: pointer;
+}
+
+.ss-beautify-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--aui-ink-2);
+}
+
+.ss-beautify-slider-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ss-beautify-slider-head strong {
+  color: var(--aui-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ss-beautify-slider input[type="range"] {
+  width: 100%;
+  accent-color: var(--aui-accent, #60a5fa);
+}
+
+.ss-beautify-preview-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  border: 1px solid var(--aui-line);
+  border-radius: var(--aui-radius);
+  background: var(--aui-surface-2);
+  overflow: hidden;
+  padding: 10px;
+}
+
+.ss-beautify-preview-bg {
+  width: 100%;
+  min-height: 158px;
+  border-radius: var(--aui-radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: padding 0.12s ease, background 0.16s ease;
+}
+
+.ss-beautify-preview-shot {
+  width: 100%;
+  max-width: 240px;
+  min-height: 92px;
+  padding: 10px 12px;
+  background: var(--aui-surface, #14161c);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-radius 0.12s ease, box-shadow 0.12s ease;
+}
+
+.ss-beautify-mock-bar {
+  display: flex;
+  gap: 5px;
+}
+
+.ss-beautify-mock-bar > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.ss-beautify-mock-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ss-beautify-mock-lines > div {
+  height: 7px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.ss-beautify-mock-lines > div.is-short {
+  width: 45%;
+  background: var(--aui-accent, #60a5fa);
+  opacity: 0.75;
+}
+
+.ss-beautify-mock-lines > div.is-mid {
+  width: 72%;
+}
+
+/* Quick Region Screen Recorder Floating Bar & Recordings Tab */
+.rec-bar-shell {
+  width: 100%;
+  height: 100%;
+  padding: 4px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  user-select: none;
+}
+
+.rec-bar-card {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px 0 12px;
+  border-radius: 999px;
+  background: var(--aui-surface-elevated, rgba(18, 20, 26, 0.94));
+  border: 1px solid var(--aui-border-strong, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  color: var(--aui-ink, #f4f4f5);
+}
+
+.rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: #ef4444;
+  flex-shrink: 0;
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+
+.rec-dot.is-paused {
+  background: #f59e0b;
+  animation: none;
+}
+
+@keyframes rec-pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+}
+
+.rec-clock {
+  font-family: var(--aui-font-mono, monospace);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.rec-meta {
+  font-size: 11px;
+  color: var(--aui-ink-2, #a1a1aa);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.rec-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.rec-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--aui-border, rgba(255, 255, 255, 0.14));
+  background: var(--aui-surface-2, rgba(255, 255, 255, 0.06));
+  color: var(--aui-ink, #f4f4f5);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.rec-btn:hover:not(:disabled) {
+  background: var(--aui-hover, rgba(255, 255, 255, 0.12));
+}
+
+.rec-btn.is-stop {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
+  padding: 0 10px;
+}
+
+.rec-btn.is-stop:hover:not(:disabled) {
+  background: #dc2626;
+}
+
+.rec-btn.is-danger:hover:not(:disabled) {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.rec-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Recordings capture bar & history grid */
+.ss-rec-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--aui-line);
+}
+
+.ss-rec-select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--aui-radius-sm);
+  border: 1px solid var(--aui-line);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: 12px;
+}
+
+.ss-rec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.ss-rec-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--aui-line);
+  border-radius: var(--aui-radius);
+  background: var(--aui-surface);
+}
+
+.ss-rec-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ss-rec-card-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aui-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ss-rec-meta {
+  font-size: 11.5px;
+  color: var(--aui-ink-2);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ss-rec-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ss-rec-preview-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 980;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.ss-rec-preview-card {
+  max-width: min(920px, 94vw);
+  max-height: 90vh;
+  width: 100%;
+  background: var(--aui-surface-elevated, var(--aui-surface));
+  border: 1px solid var(--aui-border-strong, var(--aui-line));
+  border-radius: var(--aui-radius-md, var(--aui-radius));
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ss-rec-preview-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0a0a0d;
+  border-radius: var(--aui-radius-sm);
+  overflow: hidden;
+  max-height: 70vh;
+}
+
+.ss-rec-preview-stage video,
+.ss-rec-preview-stage img {
+  max-width: 100%;
+  max-height: 70vh;
+  display: block;
+}
