@@ -327,6 +327,7 @@ impl ActiveSession {
 
 #[derive(Default)]
 pub struct ScreenRecorderState {
+    starting: Mutex<()>,
     inner: Mutex<Option<ActiveSession>>,
 }
 
@@ -454,17 +455,6 @@ fn open_recorder_bar_window(app: &AppHandle, region: &SavedRegion) -> Result<(),
         }
     }
 
-    if let Some(existing) = app.get_webview_window(RECORDER_LABEL) {
-        let _ = existing.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-            px, py,
-        )));
-        apply_recorder_window_chrome(&existing);
-        exclude_window_from_capture(&existing);
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(());
-    }
-
     let mut builder = WebviewWindowBuilder::new(
         app,
         RECORDER_LABEL,
@@ -520,11 +510,18 @@ fn start_recording_inner(
     from_main_ui: bool,
 ) -> Result<Option<ActiveRecorderSessionInfo>, String> {
     let rec_state = app.state::<ScreenRecorderState>();
-    if rec_state
-        .inner
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_some()
+    // Hotkeys and UI requests can overlap while the region picker is open.
+    let _starting = rec_state
+        .starting
+        .try_lock()
+        .map_err(|_| "A screen recording is already starting.".to_string())?;
+    // The bar still belongs to the previous session while its file is encoding.
+    if app.get_webview_window(RECORDER_LABEL).is_some()
+        || rec_state
+            .inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
     {
         return Err("A screen recording is already in progress.".to_string());
     }
@@ -1000,13 +997,18 @@ pub fn delete_screen_recording(
     let Some(idx) = hist.iter().position(|e| e.id == id) else {
         return Ok(());
     };
-    let removed = hist.remove(idx);
-    if delete_file && !is_unc_or_device_path(&removed.file_path) {
-        let path = Path::new(&removed.file_path);
-        if path.is_file() {
-            let _ = fs::remove_file(path);
+    if delete_file {
+        let path = &hist[idx].file_path;
+        if is_unc_or_device_path(path) {
+            return Err("Invalid recording path.".to_string());
+        }
+        if let Err(err) = fs::remove_file(path) {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("Could not delete recording: {err}"));
+            }
         }
     }
+    hist.remove(idx);
     save_history(&app, &hist)
 }
 

@@ -1,5 +1,5 @@
 import "../../styles/screenshot.css";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Loader2, Pause, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -69,6 +69,15 @@ export function ScreenRecorderBarWindow() {
     };
   }, []);
 
+  const failRecording = useCallback(async (error: unknown) => {
+    stoppingRef.current = true;
+    setStopping(true);
+    stopStreamTracks();
+    setStatus(String(error));
+    await emit("screen-recorder-error", String(error)).catch(() => undefined);
+    await api.cancelScreenRecording().catch(() => getCurrentWindow().close());
+  }, [stopStreamTracks]);
+
   const handleStop = useCallback(async () => {
     const s = sessionRef.current;
     if (!s || stoppingRef.current) return;
@@ -87,9 +96,7 @@ export function ScreenRecorderBarWindow() {
       await chunkChainRef.current;
       stopStreamTracks();
       if (chunkErrorRef.current) {
-        const reason = chunkErrorRef.current;
-        await api.cancelScreenRecording().catch(() => undefined);
-        setStatus(`Failed: ${reason}`);
+        await failRecording(chunkErrorRef.current);
         return;
       }
       await api.finishScreenRecording(s.sessionId, elapsedRef.current, framesRef.current);
@@ -100,7 +107,7 @@ export function ScreenRecorderBarWindow() {
         void getCurrentWindow().close();
       }, 1500);
     }
-  }, [stopStreamTracks]);
+  }, [failRecording, stopStreamTracks]);
 
   const handleCancel = useCallback(async () => {
     if (stoppingRef.current) return;
@@ -145,7 +152,11 @@ export function ScreenRecorderBarWindow() {
 
     const init = async () => {
       const info = await api.getActiveScreenRecording();
-      if (!active || !info) return;
+      if (!active || stoppingRef.current) return;
+      if (!info) {
+        void getCurrentWindow().close();
+        return;
+      }
       sessionRef.current = info;
       pausedRef.current = info.paused;
       elapsedRef.current = info.elapsedMs;
@@ -164,6 +175,7 @@ export function ScreenRecorderBarWindow() {
         lastTickRef.current = now;
         if (!pausedRef.current && !stoppingRef.current) {
           elapsedRef.current += dt;
+          setFrameCount(framesRef.current);
           const sec = Math.floor(elapsedRef.current / 1000);
           if (sec !== lastDisplayedSecRef.current) {
             lastDisplayedSecRef.current = sec;
@@ -192,11 +204,7 @@ export function ScreenRecorderBarWindow() {
       const supported = getSupportedScreenRecordFormats();
       const mimeType = supported[info.format];
       if (!mimeType || typeof MediaRecorder === "undefined") {
-        setStatus(`${info.format.toUpperCase()} codec unavailable`);
-        window.setTimeout(() => {
-          if (active) void handleCancel();
-        }, 1800);
-        return;
+        throw new Error(`${info.format.toUpperCase()} codec unavailable`);
       }
 
       const canvas = document.createElement("canvas");
@@ -204,11 +212,7 @@ export function ScreenRecorderBarWindow() {
       canvas.height = info.height;
       const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
       if (!ctx) {
-        setStatus("Canvas unavailable");
-        window.setTimeout(() => {
-          if (active) void handleCancel();
-        }, 1800);
-        return;
+        throw new Error("Canvas unavailable");
       }
 
       const stream = canvas.captureStream(info.fps);
@@ -234,14 +238,14 @@ export function ScreenRecorderBarWindow() {
             })
             .catch((err) => {
               chunkErrorRef.current = String(err);
-              if (active) setStatus("Write failed");
+              if (active && !stoppingRef.current) void failRecording(err);
             });
         }
       };
 
       mr.onerror = () => {
         chunkErrorRef.current = "Media encoder error";
-        if (active) setStatus("Encoder error");
+        if (active && !stoppingRef.current) void failRecording("Media encoder error");
       };
 
       mr.onstop = () => {
@@ -268,7 +272,6 @@ export function ScreenRecorderBarWindow() {
             }
             ctx.putImageData(new ImageData(parsed.rgba, parsed.width, parsed.height), 0, 0);
             framesRef.current += 1;
-            setFrameCount(framesRef.current);
           })
           .catch(() => undefined)
           .finally(() => {
@@ -287,7 +290,9 @@ export function ScreenRecorderBarWindow() {
       unlistenState = fn;
     });
 
-    void init();
+    void init().catch((err) => {
+      if (active && !stoppingRef.current) void failRecording(err);
+    });
 
     return () => {
       active = false;
@@ -296,7 +301,7 @@ export function ScreenRecorderBarWindow() {
       stopStreamTracks();
       unlistenState?.();
     };
-  }, [handleStop, stopStreamTracks]);
+  }, [failRecording, handleStop, stopStreamTracks]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

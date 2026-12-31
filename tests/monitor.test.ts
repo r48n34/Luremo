@@ -261,6 +261,10 @@ test("filterListeningPorts filters dev/database vs all and searches port, name, 
   ];
 
   expect(buildLocalhostUrl(5173)).toBe("http://localhost:5173");
+  expect(buildLocalhostUrl(5173, "192.168.1.10")).toBe("http://192.168.1.10:5173");
+  expect(buildLocalhostUrl(5173, "0.0.0.0")).toBe("http://127.0.0.1:5173");
+  expect(buildLocalhostUrl(5173, "::")).toBe("http://[::1]:5173");
+  expect(buildLocalhostUrl(5173, "::1")).toBe("http://[::1]:5173");
   expect(filterListeningPorts(ports, "dev", "").map((p) => p.port)).toEqual([5173, 5432]);
   expect(filterListeningPorts(ports, "all", "").map((p) => p.port)).toEqual([5173, 5432, 135]);
   expect(filterListeningPorts(ports, "all", "vite").map((p) => p.port)).toEqual([5173]);

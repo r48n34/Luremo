@@ -1650,6 +1650,19 @@ test("reorderRootGroupsList and moveRootGroupInList reorder directory groups imm
   expect(moveRootGroupInList(groups, "g2", 1).map((g) => g.id)).toEqual(["g1", "g3", "g2"]);
 });
 
+test("deleting a parent keeps promoted groups distinct and preserves their directories", () => {
+  const groups = [
+    { id: "parent", name: "Parent" },
+    { id: "nested", name: "Child", parentId: "parent" },
+    { id: "existing", name: "child" },
+    { id: "other", name: "Child (2)" },
+  ];
+  const result = removeRootGroupById(groups, { "/sample": "nested" }, "parent");
+  expect(result.groups[0]).toEqual({ id: "nested", name: "Child (3)" });
+  expect(result.groupMap["/sample"]).toBe("nested");
+  expect(result.groups.slice(1)).toEqual(groups.slice(2));
+});
+
 test("directory subgroups support nesting, sibling uniqueness, cycle stripping, moves, and promotion", () => {
   // Sibling-scoped creation allows same subgroup name under different parents
   let state = createRootGroup([], "Client A", "a").groups;
@@ -1689,6 +1702,8 @@ test("directory subgroups support nesting, sibling uniqueness, cycle stripping, 
   // Moving a group into itself or its own descendant is rejected (no cycles)
   expect(moveRootGroupToParent(state, "a", "a")).toBe(state);
   expect(moveRootGroupToParent(state, "a", "a-fe-web")).toBe(state);
+  expect(moveRootGroupToParent(state, "a-fe", "b")).toBe(state);
+  expect(moveRootGroupToParent(state, "a-fe", "b", "b-fe", "before")).toBe(state);
 
   // Move subgroup "a-be" into "b" and promote "b-fe" to top level
   const movedIntoB = moveRootGroupToParent(state, "a-be", "b");

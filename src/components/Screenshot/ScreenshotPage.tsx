@@ -413,21 +413,21 @@ export function ScreenshotPage({
 
   const handleDeleteRecording = useCallback(
     async (item: ScreenRecordingItem, deleteFile: boolean) => {
-      const prevList = recordings;
-      setRecordings((prev) => prev.filter((r) => r.id !== item.id));
-      if (recPreview?.item.id === item.id) {
+      if (recPreview?.item.id === item.id || recPreviewLoadingId === item.id) {
         ++recPreviewSeqRef.current;
         setRecPreview(null);
+        setRecPreviewLoading(false);
+        setRecPreviewLoadingId(null);
       }
       try {
         await api.deleteScreenRecording(item.id, deleteFile);
+        setRecordings((prev) => prev.filter((r) => r.id !== item.id));
         onNotify("info", deleteFile ? "Recording deleted." : "Removed from history.");
       } catch (err) {
-        setRecordings(prevList);
         onNotify("error", String(err));
       }
     },
-    [onNotify, recPreview, recordings],
+    [onNotify, recPreview, recPreviewLoadingId],
   );
 
   const refreshHistory = useCallback(async () => {

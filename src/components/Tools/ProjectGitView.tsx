@@ -76,6 +76,8 @@ interface ProjectGitViewProps {
 }
 
 const RECENT_REPOS_KEY = "rbox.gitRecentRepos";
+// Keep unfinished messages in this window when switching repositories.
+const commitDrafts = new Map<string, { summary: string; description: string }>();
 
 function readRecentRepos(): string[] {
   try {
@@ -160,7 +162,7 @@ export function ProjectGitView({
   const [stagedCollapsed, setStagedCollapsed] = useState(false);
   const [unstagedCollapsed, setUnstagedCollapsed] = useState(false);
   const [commitFilesOpen, setCommitFilesOpen] = useState(true);
-  const [descOpen, setDescOpen] = useState(false);
+  const [descOpen, setDescOpen] = useState(() => Boolean(commitDrafts.get(root)?.description));
 
   const [fileFilter, setFileFilter] = useState("");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -175,9 +177,14 @@ export function ProjectGitView({
   const [diffError, setDiffError] = useState("");
   const [ignoreWs, setIgnoreWs] = useState(false);
 
-  const [summary, setSummary] = useState("");
-  const [description, setDescription] = useState("");
+  const [summary, setSummary] = useState(() => commitDrafts.get(root)?.summary ?? "");
+  const [description, setDescription] = useState(() => commitDrafts.get(root)?.description ?? "");
   const [amend, setAmend] = useState(false);
+
+  useEffect(() => {
+    if (summary || description) commitDrafts.set(root, { summary, description });
+    else commitDrafts.delete(root);
+  }, [root, summary, description]);
 
   const [repoQuery, setRepoQuery] = useState("");
   const [repoAddOpen, setRepoAddOpen] = useState(false);
@@ -317,6 +324,7 @@ export function ProjectGitView({
     const onFocus = () => {
       if (!busyAction && Date.now() - lastRefreshAtRef.current >= 1500) {
         void loadRepoData(true);
+        setDiffNonce((n) => n + 1);
       }
     };
     window.addEventListener("focus", onFocus);
@@ -339,6 +347,8 @@ export function ProjectGitView({
   useEffect(() => {
     if (sideTab !== "changes" || !overview?.isGitRepo || !selectedFile) {
       if (sideTab === "changes") {
+        ++diffSeqRef.current;
+        setDiffLoading(false);
         setDiff(null);
         setImageDiff(null);
         setDiffError("");
@@ -427,6 +437,9 @@ export function ProjectGitView({
   useEffect(() => {
     if (sideTab !== "history" || !selectedCommitSha || !selectedCommitFile) {
       if (sideTab === "history") {
+        ++diffSeqRef.current;
+        setDiffLoading(false);
+        setDiffError("");
         setDiff(null);
         setImageDiff(null);
       }
@@ -475,9 +488,9 @@ export function ProjectGitView({
     () => files.filter((f) => f.staged === "all" || f.staged === "partial").length,
     [files],
   );
-  const unstagedCount = files.length - stagedCount;
-  const allStaged = files.length > 0 && files.every((f) => f.staged === "all");
-  const someStaged = files.some((f) => f.staged === "all" || f.staged === "partial");
+  const unstagedCount = useMemo(() => files.filter((f) => f.staged !== "all").length, [files]);
+  const allStaged = files.length > 0 && unstagedCount === 0;
+  const someStaged = stagedCount > 0;
 
   useEffect(() => {
     if (masterCheckRef.current) {
@@ -628,6 +641,7 @@ export function ProjectGitView({
     if (!summary.trim() || (!amend && stagedCount === 0)) return;
     void runAction("commit", async () => {
       await api.gitCommit(root, summary.trim(), description, amend);
+      commitDrafts.delete(root);
       setSummary("");
       setDescription("");
       setDescOpen(false);

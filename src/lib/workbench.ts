@@ -927,14 +927,24 @@ export function removeRootGroupById(
   if (!hasGroup && !removedFromMap) {
     return { groups: groups as RootGroup[], groupMap: groupMap as Record<string, string> };
   }
+  const siblingNames = new Set(
+    groups
+      .filter((g) => g.id !== id && g.parentId === promotedParentId)
+      .map((g) => g.name.trim().toLowerCase()),
+  );
   const nextGroups = hasGroup
     ? groups
         .filter((g) => g.id !== id)
         .map((g) => {
           if (g.parentId !== id) return g;
-          if (promotedParentId) return { ...g, parentId: promotedParentId };
+          let name = g.name;
+          for (let n = 2; siblingNames.has(name.trim().toLowerCase()); n++) {
+            name = `${g.name} (${n})`;
+          }
+          siblingNames.add(name.toLowerCase());
+          if (promotedParentId) return { ...g, name, parentId: promotedParentId };
           const { parentId: _, ...rest } = g;
-          return rest;
+          return { ...rest, name };
         })
     : (groups as RootGroup[]);
   return {
@@ -1241,6 +1251,12 @@ export function moveRootGroupToParent(
   }
 
   const moving = groups[fromIdx];
+  if (
+    (moving.parentId ?? null) !== validParentId &&
+    hasRootGroupName(groups, moving.name, fromId, validParentId)
+  ) {
+    return groups as RootGroup[];
+  }
   const updated: RootGroup = validParentId
     ? { ...moving, parentId: validParentId }
     : (() => {

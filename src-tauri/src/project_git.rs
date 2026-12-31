@@ -214,6 +214,7 @@ struct GitOutput {
 fn configure_git_cmd(cwd: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .env("LC_ALL", "C")
         .args(["-c", "core.quotepath=false", "-c", "color.ui=never"])
         .args(args)
@@ -301,7 +302,8 @@ fn validate_repo_root(root: &str) -> Result<PathBuf, String> {
 }
 
 fn validate_rel_git_path(raw: &str) -> Result<String, String> {
-    let normalized = raw.trim().replace('\\', "/");
+    // Git reports exact names. Trimming can redirect an action to a different file.
+    let normalized = raw.replace(std::path::MAIN_SEPARATOR, "/");
     if normalized.is_empty() || normalized.contains('\0') {
         return Err("Invalid repository file path.".to_string());
     }
@@ -2457,6 +2459,20 @@ origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
         assert!(branches[1].is_remote);
         assert!(!branches[2].is_current);
         assert!(!branches[2].is_remote);
+    }
+
+    #[test]
+    fn stages_only_the_selected_literal_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_ok(root, &["init"]).unwrap();
+        for name in [" report.txt", "report.txt"] {
+            std::fs::write(root.join(name), "content").unwrap();
+        }
+        let path = validate_rel_git_path(" report.txt").unwrap();
+        git_ok(root, &["add", "--", &path]).unwrap();
+        let staged = run_git(root, &["ls-files", "-z"], None).unwrap();
+        assert_eq!(staged.stdout, b" report.txt\0");
     }
 
     #[test]

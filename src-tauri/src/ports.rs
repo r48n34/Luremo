@@ -304,9 +304,10 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
     use std::ffi::c_void;
     use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6TABLE_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
-        MIB_UDP6TABLE_OWNER_PID, MIB_UDPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
-        UDP_TABLE_OWNER_PID,
+        GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+        MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID, MIB_UDP6ROW_OWNER_PID,
+        MIB_UDP6TABLE_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID,
+        TCP_TABLE_OWNER_PID_LISTENER, UDP_TABLE_OWNER_PID,
     };
     use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6};
 
@@ -338,6 +339,18 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
         Err(ERROR_INSUFFICIENT_BUFFER.0)
     }
 
+    // A table with zero entries may contain only the count. Never form a reference
+    // to a full table (including its first row) from an unaligned byte buffer.
+    // Safety: T must be the corresponding integer-only Windows socket row type.
+    unsafe fn table_rows<T: Copy>(buf: &[u8], header: usize) -> impl Iterator<Item = T> + '_ {
+        let count = u32::from_ne_bytes(buf[..4].try_into().unwrap()) as usize;
+        buf.get(header..)
+            .unwrap_or_default()
+            .chunks_exact(std::mem::size_of::<T>())
+            .take(count)
+            .map(|row| unsafe { row.as_ptr().cast::<T>().read_unaligned() })
+    }
+
     let mut out = Vec::new();
     let mut warnings = Vec::new();
 
@@ -353,13 +366,8 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
         )
     }) {
         Ok(buf) if buf.len() >= std::mem::size_of::<u32>() => unsafe {
-            let table = &*(buf.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>());
-            let count = table.dwNumEntries as usize;
             let header = std::mem::offset_of!(MIB_TCPTABLE_OWNER_PID, table);
-            let row_size = std::mem::size_of_val(&table.table[0]);
-            let max_rows = buf.len().saturating_sub(header) / row_size;
-            let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_rows));
-            for row in rows {
+            for row in table_rows::<MIB_TCPROW_OWNER_PID>(&buf, header) {
                 let port = decode_win_port(row.dwLocalPort);
                 if port == 0 {
                     continue;
@@ -389,13 +397,8 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
         )
     }) {
         Ok(buf) if buf.len() >= std::mem::size_of::<u32>() => unsafe {
-            let table = &*(buf.as_ptr().cast::<MIB_TCP6TABLE_OWNER_PID>());
-            let count = table.dwNumEntries as usize;
             let header = std::mem::offset_of!(MIB_TCP6TABLE_OWNER_PID, table);
-            let row_size = std::mem::size_of_val(&table.table[0]);
-            let max_rows = buf.len().saturating_sub(header) / row_size;
-            let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_rows));
-            for row in rows {
+            for row in table_rows::<MIB_TCP6ROW_OWNER_PID>(&buf, header) {
                 let port = decode_win_port(row.dwLocalPort);
                 if port == 0 {
                     continue;
@@ -419,13 +422,8 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
             GetExtendedUdpTable(ptr, len, false, AF_INET.0 as u32, UDP_TABLE_OWNER_PID, 0)
         }) {
             Ok(buf) if buf.len() >= std::mem::size_of::<u32>() => unsafe {
-                let table = &*(buf.as_ptr().cast::<MIB_UDPTABLE_OWNER_PID>());
-                let count = table.dwNumEntries as usize;
                 let header = std::mem::offset_of!(MIB_UDPTABLE_OWNER_PID, table);
-                let row_size = std::mem::size_of_val(&table.table[0]);
-                let max_rows = buf.len().saturating_sub(header) / row_size;
-                let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_rows));
-                for row in rows {
+                for row in table_rows::<MIB_UDPROW_OWNER_PID>(&buf, header) {
                     let port = decode_win_port(row.dwLocalPort);
                     if port == 0 {
                         continue;
@@ -448,13 +446,8 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
             GetExtendedUdpTable(ptr, len, false, AF_INET6.0 as u32, UDP_TABLE_OWNER_PID, 0)
         }) {
             Ok(buf) if buf.len() >= std::mem::size_of::<u32>() => unsafe {
-                let table = &*(buf.as_ptr().cast::<MIB_UDP6TABLE_OWNER_PID>());
-                let count = table.dwNumEntries as usize;
                 let header = std::mem::offset_of!(MIB_UDP6TABLE_OWNER_PID, table);
-                let row_size = std::mem::size_of_val(&table.table[0]);
-                let max_rows = buf.len().saturating_sub(header) / row_size;
-                let rows = std::slice::from_raw_parts(table.table.as_ptr(), count.min(max_rows));
-                for row in rows {
+                for row in table_rows::<MIB_UDP6ROW_OWNER_PID>(&buf, header) {
                     let port = decode_win_port(row.dwLocalPort);
                     if port == 0 {
                         continue;
@@ -481,25 +474,30 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
     (out, note)
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn parse_lsof_endpoint(raw: &str, ipv6: bool) -> Option<(String, u16, &'static str)> {
+    let host_port = raw.split("->").next()?.trim();
+    let (addr, port_str) = if let Some(stripped) = host_port.strip_prefix('[') {
+        let (ipv6, rest) = stripped.split_once(']')?;
+        let port_part = rest.strip_prefix(':')?;
+        (ipv6.to_string(), port_part)
+    } else {
+        let (host, port_part) = host_port.rsplit_once(':')?;
+        let addr = match host {
+            "*" if ipv6 => "::",
+            "*" => "0.0.0.0",
+            _ => host,
+        };
+        (addr.to_string(), port_part)
+    };
+    let port = port_str.parse::<u16>().ok()?;
+    let ip_version = if addr.contains(':') { "v6" } else { "v4" };
+    Some((addr, port, ip_version))
+}
+
 #[cfg(target_os = "macos")]
 fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
     use std::process::Command;
-
-    fn parse_lsof_endpoint(raw: &str) -> Option<(String, u16, &'static str)> {
-        let host_port = raw.split("->").next()?.trim();
-        let (addr, port_str) = if let Some(stripped) = host_port.strip_prefix('[') {
-            let (ipv6, rest) = stripped.split_once(']')?;
-            let port_part = rest.strip_prefix(':')?;
-            (ipv6.to_string(), port_part)
-        } else {
-            let (host, port_part) = host_port.rsplit_once(':')?;
-            let addr = if host == "*" { "0.0.0.0" } else { host };
-            (addr.to_string(), port_part)
-        };
-        let port = port_str.parse::<u16>().ok()?;
-        let ip_version = if addr.contains(':') { "v6" } else { "v4" };
-        Some((addr, port, ip_version))
-    }
 
     fn run_lsof(args: &[&str], protocol: PortProtocol) -> Vec<RawSocket> {
         let Ok(out) = Command::new("lsof").args(args).output() else {
@@ -507,13 +505,18 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
         };
         let text = String::from_utf8_lossy(&out.stdout);
         let mut current_pid: Option<u32> = None;
+        let mut ipv6 = false;
         let mut sockets = Vec::new();
         for line in text.lines() {
             if let Some(pid_str) = line.strip_prefix('p') {
                 current_pid = pid_str.trim().parse::<u32>().ok();
+            } else if line.starts_with('f') {
+                ipv6 = false;
+            } else if let Some(kind) = line.strip_prefix('t') {
+                ipv6 = kind == "IPv6";
             } else if let Some(name) = line.strip_prefix('n') {
                 if let (Some(pid), Some((address, port, ip_version))) =
-                    (current_pid, parse_lsof_endpoint(name))
+                    (current_pid, parse_lsof_endpoint(name, ipv6))
                 {
                     sockets.push(RawSocket {
                         protocol,
@@ -529,14 +532,11 @@ fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
     }
 
     let mut out = run_lsof(
-        &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcnTu"],
+        &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pftn"],
         PortProtocol::Tcp,
     );
     if include_udp {
-        out.extend(run_lsof(
-            &["-nP", "-iUDP", "-F", "pcnTu"],
-            PortProtocol::Udp,
-        ));
+        out.extend(run_lsof(&["-nP", "-iUDP", "-F", "pftn"], PortProtocol::Udp));
     }
     (out, None)
 }
@@ -911,6 +911,33 @@ pub fn reveal_process_executable(window: tauri::WebviewWindow, path: String) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lsof_wildcard_preserves_socket_family() {
+        assert_eq!(
+            parse_lsof_endpoint("*:8080", true),
+            Some(("::".into(), 8080, "v6"))
+        );
+        assert_eq!(
+            parse_lsof_endpoint("*:8080", false),
+            Some(("0.0.0.0".into(), 8080, "v4"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn tcp_listener_appears_and_disappears_on_refresh() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let present = || {
+            collect_raw_sockets(false).0.iter().any(|row| {
+                row.pid == std::process::id() && row.port == port && row.address == "127.0.0.1"
+            })
+        };
+        assert!(present());
+        drop(listener);
+        assert!(!present());
+    }
 
     #[test]
     fn decodes_windows_port_and_ip_byte_order() {

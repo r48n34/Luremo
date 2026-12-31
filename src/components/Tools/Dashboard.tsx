@@ -28,6 +28,7 @@ import {
 } from "lucide-react";
 import {
   buildLocalhostUrl,
+  formatPortEndpoint,
   buildPerformanceChecks,
   defaultMonitorViewPrefs,
   entryBarPercent,
@@ -127,7 +128,6 @@ interface MonitorMenuState {
 
 interface PortMenuState {
   key: string;
-  entry: ListeningPortEntry;
   x: number;
   y: number;
   alignRight: boolean;
@@ -820,7 +820,7 @@ function PortActionMenu({
           type="button"
           role="menuitem"
           className="monitor-menu-item"
-          onClick={() => act(() => onOpenApiUrl(buildLocalhostUrl(entry.port)))}
+          onClick={() => act(() => onOpenApiUrl(buildLocalhostUrl(entry.port, entry.address)))}
         >
           <span className="monitor-menu-check">
             <Send size={12} aria-hidden="true" />
@@ -837,7 +837,7 @@ function PortActionMenu({
         <span className="monitor-menu-check">
           <Copy size={12} aria-hidden="true" />
         </span>
-        <span>Copy localhost URL</span>
+        <span>{entry.protocol === "tcp" ? "Copy URL" : "Copy endpoint"}</span>
       </button>
       <div className="monitor-menu-sep" role="separator" />
       <button
@@ -1128,7 +1128,8 @@ export function PortsTable({
                   const isSelected = selectedKey === key;
                   const isMenuOpen = activeMenuKey === key;
                   const isKilling = killingKey === key;
-                  const scopeLabel = entry.isLoopback ? "localhost" : "*";
+                  const wildcard = entry.address === "0.0.0.0" || entry.address === "::";
+                  const scopeLabel = entry.isLoopback ? "localhost" : wildcard ? "*" : "interface";
                   const ipBadge = entry.ipVersions.join("+");
                   return (
                     <tr
@@ -1143,7 +1144,7 @@ export function PortsTable({
                           <span className="monitor-port-meta">
                             <span>{entry.protocol.toUpperCase()}</span>
                             <span>{ipBadge}</span>
-                            <span>{scopeLabel}</span>
+                            <span title={entry.address}>{scopeLabel}</span>
                           </span>
                         </div>
                       </td>
@@ -1252,9 +1253,14 @@ export function Monitor({
   const activePortMenuEntry = useMemo(() => {
     if (!portMenu) return null;
     return (
-      portsSnapshot?.entries.find((e) => portRowKey(e) === portMenu.key) ?? portMenu.entry
+      portsSnapshot?.entries.find((e) => portRowKey(e) === portMenu.key) ?? null
     );
   }, [portMenu, portsSnapshot]);
+
+  useEffect(() => {
+    if (portMenu && !activePortMenuEntry) setPortMenu(null);
+    if (inspectedPortKey && !inspectedPort) setInspectedPortKey(null);
+  }, [portMenu, activePortMenuEntry, inspectedPortKey, inspectedPort]);
 
   const refreshPorts = useCallback(
     async (includeUdp = portsIncludeUdp, silent = false) => {
@@ -1316,6 +1322,7 @@ export function Monitor({
       // Invalidate any in-flight pre-kill poll so it cannot overwrite the optimistic removal.
       ++portsSeqRef.current;
       portsInFlightRef.current = false;
+      setPortsLoading(false);
       setKillingKey(key);
       if (inspectedPort?.pid === entry.pid) {
         setInspectedPortKey(null);
@@ -1352,7 +1359,9 @@ export function Monitor({
 
   const handleCopyPortUrl = useCallback(
     (entry: ListeningPortEntry) => {
-      const url = buildLocalhostUrl(entry.port);
+      const url = entry.protocol === "tcp"
+        ? buildLocalhostUrl(entry.port, entry.address)
+        : formatPortEndpoint(entry.address, entry.port);
       void navigator.clipboard
         ?.writeText(url)
         .then(() => onNotify?.("success", `Copied ${url}`))
@@ -1363,7 +1372,7 @@ export function Monitor({
 
   const handleOpenPortBrowser = useCallback(
     (entry: ListeningPortEntry) => {
-      const url = buildLocalhostUrl(entry.port);
+      const url = buildLocalhostUrl(entry.port, entry.address);
       void api.openExternalUrl(url).catch((err) => onNotify?.("error", String(err)));
     },
     [onNotify],
@@ -1438,7 +1447,6 @@ export function Monitor({
     setMenu(null);
     setPortMenu({
       key: portRowKey(entry),
-      entry,
       x: e.clientX,
       y: e.clientY,
       alignRight: false,
@@ -1456,7 +1464,6 @@ export function Monitor({
     const rect = anchorEl.getBoundingClientRect();
     setPortMenu({
       key,
-      entry,
       x: rect.right,
       y: rect.bottom + 4,
       alignRight: true,
@@ -1777,7 +1784,7 @@ export function Monitor({
                 </strong>
                 <span className="monitor-inspector-raw">
                   {inspectedPort.protocol.toUpperCase()} {inspectedPort.ipVersions.join("+")} ·{" "}
-                  {inspectedPort.address}:{inspectedPort.port}
+                  {formatPortEndpoint(inspectedPort.address, inspectedPort.port)}
                 </span>
                 <button
                   type="button"
@@ -1848,7 +1855,7 @@ export function Monitor({
                   <button
                     type="button"
                     className="aui-btn aui-btn-sm"
-                    onClick={() => onOpenApiUrl(buildLocalhostUrl(inspectedPort.port))}
+                    onClick={() => onOpenApiUrl(buildLocalhostUrl(inspectedPort.port, inspectedPort.address))}
                   >
                     <Send size={12} aria-hidden="true" /> Test in API Client
                   </button>

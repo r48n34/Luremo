@@ -1479,6 +1479,15 @@ export function TerminalSidebar({
         }
       }
 
+      if (nextTarget) {
+        const parent = nextTarget.kind === "promote" ? null : nextTarget.parentId;
+        if (
+          parent !== pending.parentId &&
+          hasRootGroupName(rootGroupsRef.current, pending.name, pending.id, parent)
+        ) {
+          nextTarget = null;
+        }
+      }
       const prev = groupDropTargetRef.current;
       const changed =
         prev?.kind !== nextTarget?.kind ||
@@ -1746,7 +1755,9 @@ export function TerminalSidebar({
                 type="button"
                 className="term-group-toggle"
                 aria-expanded={isExpanded}
+                aria-disabled={isFiltering}
                 onClick={() => {
+                  if (isFiltering) return;
                   if (suppressClickRef.current) {
                     suppressClickRef.current = false;
                     return;
@@ -1754,7 +1765,7 @@ export function TerminalSidebar({
                   toggleRootGroup(group.id);
                 }}
                 onKeyDown={(e) => {
-                  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                  if (!isFiltering && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
                     e.preventDefault();
                     moveRootGroup(group.id, e.key === "ArrowUp" ? -1 : 1);
                   }
@@ -3193,7 +3204,7 @@ export function TerminalSidebar({
                   pendingRemoval.subgroupCount > 0
                     ? `Its ${pendingRemoval.subgroupCount} ${
                         pendingRemoval.subgroupCount === 1 ? "subgroup" : "subgroups"
-                      } will move up one level.`
+                      } will move up one level. Duplicate names will get a number.`
                     : "",
                   "Nothing on disk is removed.",
                 ]

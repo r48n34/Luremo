@@ -269,8 +269,13 @@ export function entryPrimaryTooltip(entry: ProcessEntry): string {
   return lines.join("\n");
 }
 
-export function buildLocalhostUrl(port: number): string {
-  return `http://localhost:${port}`;
+export function formatPortEndpoint(address: string, port: number): string {
+  return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`;
+}
+
+export function buildLocalhostUrl(port: number, address = "localhost"): string {
+  const host = address === "::" ? "::1" : address === "0.0.0.0" ? "127.0.0.1" : address;
+  return `http://${formatPortEndpoint(host, port)}`;
 }
 
 export function portRowKey(entry: Pick<ListeningPortEntry, "protocol" | "port" | "pid">): string {

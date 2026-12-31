@@ -184,6 +184,7 @@ export function ProjectGitWindow({ initialRoot, initialRoots }: ProjectGitWindow
     <div className="git-window-shell">
       <div className="git-window-body">
         <ProjectGitView
+          key={root}
           root={root}
           roots={roots}
           standalone
