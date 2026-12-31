@@ -77,7 +77,7 @@ select:focus-visible {
   border: 1px solid var(--aui-border-strong);
 }
 
-html[data-window-maximized="true"] :is(.app-shell, .ce-shell, .detached-shell, .scratchpad-shell) {
+html[data-window-maximized="true"] :is(.app-shell, .ce-shell, .detached-shell, .scratchpad-shell, .git-window-shell) {
   border: none;
 }
 
@@ -5701,7 +5701,7 @@ body.is-note-dragging * {
 html[data-glass],
 html[data-glass] body,
 html[data-glass] #root,
-html[data-glass] :is(.detached-shell, .ce-shell, .ce-pane, .ce-code-scroll, .ce-breadcrumb),
+html[data-glass] :is(.detached-shell, .ce-shell, .ce-pane, .ce-code-scroll, .ce-breadcrumb, .git-window-shell, .git-view, .git-diff-stage),
 html[data-glass] .ce-edit-host :is(.cm-editor, .cm-gutters) {
   background: transparent;
 }

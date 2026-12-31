@@ -67,7 +67,6 @@ interface TerminalSidebarProps {
   onOpenExplorer: (path: string) => void;
   onOpenExternalTerminal: (path: string) => void;
   onOpenCodeEditor: (path: string) => void;
-  activeGitRoot?: string | null;
   onOpenGit?: (path: string) => void;
   onOpenIde: (path: string, ide: IdeEntry) => void;
   onOpenIdeSettings: () => void;
@@ -186,7 +185,6 @@ export function TerminalSidebar({
   onOpenExplorer,
   onOpenExternalTerminal,
   onOpenCodeEditor,
-  activeGitRoot,
   onOpenGit,
   onOpenIde,
   onOpenIdeSettings,
@@ -2281,7 +2279,7 @@ export function TerminalSidebar({
           {onOpenGit && (
             <button
               type="button"
-              className={`term-menu-item ${activeGitRoot === contextMenu.root ? "is-active" : ""}`}
+              className="term-menu-item"
               role="menuitem"
               onMouseEnter={scheduleSubmenuClose}
               onClick={() => {
@@ -2756,6 +2754,34 @@ export function TerminalSidebar({
               <small>Organize directories into a group</small>
             </span>
           </button>
+          {onOpenGit && (() => {
+            const target = work.selectedRoot || work.roots[0];
+            return (
+              <>
+                <div className="term-menu-divider" role="separator" />
+                <button
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  disabled={!target}
+                  onClick={() => {
+                    setHeaderMenu(null);
+                    if (target) onOpenGit(target);
+                  }}
+                >
+                  <GitBranch size={14} aria-hidden="true" />
+                  <span className="term-menu-item-body">
+                    <strong>Open Git view</strong>
+                    <small>
+                      {target
+                        ? `Open ${pathBaseName(target) || target} in Git window`
+                        : "Add a directory first"}
+                    </small>
+                  </span>
+                </button>
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -2969,7 +2995,7 @@ export function TerminalSidebar({
           {onOpenGit && (
             <button
               type="button"
-              className={`term-menu-item ${activeGitRoot === actionsRoot ? "is-active" : ""}`}
+              className="term-menu-item"
               role="menuitem"
               onClick={() => {
                 const target = actionsRoot;

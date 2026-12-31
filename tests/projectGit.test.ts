@@ -2,11 +2,15 @@ import { expect, test } from "bun:test";
 import {
   buildHunkPatch,
   buildSplitRows,
+  computeDiffStatPips,
   formatRelativeCommitTime,
+  groupRepositories,
+  partitionChangedFiles,
+  recordRecentRepo,
   resolveRemoteAction,
   splitRelPath,
 } from "../src/lib/projectGit";
-import type { GitDiffHunk, GitRepoOverview } from "../src/types";
+import type { GitChangedFile, GitDiffHunk, GitRepoOverview, GitRepoSummary } from "../src/types";
 
 const sampleHunk: GitDiffHunk = {
   header: "@@ -10,4 +10,5 @@",
@@ -105,4 +109,68 @@ test("splitRelPath and formatRelativeCommitTime format cleanly", () => {
   expect(formatRelativeCommitTime(1000, 1300)).toBe("5m ago");
   expect(formatRelativeCommitTime(1000, 8200)).toBe("2h ago");
   expect(formatRelativeCommitTime(1000, 1000 + 3 * 86400)).toBe("3d ago");
+});
+
+test("groupRepositories builds Recent, alphabetical owner groups, Local last, and filters cleanly", () => {
+  const repos: GitRepoSummary[] = [
+    { path: "D:/r/Luremo", name: "Luremo", isGitRepo: true, owner: "r48n34", hasRemote: true, hasChanges: true },
+    { path: "D:/r/big", name: "big-null.github.io", isGitRepo: true, owner: "Big-null", hasRemote: true, hasChanges: false },
+    { path: "D:/r/local-app", name: "local-app", isGitRepo: true, owner: null, hasRemote: false, hasChanges: false },
+    { path: "D:/r/alpha", name: "alpha", isGitRepo: true, owner: "r48n34", hasRemote: true, hasChanges: false },
+  ];
+
+  const grouped = groupRepositories(repos, ["D:/r/local-app", "d:\\r\\luremo"], "");
+  expect(grouped.map((g) => g.label)).toEqual(["Recent", "Big-null", "r48n34", "Local"]);
+  expect(grouped[0].items.map((i) => i.name)).toEqual(["local-app", "Luremo"]);
+  expect(grouped[2].items.map((i) => i.name)).toEqual(["alpha", "Luremo"]);
+
+  const filtered = groupRepositories(repos, ["D:/r/Luremo"], "lure");
+  expect(filtered.map((g) => g.label)).toEqual(["r48n34"]);
+  expect(filtered[0].items.map((i) => i.name)).toEqual(["Luremo"]);
+
+  expect(recordRecentRepo(["D:/r/alpha", "D:/r/Luremo"], "d:\\r\\luremo\\", 3)).toEqual([
+    "d:\\r\\luremo\\",
+    "D:/r/alpha",
+  ]);
+});
+
+test("partitionChangedFiles splits staged/partial from unstaged preserving order", () => {
+  expect(partitionChangedFiles([])).toEqual({ staged: [], unstaged: [] });
+
+  const mk = (path: string, staged: GitChangedFile["staged"]): GitChangedFile => ({
+    path,
+    oldPath: null,
+    status: "modified",
+    staged,
+    indexCode: staged === "none" ? " " : "M",
+    worktreeCode: staged === "all" ? " " : "M",
+    isBinaryHint: false,
+  });
+
+  const files = [
+    mk("a.ts", "none"),
+    mk("b.ts", "all"),
+    mk("c.ts", "partial"),
+    mk("d.ts", "none"),
+    mk("e.ts", "all"),
+  ];
+
+  const { staged, unstaged } = partitionChangedFiles(files);
+  expect(staged.map((f) => f.path)).toEqual(["b.ts", "c.ts", "e.ts"]);
+  expect(unstaged.map((f) => f.path)).toEqual(["a.ts", "d.ts"]);
+});
+
+test("computeDiffStatPips computes balanced, skewed, and tiny stat pips", () => {
+  expect(computeDiffStatPips(0, 0)).toEqual({ addPips: 0, delPips: 0, neutralPips: 5 });
+  expect(computeDiffStatPips(10, 0)).toEqual({ addPips: 5, delPips: 0, neutralPips: 0 });
+  expect(computeDiffStatPips(0, 4)).toEqual({ addPips: 0, delPips: 4, neutralPips: 1 });
+  expect(computeDiffStatPips(1, 0)).toEqual({ addPips: 1, delPips: 0, neutralPips: 4 });
+  expect(computeDiffStatPips(1, 1)).toEqual({ addPips: 1, delPips: 1, neutralPips: 3 });
+  expect(computeDiffStatPips(10, 10)).toEqual({ addPips: 3, delPips: 2, neutralPips: 0 });
+  // Heavily skewed still guarantees at least 1 pip for the non-zero minority side.
+  expect(computeDiffStatPips(100, 1)).toEqual({ addPips: 4, delPips: 1, neutralPips: 0 });
+  expect(computeDiffStatPips(1, 100)).toEqual({ addPips: 1, delPips: 4, neutralPips: 0 });
+  // Single-pip budget picks the larger side.
+  expect(computeDiffStatPips(5, 2, 1)).toEqual({ addPips: 1, delPips: 0, neutralPips: 0 });
+  expect(computeDiffStatPips(1, 4, 1)).toEqual({ addPips: 0, delPips: 1, neutralPips: 0 });
 });

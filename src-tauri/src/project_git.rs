@@ -194,6 +194,17 @@ pub struct GitWorkspaceSnapshot {
     pub commits: Vec<GitCommitEntry>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRepoSummary {
+    pub path: String,
+    pub name: String,
+    pub is_git_repo: bool,
+    pub owner: Option<String>,
+    pub has_remote: bool,
+    pub has_changes: bool,
+}
+
 struct GitOutput {
     ok: bool,
     stdout: Vec<u8>,
@@ -1027,30 +1038,16 @@ fn parse_status_header_line(
     }
 }
 
-fn list_branches_inner(repo_root: &Path) -> Result<Vec<GitBranchEntry>, String> {
-    let out = run_git(
-        repo_root,
-        &[
-            "for-each-ref",
-            "--sort=-committerdate",
-            "--format=%(refname:short)%x1f%(HEAD)%x1f%(refname)%x1f%(upstream:short)%x1f%(committerdate:unix)",
-            "refs/heads",
-            "refs/remotes",
-        ],
-        None,
-    )?;
-    if !out.ok {
-        return Err(out.stderr);
-    }
+fn parse_for_each_ref_branches(raw: &str) -> Vec<GitBranchEntry> {
     let mut branches = Vec::new();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in raw.lines() {
         let cols: Vec<&str> = line.split('\x1f').collect();
         if cols.len() >= 5 {
             let name = cols[0].trim();
-            if name.ends_with("/HEAD") || name.is_empty() {
+            let refname = cols[2].trim();
+            if refname.ends_with("/HEAD") || name.ends_with("/HEAD") || name.is_empty() {
                 continue;
             }
-            let refname = cols[2].trim();
             let is_remote = refname.starts_with("refs/remotes/");
             branches.push(GitBranchEntry {
                 name: name.to_string(),
@@ -1068,7 +1065,27 @@ fn list_branches_inner(repo_root: &Path) -> Result<Vec<GitBranchEntry>, String> 
             });
         }
     }
-    Ok(branches)
+    branches
+}
+
+fn list_branches_inner(repo_root: &Path) -> Result<Vec<GitBranchEntry>, String> {
+    let out = run_git(
+        repo_root,
+        &[
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)%1f%(HEAD)%1f%(refname)%1f%(upstream:short)%1f%(committerdate:unix)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+        None,
+    )?;
+    if !out.ok {
+        return Err(out.stderr);
+    }
+    Ok(parse_for_each_ref_branches(&String::from_utf8_lossy(
+        &out.stdout,
+    )))
 }
 
 fn list_stashes_inner(repo_root: &Path) -> Vec<GitStashEntry> {
@@ -2076,6 +2093,185 @@ pub async fn git_stash_apply(
     .map_err(|_| "Git stash apply task failed.".to_string())?
 }
 
+fn resolve_git_dir(repo_root: &Path) -> PathBuf {
+    let git_dir = repo_root.join(".git");
+    if git_dir.is_file() {
+        fs::read_to_string(&git_dir)
+            .ok()
+            .and_then(|s| {
+                s.trim()
+                    .strip_prefix("gitdir:")
+                    .map(|p| p.trim().to_string())
+            })
+            .map(|p| {
+                let pb = PathBuf::from(&p);
+                if pb.is_absolute() {
+                    pb
+                } else {
+                    repo_root.join(pb)
+                }
+            })
+            .unwrap_or(git_dir)
+    } else {
+        git_dir
+    }
+}
+
+pub(crate) fn extract_git_remote_owner(url: &str) -> Option<String> {
+    let trimmed = url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let path_part = if let Some((_, after_scheme)) = trimmed.split_once("://") {
+        let (_, rest) = after_scheme.split_once('/')?;
+        rest
+    } else if let Some((left, right)) = trimmed.split_once(':') {
+        // SCP-style SSH URL: git@github.com:owner/repo.git (ignore Windows drive letters like C:\...)
+        if left.len() <= 1 || right.starts_with('\\') || !left.contains('@') && !left.contains('.')
+        {
+            return None;
+        }
+        right
+    } else {
+        return None;
+    };
+    let clean = path_part.trim_matches('/').trim_end_matches(".git");
+    let parts: Vec<&str> = clean.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    let owner = parts[parts.len() - 2].trim();
+    if owner.is_empty() {
+        None
+    } else {
+        Some(owner.to_string())
+    }
+}
+
+fn read_origin_url_from_git_dir(repo_root: &Path) -> Option<String> {
+    let config_path = resolve_git_dir(repo_root).join("config");
+    let text = fs::read_to_string(config_path).ok()?;
+    let mut section = String::new();
+    let mut origin_url: Option<String> = None;
+    let mut first_remote_url: Option<String> = None;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            section = rest.trim().to_string();
+            continue;
+        }
+        if section.starts_with("remote ") {
+            if let Some((key, val)) = line.split_once('=') {
+                if key.trim().eq_ignore_ascii_case("url") {
+                    let url = val.trim().to_string();
+                    if !url.is_empty() {
+                        if section.contains("\"origin\"") {
+                            origin_url = Some(url);
+                            break;
+                        }
+                        if first_remote_url.is_none() {
+                            first_remote_url = Some(url);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    origin_url.or(first_remote_url)
+}
+
+fn inspect_single_repo(raw_root: &str) -> GitRepoSummary {
+    let trimmed = raw_root.trim();
+    let fallback_name = Path::new(trimmed)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(trimmed)
+        .to_string();
+    let Ok((root_canon, _, _)) = resolve_contained_path(trimmed, "") else {
+        return GitRepoSummary {
+            path: trimmed.to_string(),
+            name: fallback_name,
+            is_git_repo: false,
+            owner: None,
+            has_remote: false,
+            has_changes: false,
+        };
+    };
+    let display_path = strip_windows_extended_prefix(&root_canon);
+    let name = Path::new(&display_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(&fallback_name)
+        .to_string();
+    if !has_git_repo(&root_canon) {
+        return GitRepoSummary {
+            path: display_path,
+            name,
+            is_git_repo: false,
+            owner: None,
+            has_remote: false,
+            has_changes: false,
+        };
+    }
+    let remote_url = read_origin_url_from_git_dir(&root_canon);
+    let has_remote = remote_url.is_some();
+    let owner = remote_url.as_deref().and_then(extract_git_remote_owner);
+    let has_changes = run_git(&root_canon, &["status", "--porcelain=v1"], None)
+        .map(|out| out.ok && !out.stdout.is_empty())
+        .unwrap_or(false);
+    GitRepoSummary {
+        path: display_path,
+        name,
+        is_git_repo: true,
+        owner,
+        has_remote,
+        has_changes,
+    }
+}
+
+#[tauri::command]
+pub async fn git_inspect_repos(
+    window: tauri::WebviewWindow,
+    roots: Vec<String>,
+) -> Result<Vec<GitRepoSummary>, String> {
+    crate::require_main_or_editor_window(&window)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut seen = std::collections::HashSet::new();
+        let mut unique = Vec::new();
+        for raw in roots {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = trimmed
+                .replace('\\', "/")
+                .trim_end_matches('/')
+                .to_lowercase();
+            if seen.insert(key) {
+                unique.push(trimmed.to_string());
+                if unique.len() >= 64 {
+                    break;
+                }
+            }
+        }
+        if unique.len() <= 4 {
+            return unique.iter().map(|r| inspect_single_repo(r)).collect();
+        }
+        std::thread::scope(|s| {
+            let handles: Vec<_> = unique
+                .iter()
+                .map(|r| s.spawn(move || inspect_single_repo(r)))
+                .collect();
+            handles.into_iter().filter_map(|h| h.join().ok()).collect()
+        })
+    })
+    .await
+    .map_err(|_| "Git inspect repos task failed.".to_string())
+}
+
 #[tauri::command]
 pub async fn git_stash_drop(
     window: tauri::WebviewWindow,
@@ -2174,5 +2370,63 @@ diff --git a/src/a.rs b/src/a.rs
         assert_eq!(stats.get("src/app.ts"), Some(&(Some(12), Some(4))));
         assert_eq!(stats.get("assets/logo.png"), Some(&(None, None)));
         assert_eq!(stats.get("src/new name.ts"), Some(&(Some(8), Some(2))));
+    }
+
+    #[test]
+    fn extracts_owner_from_https_and_ssh_git_remotes() {
+        assert_eq!(
+            extract_git_remote_owner("https://github.com/r48n34/Luremo.git"),
+            Some("r48n34".to_string())
+        );
+        assert_eq!(
+            extract_git_remote_owner("http://git.local/team/app"),
+            Some("team".to_string())
+        );
+        assert_eq!(
+            extract_git_remote_owner("git@github.com:Big-null/big-null.github.io.git"),
+            Some("Big-null".to_string())
+        );
+        assert_eq!(
+            extract_git_remote_owner("ssh://git@github.com/acme/widget.git"),
+            Some("acme".to_string())
+        );
+        assert_eq!(extract_git_remote_owner(r"C:\Users\dev\repo"), None);
+        assert_eq!(extract_git_remote_owner(""), None);
+    }
+
+    #[test]
+    fn parses_for_each_ref_branches_and_skips_symbolic_head() {
+        let raw = "\
+dev\x1f*\x1frefs/heads/dev\x1forigin/dev\x1f1798706950
+origin/dev\x1f \x1frefs/remotes/origin/dev\x1f\x1f1798706950
+main\x1f \x1frefs/heads/main\x1forigin/main\x1f1798622032
+origin\x1f \x1frefs/remotes/origin/HEAD\x1f\x1f1798622032
+origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
+";
+        let branches = parse_for_each_ref_branches(raw);
+        let names: Vec<&str> = branches.iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(names, vec!["dev", "origin/dev", "main", "origin/main"]);
+        assert!(branches[0].is_current);
+        assert!(!branches[0].is_remote);
+        assert_eq!(branches[0].upstream.as_deref(), Some("origin/dev"));
+        assert!(branches[1].is_remote);
+        assert!(!branches[2].is_current);
+        assert!(!branches[2].is_remote);
+    }
+
+    #[test]
+    fn lists_real_repo_branches_with_for_each_ref() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("workspace root");
+        let branches = list_branches_inner(repo_root).expect("list branches");
+        let local_names: Vec<&str> = branches
+            .iter()
+            .filter(|b| !b.is_remote)
+            .map(|b| b.name.as_str())
+            .collect();
+        assert!(local_names.contains(&"main"));
+        assert!(local_names.contains(&"dev"));
+        assert!(!branches.iter().any(|b| b.name == "origin" || b.name.ends_with("/HEAD")));
     }
 }

@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FolderOpen,
   Image as ImageIcon,
+  Loader2,
   Pin,
   QrCode,
   Sparkles,
@@ -318,7 +319,11 @@ export function ScreenshotToastWindow() {
                   disabled={beautifying}
                   onClick={handleCopyBeautified}
                 >
-                  <Sparkles size={13} />
+                  {beautifying ? (
+                    <Loader2 size={13} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles size={13} />
+                  )}
                 </button>
               </>
             )}

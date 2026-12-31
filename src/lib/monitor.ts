@@ -9,6 +9,13 @@ export type ConsumerSector = "memory" | "cpu" | "gpu";
 export type MonitorSector = "all" | ConsumerSector | "ports";
 export type MonitorGroupMode = "apps" | "processes";
 export type PerformanceLevel = "normal" | "elevated" | "high" | "unavailable";
+export type PortSortKey = "port" | "name" | "pid" | "memory" | "uptime";
+export type SortDirection = "asc" | "desc";
+
+export interface PortSortState {
+  key: PortSortKey;
+  direction: SortDirection;
+}
 
 export interface MonitorViewPrefs {
   showChecks: boolean;
@@ -264,6 +271,69 @@ export function entryPrimaryTooltip(entry: ProcessEntry): string {
 
 export function buildLocalhostUrl(port: number): string {
   return `http://localhost:${port}`;
+}
+
+export function portRowKey(entry: Pick<ListeningPortEntry, "protocol" | "port" | "pid">): string {
+  return `${entry.protocol}-${entry.port}-${entry.pid}`;
+}
+
+export function defaultPortSortDirection(key: PortSortKey): SortDirection {
+  return key === "memory" || key === "uptime" ? "desc" : "asc";
+}
+
+export function nextPortSort(
+  current: PortSortState | null,
+  key: PortSortKey,
+): PortSortState | null {
+  const initial = defaultPortSortDirection(key);
+  if (!current || current.key !== key) {
+    return { key, direction: initial };
+  }
+  if (current.direction === initial) {
+    return { key, direction: initial === "asc" ? "desc" : "asc" };
+  }
+  return null;
+}
+
+function comparePositiveMetric(a: number, b: number, direction: SortDirection): number {
+  const aValid = Number.isFinite(a) && a > 0;
+  const bValid = Number.isFinite(b) && b > 0;
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return 1;
+  if (!bValid) return -1;
+  return direction === "asc" ? a - b : b - a;
+}
+
+export function sortListeningPorts(
+  entries: readonly ListeningPortEntry[],
+  sort: PortSortState | null,
+): ListeningPortEntry[] {
+  const list = [...entries];
+  if (!sort) return list;
+  const factor = sort.direction === "asc" ? 1 : -1;
+  return list.sort((a, b) => {
+    switch (sort.key) {
+      case "port":
+        return (
+          (a.port - b.port) * factor ||
+          a.protocol.localeCompare(b.protocol) * factor ||
+          a.pid - b.pid
+        );
+      case "name":
+        return (
+          a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) * factor ||
+          (a.cmdline ?? "").localeCompare(b.cmdline ?? "", undefined, { sensitivity: "base" }) *
+            factor ||
+          a.port - b.port
+        );
+      case "pid":
+        return (a.pid - b.pid) * factor || a.port - b.port;
+      case "memory":
+        return comparePositiveMetric(a.memory, b.memory, sort.direction) || a.port - b.port;
+      case "uptime":
+        return comparePositiveMetric(a.runTime, b.runTime, sort.direction) || a.port - b.port;
+    }
+  });
 }
 
 export function filterListeningPorts(

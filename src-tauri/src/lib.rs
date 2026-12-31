@@ -120,7 +120,7 @@ pub(crate) fn require_main_or_scratchpad_window(
 
 pub(crate) fn require_main_or_editor_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
-    if label == "main" || label.starts_with("editor-") {
+    if label == "main" || label.starts_with("editor-") || label.starts_with("git-") {
         Ok(())
     } else {
         Err("Command is not permitted from this window.".to_string())
@@ -153,6 +153,7 @@ fn require_any_known_window(window: &tauri::WebviewWindow) -> Result<(), String>
         || label.starts_with(screenshot::pin::PIN_WINDOW_PREFIX)
         || label.starts_with("note-")
         || label.starts_with("editor-")
+        || label.starts_with("git-")
     {
         Ok(())
     } else {
@@ -446,7 +447,11 @@ fn confirm_exit_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Resu
 #[tauri::command]
 fn set_window_zoom(window: tauri::WebviewWindow, scale_factor: f64) -> Result<(), String> {
     let label = window.label();
-    if label != "main" && !label.starts_with("note-") && !label.starts_with("editor-") {
+    if label != "main"
+        && !label.starts_with("note-")
+        && !label.starts_with("editor-")
+        && !label.starts_with("git-")
+    {
         return Err("Command is not permitted from this window.".to_string());
     }
     if !scale_factor.is_finite() {
@@ -540,6 +545,21 @@ fn editor_window_label(root: &str) -> String {
     hasher.update(normalized.as_bytes());
     let digest = hex::encode(hasher.finalize());
     format!("editor-{}", &digest[..12])
+}
+
+fn git_window_label(root: &str) -> String {
+    if root.is_empty() {
+        return "git-standalone".to_owned();
+    }
+    let normalized = root
+        .trim()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_lowercase();
+    let mut hasher = Sha256::new();
+    hasher.update(normalized.as_bytes());
+    let digest = hex::encode(hasher.finalize());
+    format!("git-{}", &digest[..12])
 }
 
 pub(crate) fn parse_open_editor_arg<I, S>(args: I) -> Option<String>
@@ -777,6 +797,125 @@ async fn open_code_editor_window(
 ) -> Result<(), String> {
     require_main_or_editor_window(&window)?;
     open_or_focus_code_editor(&app, &root)
+}
+
+pub(crate) fn open_or_focus_git_window(
+    app: &tauri::AppHandle,
+    root: &str,
+    roots: Vec<String>,
+) -> Result<(), String> {
+    let (display_root, folder_name) = resolve_editor_root(root)?;
+    let mut roots_list: Vec<String> = Vec::new();
+    let mut push_unique = |candidate: &str| {
+        let trimmed = candidate.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let norm = trimmed
+            .replace('\\', "/")
+            .trim_end_matches('/')
+            .to_lowercase();
+        let exists = roots_list.iter().any(|existing| {
+            existing
+                .replace('\\', "/")
+                .trim_end_matches('/')
+                .to_lowercase()
+                == norm
+        });
+        if !exists {
+            roots_list.push(trimmed.to_string());
+        }
+    };
+    push_unique(&display_root);
+    for item in &roots {
+        push_unique(item);
+    }
+
+    let label = git_window_label(&display_root);
+    if let Some(existing) = app.get_webview_window(&label) {
+        let _ = existing.emit_to(existing.label(), "git-window-roots", &roots_list);
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(());
+    }
+
+    let init_script = format!(
+        "window.__RBOX_WINDOW__ = 'git'; window.__RBOX_GIT_ROOT__ = {}; window.__RBOX_GIT_ROOTS__ = {};",
+        serde_json::to_string(&display_root).map_err(|e| e.to_string())?,
+        serde_json::to_string(&roots_list).map_err(|e| e.to_string())?,
+    );
+
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App("index.html?window=git".into()),
+    )
+    .title(format!("{} — Luremo Git", folder_name))
+    .inner_size(1160.0, 760.0)
+    .min_inner_size(760.0, 500.0)
+    .resizable(true)
+    .transparent(true)
+    .decorations(false)
+    .center()
+    .initialization_script(&init_script);
+
+    #[cfg(windows)]
+    {
+        builder = builder.no_redirection_bitmap(true).shadow(false);
+    }
+
+    if let Some(args) = app
+        .config()
+        .app
+        .windows
+        .first()
+        .and_then(|w| w.additional_browser_args.as_deref())
+    {
+        builder = builder.additional_browser_args(args);
+    }
+
+    let win = builder.build().map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWM_WINDOW_CORNER_PREFERENCE,
+        };
+        if let Ok(hwnd) = win.hwnd() {
+            let hwnd = HWND(hwnd.0);
+            let corner = DWMWCP_DONOTROUND;
+            let border_color: u32 = DWMWA_COLOR_NONE;
+            unsafe {
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_WINDOW_CORNER_PREFERENCE,
+                    &corner as *const DWM_WINDOW_CORNER_PREFERENCE as *const core::ffi::c_void,
+                    std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
+                );
+                let _ = DwmSetWindowAttribute(
+                    hwnd,
+                    DWMWA_BORDER_COLOR,
+                    &border_color as *const u32 as *const core::ffi::c_void,
+                    std::mem::size_of::<u32>() as u32,
+                );
+            }
+        }
+    }
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_git_window(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    root: String,
+    roots: Option<Vec<String>>,
+) -> Result<(), String> {
+    require_main_or_editor_window(&window)?;
+    open_or_focus_git_window(&app, &root, roots.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -1597,6 +1736,10 @@ pub fn run() {
                 return;
             }
 
+            if label.starts_with("git-") {
+                return;
+            }
+
             if label.starts_with("editor-") {
                 if let WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
                     editor::accept_drop(window, paths);
@@ -1717,6 +1860,7 @@ pub fn run() {
             project_fs::search_project_global,
             project_fs::get_project_git_blame_line,
             project_git::git_init_repo,
+            project_git::git_inspect_repos,
             project_git::git_workspace_snapshot,
             project_git::git_repo_overview,
             project_git::git_status,
@@ -1893,6 +2037,7 @@ pub fn run() {
             note_export::export_note_docx,
             open_note_window,
             open_code_editor_window,
+            open_git_window,
             editor::editor_pick_files,
             editor::editor_take_pending_files,
             editor::editor_pick_save,

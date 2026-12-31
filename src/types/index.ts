@@ -636,6 +636,15 @@ export interface GitWorkspaceSnapshot {
   commits: GitCommitEntry[];
 }
 
+export interface GitRepoSummary {
+  path: string;
+  name: string;
+  isGitRepo: boolean;
+  owner: string | null;
+  hasRemote: boolean;
+  hasChanges: boolean;
+}
+
 export interface ClipboardEntry {
   id: string;
   text: string;

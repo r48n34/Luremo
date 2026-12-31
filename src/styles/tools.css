@@ -1805,10 +1805,14 @@ button.tool-card:hover,
   text-align: left;
   cursor: pointer;
 }
-.monitor-menu-item:hover,
-.monitor-menu-item:focus-visible {
+.monitor-menu-item:hover:not(:disabled),
+.monitor-menu-item:focus-visible:not(:disabled) {
   background: var(--aui-hover);
   outline: none;
+}
+.monitor-menu-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .monitor-menu-check {
   width: 14px;
@@ -1827,9 +1831,20 @@ button.tool-card:hover,
 .monitor-menu-item.is-danger {
   color: var(--aui-danger, #ef4444);
 }
-.monitor-menu-item.is-danger:hover,
-.monitor-menu-item.is-danger:focus-visible {
+.monitor-menu-item.is-danger:hover:not(:disabled),
+.monitor-menu-item.is-danger:focus-visible:not(:disabled) {
   background: rgba(239, 68, 68, 0.14);
+}
+.monitor-menu-kill-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+}
+.monitor-menu-kill-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--aui-ink-secondary);
 }
 
 /* ---- Local Ports & Dev Process Inspector ---- */
@@ -1886,6 +1901,53 @@ button.tool-card:hover,
   color: var(--aui-warning, #f59e0b);
   border-bottom: 1px solid var(--aui-border);
 }
+.monitor-table thead th.is-sortable {
+  padding: 0;
+}
+.monitor-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease);
+}
+.monitor-sort-btn.is-left {
+  justify-content: flex-start;
+}
+.monitor-sort-btn.is-right {
+  justify-content: flex-end;
+}
+.monitor-sort-btn:hover,
+.monitor-sort-btn:focus-visible {
+  color: var(--aui-ink);
+  background: var(--aui-hover);
+  outline: none;
+}
+.monitor-table thead th.is-sorted .monitor-sort-btn {
+  color: var(--aui-ink);
+}
+.monitor-sort-icon {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.28;
+  transition: opacity var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+}
+.monitor-sort-btn:hover .monitor-sort-icon,
+.monitor-sort-btn:focus-visible .monitor-sort-icon {
+  opacity: 0.75;
+}
+.monitor-table thead th.is-sorted .monitor-sort-icon {
+  opacity: 1;
+  color: var(--aui-accent, #60a5fa);
+}
 .monitor-ports-table .col-port {
   width: 132px;
   white-space: nowrap;
@@ -1897,7 +1959,7 @@ button.tool-card:hover,
   white-space: nowrap;
 }
 .monitor-ports-table .col-actions {
-  width: 162px;
+  width: 76px;
   text-align: right;
   white-space: nowrap;
 }
@@ -1934,7 +1996,7 @@ button.tool-card:hover,
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  background: var(--aui-surface-2);
+  background: var(--aui-inset);
   color: var(--aui-ink-muted);
 }
 .monitor-port-cat.is-dev {
@@ -1957,7 +2019,7 @@ button.tool-card:hover,
   font-family: var(--aui-font-mono, monospace);
   font-size: 11px;
   color: var(--aui-ink-muted);
-  max-width: 360px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1978,13 +2040,18 @@ button.tool-card:hover,
   border: 1px solid var(--aui-border);
   border-radius: var(--aui-radius-xs);
   background: var(--aui-surface);
-  color: var(--aui-ink-2);
+  color: var(--aui-ink-secondary);
   cursor: pointer;
 }
-.monitor-port-icon-btn:hover:not(:disabled) {
+.monitor-port-icon-btn:hover:not(:disabled),
+.monitor-port-menu-btn.is-active {
   border-color: var(--aui-accent, #60a5fa);
   color: var(--aui-ink);
   background: var(--aui-hover);
+}
+.monitor-port-menu-btn.is-active {
+  background: var(--aui-accent-soft, rgba(59, 130, 246, 0.18));
+  color: var(--aui-accent, #60a5fa);
 }
 .monitor-port-icon-btn.is-danger:hover:not(:disabled) {
   border-color: rgba(239, 68, 68, 0.6);
@@ -2000,7 +2067,16 @@ button.tool-card:hover,
   align-items: center;
   gap: 4px;
 }
+.monitor-inline-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
 .monitor-kill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   padding: 2px 7px;
   border-radius: var(--aui-radius-xs);
   border: 1px solid var(--aui-border);

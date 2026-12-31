@@ -6,6 +6,7 @@ import {
   ExternalLink,
   FolderOpen,
   Link,
+  Loader2,
   Minus,
   Pencil,
   Pin,
@@ -682,7 +683,12 @@ export function ScreenshotLightbox({
                     disabled={beautifying}
                     onClick={() => onCopyBeautified(item)}
                   >
-                    <Sparkles size={13} /> {beautifying ? "Beautifying…" : "Copy beautified"}
+                    {beautifying ? (
+                      <Loader2 size={13} className="spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles size={13} />
+                    )}{" "}
+                    {beautifying ? "Beautifying…" : "Copy beautified"}
                   </button>
                 )}
                 <button

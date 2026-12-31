@@ -1,11 +1,11 @@
 {
   "name": "Luremo",
   "short_name": "Luremo",
-  "description": "Your calm, fast developer workspace for local Markdown notes, quick terminals, screenshots, 12 offline tools, and floating system pills.",
+  "description": "Free, local-first developer workspace built with Rust for Markdown notes with GitHub sync, quick terminals, code editor, screenshots, 12 offline tools, and floating system pills.",
   "start_url": "/",
   "display": "browser",
-  "background_color": "#0b0d12",
-  "theme_color": "#0b0d12",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
   "icons": [
     {
       "src": "/favicon.png",

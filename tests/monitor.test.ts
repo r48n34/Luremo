@@ -12,7 +12,10 @@ import {
   formatPercent,
   formatRunTime,
   getSectorEntries,
+  nextPortSort,
   normalizeMonitorViewPrefs,
+  portRowKey,
+  sortListeningPorts,
 } from "../src/lib/monitor";
 import type {
   ListeningPortEntry,
@@ -263,4 +266,119 @@ test("filterListeningPorts filters dev/database vs all and searches port, name, 
   expect(filterListeningPorts(ports, "all", "vite").map((p) => p.port)).toEqual([5173]);
   expect(filterListeningPorts(ports, "all", "135").map((p) => p.port)).toEqual([135]);
   expect(filterListeningPorts(ports, "dev", "2002").map((p) => p.port)).toEqual([5432]);
+});
+
+test("nextPortSort cycles initial direction, opposite direction, and resets to null", () => {
+  expect(nextPortSort(null, "port")).toEqual({ key: "port", direction: "asc" });
+  expect(nextPortSort({ key: "port", direction: "asc" }, "port")).toEqual({
+    key: "port",
+    direction: "desc",
+  });
+  expect(nextPortSort({ key: "port", direction: "desc" }, "port")).toBeNull();
+
+  // Memory and uptime start descending.
+  expect(nextPortSort(null, "memory")).toEqual({ key: "memory", direction: "desc" });
+  expect(nextPortSort({ key: "memory", direction: "desc" }, "memory")).toEqual({
+    key: "memory",
+    direction: "asc",
+  });
+  expect(nextPortSort({ key: "memory", direction: "asc" }, "memory")).toBeNull();
+
+  // Switching columns resets to the new column's default direction.
+  expect(nextPortSort({ key: "port", direction: "desc" }, "uptime")).toEqual({
+    key: "uptime",
+    direction: "desc",
+  });
+});
+
+test("sortListeningPorts sorts by port, name, pid, memory, and uptime with missing metrics last", () => {
+  const ports: ListeningPortEntry[] = [
+    {
+      port: 8188,
+      protocol: "tcp",
+      address: "127.0.0.1",
+      ipVersions: ["v4"],
+      pid: 35440,
+      name: "python",
+      rawName: "python.exe",
+      exePath: null,
+      cmdline: null,
+      cwd: null,
+      memory: 6 * gib,
+      cpu: 1.0,
+      runTime: 4620,
+      category: "dev",
+      isLoopback: true,
+      isSelf: false,
+      canTerminate: true,
+    },
+    {
+      port: 1420,
+      protocol: "tcp",
+      address: "::1",
+      ipVersions: ["v6"],
+      pid: 12664,
+      name: "node",
+      rawName: "node.exe",
+      exePath: null,
+      cmdline: null,
+      cwd: null,
+      memory: 112 * 1048576,
+      cpu: 0.4,
+      runTime: 1512,
+      category: "dev",
+      isLoopback: true,
+      isSelf: false,
+      canTerminate: true,
+    },
+    {
+      port: 5432,
+      protocol: "tcp",
+      address: "127.0.0.1",
+      ipVersions: ["v4", "v6"],
+      pid: 8648,
+      name: "postgres",
+      rawName: "postgres.exe",
+      exePath: null,
+      cmdline: null,
+      cwd: null,
+      memory: 0,
+      cpu: 0,
+      runTime: 0,
+      category: "database",
+      isLoopback: true,
+      isSelf: false,
+      canTerminate: true,
+    },
+  ];
+
+  expect(portRowKey(ports[0])).toBe("tcp-8188-35440");
+  expect(sortListeningPorts(ports, null).map((p) => p.port)).toEqual([8188, 1420, 5432]);
+  expect(sortListeningPorts(ports, { key: "port", direction: "asc" }).map((p) => p.port)).toEqual([
+    1420, 5432, 8188,
+  ]);
+  expect(sortListeningPorts(ports, { key: "port", direction: "desc" }).map((p) => p.port)).toEqual([
+    8188, 5432, 1420,
+  ]);
+  expect(sortListeningPorts(ports, { key: "name", direction: "asc" }).map((p) => p.name)).toEqual([
+    "node",
+    "postgres",
+    "python",
+  ]);
+  expect(sortListeningPorts(ports, { key: "pid", direction: "asc" }).map((p) => p.pid)).toEqual([
+    8648, 12664, 35440,
+  ]);
+  expect(sortListeningPorts(ports, { key: "memory", direction: "desc" }).map((p) => p.port)).toEqual(
+    [8188, 1420, 5432],
+  );
+  // Missing memory (0 -> "—") stays at the bottom even in ascending sort.
+  expect(sortListeningPorts(ports, { key: "memory", direction: "asc" }).map((p) => p.port)).toEqual([
+    1420, 8188, 5432,
+  ]);
+  expect(sortListeningPorts(ports, { key: "uptime", direction: "desc" }).map((p) => p.port)).toEqual(
+    [8188, 1420, 5432],
+  );
+  expect(sortListeningPorts(ports, { key: "uptime", direction: "asc" }).map((p) => p.port)).toEqual([
+    1420, 8188, 5432,
+  ]);
 });

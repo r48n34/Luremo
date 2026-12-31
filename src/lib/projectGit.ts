@@ -1,4 +1,11 @@
-import type { GitDiffHunk, GitDiffLine, GitFileStatus, GitRepoOverview } from "../types";
+import type {
+  GitChangedFile,
+  GitDiffHunk,
+  GitDiffLine,
+  GitFileStatus,
+  GitRepoOverview,
+  GitRepoSummary,
+} from "../types";
 
 export interface SplitDiffRow {
   left: GitDiffLine | null;
@@ -135,6 +142,83 @@ export function buildHunkPatch(
   ].join("\n");
 }
 
+function normalizeRepoKey(path: string): string {
+  return path.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
+
+export function recordRecentRepo(recent: readonly string[], path: string, limit = 5): string[] {
+  const trimmed = path.trim();
+  if (!trimmed) return [...recent].slice(0, limit);
+  const key = normalizeRepoKey(trimmed);
+  const filtered = recent.filter((p) => normalizeRepoKey(p) !== key);
+  return [trimmed, ...filtered].slice(0, limit);
+}
+
+export interface GitRepoGroup {
+  label: string;
+  items: GitRepoSummary[];
+}
+
+export function groupRepositories(
+  summaries: readonly GitRepoSummary[],
+  recentPaths: readonly string[],
+  query: string,
+): GitRepoGroup[] {
+  const q = query.trim().toLowerCase();
+  const matches = q
+    ? summaries.filter(
+        (s) =>
+          s.name.toLowerCase().includes(q) ||
+          (s.owner?.toLowerCase().includes(q) ?? false) ||
+          s.path.toLowerCase().includes(q),
+      )
+    : summaries;
+
+  const groups: GitRepoGroup[] = [];
+
+  if (!q && recentPaths.length > 0) {
+    const byKey = new Map<string, GitRepoSummary>();
+    for (const s of summaries) byKey.set(normalizeRepoKey(s.path), s);
+    const recentItems: GitRepoSummary[] = [];
+    const seen = new Set<string>();
+    for (const rp of recentPaths) {
+      const k = normalizeRepoKey(rp);
+      if (seen.has(k)) continue;
+      const found = byKey.get(k);
+      if (found) {
+        seen.add(k);
+        recentItems.push(found);
+        if (recentItems.length >= 4) break;
+      }
+    }
+    if (recentItems.length > 0) {
+      groups.push({ label: "Recent", items: recentItems });
+    }
+  }
+
+  const bucketMap = new Map<string, GitRepoSummary[]>();
+  for (const s of matches) {
+    const ownerLabel = s.owner?.trim() || "Local";
+    const list = bucketMap.get(ownerLabel);
+    if (list) list.push(s);
+    else bucketMap.set(ownerLabel, [s]);
+  }
+
+  const ownerLabels = [...bucketMap.keys()].sort((a, b) => {
+    if (a === "Local" && b !== "Local") return 1;
+    if (b === "Local" && a !== "Local") return -1;
+    return a.toLowerCase().localeCompare(b.toLowerCase());
+  });
+
+  for (const label of ownerLabels) {
+    const items = bucketMap.get(label)!;
+    items.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    groups.push({ label, items });
+  }
+
+  return groups;
+}
+
 /**
  * Converts a hunk into paired side-by-side rows for Split diff mode.
  */
@@ -170,4 +254,70 @@ export function buildSplitRows(hunk: GitDiffHunk): SplitDiffRow[] {
     }
   }
   return rows;
+}
+
+/**
+ * Splits changed files into staged (including partially staged) and unstaged
+ * buckets while preserving input order.
+ */
+export function partitionChangedFiles(files: readonly GitChangedFile[]): {
+  staged: GitChangedFile[];
+  unstaged: GitChangedFile[];
+} {
+  const staged: GitChangedFile[] = [];
+  const unstaged: GitChangedFile[] = [];
+  for (const file of files) {
+    if (file.staged === "all" || file.staged === "partial") {
+      staged.push(file);
+    } else {
+      unstaged.push(file);
+    }
+  }
+  return { staged, unstaged };
+}
+
+/**
+ * Computes compact visual diff stat pip counts (default 5 pips total).
+ * Always sums to `maxPips`. Ensures at least 1 pip for any non-zero side
+ * when there are at least 2 active pips.
+ */
+export function computeDiffStatPips(
+  additions: number,
+  deletions: number,
+  maxPips = 5,
+): { addPips: number; delPips: number; neutralPips: number } {
+  const safeMax = Math.max(0, Math.floor(maxPips));
+  const add = Math.max(0, additions);
+  const del = Math.max(0, deletions);
+  const total = add + del;
+  if (safeMax === 0 || total <= 0) {
+    return { addPips: 0, delPips: 0, neutralPips: safeMax };
+  }
+
+  const active = Math.min(safeMax, total);
+  if (active === 1) {
+    const addPips = add >= del ? 1 : 0;
+    const delPips = add >= del ? 0 : 1;
+    return { addPips, delPips, neutralPips: safeMax - 1 };
+  }
+
+  let addPips: number;
+  let delPips: number;
+  if (add === 0) {
+    addPips = 0;
+    delPips = active;
+  } else if (del === 0) {
+    addPips = active;
+    delPips = 0;
+  } else {
+    addPips = Math.round((add / total) * active);
+    addPips = Math.max(1, Math.min(active - 1, addPips));
+    delPips = active - addPips;
+  }
+
+  return {
+    addPips,
+    delPips,
+    neutralPips: safeMax - addPips - delPips,
+  };
 }

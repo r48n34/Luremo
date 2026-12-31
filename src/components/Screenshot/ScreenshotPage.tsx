@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   Link,
   List,
+  Loader2,
   Pencil,
   Pin,
   RotateCcw,
@@ -224,6 +225,7 @@ export function ScreenshotPage({
     null,
   );
   const [recPreviewLoading, setRecPreviewLoading] = useState(false);
+  const [recPreviewLoadingId, setRecPreviewLoadingId] = useState<string | null>(null);
   const [beautifyingId, setBeautifyingId] = useState<string | null>(null);
   const beautifyingRef = useRef(false);
   const recSettingsSeqRef = useRef(0);
@@ -370,6 +372,7 @@ export function ScreenshotPage({
       }
       const seq = ++recPreviewSeqRef.current;
       setRecPreviewLoading(true);
+      setRecPreviewLoadingId(item.id);
       try {
         const bytes = await api.readScreenRecordingBytes(item.id);
         const mime =
@@ -390,7 +393,10 @@ export function ScreenshotPage({
       } catch (err) {
         if (seq === recPreviewSeqRef.current) onNotify("error", String(err));
       } finally {
-        if (seq === recPreviewSeqRef.current) setRecPreviewLoading(false);
+        if (seq === recPreviewSeqRef.current) {
+          setRecPreviewLoading(false);
+          setRecPreviewLoadingId(null);
+        }
       }
     },
     [onNotify],
@@ -1098,7 +1104,11 @@ export function ScreenshotPage({
                 title="Select a region and record video (MP4, WebM, or GIF)"
                 onClick={() => void handleStartRecording()}
               >
-                <Video size={15} />
+                {recBusy ? (
+                  <Loader2 size={15} className="spin" aria-hidden="true" />
+                ) : (
+                  <Video size={15} />
+                )}
                 <span>{recBusy ? "Selecting…" : "Record Region"}</span>
               </button>
               <select
@@ -1662,9 +1672,14 @@ export function ScreenshotPage({
                               className="aui-icon-btn"
                               title="Copy beautified"
                               aria-label="Copy beautified"
+                              disabled={beautifyingId === item.id}
                               onClick={() => handleCopyBeautified(item)}
                             >
-                              <Sparkles size={13} />
+                              {beautifyingId === item.id ? (
+                                <Loader2 size={13} className="spin" aria-hidden="true" />
+                              ) : (
+                                <Sparkles size={13} />
+                              )}
                             </button>
                             <button
                               type="button"
@@ -1895,9 +1910,14 @@ export function ScreenshotPage({
                                     className="aui-icon-btn"
                                     title="Copy beautified"
                                     aria-label="Copy beautified"
+                                    disabled={beautifyingId === item.id}
                                     onClick={() => handleCopyBeautified(item)}
                                   >
-                                    <Sparkles size={13} />
+                                    {beautifyingId === item.id ? (
+                                      <Loader2 size={13} className="spin" aria-hidden="true" />
+                                    ) : (
+                                      <Sparkles size={13} />
+                                    )}
                                   </button>
                                   <button
                                     type="button"
@@ -2559,7 +2579,13 @@ export function ScreenshotPage({
                         disabled={!rec.fileExists || recPreviewLoading}
                         onClick={() => void handlePreviewRecording(rec)}
                       >
-                        Preview
+                        {recPreviewLoadingId === rec.id ? (
+                          <>
+                            <Loader2 size={12} className="spin" aria-hidden="true" /> Loading…
+                          </>
+                        ) : (
+                          "Preview"
+                        )}
                       </button>
                       <button
                         type="button"

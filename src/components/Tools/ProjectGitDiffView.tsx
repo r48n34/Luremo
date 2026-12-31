@@ -3,10 +3,17 @@ import {
   Columns2,
   ExternalLink,
   FileText,
-  Rows2,
+  Loader2,
   RotateCcw,
+  Rows2,
 } from "lucide-react";
-import { buildHunkPatch, buildSplitRows, gitStatusBadge } from "../../lib/projectGit";
+import {
+  buildHunkPatch,
+  buildSplitRows,
+  computeDiffStatPips,
+  gitStatusBadge,
+  splitRelPath,
+} from "../../lib/projectGit";
 import type { GitDiffHunk, GitFileDiff, GitImageDiff } from "../../types";
 
 interface ProjectGitDiffViewProps {
@@ -40,6 +47,7 @@ export function ProjectGitDiffView({
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmDiscardHunk, setConfirmDiscardHunk] = useState<number | null>(null);
   const [busyHunk, setBusyHunk] = useState<number | null>(null);
+  const [discardingFile, setDiscardingFile] = useState(false);
 
   useEffect(() => {
     setConfirmDiscard(false);
@@ -47,7 +55,12 @@ export function ProjectGitDiffView({
   }, [diff?.path, mode]);
 
   if (loading && !diff) {
-    return <div className="git-empty-state">Loading diff…</div>;
+    return (
+      <div className="git-empty-state">
+        <Loader2 size={20} className="spin" aria-hidden="true" />
+        <span>Loading diff…</span>
+      </div>
+    );
   }
 
   if (error) {
@@ -66,8 +79,8 @@ export function ProjectGitDiffView({
         <h2>Select a file to inspect changes</h2>
         <p>
           {mode === "working"
-            ? "Choose a modified file on the left to review hunks, toggle individual lines, or discard changes."
-            : "Pick a commit and file in History to inspect what changed."}
+            ? "Choose a modified file from the navigator to review hunks, toggle individual lines, or discard changes."
+            : "Pick a commit from the timeline and select a file to inspect what changed."}
         </p>
       </div>
     );
@@ -77,6 +90,8 @@ export function ProjectGitDiffView({
   const isUntracked = diff.status === "untracked";
   const canPartialStage =
     mode === "working" && !isUntracked && !ignoreWhitespace && Boolean(onApplyPatch);
+  const { fileName, dirPath } = splitRelPath(diff.path);
+  const pips = computeDiffStatPips(diff.additions, diff.deletions, 5);
 
   const handleToggleHunk = async (hunk: GitDiffHunk, hunkIndex: number) => {
     if (!onApplyPatch) return;
@@ -122,14 +137,36 @@ export function ProjectGitDiffView({
             {badge.glyph}
           </span>
           <span className="git-diff-path" title={diff.path}>
-            {diff.oldPath ? `${diff.oldPath} → ${diff.path}` : diff.path}
+            {diff.oldPath ? (
+              <>
+                <span className="git-diff-path-dir">{diff.oldPath} → </span>
+                <strong className="git-diff-path-name">{diff.path}</strong>
+              </>
+            ) : (
+              <>
+                {dirPath && <span className="git-diff-path-dir">{dirPath} / </span>}
+                <strong className="git-diff-path-name">{fileName}</strong>
+              </>
+            )}
           </span>
           {!diff.isBinary && !diff.isTooLarge && (
-            <span className="git-diff-stats">
+            <span className="git-diff-stats" aria-label={`+${diff.additions} -${diff.deletions}`}>
               {diff.additions > 0 && <span className="is-add">+{diff.additions}</span>}
               {diff.deletions > 0 && <span className="is-del">−{diff.deletions}</span>}
+              <span className="git-stat-pips" aria-hidden="true">
+                {Array.from({ length: pips.addPips }).map((_, idx) => (
+                  <span key={`a-${idx}`} className="git-stat-pip is-add" />
+                ))}
+                {Array.from({ length: pips.delPips }).map((_, idx) => (
+                  <span key={`d-${idx}`} className="git-stat-pip is-del" />
+                ))}
+                {Array.from({ length: pips.neutralPips }).map((_, idx) => (
+                  <span key={`n-${idx}`} className="git-stat-pip is-neutral" />
+                ))}
+              </span>
             </span>
           )}
+          {loading && <Loader2 size={12} className="spin" aria-hidden="true" />}
         </div>
 
         <div className="git-diff-tools">
@@ -181,9 +218,18 @@ export function ProjectGitDiffView({
             <button
               type="button"
               className="aui-btn aui-btn-sm aui-btn-danger"
+              disabled={discardingFile}
               onClick={() => setConfirmDiscard(true)}
             >
-              <RotateCcw size={12} aria-hidden="true" /> Discard
+              {discardingFile ? (
+                <>
+                  <Loader2 size={12} className="spin" aria-hidden="true" /> Discarding…
+                </>
+              ) : (
+                <>
+                  <RotateCcw size={12} aria-hidden="true" /> Discard
+                </>
+              )}
             </button>
           )}
           {mode === "working" && onDiscardFile && confirmDiscard && (
@@ -191,12 +237,20 @@ export function ProjectGitDiffView({
               <button
                 type="button"
                 className="aui-btn aui-btn-sm aui-btn-danger"
+                disabled={discardingFile}
                 onClick={() => {
                   setConfirmDiscard(false);
-                  void onDiscardFile(diff.path);
+                  setDiscardingFile(true);
+                  void onDiscardFile(diff.path).finally(() => setDiscardingFile(false));
                 }}
               >
-                Confirm discard
+                {discardingFile ? (
+                  <>
+                    <Loader2 size={12} className="spin" aria-hidden="true" /> Discarding…
+                  </>
+                ) : (
+                  "Confirm discard"
+                )}
               </button>
               <button
                 type="button"
@@ -304,167 +358,283 @@ export function ProjectGitDiffView({
         </div>
       ) : (
         <div className="git-diff-scroll">
-          {diff.hunks.map((hunk, hunkIdx) => {
-            const isStaged = hunk.staged === "all";
-            const busy = busyHunk === hunkIdx;
-            const splitRows = layout === "split" ? buildSplitRows(hunk) : [];
-            return (
-              <div className="git-hunk" key={`${hunkIdx}-${hunk.header}`}>
-                <div className="git-hunk-head">
-                  <span>
-                    {hunk.header}
-                    {mode === "working" && !isUntracked && (
-                      <> · {isStaged ? "Staged" : "Unstaged"}</>
-                    )}
-                  </span>
-                  {canPartialStage ? (
-                    <div className="git-hunk-actions">
-                      <button
-                        type="button"
-                        className="git-hunk-btn"
-                        disabled={busy}
-                        onClick={() => void handleToggleHunk(hunk, hunkIdx)}
-                      >
-                        {isStaged ? "Unstage hunk" : "Stage hunk"}
-                      </button>
-                      {!isStaged &&
-                        (confirmDiscardHunk === hunkIdx ? (
-                          <>
+          <div className="git-hunk-stack">
+            {diff.hunks.map((hunk, hunkIdx) => {
+              const isStaged = hunk.staged === "all";
+              const busy = busyHunk === hunkIdx;
+              const splitRows = layout === "split" ? buildSplitRows(hunk) : [];
+              return (
+                <div className="git-hunk" key={`${hunkIdx}-${hunk.header}`}>
+                  <div className="git-hunk-head">
+                    <span className="git-hunk-range">
+                      <span className="git-hunk-header-text">{hunk.header}</span>
+                      {mode === "working" && !isUntracked && (
+                        <span className={`git-hunk-state ${isStaged ? "is-staged" : ""}`}>
+                          {isStaged ? "Staged" : "Unstaged"}
+                        </span>
+                      )}
+                    </span>
+                    {canPartialStage ? (
+                      <div className="git-hunk-actions">
+                        <button
+                          type="button"
+                          className="git-hunk-btn"
+                          disabled={busy}
+                          onClick={() => void handleToggleHunk(hunk, hunkIdx)}
+                        >
+                          {busy && <Loader2 size={11} className="spin" aria-hidden="true" />}
+                          {isStaged ? "Unstage hunk" : "Stage hunk"}
+                        </button>
+                        {!isStaged &&
+                          (confirmDiscardHunk === hunkIdx ? (
+                            <>
+                              <button
+                                type="button"
+                                className="git-hunk-btn is-danger"
+                                disabled={busy}
+                                onClick={() => {
+                                  setConfirmDiscardHunk(null);
+                                  void handleDiscardHunk(hunk, hunkIdx);
+                                }}
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                className="git-hunk-btn"
+                                disabled={busy}
+                                onClick={() => setConfirmDiscardHunk(null)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
                             <button
                               type="button"
                               className="git-hunk-btn is-danger"
                               disabled={busy}
-                              onClick={() => {
-                                setConfirmDiscardHunk(null);
-                                void handleDiscardHunk(hunk, hunkIdx);
-                              }}
+                              onClick={() => setConfirmDiscardHunk(hunkIdx)}
                             >
-                              Confirm
+                              Discard hunk
                             </button>
-                            <button
-                              type="button"
-                              className="git-hunk-btn"
-                              disabled={busy}
-                              onClick={() => setConfirmDiscardHunk(null)}
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            className="git-hunk-btn is-danger"
-                            disabled={busy}
-                            onClick={() => setConfirmDiscardHunk(hunkIdx)}
-                          >
-                            Discard hunk
-                          </button>
-                        ))}
-                    </div>
-                  ) : (
-                    mode === "working" &&
-                    !isUntracked &&
-                    ignoreWhitespace && (
-                      <span className="git-hunk-hint">
-                        Disable Ignore WS to stage or discard hunks/lines
-                      </span>
-                    )
-                  )}
-                </div>
+                          ))}
+                      </div>
+                    ) : (
+                      mode === "working" &&
+                      !isUntracked &&
+                      ignoreWhitespace && (
+                        <span className="git-hunk-hint">
+                          Disable Ignore WS to stage or discard hunks/lines
+                        </span>
+                      )
+                    )}
+                  </div>
 
-                {layout === "unified" ? (
-                  <table className="git-diff-table">
-                    <tbody>
-                      {hunk.lines.map((line, lineIdx) => {
-                        const rowCls =
-                          line.kind === "add"
-                            ? "is-add"
-                            : line.kind === "del"
-                              ? "is-del"
-                              : "";
-                        const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
-                        return (
-                          <tr className={`git-diff-line ${rowCls}`} key={lineIdx}>
-                            <td className="col-gutter">
-                              {canPartialStage && line.kind !== "context" && (
-                                <input
-                                  type="checkbox"
-                                  className="git-line-check"
-                                  checked={line.staged}
-                                  disabled={busy}
-                                  aria-label={
-                                    line.staged ? "Unstage this line" : "Stage this line"
-                                  }
-                                  onChange={() => void handleToggleLine(hunk, hunkIdx, lineIdx)}
-                                />
-                              )}
-                            </td>
-                            <td className="col-ln">{line.oldLine ?? ""}</td>
-                            <td className="col-ln">{line.newLine ?? ""}</td>
-                            <td className="col-code">
-                              <span className="git-diff-sign">{sign}</span>
-                              {line.content}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                ) : (
-                  <table className="git-split-table">
-                    <tbody>
-                      {splitRows.map((row, rowIdx) => (
-                        <tr key={rowIdx}>
-                          <td
-                            className={`git-split-ln git-split-cell ${
-                              row.left?.kind === "del" ? "is-del" : row.left ? "" : "is-empty"
-                            }`}
-                          >
-                            {row.left?.oldLine ?? ""}
-                          </td>
-                          <td
-                            className={`git-split-code git-split-cell ${
-                              row.left?.kind === "del" ? "is-del" : row.left ? "" : "is-empty"
-                            }`}
-                          >
-                            {row.left ? (
-                              <>
-                                <span className="git-diff-sign">
-                                  {row.left.kind === "del" ? "−" : " "}
-                                </span>
-                                {row.left.content}
-                              </>
-                            ) : null}
-                          </td>
-                          <td
-                            className={`git-split-ln git-split-cell ${
-                              row.right?.kind === "add" ? "is-add" : row.right ? "" : "is-empty"
-                            }`}
-                          >
-                            {row.right?.newLine ?? ""}
-                          </td>
-                          <td
-                            className={`git-split-code git-split-cell ${
-                              row.right?.kind === "add" ? "is-add" : row.right ? "" : "is-empty"
-                            }`}
-                          >
-                            {row.right ? (
-                              <>
-                                <span className="git-diff-sign">
-                                  {row.right.kind === "add" ? "+" : " "}
-                                </span>
-                                {row.right.content}
-                              </>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            );
-          })}
+                  <div className="git-hunk-table-wrap">
+                    {layout === "unified" ? (
+                      <table className="git-diff-table">
+                        <tbody>
+                          {hunk.lines.map((line, lineIdx) => {
+                            const rowCls =
+                              line.kind === "add"
+                                ? "is-add"
+                                : line.kind === "del"
+                                  ? "is-del"
+                                  : "";
+                            const sign =
+                              line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
+                            return (
+                              <tr className={`git-diff-line ${rowCls}`} key={lineIdx}>
+                                <td
+                                  className={`col-gutter ${
+                                    canPartialStage && line.kind !== "context" && !busy
+                                      ? "is-clickable"
+                                      : ""
+                                  }`}
+                                  onClick={() => {
+                                    if (canPartialStage && line.kind !== "context" && !busy) {
+                                      void handleToggleLine(hunk, hunkIdx, lineIdx);
+                                    }
+                                  }}
+                                >
+                                  {canPartialStage && line.kind !== "context" && (
+                                    <input
+                                      type="checkbox"
+                                      className="git-line-check"
+                                      checked={line.staged}
+                                      disabled={busy}
+                                      aria-label={
+                                        line.staged ? "Unstage this line" : "Stage this line"
+                                      }
+                                      onClick={(e) => e.stopPropagation()}
+                                      onChange={() =>
+                                        void handleToggleLine(hunk, hunkIdx, lineIdx)
+                                      }
+                                    />
+                                  )}
+                                </td>
+                                <td className="col-ln">{line.oldLine ?? ""}</td>
+                                <td className="col-ln">{line.newLine ?? ""}</td>
+                                <td className="col-code">
+                                  <span className="git-diff-sign">{sign}</span>
+                                  {line.content}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <table className="git-split-table">
+                        <tbody>
+                          {splitRows.map((row, rowIdx) => {
+                            const leftCanToggle =
+                              canPartialStage &&
+                              row.left?.kind === "del" &&
+                              row.leftIndex !== null;
+                            const rightCanToggle =
+                              canPartialStage &&
+                              row.right?.kind === "add" &&
+                              row.rightIndex !== null;
+                            return (
+                              <tr key={rowIdx}>
+                                {canPartialStage && (
+                                  <td
+                                    className={`git-split-gutter git-split-cell ${
+                                      row.left?.kind === "del"
+                                        ? "is-del"
+                                        : row.left
+                                          ? ""
+                                          : "is-empty"
+                                    } ${leftCanToggle && !busy ? "is-clickable" : ""}`}
+                                    onClick={() => {
+                                      if (leftCanToggle && !busy && row.leftIndex !== null) {
+                                        void handleToggleLine(hunk, hunkIdx, row.leftIndex);
+                                      }
+                                    }}
+                                  >
+                                    {leftCanToggle && (
+                                      <input
+                                        type="checkbox"
+                                        className="git-line-check"
+                                        checked={row.left!.staged}
+                                        disabled={busy}
+                                        aria-label={
+                                          row.left!.staged
+                                            ? "Unstage this line"
+                                            : "Stage this line"
+                                        }
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={() =>
+                                          void handleToggleLine(hunk, hunkIdx, row.leftIndex!)
+                                        }
+                                      />
+                                    )}
+                                  </td>
+                                )}
+                                <td
+                                  className={`git-split-ln git-split-cell ${
+                                    row.left?.kind === "del"
+                                      ? "is-del"
+                                      : row.left
+                                        ? ""
+                                        : "is-empty"
+                                  }`}
+                                >
+                                  {row.left?.oldLine ?? ""}
+                                </td>
+                                <td
+                                  className={`git-split-code git-split-cell ${
+                                    row.left?.kind === "del"
+                                      ? "is-del"
+                                      : row.left
+                                        ? ""
+                                        : "is-empty"
+                                  }`}
+                                >
+                                  {row.left ? (
+                                    <>
+                                      <span className="git-diff-sign">
+                                        {row.left.kind === "del" ? "−" : " "}
+                                      </span>
+                                      {row.left.content}
+                                    </>
+                                  ) : null}
+                                </td>
+                                {canPartialStage && (
+                                  <td
+                                    className={`git-split-gutter git-split-cell ${
+                                      row.right?.kind === "add"
+                                        ? "is-add"
+                                        : row.right
+                                          ? ""
+                                          : "is-empty"
+                                    } ${rightCanToggle && !busy ? "is-clickable" : ""}`}
+                                    onClick={() => {
+                                      if (rightCanToggle && !busy && row.rightIndex !== null) {
+                                        void handleToggleLine(hunk, hunkIdx, row.rightIndex);
+                                      }
+                                    }}
+                                  >
+                                    {rightCanToggle && (
+                                      <input
+                                        type="checkbox"
+                                        className="git-line-check"
+                                        checked={row.right!.staged}
+                                        disabled={busy}
+                                        aria-label={
+                                          row.right!.staged
+                                            ? "Unstage this line"
+                                            : "Stage this line"
+                                        }
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={() =>
+                                          void handleToggleLine(hunk, hunkIdx, row.rightIndex!)
+                                        }
+                                      />
+                                    )}
+                                  </td>
+                                )}
+                                <td
+                                  className={`git-split-ln git-split-cell ${
+                                    row.right?.kind === "add"
+                                      ? "is-add"
+                                      : row.right
+                                        ? ""
+                                        : "is-empty"
+                                  }`}
+                                >
+                                  {row.right?.newLine ?? ""}
+                                </td>
+                                <td
+                                  className={`git-split-code git-split-cell ${
+                                    row.right?.kind === "add"
+                                      ? "is-add"
+                                      : row.right
+                                        ? ""
+                                        : "is-empty"
+                                  }`}
+                                >
+                                  {row.right ? (
+                                    <>
+                                      <span className="git-diff-sign">
+                                        {row.right.kind === "add" ? "+" : " "}
+                                      </span>
+                                      {row.right.content}
+                                    </>
+                                  ) : null}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

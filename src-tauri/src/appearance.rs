@@ -48,7 +48,11 @@ struct StoredBackgroundMeta {
 
 fn require_appearance_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
-    if label == "main" || label.starts_with("note-") || label.starts_with("editor-") {
+    if label == "main"
+        || label.starts_with("note-")
+        || label.starts_with("editor-")
+        || label.starts_with("git-")
+    {
         Ok(())
     } else {
         Err("Command is not permitted from this window.".to_string())
@@ -61,6 +65,7 @@ fn require_window_radius_window(window: &tauri::WebviewWindow) -> Result<(), Str
         || label == "scratchpad"
         || label.starts_with("note-")
         || label.starts_with("editor-")
+        || label.starts_with("git-")
     {
         Ok(())
     } else {
@@ -468,12 +473,14 @@ pub fn set_window_radius(
     {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
-            DWMWCP_ROUNDSMALL, DWM_WINDOW_CORNER_PREFERENCE,
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
+            DWM_WINDOW_CORNER_PREFERENCE,
         };
 
         let is_glass = glass.unwrap_or(false);
         let is_note = window.label().starts_with("note-");
+        let is_git = window.label().starts_with("git-");
         let is_sharp = radius == "sharp";
 
         // In opaque mode, CSS draws the exact anti-aliased corner radius on the
@@ -502,10 +509,19 @@ pub fn set_window_radius(
                     &pref as *const DWM_WINDOW_CORNER_PREFERENCE as *const core::ffi::c_void,
                     std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
                 );
+                if !is_glass {
+                    let border_color: u32 = DWMWA_COLOR_NONE;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_BORDER_COLOR,
+                        &border_color as *const u32 as *const core::ffi::c_void,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
             }
         }
 
-        if !is_note {
+        if !is_note && !is_git {
             let want_shadow = is_sharp || is_glass;
             let _ = window.set_shadow(want_shadow);
         }

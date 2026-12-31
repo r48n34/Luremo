@@ -1,7 +1,7 @@
 import "../../styles/screenshot.css";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Pause, Play, Square, X } from "lucide-react";
+import { Loader2, Pause, Play, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyRadiusToRoot, readStoredBorderRadius } from "../../lib/appearance";
 import {
@@ -296,7 +296,11 @@ export function ScreenRecorderBarWindow() {
   return (
     <div className="rec-bar-shell" onMouseDown={handleDrag}>
       <div className={`rec-bar-card ${paused ? "is-paused" : ""}`} role="toolbar" aria-label="Screen recorder controls">
-        <span className={`rec-dot ${paused ? "is-paused" : ""}`} aria-hidden="true" />
+        {stopping ? (
+          <Loader2 size={13} className="spin" aria-hidden="true" />
+        ) : (
+          <span className={`rec-dot ${paused ? "is-paused" : ""}`} aria-hidden="true" />
+        )}
         <span className="rec-clock">{formatRecordingDuration(elapsedMs)}</span>
         <span className="rec-meta">
           {status

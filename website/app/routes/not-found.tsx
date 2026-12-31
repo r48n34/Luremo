@@ -3,7 +3,7 @@ import { buildPageMeta } from '~/data/luremo';
 
 export function meta() {
   return buildPageMeta({
-    title: 'Page not found | Luremo',
+    title: '404: Page Not Found | Luremo',
     description: 'The requested Luremo page could not be found.',
     path: '/404',
     noIndex: true,

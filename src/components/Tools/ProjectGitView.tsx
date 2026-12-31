@@ -1,31 +1,44 @@
 import "../../styles/git.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignLeft,
   Archive,
   ArrowDown,
   ArrowUp,
+  BookMarked,
+  Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   CloudDownload,
   CloudUpload,
   Copy,
   FileCode2,
+  FileDiff,
   FolderGit2,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
   History,
+  Loader2,
+  Monitor,
+  MoreHorizontal,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
+  SquareTerminal,
   Trash2,
   Undo2,
   X,
 } from "lucide-react";
+import { localWindowControlsSide } from "../../lib/platform";
 import {
   formatRelativeCommitTime,
   gitStatusBadge,
+  groupRepositories,
+  partitionChangedFiles,
+  recordRecentRepo,
   resolveRemoteAction,
   splitRelPath,
 } from "../../lib/projectGit";
@@ -39,29 +52,100 @@ import type {
   GitFileDiff,
   GitImageDiff,
   GitRepoOverview,
+  GitRepoSummary,
   GitStashEntry,
 } from "../../types";
+import {
+  handleTitleBarDoubleClick,
+  handleTitleBarMouseDown,
+  WindowControls,
+} from "../Layout/WindowControls";
 import { ProjectGitDiffView } from "./ProjectGitDiffView";
 
 interface ProjectGitViewProps {
   root: string;
   roots: string[];
+  standalone?: boolean;
   onSelectRoot: (root: string) => void;
-  onClose: () => void;
+  onAddRoot?: (root: string) => void;
+  onClose?: () => void;
   onOpenFile?: (root: string, relPath: string) => void;
   onOpenCodeEditor?: (root: string) => void;
+  onOpenTerminal?: (root: string) => void;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
 }
 
+const RECENT_REPOS_KEY = "rbox.gitRecentRepos";
+
+function readRecentRepos(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_REPOS_KEY) ?? "[]");
+    return Array.isArray(parsed)
+      ? parsed.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 type SideTab = "changes" | "history";
+type ActiveDrawer = "repos" | "branches" | "stashes" | null;
+
+function formatBusyLabel(busyAction: string | null, loading: boolean, diffLoading: boolean): string {
+  switch (busyAction) {
+    case "fetch":
+      return "Fetching origin…";
+    case "pull":
+      return "Pulling origin…";
+    case "push":
+      return "Pushing origin…";
+    case "publish":
+      return "Publishing branch…";
+    case "commit":
+      return "Committing…";
+    case "undo":
+      return "Undoing commit…";
+    case "checkout":
+      return "Switching branch…";
+    case "create-branch":
+      return "Creating branch…";
+    case "delete-branch":
+      return "Deleting branch…";
+    case "stage-all":
+    case "stage-file":
+      return "Updating staging…";
+    case "patch":
+      return "Applying patch…";
+    case "discard":
+    case "discard-all":
+      return "Discarding changes…";
+    case "stash-push":
+      return "Stashing changes…";
+    case "stash-pop":
+      return "Restoring stash…";
+    case "stash-drop":
+      return "Dropping stash…";
+    case "init":
+      return "Initializing repository…";
+    case "ignore":
+      return "Updating .gitignore…";
+    default:
+      if (loading) return "Refreshing…";
+      if (diffLoading) return "Loading diff…";
+      return "";
+  }
+}
 
 export function ProjectGitView({
   root,
   roots,
+  standalone = false,
   onSelectRoot,
+  onAddRoot,
   onClose,
   onOpenFile,
   onOpenCodeEditor,
+  onOpenTerminal,
   onNotify,
 }: ProjectGitViewProps) {
   const [overview, setOverview] = useState<GitRepoOverview | null>(null);
@@ -72,6 +156,12 @@ export function ProjectGitView({
   const [hasMoreCommits, setHasMoreCommits] = useState(false);
 
   const [sideTab, setSideTab] = useState<SideTab>("changes");
+  const [activeDrawer, setActiveDrawer] = useState<ActiveDrawer>(null);
+  const [stagedCollapsed, setStagedCollapsed] = useState(false);
+  const [unstagedCollapsed, setUnstagedCollapsed] = useState(false);
+  const [commitFilesOpen, setCommitFilesOpen] = useState(true);
+  const [descOpen, setDescOpen] = useState(false);
+
   const [fileFilter, setFileFilter] = useState("");
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [selectedCommitSha, setSelectedCommitSha] = useState<string | null>(null);
@@ -88,11 +178,14 @@ export function ProjectGitView({
   const [description, setDescription] = useState("");
   const [amend, setAmend] = useState(false);
 
-  const [repoMenuOpen, setRepoMenuOpen] = useState(false);
-  const [branchMenuOpen, setBranchMenuOpen] = useState(false);
+  const [repoQuery, setRepoQuery] = useState("");
+  const [repoAddOpen, setRepoAddOpen] = useState(false);
+  const [repoSummaries, setRepoSummaries] = useState<GitRepoSummary[]>([]);
+  const [repoInspecting, setRepoInspecting] = useState(false);
+  const [repoFocusIdx, setRepoFocusIdx] = useState(-1);
+  const [recentRepos, setRecentRepos] = useState<string[]>(readRecentRepos);
   const [branchQuery, setBranchQuery] = useState("");
   const [newBranchName, setNewBranchName] = useState("");
-  const [stashOpen, setStashOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
   const [confirmDiscardCtx, setConfirmDiscardCtx] = useState(false);
@@ -100,25 +193,42 @@ export function ProjectGitView({
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; file: GitChangedFile } | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [loadingMoreCommits, setLoadingMoreCommits] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState("");
 
   const masterCheckRef = useRef<HTMLInputElement>(null);
+  const repoFilterRef = useRef<HTMLInputElement>(null);
+  const branchFilterRef = useRef<HTMLInputElement>(null);
   const refreshSeqRef = useRef(0);
   const diffSeqRef = useRef(0);
+  const lastRefreshAtRef = useRef(0);
+  const inspectSeqRef = useRef(0);
 
   const closeMenus = useCallback(() => {
-    setRepoMenuOpen(false);
-    setBranchMenuOpen(false);
+    setActiveDrawer(null);
+    setRepoAddOpen(false);
     setMoreMenuOpen(false);
     setConfirmDiscardAll(false);
     setConfirmDiscardCtx(false);
     setCtxMenu(null);
   }, []);
 
+  const toggleDrawer = useCallback((drawer: Exclude<ActiveDrawer, null>) => {
+    setMoreMenuOpen(false);
+    setCtxMenu(null);
+    setRepoAddOpen(false);
+    setConfirmDiscardAll(false);
+    setConfirmDiscardCtx(false);
+    setActiveDrawer((prev) => (prev === drawer ? null : drawer));
+  }, []);
+
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
-      if ((e.target as HTMLElement).closest(".git-dropdown, .git-top-segment, .git-ctx-menu")) {
+      if (
+        e.target instanceof Element &&
+        e.target.closest(".git-drawer, .git-rail, .git-studio-header, .git-ctx-menu, .git-more-wrap")
+      ) {
         return;
       }
       closeMenus();
@@ -137,6 +247,7 @@ export function ProjectGitView({
   const loadRepoData = useCallback(
     async (keepSelection = true) => {
       const seq = ++refreshSeqRef.current;
+      lastRefreshAtRef.current = Date.now();
       setLoading(true);
       try {
         const snap = await api.gitWorkspaceSnapshot(root, 50);
@@ -187,7 +298,9 @@ export function ProjectGitView({
 
   useEffect(() => {
     const onFocus = () => {
-      if (!busyAction) void loadRepoData(true);
+      if (!busyAction && Date.now() - lastRefreshAtRef.current >= 1500) {
+        void loadRepoData(true);
+      }
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
@@ -205,7 +318,7 @@ export function ProjectGitView({
     return files.find((f) => f.path === selectedFile)?.oldPath ?? null;
   }, [files, selectedFile]);
 
-  // Load working-tree diff (only re-fetches when selected file status or explicit diffNonce changes)
+  // Load working-tree diff
   useEffect(() => {
     if (sideTab !== "changes" || !overview?.isGitRepo || !selectedFile) {
       if (sideTab === "changes") {
@@ -240,7 +353,16 @@ export function ProjectGitView({
       .finally(() => {
         if (seq === diffSeqRef.current) setDiffLoading(false);
       });
-  }, [diffNonce, ignoreWs, overview?.isGitRepo, root, selectedFile, selectedFileOldPath, selectedFileSig, sideTab]);
+  }, [
+    diffNonce,
+    ignoreWs,
+    overview?.isGitRepo,
+    root,
+    selectedFile,
+    selectedFileOldPath,
+    selectedFileSig,
+    sideTab,
+  ]);
 
   // Load commit files when selecting a commit
   useEffect(() => {
@@ -260,6 +382,11 @@ export function ProjectGitView({
       active = false;
     };
   }, [overview?.isGitRepo, root, selectedCommitSha, sideTab]);
+
+  const selectedCommit = useMemo(
+    () => commits.find((c) => c.sha === selectedCommitSha) ?? null,
+    [commits, selectedCommitSha],
+  );
 
   const selectedCommitFileObj = useMemo(() => {
     if (!selectedCommitFile) return null;
@@ -318,6 +445,7 @@ export function ProjectGitView({
     () => files.filter((f) => f.staged === "all" || f.staged === "partial").length,
     [files],
   );
+  const unstagedCount = files.length - stagedCount;
   const allStaged = files.length > 0 && files.every((f) => f.staged === "all");
   const someStaged = files.some((f) => f.staged === "all" || f.staged === "partial");
 
@@ -332,6 +460,19 @@ export function ProjectGitView({
     if (!q) return files;
     return files.filter((f) => f.path.toLowerCase().includes(q));
   }, [fileFilter, files]);
+
+  const { staged: stagedFiles, unstaged: unstagedFiles } = useMemo(
+    () => partitionChangedFiles(filteredFiles),
+    [filteredFiles],
+  );
+
+  const navOrderFiles = useMemo(
+    () => [
+      ...(stagedCollapsed ? [] : stagedFiles),
+      ...(unstagedCollapsed ? [] : unstagedFiles),
+    ],
+    [stagedCollapsed, stagedFiles, unstagedCollapsed, unstagedFiles],
+  );
 
   const filteredBranches = useMemo(() => {
     const q = branchQuery.trim().toLowerCase();
@@ -365,19 +506,18 @@ export function ProjectGitView({
       onNotify("success", "Initialized Git repository.");
     });
 
-  const handleToggleAll = () => {
+  const setBatchStaged = (targetFiles: GitChangedFile[], nextStaged: boolean) => {
+    if (targetFiles.length === 0) return;
     const prevFiles = files;
-    const nextStaged = !allStaged;
-    setFiles((cur) => cur.map((f) => ({ ...f, staged: nextStaged ? "all" : "none" })));
+    const targetPaths = new Set(targetFiles.map((f) => f.path));
+    setFiles((cur) =>
+      cur.map((f) => (targetPaths.has(f.path) ? { ...f, staged: nextStaged ? "all" : "none" } : f)),
+    );
     void (async () => {
       setBusyAction("stage-all");
       setErrorBanner("");
       try {
-        await api.gitSetFilesStaged(
-          root,
-          prevFiles.map((f) => f.path),
-          nextStaged,
-        );
+        await api.gitSetFilesStaged(root, [...targetPaths], nextStaged);
         await loadRepoData(true);
         setDiffNonce((n) => n + 1);
       } catch (err) {
@@ -388,6 +528,10 @@ export function ProjectGitView({
         setBusyAction(null);
       }
     })();
+  };
+
+  const handleToggleAll = () => {
+    setBatchStaged(files, !allStaged);
   };
 
   const handleToggleFile = (file: GitChangedFile) => {
@@ -456,6 +600,7 @@ export function ProjectGitView({
       await api.gitCommit(root, summary.trim(), description, amend);
       setSummary("");
       setDescription("");
+      setDescOpen(false);
       setAmend(false);
       onNotify("success", `Committed to ${overview?.branch ?? "HEAD"}`);
     });
@@ -466,6 +611,7 @@ export function ProjectGitView({
       const restored = await api.gitUndoLastCommit(root);
       setSummary(restored.summary);
       setDescription(restored.description);
+      if (restored.description.trim()) setDescOpen(true);
       onNotify("info", "Undid last commit. Changes are back in staging.");
     });
   };
@@ -520,174 +666,311 @@ export function ProjectGitView({
   };
 
   const handleLoadMoreCommits = async () => {
+    if (loadingMoreCommits) return;
+    setLoadingMoreCommits(true);
     try {
       const more = await api.gitHistory(root, 50, commits.length);
       setCommits((prev) => [...prev, ...more]);
       setHasMoreCommits(more.length >= 50);
     } catch (err) {
       setErrorBanner(String(err));
+    } finally {
+      setLoadingMoreCommits(false);
     }
   };
 
+  useEffect(() => {
+    if (!root) return;
+    setRecentRepos((prev) => {
+      const next = recordRecentRepo(prev, root, 6);
+      try {
+        localStorage.setItem(RECENT_REPOS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, [root]);
+
+  // Refresh repository metadata whenever the Repos drawer opens.
+  useEffect(() => {
+    if (activeDrawer !== "repos") {
+      setRepoQuery("");
+      setRepoAddOpen(false);
+      setRepoFocusIdx(-1);
+    }
+    if (activeDrawer !== "branches") {
+      setBranchQuery("");
+    }
+    if (activeDrawer === "repos") {
+      window.setTimeout(() => repoFilterRef.current?.focus(), 0);
+      const seq = ++inspectSeqRef.current;
+      setRepoInspecting(true);
+      void api
+        .gitInspectRepos(roots)
+        .then((list) => {
+          if (seq === inspectSeqRef.current) setRepoSummaries(list);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (seq === inspectSeqRef.current) setRepoInspecting(false);
+        });
+    } else if (activeDrawer === "branches") {
+      window.setTimeout(() => branchFilterRef.current?.focus(), 0);
+    }
+  }, [activeDrawer, roots]);
+
+  const effectiveRepoSummaries = useMemo<GitRepoSummary[]>(() => {
+    const byKey = new Map<string, GitRepoSummary>();
+    const norm = (p: string) => p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    for (const s of repoSummaries) byKey.set(norm(s.path), s);
+    const currentKey = norm(root);
+    return roots.map((r) => {
+      const k = norm(r);
+      const cached = byKey.get(k);
+      const isCurrent = k === currentKey;
+      if (cached) {
+        return isCurrent && overview
+          ? {
+              ...cached,
+              isGitRepo: overview.isGitRepo,
+              hasChanges: files.length > 0,
+            }
+          : cached;
+      }
+      return {
+        path: r,
+        name: pathBaseName(r) || r,
+        isGitRepo: isCurrent && overview ? overview.isGitRepo : true,
+        owner: null,
+        hasRemote: isCurrent && overview ? overview.hasOrigin : false,
+        hasChanges: isCurrent ? files.length > 0 : false,
+      };
+    });
+  }, [files.length, overview, repoSummaries, root, roots]);
+
+  const repoGroups = useMemo(
+    () => groupRepositories(effectiveRepoSummaries, recentRepos, repoQuery),
+    [effectiveRepoSummaries, recentRepos, repoQuery],
+  );
+
+  const flatRepoItems = useMemo(() => repoGroups.flatMap((g) => g.items), [repoGroups]);
+
+  const handleChooseRepo = useCallback(
+    (targetPath: string) => {
+      closeMenus();
+      if (targetPath !== root) {
+        onSelectRoot(targetPath);
+      }
+    },
+    [closeMenus, onSelectRoot, root],
+  );
+
+  const handleAddLocalRepo = useCallback(async () => {
+    setRepoAddOpen(false);
+    try {
+      const picked = await api.pickFolder("Add Local Repository");
+      if (!picked) return;
+      closeMenus();
+      if (onAddRoot) onAddRoot(picked);
+      else onSelectRoot(picked);
+      onNotify("success", `Added ${pathBaseName(picked) || picked}`);
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  }, [closeMenus, onAddRoot, onNotify, onSelectRoot]);
+
+  const handleCreateNewRepo = useCallback(async () => {
+    setRepoAddOpen(false);
+    try {
+      const picked = await api.pickFolder("Choose Folder to Initialize Git Repository");
+      if (!picked) return;
+      await api.gitInitRepo(picked);
+      closeMenus();
+      if (onAddRoot) onAddRoot(picked);
+      else onSelectRoot(picked);
+      onNotify("success", `Initialized Git repository in ${pathBaseName(picked) || picked}`);
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  }, [closeMenus, onAddRoot, onNotify, onSelectRoot]);
+
+  const switchToTab = useCallback(
+    (tab: SideTab) => {
+      closeMenus();
+      setSideTab(tab);
+      if (tab === "history" && !selectedCommitSha && commits[0]) {
+        setSelectedCommitSha(commits[0].sha);
+      }
+    },
+    [closeMenus, commits, selectedCommitSha],
+  );
+
+  const handleCopySha = useCallback(
+    (sha: string) => {
+      void navigator.clipboard
+        ?.writeText(sha)
+        .then(() => onNotify("info", "Copied commit SHA"))
+        .catch(() => undefined);
+    },
+    [onNotify],
+  );
+
+  const renderFileRow = (file: GitChangedFile) => {
+    const { fileName, dirPath } = splitRelPath(file.path);
+    const badge = gitStatusBadge(file.status);
+    const checked = file.staged === "all";
+    return (
+      <div
+        key={file.path}
+        className={`git-file-row ${selectedFile === file.path ? "is-selected" : ""}`}
+        onClick={() => setSelectedFile(file.path)}
+        onDoubleClick={() => {
+          if (onOpenFile && file.status !== "deleted") {
+            onOpenFile(root, file.path);
+          }
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setActiveDrawer(null);
+          setMoreMenuOpen(false);
+          setConfirmDiscardCtx(false);
+          setSelectedFile(file.path);
+          setCtxMenu({ x: e.clientX, y: e.clientY, file });
+        }}
+      >
+        <input
+          type="checkbox"
+          checked={checked}
+          ref={(el) => {
+            if (el) el.indeterminate = file.staged === "partial";
+          }}
+          disabled={Boolean(busyAction)}
+          aria-label={`Stage ${file.path}`}
+          onClick={(e) => e.stopPropagation()}
+          onChange={() => handleToggleFile(file)}
+        />
+        <div className="git-file-info">
+          <span className="git-file-name-row">
+            <span className="git-file-name" title={file.path}>
+              {fileName}
+            </span>
+            {file.staged === "partial" && (
+              <span className="git-partial-chip" title="Partially staged">
+                Partial
+              </span>
+            )}
+          </span>
+          {dirPath && (
+            <span className="git-file-dir" title={dirPath}>
+              {dirPath}
+            </span>
+          )}
+        </div>
+        <span className={`git-status-glyph is-${file.status}`} title={badge.label}>
+          {badge.glyph}
+        </span>
+      </div>
+    );
+  };
+
   const repoDisplay = pathBaseName(root) || root;
+  const busyStatusText = formatBusyLabel(busyAction, loading, diffLoading);
+  const showDescInput = descOpen || description.length > 0;
+  const isBranchBusy =
+    busyAction === "checkout" ||
+    busyAction === "create-branch" ||
+    busyAction === "delete-branch";
 
   return (
     <div className="git-view">
-      {/* Top 3-segment GitHub Desktop header */}
-      <header className="git-topbar">
-        <div className="git-top-segment">
+      {/* Unified 44px draggable Luremo Git Studio Header */}
+      <header
+        className="git-studio-header"
+        data-controls-side={standalone ? localWindowControlsSide : undefined}
+        onMouseDown={standalone ? handleTitleBarMouseDown : undefined}
+        onDoubleClick={standalone ? handleTitleBarDoubleClick : undefined}
+      >
+        <div className="git-header-left">
+          {standalone && localWindowControlsSide === "left" && <WindowControls side="left" />}
+
           <button
             type="button"
-            className="git-top-btn"
-            aria-expanded={repoMenuOpen}
-            onClick={() => {
-              setBranchMenuOpen(false);
-              setMoreMenuOpen(false);
-              setRepoMenuOpen((v) => !v);
-            }}
+            className={`git-crumb-pill ${activeDrawer === "repos" ? "is-open" : ""}`}
+            aria-expanded={activeDrawer === "repos"}
+            title={root}
+            onClick={() => toggleDrawer("repos")}
           >
-            <FolderGit2 size={15} aria-hidden="true" />
-            <span className="git-top-btn-copy">
-              <small>Current repository</small>
-              <strong>{repoDisplay}</strong>
-            </span>
-            <ChevronDown size={13} aria-hidden="true" />
+            <BookMarked size={13} aria-hidden="true" />
+            <span className="git-crumb-label">{repoDisplay}</span>
+            {activeDrawer === "repos" ? (
+              <ChevronUp size={12} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={12} aria-hidden="true" />
+            )}
           </button>
 
-          {repoMenuOpen && (
-            <div className="git-dropdown" role="menu">
-              <div className="git-dropdown-list">
-                <div className="git-dropdown-section">Saved directories</div>
-                {roots.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    role="menuitem"
-                    className={`git-dropdown-item ${r === root ? "is-active" : ""}`}
-                    onClick={() => {
-                      closeMenus();
-                      onSelectRoot(r);
-                    }}
-                  >
-                    <span className="git-dropdown-item-main">{pathBaseName(r) || r}</span>
-                  </button>
-                ))}
-              </div>
+          {overview?.isGitRepo && (
+            <>
+              <span className="git-crumb-sep" aria-hidden="true">
+                /
+              </span>
+              <button
+                type="button"
+                className={`git-crumb-pill ${activeDrawer === "branches" ? "is-open" : ""}`}
+                aria-expanded={activeDrawer === "branches"}
+                title={`Branch: ${overview.branch}`}
+                onClick={() => toggleDrawer("branches")}
+              >
+                {isBranchBusy ? (
+                  <Loader2 size={13} className="spin" aria-hidden="true" />
+                ) : (
+                  <GitBranch size={13} aria-hidden="true" />
+                )}
+                <span className="git-crumb-label">{overview.branch}</span>
+                {activeDrawer === "branches" ? (
+                  <ChevronUp size={12} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={12} aria-hidden="true" />
+                )}
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="git-header-center">
+          {overview?.isGitRepo && (
+            <div className="git-mode-switch" role="tablist" aria-label="Workspace mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sideTab === "changes"}
+                className={`git-mode-btn ${sideTab === "changes" ? "is-active" : ""}`}
+                onClick={() => switchToTab("changes")}
+              >
+                <FileDiff size={12} aria-hidden="true" />
+                <span>Changes</span>
+                <span className="git-count-pill">{files.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={sideTab === "history"}
+                className={`git-mode-btn ${sideTab === "history" ? "is-active" : ""}`}
+                onClick={() => switchToTab("history")}
+              >
+                <History size={12} aria-hidden="true" />
+                <span>Timeline</span>
+              </button>
             </div>
           )}
         </div>
 
-        {overview?.isGitRepo && (
-          <div className="git-top-segment">
+        <div className="git-header-right">
+          {overview?.isGitRepo && (
             <button
               type="button"
-              className="git-top-btn"
-              aria-expanded={branchMenuOpen}
-              onClick={() => {
-                setRepoMenuOpen(false);
-                setMoreMenuOpen(false);
-                setBranchMenuOpen((v) => !v);
-              }}
-            >
-              <GitBranch size={15} aria-hidden="true" />
-              <span className="git-top-btn-copy">
-                <small>Current branch</small>
-                <strong>{overview.branch}</strong>
-              </span>
-              <ChevronDown size={13} aria-hidden="true" />
-            </button>
-
-            {branchMenuOpen && (
-              <div className="git-dropdown" role="menu">
-                <div className="git-dropdown-head">
-                  <div className="git-dropdown-search">
-                    <Search size={12} aria-hidden="true" />
-                    <input
-                      type="search"
-                      value={branchQuery}
-                      placeholder="Filter branches…"
-                      onChange={(e) => setBranchQuery(e.target.value)}
-                    />
-                  </div>
-                  <form
-                    className="git-new-branch-form"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleCreateBranch();
-                    }}
-                  >
-                    <input
-                      type="text"
-                      value={newBranchName}
-                      placeholder="New branch name…"
-                      onChange={(e) => setNewBranchName(e.target.value)}
-                    />
-                    <button
-                      type="submit"
-                      className="aui-btn aui-btn-sm aui-btn-primary"
-                      disabled={!newBranchName.trim()}
-                      title="Create branch"
-                    >
-                      <Plus size={12} aria-hidden="true" />
-                    </button>
-                  </form>
-                </div>
-                <div className="git-dropdown-list">
-                  {localBranches.length > 0 && (
-                    <div className="git-dropdown-section">Local</div>
-                  )}
-                  {localBranches.map((b) => (
-                    <div className="git-dropdown-row" key={b.name}>
-                      <button
-                        type="button"
-                        className={`git-dropdown-item ${b.isCurrent ? "is-active" : ""}`}
-                        onClick={() => handleCheckout(b.name, false)}
-                      >
-                        <span className="git-dropdown-item-main">
-                          <GitBranch size={12} aria-hidden="true" />
-                          {b.name}
-                        </span>
-                      </button>
-                      {!b.isCurrent && (
-                        <button
-                          type="button"
-                          className="aui-icon-btn"
-                          title={`Delete branch ${b.name}`}
-                          aria-label={`Delete branch ${b.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteBranch(b.name);
-                          }}
-                        >
-                          <Trash2 size={11} aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  {remoteBranches.length > 0 && (
-                    <div className="git-dropdown-section">Remote</div>
-                  )}
-                  {remoteBranches.map((b) => (
-                    <button
-                      key={b.name}
-                      type="button"
-                      className="git-dropdown-item"
-                      onClick={() => handleCheckout(b.name, true)}
-                    >
-                      <span className="git-dropdown-item-main">{b.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {overview?.isGitRepo && (
-          <div className="git-top-segment">
-            <button
-              type="button"
-              className={`git-top-btn git-remote-btn ${
+              className={`git-sync-pill ${
                 remoteAction.kind === "push" ||
                 remoteAction.kind === "pull" ||
                 remoteAction.kind === "publish"
@@ -695,21 +978,37 @@ export function ProjectGitView({
                   : ""
               }`}
               disabled={remoteAction.kind === "none" || Boolean(busyAction)}
+              title={overview.hasOrigin ? remoteAction.label : "No origin remote configured"}
               onClick={handleRemoteAction}
             >
-              {remoteAction.kind === "push" || remoteAction.kind === "publish" ? (
-                <CloudUpload size={15} aria-hidden="true" />
+              {busyAction === remoteAction.kind ? (
+                <Loader2 size={13} className="spin" aria-hidden="true" />
+              ) : remoteAction.kind === "push" || remoteAction.kind === "publish" ? (
+                <CloudUpload size={13} aria-hidden="true" />
               ) : (
-                <CloudDownload size={15} aria-hidden="true" />
+                <CloudDownload size={13} aria-hidden="true" />
               )}
-              <span className="git-top-btn-copy">
-                <small>{overview.hasOrigin ? "origin" : "local only"}</small>
-                <strong>
-                  {busyAction === remoteAction.kind ? "Working…" : remoteAction.label}
-                </strong>
+              <span>
+                {busyAction === "fetch"
+                  ? "Fetching…"
+                  : busyAction === "pull"
+                    ? "Pulling…"
+                    : busyAction === "push"
+                      ? "Pushing…"
+                      : busyAction === "publish"
+                        ? "Publishing…"
+                        : remoteAction.kind === "none"
+                          ? "Local"
+                          : remoteAction.kind === "publish"
+                            ? "Publish"
+                            : remoteAction.kind === "pull"
+                              ? "Pull"
+                              : remoteAction.kind === "push"
+                                ? "Push"
+                                : "Fetch"}
               </span>
               {remoteAction.count > 0 && (
-                <span className="git-remote-count">
+                <span className="git-sync-count">
                   {remoteAction.kind === "push" ? (
                     <ArrowUp size={10} aria-hidden="true" />
                   ) : (
@@ -719,50 +1018,33 @@ export function ProjectGitView({
                 </span>
               )}
             </button>
-          </div>
-        )}
+          )}
 
-        <div className="git-top-actions">
-          <button
-            type="button"
-            className="aui-icon-btn"
-            title="Refresh repository"
-            aria-label="Refresh repository"
-            disabled={loading || Boolean(busyAction)}
-            onClick={() => {
-              void loadRepoData(true);
-              setDiffNonce((n) => n + 1);
-            }}
-          >
-            <RefreshCw size={14} className={loading ? "spin" : undefined} aria-hidden="true" />
-          </button>
-          {onOpenCodeEditor && (
+          {!standalone && onClose && (
             <button
               type="button"
               className="aui-icon-btn"
-              title="Open in Code Editor"
-              aria-label="Open in Code Editor"
-              onClick={() => onOpenCodeEditor(root)}
+              title="Close Git view"
+              aria-label="Close Git view"
+              onClick={onClose}
             >
-              <FileCode2 size={14} aria-hidden="true" />
+              <X size={15} aria-hidden="true" />
             </button>
           )}
-          <button
-            type="button"
-            className="aui-icon-btn"
-            title="Close Git view"
-            aria-label="Close Git view"
-            onClick={onClose}
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
+
+          {standalone && localWindowControlsSide === "right" && <WindowControls side="right" />}
         </div>
       </header>
 
       {errorBanner && (
         <div className="git-banner is-error" role="alert">
           <span>{errorBanner}</span>
-          <button type="button" className="aui-icon-btn" onClick={() => setErrorBanner("")}>
+          <button
+            type="button"
+            className="aui-icon-btn"
+            aria-label="Dismiss error"
+            onClick={() => setErrorBanner("")}
+          >
             <X size={13} aria-hidden="true" />
           </button>
         </div>
@@ -782,90 +1064,536 @@ export function ProjectGitView({
         </div>
       )}
 
-      {!overview ? (
-        <div className="git-empty-state">Loading repository status…</div>
-      ) : !overview.gitAvailable ? (
-        <div className="git-empty-state">
-          <FolderGit2 size={32} strokeWidth={1.5} aria-hidden="true" />
-          <h2>Git not found</h2>
-          <p>Install Git and make sure it is available on your PATH to use the Git view.</p>
-        </div>
-      ) : !overview.isGitRepo ? (
-        <div className="git-empty-state">
-          <FolderGit2 size={32} strokeWidth={1.5} aria-hidden="true" />
-          <h2>Not a Git repository</h2>
-          <p>
-            <strong>{repoDisplay}</strong> does not contain a <code>.git</code> directory yet.
-          </p>
-          <button
-            type="button"
-            className="aui-btn aui-btn-primary"
-            disabled={Boolean(busyAction)}
-            onClick={handleInitRepo}
-          >
-            <Plus size={14} aria-hidden="true" /> Initialize Git Repository
-          </button>
-        </div>
-      ) : (
-        <div className="git-body">
-          {/* Left column: Changes & History */}
-          <aside className="git-side">
-            <div className="git-side-tabs" role="tablist" aria-label="Git panels">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sideTab === "changes"}
-                className={`git-side-tab ${sideTab === "changes" ? "is-active" : ""}`}
-                onClick={() => setSideTab("changes")}
-              >
-                <span>Changes</span>
-                <span className="git-count-pill">{files.length}</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={sideTab === "history"}
-                className={`git-side-tab ${sideTab === "history" ? "is-active" : ""}`}
-                onClick={() => {
-                  setSideTab("history");
-                  if (!selectedCommitSha && commits[0]) {
-                    setSelectedCommitSha(commits[0].sha);
-                  }
-                }}
-              >
-                <History size={13} aria-hidden="true" />
-                <span>History</span>
-              </button>
-            </div>
+      {/* Main Studio Body: 44px Left Rail + Drawers + Workspace */}
+      <div className="git-studio-body">
+        <nav className="git-rail" aria-label="Git Studio navigation">
+          <div className="git-rail-group">
+            <button
+              type="button"
+              className={`git-rail-btn ${activeDrawer === "repos" ? "is-active" : ""}`}
+              title="Repositories"
+              aria-label="Repositories"
+              aria-pressed={activeDrawer === "repos"}
+              onClick={() => toggleDrawer("repos")}
+            >
+              <FolderGit2 size={17} aria-hidden="true" />
+            </button>
 
-            {sideTab === "changes" ? (
+            <button
+              type="button"
+              className={`git-rail-btn ${
+                activeDrawer === null && sideTab === "changes" ? "is-active" : ""
+              }`}
+              title="Working tree changes"
+              aria-label="Working tree changes"
+              aria-pressed={activeDrawer === null && sideTab === "changes"}
+              onClick={() => switchToTab("changes")}
+            >
+              <FileDiff size={17} aria-hidden="true" />
+              {files.length > 0 && (
+                <span className="git-rail-badge" aria-hidden="true">
+                  {files.length > 99 ? "99+" : files.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className={`git-rail-btn ${
+                activeDrawer === null && sideTab === "history" ? "is-active" : ""
+              }`}
+              title="Commit timeline"
+              aria-label="Commit timeline"
+              aria-pressed={activeDrawer === null && sideTab === "history"}
+              onClick={() => switchToTab("history")}
+            >
+              <History size={17} aria-hidden="true" />
+            </button>
+
+            {overview?.isGitRepo && (
               <>
-                <div className="git-filter-bar">
-                  <input
-                    type="search"
-                    className="git-filter-input"
-                    value={fileFilter}
-                    placeholder="Filter changed files…"
-                    aria-label="Filter changed files"
-                    onChange={(e) => setFileFilter(e.target.value)}
-                  />
-                  <div className="git-top-segment" style={{ border: "none" }}>
+                <button
+                  type="button"
+                  className={`git-rail-btn ${activeDrawer === "branches" ? "is-active" : ""}`}
+                  title="Branches"
+                  aria-label="Branches"
+                  aria-pressed={activeDrawer === "branches"}
+                  onClick={() => toggleDrawer("branches")}
+                >
+                  <GitBranch size={17} aria-hidden="true" />
+                </button>
+
+                <button
+                  type="button"
+                  className={`git-rail-btn ${activeDrawer === "stashes" ? "is-active" : ""}`}
+                  title="Stashes"
+                  aria-label="Stashes"
+                  aria-pressed={activeDrawer === "stashes"}
+                  onClick={() => toggleDrawer("stashes")}
+                >
+                  <Archive size={17} aria-hidden="true" />
+                  {stashes.length > 0 && (
+                    <span className="git-rail-badge is-neutral" aria-hidden="true">
+                      {stashes.length > 99 ? "99+" : stashes.length}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="git-rail-group git-rail-bottom">
+            <button
+              type="button"
+              className="git-rail-btn"
+              title="Refresh repository"
+              aria-label="Refresh repository"
+              disabled={loading || Boolean(busyAction)}
+              onClick={() => {
+                void loadRepoData(true);
+                setDiffNonce((n) => n + 1);
+              }}
+            >
+              <RefreshCw size={16} className={loading ? "spin" : undefined} aria-hidden="true" />
+            </button>
+            {onOpenTerminal && (
+              <button
+                type="button"
+                className="git-rail-btn"
+                title="Open in main terminal"
+                aria-label="Open in main terminal"
+                onClick={() => onOpenTerminal(root)}
+              >
+                <SquareTerminal size={16} aria-hidden="true" />
+              </button>
+            )}
+            {onOpenCodeEditor && (
+              <button
+                type="button"
+                className="git-rail-btn"
+                title="Open in Code Editor"
+                aria-label="Open in Code Editor"
+                onClick={() => onOpenCodeEditor(root)}
+              >
+                <FileCode2 size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </nav>
+
+        {/* Left-anchored Slide Drawers */}
+        {activeDrawer && (
+          <>
+            <div
+              className="git-drawer-backdrop"
+              aria-hidden="true"
+              onClick={() => closeMenus()}
+            />
+
+            {activeDrawer === "repos" && (
+              <div className="git-drawer" role="dialog" aria-label="Switch repository">
+                <div className="git-drawer-head">
+                  <label className="git-repo-filter">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      ref={repoFilterRef}
+                      type="search"
+                      value={repoQuery}
+                      placeholder="Filter repositories…"
+                      aria-label="Filter repositories"
+                      onChange={(e) => {
+                        setRepoQuery(e.target.value);
+                        setRepoFocusIdx(0);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          closeMenus();
+                        } else if (e.key === "ArrowDown" && flatRepoItems.length > 0) {
+                          e.preventDefault();
+                          setRepoFocusIdx((i) => (i + 1) % flatRepoItems.length);
+                        } else if (e.key === "ArrowUp" && flatRepoItems.length > 0) {
+                          e.preventDefault();
+                          setRepoFocusIdx((i) => (i <= 0 ? flatRepoItems.length - 1 : i - 1));
+                        } else if (e.key === "Enter" && flatRepoItems.length > 0) {
+                          e.preventDefault();
+                          const chosen = flatRepoItems[Math.max(0, repoFocusIdx)];
+                          if (chosen) handleChooseRepo(chosen.path);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <div className="git-repo-add-wrap">
                     <button
                       type="button"
-                      className="aui-icon-btn"
-                      title="More actions"
-                      aria-label="More change actions"
-                      onClick={() => setMoreMenuOpen((v) => !v)}
+                      className="git-repo-add-btn"
+                      aria-expanded={repoAddOpen}
+                      onClick={() => setRepoAddOpen((v) => !v)}
                     >
-                      <Archive size={13} aria-hidden="true" />
+                      <span>Add</span>
+                      <ChevronDown size={11} aria-hidden="true" />
                     </button>
-                    {moreMenuOpen && (
-                      <div className="git-dropdown" style={{ left: "auto", right: 0, minWidth: 190 }}>
-                        <div className="git-dropdown-list">
+                    {repoAddOpen && (
+                      <div className="git-repo-add-menu" role="menu">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="git-dropdown-item"
+                          onClick={() => void handleAddLocalRepo()}
+                        >
+                          <span className="git-dropdown-item-main">
+                            <FolderOpen size={13} aria-hidden="true" /> Add local repository…
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="git-dropdown-item"
+                          onClick={() => void handleCreateNewRepo()}
+                        >
+                          <span className="git-dropdown-item-main">
+                            <Plus size={13} aria-hidden="true" /> Create new repository…
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="git-drawer-list" role="listbox" aria-label="Repositories">
+                  {repoGroups.length === 0 ? (
+                    <div className="git-empty-state" style={{ padding: 20 }}>
+                      <p>No repositories match &ldquo;{repoQuery.trim()}&rdquo;.</p>
+                    </div>
+                  ) : (
+                    (() => {
+                      let flatCursor = -1;
+                      return repoGroups.map((group) => (
+                        <div className="git-repo-group" key={group.label}>
+                          <div className="git-repo-group-title">{group.label}</div>
+                          {group.items.map((item) => {
+                            flatCursor += 1;
+                            const isFocused = flatCursor === repoFocusIdx;
+                            const isCurrent =
+                              item.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() ===
+                              root.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+                            const Icon = !item.isGitRepo
+                              ? FolderGit2
+                              : item.hasRemote
+                                ? BookMarked
+                                : Monitor;
+                            return (
+                              <button
+                                key={`${group.label}-${item.path}`}
+                                type="button"
+                                role="option"
+                                aria-selected={isCurrent}
+                                title={item.path}
+                                className={`git-repo-item ${isCurrent ? "is-active" : ""} ${
+                                  isFocused ? "is-focused" : ""
+                                }`}
+                                onClick={() => handleChooseRepo(item.path)}
+                              >
+                                <Icon size={14} className="git-repo-item-icon" aria-hidden="true" />
+                                <span className="git-repo-item-name">{item.name}</span>
+                                {item.hasChanges && (
+                                  <span
+                                    className="git-repo-dirty-dot"
+                                    title="Has uncommitted changes"
+                                    aria-label="Has uncommitted changes"
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ));
+                    })()
+                  )}
+                  {repoInspecting && (
+                    <div className="git-repo-syncing">
+                      <Loader2 size={12} className="spin" aria-hidden="true" />
+                      <span>Refreshing repositories…</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeDrawer === "branches" && (
+              <div className="git-drawer" role="dialog" aria-label="Branches">
+                <div className="git-drawer-titlebar">
+                  <span className="git-drawer-title">
+                    <GitBranch size={14} aria-hidden="true" />
+                    Branches
+                  </span>
+                  <span className="git-count-pill">{branches.length}</span>
+                </div>
+                <div className="git-drawer-head is-stacked">
+                  <label className="git-repo-filter">
+                    <Search size={13} aria-hidden="true" />
+                    <input
+                      ref={branchFilterRef}
+                      type="search"
+                      value={branchQuery}
+                      placeholder="Filter branches…"
+                      aria-label="Filter branches"
+                      onChange={(e) => setBranchQuery(e.target.value)}
+                    />
+                  </label>
+                  <form
+                    className="git-new-branch-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleCreateBranch();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={newBranchName}
+                      placeholder="New branch name…"
+                      aria-label="New branch name"
+                      onChange={(e) => setNewBranchName(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="aui-btn aui-btn-sm aui-btn-primary"
+                      disabled={!newBranchName.trim() || Boolean(busyAction)}
+                      title="Create branch"
+                    >
+                      {busyAction === "create-branch" ? (
+                        <Loader2 size={12} className="spin" aria-hidden="true" />
+                      ) : (
+                        <Plus size={12} aria-hidden="true" />
+                      )}
+                    </button>
+                  </form>
+                </div>
+                <div className="git-drawer-list">
+                  {localBranches.length > 0 && (
+                    <div className="git-repo-group-title">Local</div>
+                  )}
+                  {localBranches.map((b) => (
+                    <div className="git-dropdown-row" key={b.name}>
+                      <button
+                        type="button"
+                        className={`git-dropdown-item ${b.isCurrent ? "is-active" : ""}`}
+                        onClick={() => handleCheckout(b.name, false)}
+                      >
+                        <span className="git-dropdown-item-main">
+                          <GitBranch size={12} aria-hidden="true" />
+                          {b.name}
+                        </span>
+                        {b.isCurrent && <Check size={12} aria-hidden="true" />}
+                      </button>
+                      {!b.isCurrent && (
+                        <button
+                          type="button"
+                          className="aui-icon-btn"
+                          title={`Delete branch ${b.name}`}
+                          aria-label={`Delete branch ${b.name}`}
+                          disabled={Boolean(busyAction)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteBranch(b.name);
+                          }}
+                        >
+                          <Trash2 size={11} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {remoteBranches.length > 0 && (
+                    <div className="git-repo-group-title">Remote</div>
+                  )}
+                  {remoteBranches.map((b) => (
+                    <button
+                      key={b.name}
+                      type="button"
+                      className="git-dropdown-item"
+                      onClick={() => handleCheckout(b.name, true)}
+                    >
+                      <span className="git-dropdown-item-main">{b.name}</span>
+                    </button>
+                  ))}
+                  {localBranches.length === 0 && remoteBranches.length === 0 && (
+                    <div className="git-dropdown-empty">
+                      {branchQuery.trim()
+                        ? `No branches match "${branchQuery.trim()}".`
+                        : "No branches found."}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeDrawer === "stashes" && (
+              <div className="git-drawer" role="dialog" aria-label="Stashes">
+                <div className="git-drawer-titlebar">
+                  <span className="git-drawer-title">
+                    <Archive size={14} aria-hidden="true" />
+                    Stashes
+                  </span>
+                  <span className="git-count-pill">{stashes.length}</span>
+                </div>
+                <div className="git-drawer-head">
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm aui-btn-primary"
+                    style={{ width: "100%", justifyContent: "center" }}
+                    disabled={files.length === 0 || Boolean(busyAction)}
+                    onClick={() => {
+                      void runAction("stash-push", async () => {
+                        await api.gitStashPush(root, null, true);
+                        onNotify("info", "Stashed all changes.");
+                      });
+                    }}
+                  >
+                    {busyAction === "stash-push" ? (
+                      <>
+                        <Loader2 size={12} className="spin" aria-hidden="true" /> Stashing…
+                      </>
+                    ) : (
+                      <>
+                        <Archive size={12} aria-hidden="true" /> Stash all changes
+                      </>
+                    )}
+                  </button>
+                </div>
+                <div className="git-drawer-list">
+                  {stashes.length === 0 ? (
+                    <div className="git-empty-state" style={{ padding: 20 }}>
+                      <p>No stashed changes yet.</p>
+                    </div>
+                  ) : (
+                    stashes.map((st) => (
+                      <div className="git-stash-card" key={st.reference}>
+                        <div className="git-stash-card-top">
+                          <span className="git-stash-ref">{st.reference}</span>
+                        </div>
+                        <div className="git-stash-msg" title={st.message}>
+                          {st.message}
+                        </div>
+                        <div className="git-stash-card-actions">
                           <button
                             type="button"
+                            className="git-hunk-btn"
+                            disabled={Boolean(busyAction)}
+                            onClick={() =>
+                              void runAction("stash-pop", async () => {
+                                await api.gitStashApply(root, st.index, true);
+                                onNotify("info", `Restored ${st.reference}`);
+                              })
+                            }
+                          >
+                            {busyAction === "stash-pop" && (
+                              <Loader2 size={11} className="spin" aria-hidden="true" />
+                            )}
+                            Pop
+                          </button>
+                          <button
+                            type="button"
+                            className="git-hunk-btn is-danger"
+                            disabled={Boolean(busyAction)}
+                            onClick={() =>
+                              void runAction("stash-drop", async () => {
+                                await api.gitStashDrop(root, st.index);
+                              })
+                            }
+                          >
+                            {busyAction === "stash-drop" && (
+                              <Loader2 size={11} className="spin" aria-hidden="true" />
+                            )}
+                            Drop
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* Workspace Content */}
+        {!overview ? (
+          <div className="git-empty-state">
+            <Loader2 size={20} className="spin" aria-hidden="true" />
+            <span>Loading repository status…</span>
+          </div>
+        ) : !overview.gitAvailable ? (
+          <div className="git-empty-state">
+            <FolderGit2 size={32} strokeWidth={1.5} aria-hidden="true" />
+            <h2>Git not found</h2>
+            <p>Install Git and make sure it is available on your PATH to use the Git view.</p>
+          </div>
+        ) : !overview.isGitRepo ? (
+          <div className="git-empty-state">
+            <FolderGit2 size={32} strokeWidth={1.5} aria-hidden="true" />
+            <h2>Not a Git repository</h2>
+            <p>
+              <strong>{repoDisplay}</strong> does not contain a <code>.git</code> directory yet.
+            </p>
+            <button
+              type="button"
+              className="aui-btn aui-btn-primary"
+              disabled={Boolean(busyAction)}
+              onClick={handleInitRepo}
+            >
+              {busyAction === "init" ? (
+                <>
+                  <Loader2 size={14} className="spin" aria-hidden="true" /> Initializing…
+                </>
+              ) : (
+                <>
+                  <Plus size={14} aria-hidden="true" /> Initialize Git Repository
+                </>
+              )}
+            </button>
+          </div>
+        ) : (
+          <div className="git-workspace">
+            {/* Full-Height Navigator Panel */}
+            <aside className="git-nav-pane">
+              {sideTab === "changes" ? (
+                <>
+                  <div className="git-filter-bar">
+                    <label className="git-filter-field">
+                      <Search size={12} aria-hidden="true" />
+                      <input
+                        type="search"
+                        className="git-filter-input"
+                        value={fileFilter}
+                        placeholder="Filter files…"
+                        aria-label="Filter changed files"
+                        onChange={(e) => setFileFilter(e.target.value)}
+                      />
+                    </label>
+                    <div className="git-more-wrap">
+                      <button
+                        type="button"
+                        className="aui-icon-btn"
+                        title="More change actions"
+                        aria-label="More change actions"
+                        aria-expanded={moreMenuOpen}
+                        onClick={() => {
+                          setActiveDrawer(null);
+                          setCtxMenu(null);
+                          setConfirmDiscardAll(false);
+                          setMoreMenuOpen((v) => !v);
+                        }}
+                      >
+                        <MoreHorizontal size={14} aria-hidden="true" />
+                      </button>
+                      {moreMenuOpen && (
+                        <div className="git-more-menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
                             className="git-dropdown-item"
-                            disabled={files.length === 0}
+                            disabled={files.length === 0 || Boolean(busyAction)}
                             onClick={() => {
                               closeMenus();
                               void runAction("stash-push", async () => {
@@ -882,8 +1610,9 @@ export function ProjectGitView({
                             <div className="git-dropdown-row">
                               <button
                                 type="button"
-                                className="git-dropdown-item"
-                                style={{ color: "#f87171", fontWeight: 600 }}
+                                role="menuitem"
+                                className="git-dropdown-item is-danger"
+                                style={{ fontWeight: 600 }}
                                 onClick={handleDiscardAll}
                               >
                                 <span className="git-dropdown-item-main">
@@ -901,9 +1630,9 @@ export function ProjectGitView({
                           ) : (
                             <button
                               type="button"
-                              className="git-dropdown-item"
-                              style={{ color: "#f87171" }}
-                              disabled={files.length === 0}
+                              role="menuitem"
+                              className="git-dropdown-item is-danger"
+                              disabled={files.length === 0 || Boolean(busyAction)}
                               onClick={() => setConfirmDiscardAll(true)}
                             >
                               <span className="git-dropdown-item-main">
@@ -912,156 +1641,316 @@ export function ProjectGitView({
                             </button>
                           )}
                         </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="git-master-row">
+                    <label className="git-master-check">
+                      <input
+                        ref={masterCheckRef}
+                        type="checkbox"
+                        checked={allStaged}
+                        disabled={files.length === 0 || Boolean(busyAction)}
+                        onChange={handleToggleAll}
+                      />
+                      <span>
+                        {files.length} changed {files.length === 1 ? "file" : "files"}
+                      </span>
+                    </label>
+                    <span className="git-master-summary">{stagedCount} staged</span>
+                  </div>
+
+                  <div
+                    className="git-file-list"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (navOrderFiles.length === 0) return;
+                      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                        e.preventDefault();
+                        const idx = navOrderFiles.findIndex((f) => f.path === selectedFile);
+                        const nextIdx =
+                          e.key === "ArrowDown"
+                            ? Math.min(navOrderFiles.length - 1, idx < 0 ? 0 : idx + 1)
+                            : Math.max(0, idx <= 0 ? 0 : idx - 1);
+                        setSelectedFile(navOrderFiles[nextIdx].path);
+                      }
+                    }}
+                  >
+                    {filteredFiles.length === 0 ? (
+                      <div className="git-empty-state" style={{ padding: 20 }}>
+                        <p>
+                          {files.length === 0
+                            ? "No local changes. Working tree is clean."
+                            : "No files match your filter."}
+                        </p>
                       </div>
+                    ) : (
+                      <>
+                        {stagedFiles.length > 0 && (
+                          <section className="git-file-section" aria-label="Staged changes">
+                            <div className="git-section-head">
+                              <button
+                                type="button"
+                                className="git-section-toggle"
+                                aria-expanded={!stagedCollapsed}
+                                onClick={() => setStagedCollapsed((v) => !v)}
+                              >
+                                {stagedCollapsed ? (
+                                  <ChevronRight size={12} aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown size={12} aria-hidden="true" />
+                                )}
+                                <span>Staged</span>
+                                <span className="git-count-pill">{stagedFiles.length}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="git-section-action"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => setBatchStaged(stagedFiles, false)}
+                              >
+                                Unstage all
+                              </button>
+                            </div>
+                            {!stagedCollapsed && stagedFiles.map(renderFileRow)}
+                          </section>
+                        )}
+
+                        {unstagedFiles.length > 0 && (
+                          <section className="git-file-section" aria-label="Unstaged changes">
+                            <div className="git-section-head">
+                              <button
+                                type="button"
+                                className="git-section-toggle"
+                                aria-expanded={!unstagedCollapsed}
+                                onClick={() => setUnstagedCollapsed((v) => !v)}
+                              >
+                                {unstagedCollapsed ? (
+                                  <ChevronRight size={12} aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown size={12} aria-hidden="true" />
+                                )}
+                                <span>Unstaged</span>
+                                <span className="git-count-pill">{unstagedFiles.length}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="git-section-action"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => setBatchStaged(unstagedFiles, true)}
+                              >
+                                Stage all
+                              </button>
+                            </div>
+                            {!unstagedCollapsed && unstagedFiles.map(renderFileRow)}
+                          </section>
+                        )}
+                      </>
                     )}
                   </div>
-                </div>
-
-                <div className="git-master-row">
-                  <label className="git-master-check">
-                    <input
-                      ref={masterCheckRef}
-                      type="checkbox"
-                      checked={allStaged}
-                      disabled={files.length === 0 || Boolean(busyAction)}
-                      onChange={handleToggleAll}
-                    />
-                    <span>
-                      {files.length} changed {files.length === 1 ? "file" : "files"}
-                    </span>
-                  </label>
-                  <span>{stagedCount} staged</span>
-                </div>
-
-                <div
-                  className="git-file-list"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (filteredFiles.length === 0) return;
-                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                      e.preventDefault();
-                      const idx = filteredFiles.findIndex((f) => f.path === selectedFile);
-                      const nextIdx =
-                        e.key === "ArrowDown"
-                          ? Math.min(filteredFiles.length - 1, idx < 0 ? 0 : idx + 1)
-                          : Math.max(0, idx <= 0 ? 0 : idx - 1);
-                      setSelectedFile(filteredFiles[nextIdx].path);
-                    }
-                  }}
-                >
-                  {filteredFiles.length === 0 ? (
+                </>
+              ) : (
+                <div className="git-timeline-list">
+                  {commits.length === 0 ? (
                     <div className="git-empty-state" style={{ padding: 20 }}>
-                      <p>
-                        {files.length === 0
-                          ? "No local changes. Working tree is clean."
-                          : "No files match your filter."}
-                      </p>
+                      <p>No commits yet on this branch.</p>
                     </div>
                   ) : (
-                    filteredFiles.map((file) => {
-                      const { fileName, dirPath } = splitRelPath(file.path);
-                      const badge = gitStatusBadge(file.status);
-                      const checked = file.staged === "all";
-                      return (
-                        <div
-                          key={file.path}
-                          className={`git-file-row ${selectedFile === file.path ? "is-selected" : ""}`}
-                          onClick={() => setSelectedFile(file.path)}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            setSelectedFile(file.path);
-                            setCtxMenu({ x: e.clientX, y: e.clientY, file });
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            ref={(el) => {
-                              if (el) el.indeterminate = file.staged === "partial";
-                            }}
-                            disabled={Boolean(busyAction)}
-                            aria-label={`Stage ${file.path}`}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={() => handleToggleFile(file)}
-                          />
-                          <div className="git-file-info">
-                            <span className="git-file-name" title={file.path}>
-                              {fileName}
+                    <>
+                      {commits.map((c, idx) => {
+                        const isSelected = selectedCommitSha === c.sha;
+                        const isFirst = idx === 0;
+                        const isLast = idx === commits.length - 1;
+                        return (
+                          <button
+                            key={c.sha}
+                            type="button"
+                            className={`git-timeline-row ${isSelected ? "is-selected" : ""}`}
+                            onClick={() => setSelectedCommitSha(c.sha)}
+                          >
+                            <span className="git-timeline-track" aria-hidden="true">
+                              <span
+                                className={`git-timeline-line-top ${isFirst ? "is-hidden" : ""}`}
+                              />
+                              <span
+                                className={`git-timeline-node ${c.unpushed ? "is-unpushed" : ""} ${
+                                  isSelected ? "is-selected" : ""
+                                }`}
+                              />
+                              <span
+                                className={`git-timeline-line-bottom ${isLast ? "is-hidden" : ""}`}
+                              />
                             </span>
-                            {dirPath && (
-                              <span className="git-file-dir" title={dirPath}>
-                                {dirPath}
+                            <span className="git-timeline-copy">
+                              <span className="git-timeline-summary-row">
+                                <span className="git-timeline-summary" title={c.summary}>
+                                  {c.summary}
+                                </span>
+                                {c.unpushed && (
+                                  <span className="git-unpushed-tag" title="Not pushed to remote">
+                                    ↑
+                                  </span>
+                                )}
                               </span>
-                            )}
-                          </div>
-                          <span className={`git-status-glyph is-${file.status}`} title={badge.label}>
-                            {badge.glyph}
-                          </span>
-                        </div>
-                      );
-                    })
+                              <span className="git-timeline-meta">
+                                <span>{c.author}</span>
+                                <span>·</span>
+                                <span>{formatRelativeCommitTime(c.timestamp)}</span>
+                                <span className="git-sha-pill">{c.shortSha}</span>
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                      {hasMoreCommits && (
+                        <button
+                          type="button"
+                          className="aui-btn aui-btn-sm"
+                          style={{ margin: 10 }}
+                          disabled={loadingMoreCommits}
+                          onClick={() => void handleLoadMoreCommits()}
+                        >
+                          {loadingMoreCommits ? (
+                            <>
+                              <Loader2 size={12} className="spin" aria-hidden="true" /> Loading…
+                            </>
+                          ) : (
+                            "Load more commits"
+                          )}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
+              )}
+            </aside>
 
-                {stashes.length > 0 && (
-                  <div className="git-stash-box">
-                    <button
-                      type="button"
-                      className="git-stash-toggle"
-                      onClick={() => setStashOpen((v) => !v)}
-                    >
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                        {stashOpen ? (
-                          <ChevronDown size={13} aria-hidden="true" />
+            {/* Right Main Workspace Column */}
+            <main className="git-stage-column">
+              {sideTab === "history" && selectedCommit && (
+                <section className="git-commit-banner" aria-label="Selected commit details">
+                  <div className="git-commit-banner-head">
+                    <div className="git-commit-banner-title-group">
+                      <strong className="git-commit-banner-summary" title={selectedCommit.summary}>
+                        {selectedCommit.summary}
+                      </strong>
+                      {selectedCommit.unpushed && (
+                        <span className="git-unpushed-badge">Unpushed</span>
+                      )}
+                    </div>
+                    <div className="git-commit-banner-meta">
+                      <span>{selectedCommit.author}</span>
+                      <span>·</span>
+                      <span>{formatRelativeCommitTime(selectedCommit.timestamp)}</span>
+                      <button
+                        type="button"
+                        className="git-sha-pill is-clickable"
+                        title="Click to copy full SHA"
+                        onClick={() => handleCopySha(selectedCommit.sha)}
+                      >
+                        <Copy size={10} aria-hidden="true" />
+                        {selectedCommit.shortSha}
+                      </button>
+                      <button
+                        type="button"
+                        className="git-banner-files-toggle"
+                        aria-expanded={commitFilesOpen}
+                        onClick={() => setCommitFilesOpen((v) => !v)}
+                      >
+                        {commitFilesOpen ? (
+                          <ChevronDown size={12} aria-hidden="true" />
                         ) : (
-                          <ChevronRight size={13} aria-hidden="true" />
+                          <ChevronRight size={12} aria-hidden="true" />
                         )}
-                        Stashed changes ({stashes.length})
-                      </span>
-                    </button>
-                    {stashOpen &&
-                      stashes.map((st) => (
-                        <div className="git-stash-item" key={st.reference}>
-                          <span className="git-stash-msg" title={st.message}>
-                            {st.message}
-                          </span>
-                          <button
-                            type="button"
-                            className="git-hunk-btn"
-                            onClick={() =>
-                              void runAction("stash-pop", async () => {
-                                await api.gitStashApply(root, st.index, true);
-                                onNotify("info", `Restored ${st.reference}`);
-                              })
-                            }
-                          >
-                            Pop
-                          </button>
-                          <button
-                            type="button"
-                            className="git-hunk-btn is-danger"
-                            onClick={() =>
-                              void runAction("stash-drop", async () => {
-                                await api.gitStashDrop(root, st.index);
-                              })
-                            }
-                          >
-                            Drop
-                          </button>
-                        </div>
-                      ))}
+                        {commitFiles.length} {commitFiles.length === 1 ? "file" : "files"}
+                      </button>
+                    </div>
                   </div>
-                )}
+                  {selectedCommit.body.trim() && (
+                    <p className="git-commit-banner-body">{selectedCommit.body.trim()}</p>
+                  )}
+                  {commitFilesOpen && commitFiles.length > 0 && (
+                    <div className="git-commit-files-tray" role="list" aria-label="Commit files">
+                      {commitFiles.map((cf) => {
+                        const { fileName } = splitRelPath(cf.path);
+                        const badge = gitStatusBadge(cf.status);
+                        return (
+                          <button
+                            key={cf.path}
+                            type="button"
+                            role="listitem"
+                            title={cf.path}
+                            className={`git-commit-file-chip ${
+                              selectedCommitFile === cf.path ? "is-selected" : ""
+                            }`}
+                            onClick={() => setSelectedCommitFile(cf.path)}
+                          >
+                            <span
+                              className={`git-status-glyph is-xs is-${cf.status}`}
+                              aria-label={badge.label}
+                            >
+                              {badge.glyph}
+                            </span>
+                            <span className="git-commit-file-chip-name">{fileName}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              )}
 
-                <div className="git-composer">
-                  <div className="git-summary-wrap">
-                    <input
-                      type="text"
-                      className="git-summary-input"
-                      value={summary}
-                      placeholder="Summary (required)"
-                      aria-label="Commit summary"
-                      onChange={(e) => setSummary(e.target.value)}
+              <ProjectGitDiffView
+                diff={diff}
+                imageDiff={imageDiff}
+                loading={diffLoading}
+                error={diffError}
+                mode={sideTab === "changes" ? "working" : "history"}
+                ignoreWhitespace={ignoreWs}
+                onToggleIgnoreWhitespace={() => setIgnoreWs((v) => !v)}
+                onApplyPatch={sideTab === "changes" ? handleApplyPatch : undefined}
+                onDiscardFile={sideTab === "changes" ? handleDiscardFile : undefined}
+                onOpenFile={onOpenFile ? (relPath) => onOpenFile(root, relPath) : undefined}
+              />
+
+              {/* Docked Bottom Commit Ribbon (Working Tree mode only) */}
+              {sideTab === "changes" && (
+                <section className="git-commit-dock" aria-label="Commit composer">
+                  {overview.lastCommit?.unpushed && (
+                    <div className="git-undo-strip">
+                      <span className="git-undo-strip-copy">
+                        <span className="git-sha-pill">{overview.lastCommit.shortSha}</span>
+                        <span className="git-undo-strip-summary" title={overview.lastCommit.summary}>
+                          Last commit: {overview.lastCommit.summary}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm"
+                        disabled={Boolean(busyAction)}
+                        onClick={handleUndoLastCommit}
+                      >
+                        {busyAction === "undo" ? (
+                          <>
+                            <Loader2 size={11} className="spin" aria-hidden="true" /> Undoing…
+                          </>
+                        ) : (
+                          <>
+                            <Undo2 size={11} aria-hidden="true" /> Undo
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
+                  {showDescInput && (
+                    <textarea
+                      className="git-dock-desc"
+                      value={description}
+                      placeholder="Optional commit description…"
+                      aria-label="Commit description"
+                      onChange={(e) => setDescription(e.target.value)}
                       onKeyDown={(e) => {
                         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                           e.preventDefault();
@@ -1069,189 +1958,168 @@ export function ProjectGitView({
                         }
                       }}
                     />
-                    <span
-                      className={`git-summary-count ${summary.length > 50 ? "is-over" : ""}`}
-                      title="Recommended summary length is 50 characters"
-                    >
-                      {summary.length}
-                    </span>
-                  </div>
-                  <textarea
-                    className="git-desc-input"
-                    value={description}
-                    placeholder="Description"
-                    aria-label="Commit description"
-                    onChange={(e) => setDescription(e.target.value)}
-                    onKeyDown={(e) => {
-                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-                        e.preventDefault();
-                        handleCommit();
-                      }
-                    }}
-                  />
-                  <div className="git-composer-foot">
-                    <label className="git-amend-label">
+                  )}
+
+                  <div className="git-commit-row-bar">
+                    <div className="git-summary-wrap">
                       <input
-                        type="checkbox"
-                        checked={amend}
-                        disabled={overview.unbornHead}
-                        onChange={(e) => {
-                          const next = e.target.checked;
-                          setAmend(next);
-                          if (next && !summary && overview.lastCommit) {
-                            setSummary(overview.lastCommit.summary);
-                            setDescription(overview.lastCommit.body);
+                        type="text"
+                        className="git-summary-input"
+                        value={summary}
+                        placeholder="Commit summary (required)…"
+                        aria-label="Commit summary"
+                        onChange={(e) => setSummary(e.target.value)}
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                            e.preventDefault();
+                            handleCommit();
                           }
                         }}
                       />
-                      <span>Amend last commit</span>
-                    </label>
-                  </div>
-                  <button
-                    type="button"
-                    className="aui-btn aui-btn-primary git-commit-btn"
-                    disabled={
-                      !summary.trim() || (!amend && stagedCount === 0) || Boolean(busyAction)
-                    }
-                    onClick={handleCommit}
-                  >
-                    <GitCommitHorizontal size={14} aria-hidden="true" />
-                    {busyAction === "commit"
-                      ? "Committing…"
-                      : amend
-                        ? `Amend commit on ${overview.branch}`
-                        : `Commit to ${overview.branch}`}
-                  </button>
-                </div>
-
-                {overview.lastCommit?.unpushed && (
-                  <div className="git-undo-bar">
-                    <div className="git-undo-copy">
-                      <small>Committed {overview.lastCommit.shortSha}</small>
-                      <strong title={overview.lastCommit.summary}>
-                        {overview.lastCommit.summary}
-                      </strong>
+                      <span
+                        className={`git-summary-count ${summary.length > 50 ? "is-over" : ""}`}
+                        title="Recommended summary length is 50 characters"
+                      >
+                        {summary.length}
+                      </span>
                     </div>
+
                     <button
                       type="button"
-                      className="aui-btn aui-btn-sm"
-                      disabled={Boolean(busyAction)}
-                      onClick={handleUndoLastCommit}
+                      className={`git-dock-toggle ${showDescInput ? "is-on" : ""}`}
+                      aria-pressed={showDescInput}
+                      title="Toggle commit description"
+                      onClick={() => setDescOpen((v) => !v)}
                     >
-                      <Undo2 size={12} aria-hidden="true" /> Undo
+                      <AlignLeft size={13} aria-hidden="true" />
+                      <span>Notes</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`git-dock-toggle ${amend ? "is-on" : ""}`}
+                      aria-pressed={amend}
+                      disabled={overview.unbornHead}
+                      title="Amend last commit"
+                      onClick={() => {
+                        const next = !amend;
+                        setAmend(next);
+                        if (next && !summary && overview.lastCommit) {
+                          setSummary(overview.lastCommit.summary);
+                          setDescription(overview.lastCommit.body);
+                          if (overview.lastCommit.body.trim()) setDescOpen(true);
+                        }
+                      }}
+                    >
+                      <RotateCcw size={12} aria-hidden="true" />
+                      <span>Amend</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="aui-btn aui-btn-primary git-commit-btn"
+                      disabled={
+                        !summary.trim() || (!amend && stagedCount === 0) || Boolean(busyAction)
+                      }
+                      onClick={handleCommit}
+                    >
+                      {busyAction === "commit" ? (
+                        <Loader2 size={14} className="spin" aria-hidden="true" />
+                      ) : (
+                        <GitCommitHorizontal size={14} aria-hidden="true" />
+                      )}
+                      {busyAction === "commit" ? (
+                        amend ? (
+                          "Amending…"
+                        ) : (
+                          "Committing…"
+                        )
+                      ) : amend ? (
+                        "Amend"
+                      ) : stagedCount > 0 ? (
+                        <>
+                          <span>Commit</span>
+                          <span className="git-commit-count">{stagedCount}</span>
+                        </>
+                      ) : (
+                        `Commit to ${overview.branch}`
+                      )}
                     </button>
                   </div>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="git-history-list">
-                  {commits.length === 0 ? (
-                    <div className="git-empty-state" style={{ padding: 20 }}>
-                      <p>No commits yet on this branch.</p>
-                    </div>
-                  ) : (
-                    <>
-                      {commits.map((c) => (
-                        <button
-                          key={c.sha}
-                          type="button"
-                          className={`git-commit-row ${
-                            selectedCommitSha === c.sha ? "is-selected" : ""
-                          }`}
-                          onClick={() => setSelectedCommitSha(c.sha)}
-                        >
-                          <div className="git-commit-summary-row">
-                            <span className="git-commit-summary" title={c.summary}>
-                              {c.summary}
-                            </span>
-                            {c.unpushed && (
-                              <span className="git-unpushed-tag" title="Not pushed to remote">
-                                ↑
-                              </span>
-                            )}
-                          </div>
-                          <div className="git-commit-meta">
-                            <span>{c.author}</span>
-                            <span>·</span>
-                            <span>{formatRelativeCommitTime(c.timestamp)}</span>
-                            <span>·</span>
-                            <span>{c.shortSha}</span>
-                          </div>
-                        </button>
-                      ))}
-                      {hasMoreCommits && (
-                        <button
-                          type="button"
-                          className="aui-btn aui-btn-sm"
-                          style={{ margin: 8 }}
-                          onClick={() => void handleLoadMoreCommits()}
-                        >
-                          Load more commits
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
+                </section>
+              )}
+            </main>
+          </div>
+        )}
+      </div>
 
-                {selectedCommitSha && (
-                  <div className="git-commit-files-drawer">
-                    <div className="git-commit-files-head">
-                      <span>Changed files</span>
-                      <span>{commitFiles.length}</span>
-                    </div>
-                    {commitFiles.map((cf) => {
-                      const { fileName, dirPath } = splitRelPath(cf.path);
-                      const badge = gitStatusBadge(cf.status);
-                      return (
-                        <div
-                          key={cf.path}
-                          className={`git-file-row ${
-                            selectedCommitFile === cf.path ? "is-selected" : ""
-                          }`}
-                          onClick={() => setSelectedCommitFile(cf.path)}
-                        >
-                          <div className="git-file-info">
-                            <span className="git-file-name" title={cf.path}>
-                              {fileName}
-                            </span>
-                            {dirPath && <span className="git-file-dir">{dirPath}</span>}
-                          </div>
-                          <span className={`git-status-glyph is-${cf.status}`} title={badge.label}>
-                            {badge.glyph}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
-          </aside>
+      {/* Slim 26px Luremo Bottom Status Bar */}
+      <footer className="git-status-bar">
+        <div className="git-status-left">
+          <button
+            type="button"
+            className="git-status-path"
+            title="Reveal repository in folder"
+            onClick={() => {
+              void api.openFolderInExplorer(root).catch((e) => onNotify("error", String(e)));
+            }}
+          >
+            <FolderOpen size={11} aria-hidden="true" />
+            <span>{root}</span>
+          </button>
 
-          {/* Right full-width diff viewer */}
-          <ProjectGitDiffView
-            diff={diff}
-            imageDiff={imageDiff}
-            loading={diffLoading}
-            error={diffError}
-            mode={sideTab === "changes" ? "working" : "history"}
-            ignoreWhitespace={ignoreWs}
-            onToggleIgnoreWhitespace={() => setIgnoreWs((v) => !v)}
-            onApplyPatch={sideTab === "changes" ? handleApplyPatch : undefined}
-            onDiscardFile={sideTab === "changes" ? handleDiscardFile : undefined}
-            onOpenFile={onOpenFile ? (relPath) => onOpenFile(root, relPath) : undefined}
-          />
+          {overview?.isGitRepo && (
+            <>
+              <span className="git-status-sep" aria-hidden="true">
+                ·
+              </span>
+              <span className="git-status-branch">
+                <GitBranch size={11} aria-hidden="true" />
+                <span>{overview.branch}</span>
+                {overview.ahead > 0 && <span className="git-status-ahead">↑{overview.ahead}</span>}
+                {overview.behind > 0 && (
+                  <span className="git-status-behind">↓{overview.behind}</span>
+                )}
+              </span>
+              {overview.mergeState !== "none" && (
+                <span className="git-status-warn">
+                  {overview.mergeState === "merging"
+                    ? "Merging"
+                    : overview.mergeState === "rebasing"
+                      ? "Rebasing"
+                      : "Cherry-picking"}
+                </span>
+              )}
+            </>
+          )}
         </div>
-      )}
+
+        <div className="git-status-right">
+          {busyStatusText ? (
+            <span className="git-status-busy">
+              <Loader2 size={11} className="spin" aria-hidden="true" />
+              <span>{busyStatusText}</span>
+            </span>
+          ) : (
+            overview?.isGitRepo && (
+              <>
+                <span>
+                  {stagedCount} staged · {unstagedCount} unstaged
+                </span>
+                <span className="git-status-hint">Ctrl+Enter to commit</span>
+              </>
+            )
+          )}
+        </div>
+      </footer>
 
       {ctxMenu && (
         <div
           className="git-ctx-menu"
           role="menu"
           style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 210),
-            top: Math.min(ctxMenu.y, window.innerHeight - 210),
+            left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 224)),
+            top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 230)),
           }}
         >
           {onOpenFile && ctxMenu.file.status !== "deleted" && (

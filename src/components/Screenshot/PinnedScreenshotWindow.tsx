@@ -1,7 +1,7 @@
 import "../../styles/screenshot.css";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Crop, Download, Eye, Sparkles, X } from "lucide-react";
+import { Copy, Crop, Download, Eye, Loader2, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyRadiusToRoot, readStoredBorderRadius } from "../../lib/appearance";
 import { stripFileExtension } from "../../lib/screenshot";
@@ -107,17 +107,20 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
       .catch((err) => flashHud(String(err)));
   }, [flashHud, pinId]);
 
+  const [beautifying, setBeautifying] = useState(false);
   const beautifyingRef = useRef(false);
 
   const handleCopyBeautified = useCallback(() => {
     if (beautifyingRef.current) return;
     beautifyingRef.current = true;
+    setBeautifying(true);
     void api
       .copyPinnedScreenshotBeautified(pinId)
       .then(() => flashHud("Beautified copied"))
       .catch((err) => flashHud(String(err)))
       .finally(() => {
         beautifyingRef.current = false;
+        setBeautifying(false);
       });
   }, [flashHud, pinId]);
 
@@ -274,9 +277,14 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
           className="ss-pin-btn"
           title="Copy beautified (Ctrl+Shift+C)"
           aria-label="Copy beautified"
+          disabled={beautifying}
           onClick={handleCopyBeautified}
         >
-          <Sparkles size={13} />
+          {beautifying ? (
+            <Loader2 size={13} className="spin" aria-hidden="true" />
+          ) : (
+            <Sparkles size={13} />
+          )}
         </button>
         <button
           type="button"

@@ -1,14 +1,51 @@
 import { useState } from 'react';
 import { SegmentedControl } from '@mantine/core';
 import { Link } from 'react-router';
-import { buildPageMeta, BUILT_IN_TOOLS, SHORTCUT_GROUPS, THEMES_PREVIEW } from '~/data/luremo';
+import {
+  buildBreadcrumbJsonLd,
+  buildPageMeta,
+  BUILT_IN_TOOLS,
+  SHORTCUT_GROUPS,
+  SITE,
+  THEMES_PREVIEW,
+} from '~/data/luremo';
 
 export function meta() {
+  const description =
+    'Explore all 12 pure-Rust offline tools in Luremo: PDF Studio, Image Optimizer, GIF Studio, Color Studio, Archive Encryptor, QR Studio, Audio Extractor, Local API Client, plus shortcuts and 36 themes.';
+
   return buildPageMeta({
-    title: 'Built-in Tools & Shortcuts | Luremo',
-    description:
-      'Explore all 12 offline Luremo tools: File Converter, Image Editor, Image Optimizer & EXIF Scrubber, GIF Studio, PDF Studio, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
+    title: '12 Offline Built-in Tools & Shortcuts | Luremo',
+    description,
     path: '/tools',
+    keywords: [
+      'offline PDF studio',
+      'offline image optimizer EXIF scrubber',
+      'offline GIF studio',
+      'local REST API client',
+      'pure rust audio extractor',
+      'offline QR code studio',
+      'Luremo keyboard shortcuts',
+    ],
+    jsonLd: [
+      buildBreadcrumbJsonLd([
+        { name: 'Home', path: '/' },
+        { name: 'Tools & Shortcuts', path: '/tools' },
+      ]),
+      {
+        '@context': 'https://schema.org',
+        '@type': 'ItemList',
+        name: 'Luremo Built-in Offline Tools',
+        url: `${SITE.url}/tools`,
+        numberOfItems: BUILT_IN_TOOLS.length,
+        itemListElement: BUILT_IN_TOOLS.map((tool, index) => ({
+          '@type': 'ListItem',
+          position: index + 1,
+          name: tool.name,
+          description: tool.summary,
+        })),
+      },
+    ],
   });
 }
 
@@ -25,7 +62,8 @@ export default function ToolsPage() {
   return (
     <div className="subpage-flow">
       <section className="section-container subpage-hero">
-        <h1 className="subpage-title">Extras and shortcuts</h1>
+        <p className="subpage-eyebrow">Pure-Rust Utilities · Zero Cloud Uploads · 36 Themes</p>
+        <h1 className="subpage-title">12 offline tools &amp; shortcuts</h1>
         <p className="subpage-subtitle">
           Alongside notes with GitHub sync, quick terminals, code editing, screenshots, and system
           pills, Luremo includes these offline everyday utilities.

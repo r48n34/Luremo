@@ -80,6 +80,7 @@ import type {
   GitFileStatus,
   GitImageDiff,
   GitRepoOverview,
+  GitRepoSummary,
   GitStashEntry,
   GitUndoResult,
   GitWorkspaceSnapshot,
@@ -262,7 +263,10 @@ export const api = {
     invoke<ProjectGitBlameLine | null>("get_project_git_blame_line", { root, relPath, line }),
 
   // Dedicated Git Pane (GitHub Desktop-style)
+  openGitWindow: (root: string, roots?: string[]) =>
+    invoke<void>("open_git_window", { root, roots: roots ?? null }),
   gitInitRepo: (root: string) => invoke<void>("git_init_repo", { root }),
+  gitInspectRepos: (roots: string[]) => invoke<GitRepoSummary[]>("git_inspect_repos", { roots }),
   gitWorkspaceSnapshot: (root: string, historyLimit = 50) =>
     invoke<GitWorkspaceSnapshot>("git_workspace_snapshot", { root, historyLimit }),
   gitRepoOverview: (root: string) => invoke<GitRepoOverview>("git_repo_overview", { root }),

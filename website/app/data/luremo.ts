@@ -1,6 +1,7 @@
 export const SITE = {
   name: 'Luremo',
-  tagline: 'Your calm, fast desktop workspace',
+  tagline: 'Your calm, fast developer workspace',
+  version: '0.1.1',
   url: (import.meta.env.VITE_SITE_URL || 'https://luremo.vercel.app').replace(/\/$/, ''),
   githubUrl: 'https://github.com/r48n34/Luremo',
   releasesUrl: 'https://github.com/r48n34/Luremo/releases',
@@ -10,40 +11,105 @@ export const SITE = {
   securityUrl: 'https://github.com/r48n34/Luremo/blob/main/SECURITY.md',
 } as const;
 
+export type JsonLdNode = Record<string, unknown>;
+
+export function buildBreadcrumbJsonLd(items: { name: string; path: string }[]): JsonLdNode {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, idx) => {
+      const normalized = item.path.startsWith('/') ? item.path : `/${item.path}`;
+      const itemUrl = `${SITE.url}${normalized === '/' ? '/' : normalized}`;
+      return {
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: item.name,
+        item: itemUrl,
+      };
+    }),
+  };
+}
+
 export function buildPageMeta({
   title,
   description,
   path,
+  canonicalPath,
+  type = 'website',
+  keywords,
+  imageAlt = 'Luremo — Local-first developer workspace with Markdown notes, quick terminals, code editor, screenshots, and 12 offline tools',
+  modifiedTime,
+  section,
+  jsonLd,
   noIndex = false,
 }: {
   title: string;
   description: string;
   path: string;
+  canonicalPath?: string;
+  type?: 'website' | 'article';
+  keywords?: string[];
+  imageAlt?: string;
+  modifiedTime?: string;
+  section?: string;
+  jsonLd?: JsonLdNode | JsonLdNode[];
   noIndex?: boolean;
 }) {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const canonicalUrl = `${SITE.url}${normalizedPath === '/' ? '' : normalizedPath}`;
+  const targetPath = canonicalPath ?? path;
+  const normalizedPath = targetPath.startsWith('/') ? targetPath : `/${targetPath}`;
+  const canonicalUrl = `${SITE.url}${normalizedPath === '/' ? '/' : normalizedPath}`;
   const ogImageUrl = `${SITE.url}/og-image.png`;
-  const meta = [
+  const robotsValue = noIndex
+    ? 'noindex, nofollow'
+    : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1';
+
+  const meta: Record<string, unknown>[] = [
     { title },
     { name: 'description', content: description },
+    { name: 'robots', content: robotsValue },
+    { name: 'application-name', content: SITE.name },
+    { name: 'author', content: SITE.name },
+  ];
+
+  if (keywords && keywords.length > 0) {
+    meta.push({ name: 'keywords', content: keywords.join(', ') });
+  }
+
+  meta.push(
     { property: 'og:site_name', content: SITE.name },
-    { property: 'og:type', content: 'website' },
+    { property: 'og:locale', content: 'en_US' },
+    { property: 'og:type', content: type },
     { property: 'og:title', content: title },
     { property: 'og:description', content: description },
     { property: 'og:url', content: canonicalUrl },
     { property: 'og:image', content: ogImageUrl },
+    { property: 'og:image:secure_url', content: ogImageUrl },
+    { property: 'og:image:type', content: 'image/png' },
     { property: 'og:image:width', content: '1200' },
     { property: 'og:image:height', content: '630' },
+    { property: 'og:image:alt', content: imageAlt },
     { name: 'twitter:card', content: 'summary_large_image' },
     { name: 'twitter:title', content: title },
     { name: 'twitter:description', content: description },
     { name: 'twitter:image', content: ogImageUrl },
-    { tagName: 'link', rel: 'canonical', href: canonicalUrl },
-  ];
-  if (noIndex) {
-    meta.push({ name: 'robots', content: 'noindex' });
+    { name: 'twitter:image:alt', content: imageAlt },
+  );
+
+  if (type === 'article' && modifiedTime) {
+    meta.push({ property: 'article:modified_time', content: modifiedTime });
   }
+  if (type === 'article' && section) {
+    meta.push({ property: 'article:section', content: section });
+  }
+
+  if (!noIndex) {
+    meta.push({ tagName: 'link', rel: 'canonical', href: canonicalUrl });
+  }
+
+  if (jsonLd) {
+    meta.push({ 'script:ld+json': jsonLd });
+  }
+
   return meta;
 }
 

@@ -2338,7 +2338,7 @@ html.is-screenshot-aux-window #root {
 .ss-beautify-label {
   font-size: 12px;
   font-weight: 500;
-  color: var(--aui-ink-2);
+  color: var(--aui-ink-secondary);
 }
 
 .ss-beautify-swatches {
@@ -2386,7 +2386,7 @@ html.is-screenshot-aux-window #root {
   align-items: center;
   gap: 8px;
   font-size: 12px;
-  color: var(--aui-ink-2);
+  color: var(--aui-ink-secondary);
 }
 
 .ss-beautify-color-field input[type="color"] {
@@ -2394,8 +2394,8 @@ html.is-screenshot-aux-window #root {
   height: 24px;
   padding: 1px;
   border-radius: var(--aui-radius-sm);
-  border: 1px solid var(--aui-line);
-  background: var(--aui-surface-2);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-inset);
   cursor: pointer;
 }
 
@@ -2404,7 +2404,7 @@ html.is-screenshot-aux-window #root {
   flex-direction: column;
   gap: 5px;
   font-size: 12px;
-  color: var(--aui-ink-2);
+  color: var(--aui-ink-secondary);
 }
 
 .ss-beautify-slider-head {
@@ -2429,9 +2429,9 @@ html.is-screenshot-aux-window #root {
   align-items: center;
   justify-content: center;
   min-height: 180px;
-  border: 1px solid var(--aui-line);
-  border-radius: var(--aui-radius);
-  background: var(--aui-surface-2);
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius-md);
+  background: var(--aui-inset);
   overflow: hidden;
   padding: 10px;
 }
@@ -2555,7 +2555,7 @@ html.is-screenshot-aux-window #root {
 
 .rec-meta {
   font-size: 11px;
-  color: var(--aui-ink-2, #a1a1aa);
+  color: var(--aui-ink-secondary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2574,9 +2574,9 @@ html.is-screenshot-aux-window #root {
   min-width: 28px;
   padding: 0 7px;
   border-radius: 999px;
-  border: 1px solid var(--aui-border, rgba(255, 255, 255, 0.14));
-  background: var(--aui-surface-2, rgba(255, 255, 255, 0.06));
-  color: var(--aui-ink, #f4f4f5);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-inset);
+  color: var(--aui-ink);
   font-size: 11.5px;
   font-weight: 600;
   display: inline-flex;
@@ -2617,14 +2617,14 @@ html.is-screenshot-aux-window #root {
   align-items: center;
   gap: 6px;
   padding-left: 8px;
-  border-left: 1px solid var(--aui-line);
+  border-left: 1px solid var(--aui-border);
 }
 
 .ss-rec-select {
   height: 30px;
   padding: 0 8px;
   border-radius: var(--aui-radius-sm);
-  border: 1px solid var(--aui-line);
+  border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
   font-size: 12px;
@@ -2641,8 +2641,8 @@ html.is-screenshot-aux-window #root {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--aui-line);
-  border-radius: var(--aui-radius);
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius-md);
   background: var(--aui-surface);
 }
 
@@ -2664,7 +2664,7 @@ html.is-screenshot-aux-window #root {
 
 .ss-rec-meta {
   font-size: 11.5px;
-  color: var(--aui-ink-2);
+  color: var(--aui-ink-secondary);
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -2692,9 +2692,9 @@ html.is-screenshot-aux-window #root {
   max-width: min(920px, 94vw);
   max-height: 90vh;
   width: 100%;
-  background: var(--aui-surface-elevated, var(--aui-surface));
-  border: 1px solid var(--aui-border-strong, var(--aui-line));
-  border-radius: var(--aui-radius-md, var(--aui-radius));
+  background: var(--aui-surface-elevated);
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--aui-radius-md);
   padding: 12px;
   display: flex;
   flex-direction: column;

@@ -23,11 +23,64 @@ import { HeroWorkspacePreview } from '~/components/HeroWorkspacePreview';
 import { buildPageMeta, SITE } from '~/data/luremo';
 
 export function meta() {
+  const description =
+    'Free, local-first desktop app built with Rust: Obsidian-like Markdown notes with private GitHub sync, quick terminals, code editor, screenshots, 12 offline tools, and floating system pills.';
+
   return buildPageMeta({
-    title: 'Luremo | Your calm, fast desktop workspace',
-    description:
-      'Obsidian-like markdown notes synced to private GitHub, multi-pane quick terminals, a built-in code editor, region screenshots, 12 offline tools, and floating system pills in one lightweight desktop app.',
+    title: 'Luremo — Local-First Developer Workspace & Offline Tools',
+    description,
     path: '/',
+    keywords: [
+      'Luremo',
+      'local-first developer workspace',
+      'markdown notes github sync',
+      'obsidian alternative',
+      'quick terminal desktop app',
+      'built-in code editor',
+      'offline pdf tools',
+      'offline image optimizer',
+      'desktop system monitor pill',
+      'tauri rust desktop app',
+    ],
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: SITE.name,
+        url: `${SITE.url}/`,
+        description,
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: SITE.name,
+        alternateName: 'Luremo Desktop Workspace',
+        description,
+        url: `${SITE.url}/`,
+        downloadUrl: SITE.releasesUrl,
+        installUrl: `${SITE.url}/download`,
+        screenshot: `${SITE.url}/og-image.png`,
+        softwareVersion: SITE.version,
+        operatingSystem: 'Windows 10, Windows 11, macOS',
+        applicationCategory: 'DeveloperApplication',
+        applicationSubCategory: 'ProductivityApplication',
+        license: 'https://opensource.org/licenses/MIT',
+        isAccessibleForFree: true,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+        },
+        featureList: [
+          'Local-first Obsidian-like Markdown notes with private GitHub sync',
+          'Multi-pane quick terminals with clickable file:line links and AI CLI launchers',
+          'Built-in split-pane code editor with file tree and project search',
+          'Region screenshots with magnifier, window snapping, and pin-to-screen',
+          'Floating Desktop Pill with live CPU, GPU, RAM, network, and Now Playing',
+          '12 pure-Rust offline built-in tools for PDF, images, GIFs, audio, QR, color, and REST APIs',
+        ],
+      },
+    ],
   });
 }
 
@@ -73,14 +126,18 @@ export default function HomePage() {
       {/* 1. Hero (centered stage + dual actions + interactive real Luremo desktop shell) */}
       <section className="hero-section">
         <div className="section-container hero-content">
+          <Link to="/download" className="hero-eyebrow">
+            <span className="hero-eyebrow-dot" aria-hidden="true" />
+            <span>Local-first Rust app · Beta v{SITE.version} · Free MIT License</span>
+          </Link>
           <h1 className="hero-title">
             Your calm, fast
             <br />
             developer workspace
           </h1>
           <p className="hero-subtitle">
-            Obsidian-like notes synced with GitHub, quick terminals, a built-in code editor,
-            screenshots, 12 offline tools, and floating system pills.
+            Obsidian-like Markdown notes synced to private GitHub, multi-pane quick terminals, a
+            built-in code editor, region screenshots, 12 offline tools, and floating system pills.
           </p>
           <div className="hero-actions">
             <Link to="/download" className="btn-primary">
