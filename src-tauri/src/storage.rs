@@ -662,7 +662,18 @@ impl StorageManager {
         let has_scope = !scope_folders.is_empty() || !scope_files.is_empty();
 
         let mut results = Vec::new();
-        for entry in WalkDir::new(&vault).into_iter().filter_map(|e| e.ok()) {
+        for entry in WalkDir::new(&vault)
+            .max_depth(MAX_TREE_DEPTH)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                e.depth() == 0
+                    || !fs::symlink_metadata(e.path())
+                        .map(|m| is_reparse_or_symlink(&m))
+                        .unwrap_or(true)
+            })
+            .filter_map(|e| e.ok())
+        {
             if !entry.file_type().is_file() || !is_markdown_path(entry.path()) {
                 continue;
             }

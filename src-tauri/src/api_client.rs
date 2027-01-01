@@ -680,7 +680,7 @@ pub async fn api_client_send(
         let resp = builder
             .send()
             .await
-            .map_err(|e| format!("Request failed: {e}"))?;
+            .map_err(|e| format!("Request failed: {}", e.without_url()))?;
         let status = resp.status().as_u16();
         let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
         let content_type = resp
@@ -705,7 +705,7 @@ pub async fn api_client_send(
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| format!("Failed reading response body: {e}"))?
+            .map_err(|e| format!("Failed reading response body: {}", e.without_url()))?
         {
             total_bytes = total_bytes.saturating_add(chunk.len());
             if buf.len() < MAX_RESPONSE_PREVIEW_BYTES {

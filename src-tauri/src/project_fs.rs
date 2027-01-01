@@ -275,7 +275,7 @@ fn is_ignored_name(name: &str) -> bool {
     IGNORED_DIRS.contains(&lower.as_str())
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
     if meta.file_type().is_symlink() {
         return true;
     }
@@ -467,7 +467,7 @@ fn list_dir_inner(
         if !include_ignored && is_ignored_name(&name) {
             continue;
         }
-        let Ok(meta) = item.metadata() else {
+        let Ok(meta) = fs::symlink_metadata(item.path()) else {
             continue;
         };
         let is_dir = meta.is_dir();
@@ -1010,7 +1010,7 @@ pub fn list_project_dir(
     rel_dir: String,
     include_ignored: bool,
 ) -> Result<Vec<ProjectFileEntry>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     list_dir_inner(&root, &rel_dir, include_ignored)
 }
 
@@ -1019,7 +1019,7 @@ pub async fn list_project_files_index(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<Vec<String>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || list_index_inner(&root))
         .await
         .map_err(|_| "Project file indexing failed.".to_string())?
@@ -1031,7 +1031,7 @@ pub fn read_project_file_preview(
     root: String,
     rel_path: String,
 ) -> Result<ProjectFilePreview, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     read_preview_inner(&root, &rel_path)
 }
 
@@ -1041,7 +1041,7 @@ pub async fn read_project_media_preview(
     root: String,
     rel_path: String,
 ) -> Result<ProjectMediaPreview, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_media_preview_access(&window, &root, &rel_path)?;
     tauri::async_runtime::spawn_blocking(move || read_media_preview_inner(&root, &rel_path))
         .await
         .map_err(|_| "Media preview task failed.".to_string())?
@@ -1092,20 +1092,61 @@ fn move_to_trash_win(target: &str) -> Result<(), String> {
 }
 
 fn validate_deletable_target(root: &str, rel_path: &str) -> Result<(PathBuf, String), String> {
-    let (root_canon, target, clean_rel) = resolve_contained_path(root, rel_path)?;
-    if clean_rel.is_empty() || target == root_canon {
+    let trimmed_root = root.trim();
+    if trimmed_root.is_empty() {
+        return Err("Project root is empty.".to_string());
+    }
+    if crate::app_icons::is_unc_or_device_path(trimmed_root) {
+        return Err("Network/UNC project roots are not allowed.".to_string());
+    }
+    let root_path = Path::new(trimmed_root);
+    if !root_path.is_absolute() || !root_path.is_dir() {
+        return Err("Selected project root folder does not exist.".to_string());
+    }
+    let clean_rel = validate_rel_path(rel_path)?;
+    if clean_rel.is_empty() {
+        return Err("Cannot delete the project root folder.".to_string());
+    }
+    let root_canon = fs::canonicalize(root_path)
+        .map_err(|_| "Selected project root folder could not be resolved.".to_string())?;
+    let candidate = root_canon.join(&clean_rel);
+    let sym_meta = fs::symlink_metadata(&candidate)
+        .map_err(|_| format!("Item does not exist: {clean_rel}"))?;
+    if is_reparse_or_symlink(&sym_meta) {
+        // Delete the symlink itself rather than resolving and deleting its target.
+        let parent = candidate
+            .parent()
+            .ok_or_else(|| "Cannot delete the project root folder.".to_string())?;
+        let parent_canon = fs::canonicalize(parent)
+            .map_err(|_| "Parent directory could not be resolved.".to_string())?;
+        if !parent_canon.starts_with(&root_canon) {
+            return Err("Refusing to delete a path outside the project root.".to_string());
+        }
+        return Ok((candidate, clean_rel));
+    }
+    let target = fs::canonicalize(&candidate)
+        .map_err(|_| format!("Item does not exist: {clean_rel}"))?;
+    if target == root_canon {
         return Err("Cannot delete the project root folder.".to_string());
     }
     if !target.starts_with(&root_canon) {
         return Err("Refusing to delete a path outside the project root.".to_string());
     }
-    if !target.exists() {
-        return Err(format!("Item does not exist: {clean_rel}"));
-    }
     Ok((target, clean_rel))
 }
 
 pub(crate) fn trash_or_remove_path(target: &Path) -> Result<(), String> {
+    if let Ok(meta) = fs::symlink_metadata(target) {
+        if is_reparse_or_symlink(&meta) {
+            return if meta.is_dir() {
+                fs::remove_dir(target)
+                    .or_else(|_| fs::remove_file(target))
+                    .map_err(|e| format!("Failed to delete symlink: {e}"))
+            } else {
+                fs::remove_file(target).map_err(|e| format!("Failed to delete symlink: {e}"))
+            };
+        }
+    }
     #[cfg(windows)]
     {
         let display_target = strip_windows_extended_prefix(target);
@@ -1113,7 +1154,9 @@ pub(crate) fn trash_or_remove_path(target: &Path) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        if target.is_dir() {
+        let meta = fs::symlink_metadata(target)
+            .map_err(|e| format!("Failed to inspect item before deleting: {e}"))?;
+        if meta.is_dir() {
             fs::remove_dir_all(target).map_err(|e| format!("Failed to delete folder: {e}"))
         } else {
             fs::remove_file(target).map_err(|e| format!("Failed to delete file: {e}"))
@@ -1134,7 +1177,7 @@ pub fn reveal_project_entry_in_os(
     root: String,
     rel_path: String,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     let (_, target, _) = resolve_contained_path(&root, &rel_path)?;
     let display_target = strip_windows_extended_prefix(&target);
     crate::os_nav::reveal_in_explorer(&display_target)
@@ -1146,7 +1189,7 @@ pub async fn delete_project_entry(
     root: String,
     rel_path: String,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     crate::editor::ensure_deletable(&window, &validate_deletable_target(&root, &rel_path)?.0)?;
     tauri::async_runtime::spawn_blocking(move || delete_project_entry_inner(&root, &rel_path))
         .await
@@ -1160,7 +1203,7 @@ pub fn compare_env_files(
     env_rel: String,
     example_rel: String,
 ) -> Result<EnvComparison, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     compare_env_inner(&root, &env_rel, &example_rel)
 }
 
@@ -1172,7 +1215,7 @@ pub async fn search_project_text(
     match_case: Option<bool>,
     max_results: Option<usize>,
 ) -> Result<Vec<ProjectTextMatch>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     let case_sensitive = match_case.unwrap_or(false);
     let limit = max_results.unwrap_or(DEFAULT_TEXT_SEARCH_RESULTS);
     tauri::async_runtime::spawn_blocking(move || {
@@ -1192,7 +1235,7 @@ impl Searches {
         if let Some(old) = self
             .0
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .insert(window.to_owned(), ticket.clone())
         {
             old.store(true, Ordering::Relaxed);
@@ -1200,7 +1243,7 @@ impl Searches {
         ticket
     }
     pub fn cancel(&self, window: &str) {
-        if let Some(old) = self.0.lock().unwrap().remove(window) {
+        if let Some(old) = self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(window) {
             old.store(true, Ordering::Relaxed);
         }
     }
@@ -1222,7 +1265,7 @@ pub async fn search_project_global(
     state: tauri::State<'_, Searches>,
     request: ProjectGlobalSearchRequest,
 ) -> Result<ProjectGlobalSearchResult, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &request.root)?;
     let ticket = state.start(window.label());
     tauri::async_runtime::spawn_blocking(move || {
         search_global(&request, || ticket.load(Ordering::Relaxed))
@@ -1238,7 +1281,7 @@ pub async fn get_project_git_blame_line(
     rel_path: String,
     line: usize,
 ) -> Result<Option<ProjectGitBlameLine>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || git_blame_line_inner(&root, &rel_path, line))
         .await
         .map_err(|_| "Git blame lookup failed.".to_string())?
@@ -1479,6 +1522,28 @@ author Not Committed Yet
         #[cfg(windows)]
         assert!(!display.starts_with(r"\\?\"));
         assert!(Path::new(&display).exists());
+    }
+
+    #[test]
+    fn delete_target_returns_symlink_itself_not_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().to_string();
+        let target_file = dir.path().join("real.txt");
+        fs::write(&target_file, "keep me").unwrap();
+        let link_path = dir.path().join("link.txt");
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&target_file, &link_path).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&target_file, &link_path).is_ok();
+        if !linked {
+            return;
+        }
+        let (resolved, clean) = validate_deletable_target(&root, "link.txt").unwrap();
+        assert_eq!(clean, "link.txt");
+        assert!(is_reparse_or_symlink(&fs::symlink_metadata(&resolved).unwrap()));
+        trash_or_remove_path(&resolved).unwrap();
+        assert!(!link_path.exists());
+        assert!(target_file.exists());
     }
 }
 

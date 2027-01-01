@@ -212,12 +212,14 @@ const ImageViewer = memo(function ImageViewer({
     [media.dataBase64, media.mimeType],
   );
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
+  const onDimensionsRef = useRef(onDimensions);
+  onDimensionsRef.current = onDimensions;
   const isFit = zoom === "fit";
 
   useEffect(() => {
     setDims(null);
-    onDimensions(null);
-  }, [media.relPath, onDimensions]);
+    onDimensionsRef.current(null);
+  }, [media.relPath]);
 
   const zoomedStyle =
     !isFit && dims
@@ -248,7 +250,7 @@ const ImageViewer = memo(function ImageViewer({
             if (img.naturalWidth > 0 && img.naturalHeight > 0) {
               const next = { width: img.naturalWidth, height: img.naturalHeight };
               setDims(next);
-              onDimensions(next);
+              onDimensionsRef.current(next);
             }
           }}
           title={isFit ? "Click to view at actual size" : "Click to fit in window"}
@@ -2199,7 +2201,16 @@ export function CodeEditorWindow({ root, initialFiles }: CodeEditorWindowProps) 
                   }))
                 }
                 onDimensions={(dims) =>
-                  setImageDimsByPane((prev) => ({ ...prev, [paneZoomKey]: dims }))
+                  setImageDimsByPane((prev) => {
+                    const curr = prev[paneZoomKey] ?? null;
+                    if (
+                      curr === dims ||
+                      (curr && dims && curr.width === dims.width && curr.height === dims.height)
+                    ) {
+                      return prev;
+                    }
+                    return { ...prev, [paneZoomKey]: dims };
+                  })
                 }
               />
             )

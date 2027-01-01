@@ -64,6 +64,7 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
   const [prettyMode, setPrettyMode] = useState(true);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const sendingRef = useRef<string | null>(null);
   const workspaceRef = useRef<ApiWorkspace>(workspace);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -286,7 +287,8 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      if (!rootRef.current || rootRef.current.offsetParent === null) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSaveToCollection();
       }
@@ -341,7 +343,7 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
     : "";
 
   return (
-    <div className="media-workspace api-workspace">
+    <div ref={rootRef} className="media-workspace api-workspace">
       <header className="media-tool-header">
         <div>
           <h2>Local API Client</h2>

@@ -1005,20 +1005,10 @@ where
 }
 
 fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>, String> {
+    const MAX_INSPECTED_GIF_FRAMES: usize = 4_000;
     let file = File::open(path).map_err(|e| format!("Failed to open GIF: {e}"))?;
     let decoder =
         GifDecoder::new(BufReader::new(file)).map_err(|e| format!("Failed to decode GIF: {e}"))?;
-    let raw_decoded = decoder
-        .into_frames()
-        .collect_frames()
-        .map_err(|e| format!("Failed to read GIF frames: {e}"))?;
-    if raw_decoded.is_empty() {
-        return Err("GIF contains no frames.".to_string());
-    }
-
-    let src_w = raw_decoded[0].buffer().width();
-    let src_h = raw_decoded[0].buffer().height();
-    let (target_w, target_h) = compute_gif_dimensions(src_w, src_h, opts.max_width);
 
     let trim_start_ms = opts
         .trim_start_secs
@@ -1034,12 +1024,25 @@ fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>
     let target_fps = opts.fps.clamp(1.0, 30.0);
     let min_interval_ms = 1000.0 / f64::from(target_fps);
 
+    let mut target_dims: Option<(u32, u32)> = None;
     let mut out = Vec::new();
     let mut elapsed_ms = 0.0f64;
     let mut acc_delay_ms = 0.0f64;
     let mut pending_rgba: Option<RgbaImage> = None;
+    let mut seen_any = false;
 
-    for frame in raw_decoded {
+    for (idx, frame_res) in decoder.into_frames().enumerate() {
+        if idx >= MAX_INSPECTED_GIF_FRAMES {
+            break;
+        }
+        let frame = frame_res.map_err(|e| format!("Failed to read GIF frames: {e}"))?;
+        seen_any = true;
+        let (target_w, target_h) = *target_dims.get_or_insert_with(|| {
+            let src_w = frame.buffer().width();
+            let src_h = frame.buffer().height();
+            compute_gif_dimensions(src_w, src_h, opts.max_width)
+        });
+
         let (num, den) = frame.delay().numer_denom_ms();
         let delay_ms = if den == 0 {
             100.0
@@ -1051,7 +1054,10 @@ fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>
         let frame_start = elapsed_ms;
         elapsed_ms += delay_ms;
 
-        if elapsed_ms <= trim_start_ms || frame_start >= trim_end_ms {
+        if frame_start >= trim_end_ms {
+            break;
+        }
+        if elapsed_ms <= trim_start_ms {
             continue;
         }
 
@@ -1076,6 +1082,9 @@ fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>
             break;
         }
     }
+    if !seen_any {
+        return Err("GIF contains no frames.".to_string());
+    }
 
     if let Some(last) = pending_rgba.take() {
         if out.len() < MAX_FRAMES_LIMIT {
@@ -1090,8 +1099,8 @@ fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>
 }
 
 fn load_static_image_frame(path: &Path, opts: &GifEncodeOptions, delay_ms: u32) -> Result<RawFrame, String> {
-    let img: DynamicImage =
-        image::open(path).map_err(|e| format!("Failed to open image: {e}"))?;
+    let img: DynamicImage = crate::appearance::open_image_limited(path)
+        .map_err(|e| format!("Failed to open image: {e}"))?;
     let rgba = img.to_rgba8();
     let (target_w, target_h) = compute_gif_dimensions(rgba.width(), rgba.height(), opts.max_width);
     let resized = resize_rgba(&rgba, target_w, target_h, opts.resize_filter);

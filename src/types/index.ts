@@ -297,6 +297,7 @@ export interface OpenTab {
   name: string;
   content: string;
   savedContent: string;
+  dirtySource?: "local" | "remote";
   saveFailed?: boolean;
   modifiedAt: string;
 }

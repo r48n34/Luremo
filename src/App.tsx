@@ -1149,6 +1149,7 @@ export function App() {
                     savedContent: content,
                     version: saved.version,
                     modifiedAt: saved.modifiedAt,
+                    dirtySource: t.content === content ? undefined : t.dirtySource,
                     saveFailed: false,
                   }
                 : t,
@@ -1182,15 +1183,25 @@ export function App() {
         void saves.flush(path);
         return;
       }
-      const tab = tabsRef.current.find((t) => t.path === path);
+      const tab = tabsRef.current.find((t) => isSameNotePath(t.path, path));
       if (tab && tab.content !== tab.savedContent) {
-        draftBroadcaster.cancel(path);
-        saves.schedule(path, tab.content, tab.version);
-        void saves.flush(path);
+        draftBroadcaster.cancel(tab.path);
+        saves.schedule(tab.path, tab.content, tab.version);
+        void saves.flush(tab.path);
       }
     },
     [draftBroadcaster, saves],
   );
+
+  const flushAllDirtyTabs = useCallback(async () => {
+    for (const tab of tabsRef.current) {
+      if (tab.content !== tab.savedContent && !saves.has(tab.path)) {
+        draftBroadcaster.cancel(tab.path);
+        saves.schedule(tab.path, tab.content, tab.version);
+      }
+    }
+    return saves.flushAll();
+  }, [draftBroadcaster, saves]);
 
   useEffect(() => {
     const flush = () => void saves.flushAll();
@@ -1511,7 +1522,7 @@ export function App() {
         if (payload.sourceWindow === "main") return;
         for (const tab of tabsRef.current) {
           if (!isSameNotePath(tab.path, payload.doc.path)) continue;
-          if (tab.content === payload.doc.content) {
+          if (tab.content === payload.doc.content || tab.dirtySource === "remote") {
             draftBroadcaster.cancel(tab.path);
             saves.cancel(tab.path);
           } else {
@@ -1588,7 +1599,7 @@ export function App() {
       setExitSaving(true);
       setExitError(null);
       try {
-        const notesSaved = await saves.flushAll();
+        const notesSaved = await flushAllDirtyTabs();
         if (!notesSaved) {
           setExitError("Could not save one or more notes. Fix the error and try again.");
           return;
@@ -1648,7 +1659,7 @@ export function App() {
       isSyncing,
       refreshSyncStatus,
       reloadVault,
-      saves,
+      flushAllDirtyTabs,
       syncStatus?.connected,
     ],
   );
@@ -1659,7 +1670,7 @@ export function App() {
     setIsSyncing(true);
     try {
       // Start with saved versions. A draft typed during this await stays protected.
-      const saved = await saves.flushAll();
+      const saved = await flushAllDirtyTabs();
       await flushDesktopPreferences().catch(() => undefined);
       window.clearTimeout(statusTimer.current);
       statusTimer.current = undefined;
@@ -2199,7 +2210,16 @@ export function App() {
       saves.schedule(path, content, tab?.version);
       draftBroadcaster.schedule(path, content, baseVersion, dirty);
       setTabs((prev) =>
-        prev.map((t) => (t.path === path ? { ...t, content, saveFailed: false } : t)),
+        prev.map((t) =>
+          t.path === path
+            ? {
+                ...t,
+                content,
+                dirtySource: content !== t.savedContent ? "local" : undefined,
+                saveFailed: false,
+              }
+            : t,
+        ),
       );
     },
     [draftBroadcaster, saves],
@@ -2447,7 +2467,7 @@ export function App() {
         void runSync();
       } else if (key === "s") {
         e.preventDefault();
-        if (activeNotePath) void saves.flush(activeNotePath);
+        if (activeNotePath) saveNoteNow(activeNotePath);
       } else if (key === "w" && activeNotePath && mainView === "notes") {
         e.preventDefault();
         closeTab(activeNotePath);
@@ -2469,7 +2489,7 @@ export function App() {
     newNote,
     pendingCloseSession,
     runSync,
-    saves,
+    saveNoteNow,
     showZoomToast,
     toggleSidebar,
   ]);

@@ -132,14 +132,29 @@ fn remove_stale_images(meta_dir: &Path, keep_file: Option<&str>) {
     }
 }
 
-fn make_reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
+fn default_decode_limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODE_DIMENSION);
     limits.max_image_height = Some(MAX_DECODE_DIMENSION);
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits
+}
 
+pub(crate) fn open_image_limited(path: &Path) -> image::ImageResult<image::DynamicImage> {
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(default_decode_limits());
+    reader.decode()
+}
+
+pub(crate) fn load_image_limited(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(default_decode_limits());
+    reader.decode()
+}
+
+fn make_reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
+    reader.limits(default_decode_limits());
     reader
 }
 

@@ -820,6 +820,11 @@ pub async fn sync_with_updates(
                 storage
                     .write_synced_file(path, &bytes)
                     .map_err(|e| format!("Failed writing pulled file {}: {}", path, e))?;
+                if let Some(note_rel) = path.strip_prefix("notes/") {
+                    if let Ok(file) = storage.resolve_vault_path(note_rel) {
+                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(&file));
+                    }
+                }
                 // Recompute stored local hash (important for settings.json which preserves local vault_path stripped during collect)
                 let updated_hash = compute_written_hash(storage, path, &bytes);
                 state.synced_hashes.insert(path.clone(), updated_hash);
@@ -845,9 +850,16 @@ pub async fn sync_with_updates(
                 deferred.push(path.clone());
                 continue;
             }
+            let broker_key = path
+                .strip_prefix("notes/")
+                .and_then(|note_rel| storage.resolve_vault_path(note_rel).ok())
+                .map(|file| crate::note_broker::canonical_key(&file));
             storage
                 .delete_synced_file(path)
                 .map_err(|e| format!("Failed deleting local file {}: {}", path, e))?;
+            if let Some(key) = broker_key {
+                crate::note_broker::remove_by_key(&key);
+            }
             state.synced_hashes.remove(path);
             state.synced_remote_shas.remove(path);
             changed_paths.push(path.clone());
@@ -1139,6 +1151,11 @@ pub async fn resolve_conflict(
                 storage
                     .write_synced_file(repo_path, &bytes)
                     .map_err(|e| e.to_string())?;
+                if let Some(note_rel) = repo_path.strip_prefix("notes/") {
+                    if let Ok(file) = storage.resolve_vault_path(note_rel) {
+                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(&file));
+                    }
+                }
             }
             let local_hash = compute_written_hash(storage, repo_path, &bytes);
             state
@@ -1169,6 +1186,11 @@ pub async fn resolve_conflict(
             storage
                 .write_synced_file(repo_path, &bytes)
                 .map_err(|e| e.to_string())?;
+            if let Some(note_rel) = repo_path.strip_prefix("notes/") {
+                if let Ok(file) = storage.resolve_vault_path(note_rel) {
+                    crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(&file));
+                }
+            }
             let local_hash = compute_written_hash(storage, repo_path, &bytes);
             state
                 .synced_hashes

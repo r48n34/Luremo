@@ -153,11 +153,24 @@ pub(crate) fn compare_versions(current: &str, latest: &str) -> Option<Ordering> 
 }
 
 pub(crate) fn sanitize_release_url(candidate: Option<&str>) -> String {
-    let allowed_prefix = format!("https://github.com/{REPO_SLUG}/");
     if let Some(raw) = candidate {
         let trimmed = raw.trim();
-        if trimmed.starts_with(&allowed_prefix) {
-            return trimmed.to_string();
+        if let Ok(parsed) = reqwest::Url::parse(trimmed) {
+            if parsed.scheme() == "https" && parsed.host_str() == Some("github.com") {
+                let segments: Vec<&str> = parsed
+                    .path_segments()
+                    .map(|s| s.collect())
+                    .unwrap_or_default();
+                let expected: Vec<&str> = REPO_SLUG.split('/').collect();
+                if expected.len() == 2
+                    && segments.len() >= 2
+                    && segments[0].eq_ignore_ascii_case(expected[0])
+                    && segments[1].eq_ignore_ascii_case(expected[1])
+                    && !trimmed.contains("..")
+                {
+                    return parsed.to_string();
+                }
+            }
         }
     }
     RELEASES_URL.to_string()
@@ -361,5 +374,17 @@ mod tests {
         assert_eq!(res.current_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(res.release_url, RELEASES_URL);
         assert!(res.latest_version.is_none());
+    }
+
+    #[test]
+    fn sanitize_release_url_rejects_traversal() {
+        assert_eq!(
+            sanitize_release_url(Some("https://github.com/r48n34/Luremo/../../evil/repo")),
+            RELEASES_URL
+        );
+        assert_eq!(
+            sanitize_release_url(Some("https://github.com/r48n34/Luremo/releases/tag/v0.2.0")),
+            "https://github.com/r48n34/Luremo/releases/tag/v0.2.0"
+        );
     }
 }

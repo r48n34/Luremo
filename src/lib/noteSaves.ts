@@ -1,6 +1,7 @@
 import type { NoteDocument, NoteDraftEvent, NoteUpdatedEvent, OpenTab } from "../types";
 
 interface Draft {
+  path: string;
   version?: string;
   content: string;
   timer?: ReturnType<typeof setTimeout>;
@@ -16,24 +17,26 @@ export function createNoteSaves(
   const drafts = new Map<string, Draft>();
 
   async function flush(path: string): Promise<boolean> {
-    const draft = drafts.get(path);
+    const key = normalizeNotePath(path);
+    const draft = drafts.get(key);
     if (!draft) return true;
     clearTimeout(draft.timer);
     if (draft.writing) return draft.writing;
 
     // Later edits wait for the previous write, even if it failed.
     const previous = draft.previous;
+    const writePath = draft.path;
     draft.writing = (async () => {
       if (previous) {
         await previous;
-        if (drafts.get(path) !== draft) return true;
+        if (drafts.get(key) !== draft) return true;
       }
       try {
-        const version = await write(path, draft.content, draft.version);
-        const latest = drafts.get(path);
+        const version = await write(writePath, draft.content, draft.version);
+        const latest = drafts.get(key);
         if (latest === draft) {
-          drafts.delete(path);
-          onDirty?.(path, false);
+          drafts.delete(key);
+          onDirty?.(writePath, false);
         } else if (latest && version) {
           // An edit queued during a write builds on the version just committed.
           latest.version = version;
@@ -41,7 +44,7 @@ export function createNoteSaves(
         return true;
       } catch (error) {
         draft.writing = undefined;
-        if (drafts.get(path) === draft) onError(path, error);
+        if (drafts.get(key) === draft) onError(writePath, error);
         return false;
       }
     })();
@@ -49,10 +52,12 @@ export function createNoteSaves(
   }
 
   function schedule(path: string, content: string, version?: string) {
-    const old = drafts.get(path);
+    const key = normalizeNotePath(path);
+    const old = drafts.get(key);
     clearTimeout(old?.timer);
     if (!old) onDirty?.(path, true);
-    drafts.set(path, {
+    drafts.set(key, {
+      path,
       version: old?.version ?? version,
       content,
       previous: old?.writing ?? old?.previous,
@@ -61,15 +66,16 @@ export function createNoteSaves(
   }
 
   function cancel(path: string) {
-    const draft = drafts.get(path);
+    const key = normalizeNotePath(path);
+    const draft = drafts.get(key);
     if (!draft || draft.writing) return;
     clearTimeout(draft.timer);
-    drafts.delete(path);
-    onDirty?.(path, false);
+    drafts.delete(key);
+    onDirty?.(draft.path, false);
   }
 
   function rebaseVersion(path: string, version: string) {
-    const draft = drafts.get(path);
+    const draft = drafts.get(normalizeNotePath(path));
     if (!draft || draft.writing) return;
     draft.version = version;
   }
@@ -79,9 +85,9 @@ export function createNoteSaves(
     flush,
     cancel,
     rebaseVersion,
-    has: (path: string) => drafts.has(path),
+    has: (path: string) => drafts.has(normalizeNotePath(path)),
     async flushAll() {
-      const results = await Promise.all(Array.from(drafts.keys(), flush));
+      const results = await Promise.all(Array.from(drafts.values(), (d) => flush(d.path)));
       return results.every(Boolean) && drafts.size === 0;
     },
   };
@@ -222,7 +228,8 @@ export function applyRemoteNoteUpdate(tab: OpenTab, doc: NoteDocument): OpenTab 
   if (
     tab.version === doc.version &&
     tab.content === doc.content &&
-    tab.modifiedAt === doc.modifiedAt
+    tab.modifiedAt === doc.modifiedAt &&
+    !tab.dirtySource
   ) {
     return tab;
   }
@@ -232,6 +239,7 @@ export function applyRemoteNoteUpdate(tab: OpenTab, doc: NoteDocument): OpenTab 
     savedContent: doc.content,
     version: doc.version,
     modifiedAt: doc.modifiedAt,
+    dirtySource: undefined,
     saveFailed: false,
   };
 }
@@ -250,23 +258,33 @@ export function shouldAcceptNoteRev(
 
 export function applyRemoteNoteDraft(tab: OpenTab, draft: NoteDraftEvent): OpenTab {
   if (!isSameNotePath(tab.path, draft.path)) return tab;
-  if (tab.content === draft.content && !tab.saveFailed) return tab;
+  const nextDirtySource = draft.dirty ? "remote" : undefined;
+  if (
+    tab.content === draft.content &&
+    tab.dirtySource === nextDirtySource &&
+    !tab.saveFailed
+  ) {
+    return tab;
+  }
   return {
     ...tab,
     content: draft.content,
+    dirtySource: nextDirtySource,
     saveFailed: false,
   };
 }
 
 export function applyRemoteNoteSave(tab: OpenTab, doc: NoteDocument): OpenTab {
   if (!isSameNotePath(tab.path, doc.path)) return tab;
-  const wasClean = tab.content === tab.savedContent;
-  const nextContent = wasClean ? doc.content : tab.content;
+  const canAdoptContent = tab.content === tab.savedContent || tab.dirtySource === "remote";
+  const nextContent = canAdoptContent ? doc.content : tab.content;
+  const nextDirtySource = nextContent === doc.content ? undefined : tab.dirtySource;
   if (
     tab.content === nextContent &&
     tab.savedContent === doc.content &&
     tab.version === doc.version &&
     tab.modifiedAt === doc.modifiedAt &&
+    tab.dirtySource === nextDirtySource &&
     !tab.saveFailed
   ) {
     return tab;
@@ -277,18 +295,20 @@ export function applyRemoteNoteSave(tab: OpenTab, doc: NoteDocument): OpenTab {
     savedContent: doc.content,
     version: doc.version,
     modifiedAt: doc.modifiedAt,
+    dirtySource: nextDirtySource,
     saveFailed: false,
   };
 }
 
 export function overlayLiveDraft(doc: NoteDocument, draft: NoteDraftEvent | null): OpenTab {
-  const content =
-    draft && draft.dirty && draft.baseVersion === doc.version ? draft.content : doc.content;
+  const applyDraft = Boolean(draft && draft.dirty && draft.baseVersion === doc.version);
+  const content = applyDraft && draft ? draft.content : doc.content;
   return {
     path: doc.path,
     name: doc.name,
     content,
     savedContent: doc.content,
+    dirtySource: applyDraft && content !== doc.content ? "remote" : undefined,
     version: doc.version,
     modifiedAt: doc.modifiedAt,
   };

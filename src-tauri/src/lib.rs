@@ -127,6 +127,41 @@ pub(crate) fn require_main_or_editor_window(window: &tauri::WebviewWindow) -> Re
     }
 }
 
+pub(crate) fn require_project_root_access(
+    window: &tauri::WebviewWindow,
+    root: &str,
+) -> Result<(), String> {
+    require_main_or_editor_window(window)?;
+    if window.label().starts_with("editor-") {
+        let (display_root, _) = resolve_editor_root(root)?;
+        if window.label() != editor_window_label(&display_root) {
+            return Err("Command is restricted to this editor window's workspace root.".to_string());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn require_media_preview_access(
+    window: &tauri::WebviewWindow,
+    root: &str,
+    rel_path: &str,
+) -> Result<(), String> {
+    require_main_or_editor_window(window)?;
+    if require_project_root_access(window, root).is_ok() {
+        return Ok(());
+    }
+    if window.label().starts_with("editor-") {
+        let (_root_canon, target, _) = project_fs::resolve_contained_path(root, rel_path)?;
+        if window
+            .state::<editor::Editors>()
+            .is_file_granted(window.label(), &target)
+        {
+            return Ok(());
+        }
+    }
+    Err("Command is restricted to this editor window's workspace root.".to_string())
+}
+
 pub(crate) fn require_main_or_screenshot_aux_window(
     window: &tauri::WebviewWindow,
 ) -> Result<(), String> {
@@ -277,14 +312,22 @@ async fn save_note(
     let source_window = window.label().to_string();
     let app_handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let _write = vault_guard::commit();
+        let mut guard = vault_guard::commit();
         let file = storage.resolve_vault_path(&path).map_err(|e| e.to_string())?;
         let current = storage.read_note(&path).map_err(|e| e.to_string())?;
         if current.version != expected_version {
-            if current.content == content { return Ok(current); }
+            if current.content == content {
+                guard.mark(&source_window, &file, false);
+                if note_broker::get_draft(&file).is_some() {
+                    let event = note_broker::record_save(&file, current.clone(), source_window);
+                    let _ = app_handle.emit("rbox-note-updated", event);
+                }
+                return Ok(current);
+            }
             return Err("This note changed on disk. Your draft is still open. Copy your changes before reloading.".into());
         }
         let saved = storage.save_note(&path, &content).map_err(|e| e.to_string())?;
+        guard.mark(&source_window, &file, false);
         let had_draft = note_broker::get_draft(&file).is_some();
         if saved.version != current.version || had_draft {
             let event = note_broker::record_save(&file, saved.clone(), source_window);
@@ -325,6 +368,7 @@ fn create_note_folder(
 #[tauri::command]
 fn rename_note_entry(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     old_path: String,
     new_path: String,
@@ -336,17 +380,23 @@ fn rename_note_entry(
         .resolve_vault_path(&old_path)
         .map_err(|e| e.to_string())?;
     guard.ensure_saved(&file)?;
+    let broker_key = note_broker::canonical_key(&file);
     let renamed = state
         .storage
         .rename_entry(&old_path, &new_path)
         .map_err(|e| e.to_string())?;
-    note_broker::remove(&file);
+    note_broker::remove_by_key(&broker_key);
+    let _ = app.emit(
+        "rbox-note-renamed",
+        serde_json::json!({ "oldPath": old_path, "newPath": renamed }),
+    );
     Ok(renamed)
 }
 
 #[tauri::command]
 fn delete_note_entry(
     window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
 ) -> Result<(), String> {
@@ -357,8 +407,10 @@ fn delete_note_entry(
         .resolve_vault_path(&path)
         .map_err(|e| e.to_string())?;
     guard.ensure_saved(&file)?;
+    let broker_key = note_broker::canonical_key(&file);
     state.storage.delete_entry(&path).map_err(|e| e.to_string())?;
-    note_broker::remove(&file);
+    note_broker::remove_by_key(&broker_key);
+    let _ = app.emit("rbox-note-deleted", serde_json::json!({ "path": path }));
     Ok(())
 }
 
@@ -971,12 +1023,14 @@ fn save_settings(
     };
     let _write = vault_guard::commit();
     if _switch.is_some() {
-        if _write.unsaved_window().is_some()
-            || window
-                .app_handle()
-                .webview_windows()
-                .keys()
-                .any(|k| k.starts_with("note-"))
+        if _write.has_any_dirty() {
+            return Err("Save open drafts before switching vaults.".into());
+        }
+        if window
+            .app_handle()
+            .webview_windows()
+            .keys()
+            .any(|k| k.starts_with("note-"))
         {
             return Err("Close detached notes before switching vaults.".into());
         }

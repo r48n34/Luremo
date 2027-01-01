@@ -1909,14 +1909,14 @@ pub(crate) mod platform {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
         GetCursorInfo, GetCursorPos, GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-        LoadCursorW, PostQuitMessage, RegisterClassExW, SetCursor, SetForegroundWindow,
-        SetWindowLongPtrW, ShowWindow, TranslateMessage, UnregisterClassW, CS_DBLCLKS, CURSORINFO,
-        CURSOR_SHOWING, DI_NORMAL, GWLP_USERDATA, HCURSOR, ICONINFO, IDC_ARROW, IDC_CROSS,
-        IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, MSG, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, WM_CREATE, WM_DESTROY,
-        WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW, SetCursor,
+        SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, UnregisterClassW,
+        CS_DBLCLKS, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, GWLP_USERDATA, HCURSOR, ICONINFO,
+        IDC_ARROW, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, MSG,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW,
+        WM_CLOSE, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     const VK_TAB_CODE: u16 = 0x09;
@@ -3286,7 +3286,7 @@ pub(crate) mod platform {
                 polygon,
                 action,
             });
-            let _ = DestroyWindow(hwnd);
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
 
         fn update_drag(&mut self, x: i32, y: i32) {
@@ -3578,7 +3578,7 @@ pub(crate) mod platform {
         unsafe fn discard_and_exit(&mut self, hwnd: HWND) {
             let _ = ReleaseCapture();
             self.result = None;
-            let _ = DestroyWindow(hwnd);
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
 
         unsafe fn request_exit(&mut self, hwnd: HWND) {
@@ -3601,7 +3601,7 @@ pub(crate) mod platform {
                     polygon: Vec::new(),
                     action: OverlayAction::Default,
                 });
-                let _ = DestroyWindow(hwnd);
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
     }
@@ -5078,7 +5078,7 @@ pub(crate) mod platform {
             }
             ToolbarItem::Cancel => {
                 st.result = None;
-                let _ = DestroyWindow(hwnd);
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
             ToolbarItem::Sep => {}
         }
@@ -5094,6 +5094,16 @@ pub(crate) mod platform {
             let cs = &*(lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
             return LRESULT(0);
+        }
+
+        if msg == WM_CLOSE {
+            let _ = DestroyWindow(hwnd);
+            return LRESULT(0);
+        }
+
+        if msg == WM_NCDESTROY {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
 
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut SelectorState;
@@ -5274,7 +5284,7 @@ pub(crate) mod platform {
                         Some(action) => st.commit_locked_with_action(hwnd, action),
                         None => {
                             st.result = None;
-                            let _ = DestroyWindow(hwnd);
+                            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                         }
                     }
                     return LRESULT(0);
@@ -5483,7 +5493,7 @@ pub(crate) mod platform {
                                 polygon,
                                 action: OverlayAction::Default,
                             });
-                            let _ = DestroyWindow(hwnd);
+                            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                             return LRESULT(0);
                         }
                     }

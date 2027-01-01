@@ -57,7 +57,49 @@ fn insert_cache_entry(
 
 pub fn is_unc_or_device_path(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && matches!(bytes[0], b'\\' | b'/') && matches!(bytes[1], b'\\' | b'/') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        if let Some(name) = Path::new(trimmed).file_name().and_then(|n| n.to_str()) {
+            let base = name
+                .split('.')
+                .next()
+                .unwrap_or(name)
+                .trim_end()
+                .to_ascii_uppercase();
+            if matches!(
+                base.as_str(),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn is_allowed_app_path(path: &Path) -> bool {
@@ -1252,5 +1294,18 @@ mod tests {
             exe_url, lnk_url,
             "Shortcut icon should match target exe icon"
         );
+    }
+
+    #[test]
+    fn rejects_mixed_slash_unc_and_dos_device_names() {
+        assert!(is_unc_or_device_path(r"\\server\share"));
+        assert!(is_unc_or_device_path("//server/share"));
+        assert!(is_unc_or_device_path(r"\/server\share"));
+        assert!(is_unc_or_device_path(r"/\server\share"));
+        #[cfg(windows)]
+        {
+            assert!(is_unc_or_device_path(r"C:\temp\NUL"));
+            assert!(is_unc_or_device_path(r"C:\temp\CON.txt"));
+        }
     }
 }

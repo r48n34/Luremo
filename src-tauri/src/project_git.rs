@@ -244,20 +244,119 @@ fn run_git(cwd: &Path, args: &[&str], stdin_data: Option<&[u8]>) -> Result<GitOu
             format!("Failed to start git: {e}")
         }
     })?;
-    if let Some(bytes) = stdin_data {
-        if let Some(mut pipe) = child.stdin.take() {
-            let _ = pipe.write_all(bytes);
-        }
+    let mut stdin_err: Option<std::io::Error> = None;
+    let output = if let Some(bytes) = stdin_data {
+        let pipe = child.stdin.take();
+        std::thread::scope(|scope| {
+            let writer = pipe.map(|mut stdin| {
+                scope.spawn(move || stdin.write_all(bytes))
+            });
+            let out = child
+                .wait_with_output()
+                .map_err(|e| format!("Failed waiting for git: {e}"));
+            if let Some(handle) = writer {
+                if let Ok(Err(err)) = handle.join() {
+                    if err.kind() != std::io::ErrorKind::BrokenPipe {
+                        stdin_err = Some(err);
+                    }
+                }
+            }
+            out
+        })?
+    } else {
+        child
+            .wait_with_output()
+            .map_err(|e| format!("Failed waiting for git: {e}"))?
+    };
+    if let Some(err) = stdin_err {
+        return Err(format!("Failed writing input to git: {err}"));
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed waiting for git: {e}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     Ok(GitOutput {
         ok: output.status.success(),
         stdout: output.stdout,
         stderr,
     })
+}
+
+fn run_git_with_timeout(
+    cwd: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    use std::io::Read;
+    let mut cmd = Command::new("git");
+    cmd.current_dir(cwd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("GIT_TERMINAL_PROMPT", "0");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "Git executable was not found on PATH.".to_string()
+        } else {
+            format!("Failed to start git: {e}")
+        }
+    })?;
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let (stdout_res, stderr_res, status_res) = std::thread::scope(|scope| {
+        let out_h = scope.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut p) = stdout_pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let err_h = scope.spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut p) = stderr_pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let deadline = std::time::Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Ok(s),
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break Err(format!(
+                            "git {} timed out after {}s.",
+                            args.first().copied().unwrap_or(""),
+                            timeout.as_secs()
+                        ));
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => break Err(format!("Failed waiting for git: {e}")),
+            }
+        };
+        (
+            out_h.join().unwrap_or_default(),
+            err_h.join().unwrap_or_default(),
+            status,
+        )
+    });
+    let status = status_res?;
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_res).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("git {} failed.", args.first().copied().unwrap_or(""))
+        } else {
+            stderr
+        });
+    }
+    Ok(String::from_utf8_lossy(&stdout_res).into_owned())
 }
 
 fn git_ok(cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -304,7 +403,14 @@ fn validate_repo_root(root: &str) -> Result<PathBuf, String> {
 fn validate_rel_git_path(raw: &str) -> Result<String, String> {
     // Git reports exact names. Trimming can redirect an action to a different file.
     let normalized = raw.replace(std::path::MAIN_SEPARATOR, "/");
-    if normalized.is_empty() || normalized.contains('\0') {
+    if normalized.is_empty()
+        || normalized.contains('\0')
+        || normalized.contains('\r')
+        || normalized.contains('\n')
+    {
+        return Err("Invalid repository file path.".to_string());
+    }
+    if cfg!(windows) && normalized.contains(':') {
         return Err("Invalid repository file path.".to_string());
     }
     if normalized.starts_with('/') || normalized.starts_with('-') {
@@ -316,6 +422,64 @@ fn validate_rel_git_path(raw: &str) -> Result<String, String> {
         }
     }
     Ok(normalized)
+}
+
+/// Ensures `repo_root.join(clean_rel)` stays inside `repo_root` without following
+/// an escaping symlink/reparse point. For deletion (`allow_symlink = true`), allows
+/// a symlink whose parent directory is contained inside `repo_root`.
+fn resolve_repo_file_no_escape(
+    repo_root: &Path,
+    clean_rel: &str,
+    allow_symlink: bool,
+) -> Result<PathBuf, String> {
+    let candidate = repo_root.join(clean_rel);
+    let parent = candidate
+        .parent()
+        .ok_or_else(|| "Invalid repository file path.".to_string())?;
+    let parent_canon = fs::canonicalize(parent)
+        .map_err(|_| "Could not resolve parent directory.".to_string())?;
+    if !parent_canon.starts_with(repo_root) {
+        return Err("Target path escapes the Git repository.".to_string());
+    }
+    let meta = fs::symlink_metadata(&candidate)
+        .map_err(|e| format!("Could not inspect file: {e}"))?;
+    if crate::project_fs::is_reparse_or_symlink(&meta) {
+        if allow_symlink {
+            return Ok(candidate);
+        }
+        let resolved = fs::canonicalize(&candidate)
+            .map_err(|_| "Symlink target could not be resolved.".to_string())?;
+        if !resolved.starts_with(repo_root) {
+            return Err("Refusing to follow symlink outside Git repository.".to_string());
+        }
+        return Ok(resolved);
+    }
+    let resolved = fs::canonicalize(&candidate)
+        .map_err(|_| "File could not be resolved.".to_string())?;
+    if !resolved.starts_with(repo_root) {
+        return Err("Target path escapes the Git repository.".to_string());
+    }
+    Ok(resolved)
+}
+
+fn remove_untracked_or_symlink(repo_root: &Path, clean_rel: &str) -> Result<(), String> {
+    let Ok(target) = resolve_repo_file_no_escape(repo_root, clean_rel, true) else {
+        return Ok(());
+    };
+    let Ok(meta) = fs::symlink_metadata(&target) else {
+        return Ok(());
+    };
+    if crate::project_fs::is_reparse_or_symlink(&meta) {
+        if meta.is_dir() {
+            fs::remove_dir(&target)
+                .or_else(|_| fs::remove_file(&target))
+                .map_err(|e| format!("Failed to remove symlink: {e}"))
+        } else {
+            fs::remove_file(&target).map_err(|e| format!("Failed to remove symlink: {e}"))
+        }
+    } else {
+        trash_or_remove_path(&target)
+    }
 }
 
 pub(crate) fn validate_branch_name(name: &str) -> Result<String, String> {
@@ -878,8 +1042,8 @@ fn working_diff_inner(root: &str, rel_path: &str, ignore_ws: bool) -> Result<Git
     let old_path = matched.and_then(|f| f.old_path);
 
     if status == GitFileStatus::Untracked {
-        let full = repo_root.join(&clean_rel);
-        let meta = fs::metadata(&full).map_err(|e| format!("Could not inspect file: {e}"))?;
+        let full = resolve_repo_file_no_escape(&repo_root, &clean_rel, false)?;
+        let meta = fs::symlink_metadata(&full).map_err(|e| format!("Could not inspect file: {e}"))?;
         if is_image {
             return Ok(GitFileDiff {
                 path: clean_rel,
@@ -1335,9 +1499,9 @@ fn image_diff_inner(
     }
 
     let before = read_git_blob(&repo_root, &format!("HEAD:{clean_old}"));
-    let full = repo_root.join(&clean_rel);
-    let after = fs::read(&full)
+    let after = resolve_repo_file_no_escape(&repo_root, &clean_rel, false)
         .ok()
+        .and_then(|full| fs::read(&full).ok())
         .filter(|b| b.len() <= MAX_IMAGE_BYTES)
         .map(|b| BASE64_STANDARD.encode(&b));
     Ok(GitImageDiff {
@@ -1479,7 +1643,7 @@ fn commit_files_inner(root: &str, sha: &str) -> Result<Vec<GitCommitFile>, Strin
 
 #[tauri::command]
 pub async fn git_init_repo(window: tauri::WebviewWindow, root: String) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let (root_canon, _, _) = resolve_contained_path(&root, "")?;
         git_ok(&root_canon, &["init"]).map(|_| ())
@@ -1493,7 +1657,7 @@ pub async fn git_repo_overview(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<GitRepoOverview, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || overview_inner(&root))
         .await
         .map_err(|_| "Git overview task failed.".to_string())?
@@ -1504,7 +1668,7 @@ pub async fn git_status(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<Vec<GitChangedFile>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let out = run_git(
@@ -1556,7 +1720,7 @@ pub async fn git_image_diff(
     commit_sha: Option<String>,
     old_path: Option<String>,
 ) -> Result<GitImageDiff, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         image_diff_inner(&root, &rel_path, commit_sha.as_deref(), old_path.as_deref())
     })
@@ -1571,7 +1735,7 @@ pub async fn git_set_files_staged(
     paths: Vec<String>,
     staged: bool,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         if paths.is_empty() {
             return Ok(());
@@ -1615,7 +1779,7 @@ pub async fn git_apply_patch(
     cached: bool,
     reverse: bool,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let mut args = vec!["apply", "--unidiff-zero", "--whitespace=nowarn"];
@@ -1646,7 +1810,7 @@ pub async fn git_discard_files(
     root: String,
     paths: Vec<String>,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         if paths.is_empty() {
             return Ok(());
@@ -1669,26 +1833,17 @@ pub async fn git_discard_files(
             let clean = validate_rel_git_path(&raw)?;
             let entry = status_map.get(&clean);
             if matches!(entry.map(|e| e.status), Some(GitFileStatus::Untracked)) {
-                let target = repo_root.join(&clean);
-                if target.exists() {
-                    trash_or_remove_path(&target)?;
-                }
+                remove_untracked_or_symlink(&repo_root, &clean)?;
                 continue;
             }
             if !has_head && matches!(entry.map(|e| e.status), Some(GitFileStatus::Added)) {
                 let _ = run_git(&repo_root, &["rm", "--cached", "-f", "--", &clean], None);
-                let target = repo_root.join(&clean);
-                if target.exists() {
-                    trash_or_remove_path(&target)?;
-                }
+                remove_untracked_or_symlink(&repo_root, &clean)?;
                 continue;
             }
             if has_head && matches!(entry.map(|e| e.status), Some(GitFileStatus::Added)) {
                 let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", &clean], None);
-                let target = repo_root.join(&clean);
-                if target.exists() {
-                    trash_or_remove_path(&target)?;
-                }
+                remove_untracked_or_symlink(&repo_root, &clean)?;
                 continue;
             }
             if matches!(entry.map(|e| e.status), Some(GitFileStatus::Renamed)) {
@@ -1701,10 +1856,7 @@ pub async fn git_discard_files(
                 }
                 if let Some(ref op) = old_path {
                     if op != &clean {
-                        let target = repo_root.join(&clean);
-                        if target.exists() {
-                            trash_or_remove_path(&target)?;
-                        }
+                        remove_untracked_or_symlink(&repo_root, &clean)?;
                     }
                     if has_head {
                         let out = run_git(&repo_root, &["checkout", "--", op], None)?;
@@ -1740,7 +1892,7 @@ pub async fn git_ignore_pattern(
     root: String,
     pattern: String,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let clean = validate_rel_git_path(&pattern)?;
@@ -1769,7 +1921,7 @@ pub async fn git_commit(
     description: String,
     amend: bool,
 ) -> Result<String, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let message = build_commit_message(&summary, &description)?;
@@ -1788,7 +1940,7 @@ pub async fn git_undo_last_commit(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<GitUndoResult, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let msg_out = git_ok(&repo_root, &["log", "-1", "--format=%s%x1f%b"])?;
@@ -1888,7 +2040,7 @@ pub async fn git_commit_files(
     root: String,
     sha: String,
 ) -> Result<Vec<GitCommitFile>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || commit_files_inner(&root, &sha))
         .await
         .map_err(|_| "Git commit files task failed.".to_string())?
@@ -1948,7 +2100,7 @@ pub async fn git_list_branches(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<Vec<GitBranchEntry>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         list_branches_inner(&repo_root)
@@ -1964,7 +2116,7 @@ pub async fn git_checkout_branch(
     name: String,
     is_remote: Option<bool>,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let branch = validate_branch_name(&name)?;
@@ -2006,7 +2158,7 @@ pub async fn git_create_branch(
     name: String,
     from_ref: Option<String>,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let branch = validate_branch_name(&name)?;
@@ -2029,7 +2181,7 @@ pub async fn git_delete_branch(
     name: String,
     force: bool,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let branch = validate_branch_name(&name)?;
@@ -2042,10 +2194,14 @@ pub async fn git_delete_branch(
 
 #[tauri::command]
 pub async fn git_fetch(window: tauri::WebviewWindow, root: String) -> Result<String, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
-        git_ok(&repo_root, &["fetch", "--prune"])
+        run_git_with_timeout(
+            &repo_root,
+            &["fetch", "--prune"],
+            std::time::Duration::from_secs(120),
+        )
     })
     .await
     .map_err(|_| "Git fetch task failed.".to_string())?
@@ -2053,10 +2209,10 @@ pub async fn git_fetch(window: tauri::WebviewWindow, root: String) -> Result<Str
 
 #[tauri::command]
 pub async fn git_pull(window: tauri::WebviewWindow, root: String) -> Result<String, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
-        git_ok(&repo_root, &["pull"])
+        run_git_with_timeout(&repo_root, &["pull"], std::time::Duration::from_secs(120))
     })
     .await
     .map_err(|_| "Git pull task failed.".to_string())?
@@ -2068,15 +2224,16 @@ pub async fn git_push(
     root: String,
     set_upstream: bool,
 ) -> Result<String, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
+        let timeout = std::time::Duration::from_secs(120);
         if set_upstream {
             let branch = git_ok(&repo_root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
             let b = validate_branch_name(&branch)?;
-            git_ok(&repo_root, &["push", "-u", "origin", &b])
+            run_git_with_timeout(&repo_root, &["push", "-u", "origin", &b], timeout)
         } else {
-            git_ok(&repo_root, &["push"])
+            run_git_with_timeout(&repo_root, &["push"], timeout)
         }
     })
     .await
@@ -2088,7 +2245,7 @@ pub async fn git_stash_list(
     window: tauri::WebviewWindow,
     root: String,
 ) -> Result<Vec<GitStashEntry>, String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         Ok(list_stashes_inner(&repo_root))
@@ -2104,7 +2261,7 @@ pub async fn git_stash_push(
     message: Option<String>,
     include_untracked: bool,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let mut args = vec!["stash", "push"];
@@ -2129,7 +2286,7 @@ pub async fn git_stash_apply(
     index: usize,
     pop: bool,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let spec = format!("stash@{{{index}}}");
@@ -2285,6 +2442,11 @@ pub async fn git_inspect_repos(
     roots: Vec<String>,
 ) -> Result<Vec<GitRepoSummary>, String> {
     crate::require_main_or_editor_window(&window)?;
+    if window.label().starts_with("editor-") {
+        for r in &roots {
+            crate::require_project_root_access(&window, r)?;
+        }
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let mut seen = std::collections::HashSet::new();
         let mut unique = Vec::new();
@@ -2325,7 +2487,7 @@ pub async fn git_stash_drop(
     root: String,
     index: usize,
 ) -> Result<(), String> {
-    crate::require_main_or_editor_window(&window)?;
+    crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
         let spec = format!("stash@{{{index}}}");
@@ -2491,5 +2653,25 @@ origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
         assert!(!branches
             .iter()
             .any(|b| b.name == "origin" || b.name.ends_with("/HEAD")));
+    }
+
+    #[test]
+    fn validate_rel_git_path_rejects_newlines_and_windows_colons() {
+        assert!(validate_rel_git_path("a\nb").is_err());
+        assert!(validate_rel_git_path("a\rb").is_err());
+        #[cfg(windows)]
+        {
+            assert!(validate_rel_git_path("file:stream").is_err());
+            assert!(validate_rel_git_path("C:/Windows/win.ini").is_err());
+        }
+    }
+
+    #[test]
+    fn run_git_handles_large_stdin_without_deadlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let payload = vec![b'a'; 256 * 1024];
+        let out = run_git(dir.path(), &["hash-object", "--stdin"], Some(&payload)).unwrap();
+        assert!(out.ok);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim().len(), 40);
     }
 }

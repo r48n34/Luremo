@@ -564,7 +564,7 @@ fn optimize_single_bytes(
             let clean = optimize_png_lossless(raw_bytes, opts.oxipng_level, true)?;
             return Ok((clean, "png".into(), "Lossless PNG scrub + oxipng".into()));
         }
-        let img = image::load_from_memory(raw_bytes)
+        let img = crate::appearance::load_image_limited(raw_bytes)
             .map_err(|e| format!("Could not decode image: {e}"))?;
         let mut buf = Vec::new();
         WebPEncoder::new_lossless(&mut buf)
@@ -578,8 +578,8 @@ fn optimize_single_bytes(
         return Ok((buf, "webp".into(), "Clean lossless WebP".into()));
     }
 
-    let img =
-        image::load_from_memory(raw_bytes).map_err(|e| format!("Could not decode image: {e}"))?;
+    let img = crate::appearance::load_image_limited(raw_bytes)
+        .map_err(|e| format!("Could not decode image: {e}"))?;
 
     if opts.mode == "target" {
         let target_bytes = (opts.target_kb.max(10)) * 1024;
@@ -748,7 +748,7 @@ fn data_url_for(bytes: &[u8], ext: &str) -> String {
 }
 
 fn preview_thumbnail_data_url(bytes: &[u8], ext: &str) -> String {
-    if let Ok(img) = image::load_from_memory(bytes) {
+    if let Ok(img) = crate::appearance::load_image_limited(bytes) {
         if img.width().max(img.height()) > MAX_PREVIEW_EDGE {
             let thumb = img.thumbnail(MAX_PREVIEW_EDGE, MAX_PREVIEW_EDGE);
             let mut buf = Vec::new();

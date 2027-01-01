@@ -1235,7 +1235,8 @@ pub async fn images_to_pdf(
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let img = image::open(&p).map_err(|e| format!("Failed decoding image: {e}"))?;
+            let img = crate::appearance::open_image_limited(&p)
+                .map_err(|e| format!("Failed decoding image: {e}"))?;
             let (iw, ih) = img.dimensions();
             if iw == 0 || ih == 0 {
                 return Err("Image has zero dimension.".to_string());
@@ -1521,7 +1522,11 @@ fn escape_pdf_string(raw: &str) -> Vec<u8> {
 
 fn get_page_mediabox(doc: &Document, page_id: ObjectId) -> (f64, f64, f64, f64) {
     let mut cur = Some(page_id);
+    let mut visited = HashSet::new();
     while let Some(id) = cur {
+        if !visited.insert(id) || visited.len() > 64 {
+            break;
+        }
         if let Ok(dict) = doc.get_dictionary(id) {
             if let Ok(mb) = dict.get(b"MediaBox").and_then(|o| o.as_array()) {
                 if mb.len() == 4 {
@@ -1640,7 +1645,7 @@ fn append_page_content_stream(doc: &mut Document, page_id: ObjectId, stream_byte
 }
 
 fn embed_png_xobject(doc: &mut Document, png_bytes: &[u8]) -> Result<ObjectId, String> {
-    let img = image::load_from_memory(png_bytes)
+    let img = crate::appearance::load_image_limited(png_bytes)
         .map_err(|e| format!("Could not decode stamp image: {e}"))?;
     let (iw, ih) = img.dimensions();
     if iw == 0 || ih == 0 {
@@ -2209,9 +2214,24 @@ fn compress_pdf_document(
                         })
                 } else {
                     let raw_res = if filter.is_none() {
-                        Some(stream.content.clone())
+                        (stream.content.len() <= 64 * 1024 * 1024).then(|| stream.content.clone())
                     } else if filter.is_some_and(|o| filter_matches(o, b"FlateDecode")) {
-                        stream.decompressed_content().ok()
+                        let expected_bytes = (w as u64)
+                            .saturating_mul(h as u64)
+                            .saturating_mul(if is_rgb { 3 } else { 1 });
+                        if expected_bytes > 64 * 1024 * 1024 {
+                            None
+                        } else {
+                            use std::io::Read;
+                            let mut decoder =
+                                flate2::read::ZlibDecoder::new(stream.content.as_slice());
+                            let mut buf = Vec::new();
+                            let cap = expected_bytes.saturating_add(1);
+                            match decoder.by_ref().take(cap).read_to_end(&mut buf) {
+                                Ok(_) if (buf.len() as u64) <= expected_bytes => Some(buf),
+                                _ => None,
+                            }
+                        }
                     } else {
                         None
                     };
@@ -2405,9 +2425,9 @@ fn encrypt_pdf_document(doc: &mut Document, request: &PdfEncryptRequest) -> Resu
         })
         .map_err(|e| format!("Failed configuring AES-128 encryption: {e}"))?
     } else {
+        use rand::RngCore;
         let mut key = [0u8; 32];
-        key[..16].copy_from_slice(&uuid::Uuid::new_v4().into_bytes());
-        key[16..].copy_from_slice(&uuid::Uuid::new_v4().into_bytes());
+        rand::rngs::OsRng.fill_bytes(&mut key);
         let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
         let mut filters = BTreeMap::new();
         filters.insert(b"StdCF".to_vec(), filter);
@@ -2833,5 +2853,21 @@ mod tests {
         loaded_locked.trailer.remove(b"Encrypt");
         assert!(!loaded_locked.is_encrypted());
         assert_eq!(loaded_locked.get_pages().len(), 2);
+    }
+
+    #[test]
+    fn get_page_mediabox_terminates_on_cyclic_parent() {
+        let mut doc = Document::with_version("1.5");
+        let a = doc.new_object_id();
+        let b = doc.new_object_id();
+        doc.objects.insert(
+            a,
+            Object::Dictionary(dictionary! { "Parent" => Object::Reference(b) }),
+        );
+        doc.objects.insert(
+            b,
+            Object::Dictionary(dictionary! { "Parent" => Object::Reference(a) }),
+        );
+        assert_eq!(get_page_mediabox(&doc, a), (0.0, 0.0, A4_WIDTH_PT, A4_HEIGHT_PT));
     }
 }

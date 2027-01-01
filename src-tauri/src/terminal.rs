@@ -240,7 +240,13 @@ fn shell_command(
     job: bool,
     interactive_steps: bool,
 ) -> Result<CommandBuilder, String> {
+    if crate::app_icons::is_unc_or_device_path(&pane.cwd) {
+        return Err("Network/UNC or device working directories are not allowed.".into());
+    }
     let cwd_path = std::path::Path::new(&pane.cwd);
+    if !cwd_path.is_absolute() {
+        return Err("Working directory must be an absolute path.".into());
+    }
     if cwd_path
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -599,12 +605,20 @@ mod tests {
         let mut pane = Pane {
             cwd: ".".into(),
             root: None,
-            shell: "invalid".into(),
+            shell: "powershell".into(),
             command: "echo 1".into(),
             env: HashMap::new(),
             steps: Vec::new(),
             execution_mode: String::new(),
         };
+        assert!(shell_command(&pane, true, false).is_err());
+        pane.cwd = r"\\server\share".into();
+        assert!(shell_command(&pane, true, false).is_err());
+        pane.cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        pane.shell = "invalid".into();
         assert!(shell_command(&pane, false, false).is_err());
         pane.shell = "powershell".into();
         assert!(shell_command(&pane, true, false).is_ok());

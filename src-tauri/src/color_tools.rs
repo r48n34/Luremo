@@ -288,7 +288,8 @@ pub async fn extract_image_palette(
             if !p.is_absolute() {
                 return Err("Image path must be absolute.".to_string());
             }
-            image::open(&p).map_err(|e| format!("Could not open image: {e}"))?
+            crate::appearance::open_image_limited(&p)
+                .map_err(|e| format!("Could not open image: {e}"))?
         } else if let Some(b64) = request
             .image_base64
             .as_deref()
@@ -302,7 +303,8 @@ pub async fn extract_image_palette(
             let bytes = BASE64
                 .decode(stripped)
                 .map_err(|e| format!("Invalid image data: {e}"))?;
-            image::load_from_memory(&bytes).map_err(|e| format!("Could not decode image: {e}"))?
+            crate::appearance::load_image_limited(&bytes)
+                .map_err(|e| format!("Could not decode image: {e}"))?
         } else {
             return Err("Provide an image path or image data.".to_string());
         };
