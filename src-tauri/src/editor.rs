@@ -323,7 +323,7 @@ pub async fn read_editor_file(
         let granted = state
             .windows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(window.label())
             .is_some_and(|a| a.paths.contains(&path));
         if !granted
@@ -339,13 +339,16 @@ pub async fn read_editor_file(
         }
         resolve_contained_path(&root, &rel_path)?.1
     };
-    let mut doc = load(&path)?;
+    let path_for_load = path.clone();
+    let mut doc = tauri::async_runtime::spawn_blocking(move || load(&path_for_load))
+        .await
+        .map_err(|_| "Failed reading file.".to_string())??;
     doc.rel_path = rel_path;
     if doc.version.is_some() {
         state
             .windows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(window.label().into())
             .or_default()
             .paths
@@ -391,7 +394,7 @@ pub async fn editor_pick_save(
         .state::<Editors>()
         .windows
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .entry(window.label().into())
         .or_default()
         .paths
@@ -426,7 +429,7 @@ pub fn ensure_deletable(window: &WebviewWindow, path: &Path) -> Result<(), Strin
         .state::<Editors>()
         .windows
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .values()
         .any(|a| a.dirty.iter().any(|p| p.starts_with(path)))
     {
@@ -448,7 +451,7 @@ fn save(
     if !state
         .windows
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get(label)
         .is_some_and(|a| a.paths.contains(path))
     {
@@ -490,8 +493,15 @@ pub async fn save_editor_file(
 ) -> Result<Destination, String> {
     check(&window)?;
     let path = local_path(&path)?;
-    let state = window.state::<Editors>();
-    let saved = save(&state, window.label(), &path, &content, version.as_deref())?;
+    let app_handle = window.app_handle().clone();
+    let label = window.label().to_owned();
+    let path_for_save = path.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<Editors>();
+        save(&state, &label, &path_for_save, &content, version.as_deref())
+    })
+    .await
+    .map_err(|_| "Failed saving file.".to_string())??;
     remember(&window, &path);
     Ok(Destination {
         path: display(&path),

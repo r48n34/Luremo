@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { renderMarkdown } from "../../lib/markdown";
 
 interface Props {
@@ -23,8 +23,8 @@ export const MarkdownPreview = memo(function MarkdownPreview({
     const timer = window.setTimeout(() => setSettled(content), 120);
     return () => window.clearTimeout(timer);
   }, [content, delay]);
-  const source = delay ? settled : content;
-  const html = useMemo(() => ({ __html: renderMarkdown(source) }), [source]);
+  const deferred = useDeferredValue(delay ? settled : content);
+  const html = useMemo(() => ({ __html: renderMarkdown(deferred) }), [deferred]);
   return (
     <article
       className={`md-prose is-width-${width}`}

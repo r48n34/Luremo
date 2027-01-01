@@ -306,11 +306,7 @@ pub fn count_pending_local_changes(
     if state.repo.is_none() {
         return Some(0);
     }
-    let local_files = storage.collect_syncable_files().ok()?;
-    let local_hashes: BTreeMap<String, String> = local_files
-        .iter()
-        .map(|(k, v)| (k.clone(), sha256_hex(v)))
-        .collect();
+    let local_hashes = storage.collect_syncable_hashes().ok()?;
 
     let mut count = 0usize;
     for (k, h) in &local_hashes {
@@ -933,18 +929,37 @@ pub async fn sync_with_updates(
         let mut tree_entries = Vec::new();
         let mut new_blob_shas: BTreeMap<String, String> = BTreeMap::new();
 
-        for path in &to_push {
-            if let Some(bytes) = local_files.get(path) {
-                let blob_sha = create_blob(client, &token, &target, bytes).await?;
-                tree_entries.push(serde_json::json!({
-                    "path": path,
-                    "mode": "100644",
-                    "type": "blob",
-                    "sha": blob_sha
-                }));
-                new_blob_shas.insert(path.clone(), blob_sha);
-                pushed_count += 1;
-            }
+        let upload_items: Vec<(String, Vec<u8>)> = to_push
+            .iter()
+            .filter_map(|path| local_files.get(path).map(|b| (path.clone(), b.clone())))
+            .collect();
+        let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+        let mut join_set = tokio::task::JoinSet::new();
+        for (path, bytes) in upload_items {
+            let permit = semaphore
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| "Upload semaphore closed.".to_string())?;
+            let client = client.clone();
+            let token = token.clone();
+            let target = target.clone();
+            join_set.spawn(async move {
+                let _permit = permit;
+                let blob_sha = create_blob(&client, &token, &target, &bytes).await?;
+                Ok::<(String, String), String>((path, blob_sha))
+            });
+        }
+        while let Some(res) = join_set.join_next().await {
+            let (path, blob_sha) = res.map_err(|e| format!("Upload task failed: {e}"))??;
+            tree_entries.push(serde_json::json!({
+                "path": path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": blob_sha
+            }));
+            new_blob_shas.insert(path, blob_sha);
+            pushed_count += 1;
         }
 
         for path in &to_delete_remote {

@@ -200,6 +200,17 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
     let len = bytes.len();
     let mut i = 0;
     let mut plain_start = 0;
+    // Once a delimiter fails to match from position `i`, no later position can match it either.
+    let mut no_backtick = false;
+    let mut no_wikilink_end = false;
+    let mut no_rbracket = false;
+    let mut no_rparen = false;
+    let mut no_u_close = false;
+    let mut no_dstar = false;
+    let mut no_dunder = false;
+    let mut no_tilde = false;
+    let mut no_eq = false;
+    let mut no_star = false;
 
     let flush_plain = |out: &mut String, start: usize, end: usize| {
         if end > start {
@@ -209,7 +220,7 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
 
     while i < len {
         // Inline code: `code`
-        if bytes[i] == b'`' {
+        if bytes[i] == b'`' && !no_backtick {
             if let Some(rel_end) = text[i + 1..].find('`') {
                 let end = i + 1 + rel_end;
                 flush_plain(out, plain_start, i);
@@ -220,10 +231,11 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                 plain_start = i;
                 continue;
             }
+            no_backtick = true;
         }
 
         // Wikilink: [[target|alias]] or [[target]]
-        if i + 1 < len && bytes[i] == b'[' && bytes[i + 1] == b'[' {
+        if i + 1 < len && bytes[i] == b'[' && bytes[i + 1] == b'[' && !no_wikilink_end {
             if let Some(rel_end) = text[i + 2..].find("]]") {
                 let inner = &text[i + 2..i + 2 + rel_end];
                 if !inner.contains('\n') {
@@ -239,14 +251,16 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                     plain_start = i;
                     continue;
                 }
+            } else {
+                no_wikilink_end = true;
             }
         }
 
         // Markdown link: [label](url)
-        if bytes[i] == b'[' {
+        if bytes[i] == b'[' && !no_rbracket {
             if let Some(close_bracket) = text[i + 1..].find(']') {
                 let after_bracket = i + 1 + close_bracket + 1;
-                if after_bracket < len && bytes[after_bracket] == b'(' {
+                if after_bracket < len && bytes[after_bracket] == b'(' && !no_rparen {
                     if let Some(close_paren) = text[after_bracket + 1..].find(')') {
                         let label = &text[i + 1..i + 1 + close_bracket];
                         let url = &text[after_bracket + 1..after_bracket + 1 + close_paren];
@@ -259,13 +273,17 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                             plain_start = i;
                             continue;
                         }
+                    } else {
+                        no_rparen = true;
                     }
                 }
+            } else {
+                no_rbracket = true;
             }
         }
 
         // Underline HTML tag: <u>...</u>
-        if text[i..].starts_with("<u>") {
+        if text[i..].starts_with("<u>") && !no_u_close {
             if let Some(rel_end) = text[i + 3..].find("</u>") {
                 flush_plain(out, plain_start, i);
                 let mut st = base;
@@ -275,12 +293,13 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                 plain_start = i;
                 continue;
             }
+            no_u_close = true;
         }
 
         // Bold: **text** or __text__
         if i + 1 < len
-            && ((bytes[i] == b'*' && bytes[i + 1] == b'*')
-                || (bytes[i] == b'_' && bytes[i + 1] == b'_'))
+            && ((bytes[i] == b'*' && bytes[i + 1] == b'*' && !no_dstar)
+                || (bytes[i] == b'_' && bytes[i + 1] == b'_' && !no_dunder))
         {
             let delim = &text[i..i + 2];
             if let Some(rel_end) = text[i + 2..].find(delim) {
@@ -293,11 +312,15 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                     plain_start = i;
                     continue;
                 }
+            } else if bytes[i] == b'*' {
+                no_dstar = true;
+            } else {
+                no_dunder = true;
             }
         }
 
         // Strikethrough: ~~text~~
-        if i + 1 < len && bytes[i] == b'~' && bytes[i + 1] == b'~' {
+        if i + 1 < len && bytes[i] == b'~' && bytes[i + 1] == b'~' && !no_tilde {
             if let Some(rel_end) = text[i + 2..].find("~~") {
                 if rel_end > 0 {
                     flush_plain(out, plain_start, i);
@@ -308,11 +331,13 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                     plain_start = i;
                     continue;
                 }
+            } else {
+                no_tilde = true;
             }
         }
 
         // Highlight: ==text==
-        if i + 1 < len && bytes[i] == b'=' && bytes[i + 1] == b'=' {
+        if i + 1 < len && bytes[i] == b'=' && bytes[i + 1] == b'=' && !no_eq {
             if let Some(rel_end) = text[i + 2..].find("==") {
                 if rel_end > 0 {
                     flush_plain(out, plain_start, i);
@@ -323,11 +348,13 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                     plain_start = i;
                     continue;
                 }
+            } else {
+                no_eq = true;
             }
         }
 
         // Italic: *text*
-        if bytes[i] == b'*' && (i + 1 >= len || bytes[i + 1] != b'*') {
+        if bytes[i] == b'*' && (i + 1 >= len || bytes[i + 1] != b'*') && !no_star {
             if let Some(rel_end) = text[i + 1..].find('*') {
                 if rel_end > 0 && !text[i + 1..i + 1 + rel_end].starts_with(' ') {
                     flush_plain(out, plain_start, i);
@@ -338,6 +365,8 @@ fn render_inline_runs_inner(out: &mut String, text: &str, base: RunStyle, depth:
                     plain_start = i;
                     continue;
                 }
+            } else {
+                no_star = true;
             }
         }
 
@@ -900,5 +929,20 @@ mod tests {
         }
         let bytes = build_docx_bytes("Depth", &md).expect("deeply nested docx should build");
         assert!(bytes.starts_with(b"PK"));
+    }
+
+    #[test]
+    fn repeated_unclosed_inline_markers_finish_linearly() {
+        use super::{render_inline_runs_inner, RunStyle};
+        let mut out = String::new();
+        let md = format!("{}*`", "[".repeat(50_000));
+        let started = std::time::Instant::now();
+        render_inline_runs_inner(&mut out, &md, RunStyle::default(), 0);
+        assert!(out.contains("[[[[["));
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(500),
+            "expected linear-time inline parsing, took {:?}",
+            started.elapsed()
+        );
     }
 }

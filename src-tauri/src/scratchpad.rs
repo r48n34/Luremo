@@ -112,24 +112,28 @@ pub async fn toggle_scratchpad_window(
 }
 
 #[tauri::command]
-pub fn read_scratchpad(
+pub async fn read_scratchpad(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     crate::require_main_or_scratchpad_window(&window)?;
     let path = scratchpad_file_path(state.storage.app_data_dir());
-    read_scratchpad_file(&path)
+    tauri::async_runtime::spawn_blocking(move || read_scratchpad_file(&path))
+        .await
+        .map_err(|_| "Failed reading scratchpad.".to_string())?
 }
 
 #[tauri::command]
-pub fn save_scratchpad(
+pub async fn save_scratchpad(
     window: WebviewWindow,
     state: State<'_, AppState>,
     content: String,
 ) -> Result<(), String> {
     crate::require_main_or_scratchpad_window(&window)?;
     let path = scratchpad_file_path(state.storage.app_data_dir());
-    save_scratchpad_file(&path, &content)
+    tauri::async_runtime::spawn_blocking(move || save_scratchpad_file(&path, &content))
+        .await
+        .map_err(|_| "Failed saving scratchpad.".to_string())?
 }
 
 #[tauri::command]

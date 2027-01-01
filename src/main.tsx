@@ -1,8 +1,6 @@
 import React, { Component, type ReactNode } from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/affect-tokens.css";
-import "./styles/app.css";
-import "./styles/tools.css";
 
 // Suppress the WebView menu even while a window is loading. Component and
 // document handlers get first refusal as the event bubbles up to window.

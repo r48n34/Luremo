@@ -23,7 +23,6 @@ import type { QrDecodedItem, ScreenshotToastPayload, ThemeMode } from "../../typ
 export function ScreenshotToastWindow() {
   const [payload, setPayload] = useState<ScreenshotToastPayload | null>(null);
   const [hovered, setHovered] = useState(false);
-  const [remainingMs, setRemainingMs] = useState(0);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [qrResults, setQrResults] = useState<QrDecodedItem[]>([]);
   const [scanningQr, setScanningQr] = useState(false);
@@ -67,7 +66,6 @@ export function ScreenshotToastWindow() {
     setHovered(false);
     setPayload(null);
     remainingRef.current = 0;
-    setRemainingMs(0);
     void api.hideScreenshotToast();
   }, []);
 
@@ -80,7 +78,6 @@ export function ScreenshotToastWindow() {
     setQrResults(next.qrCodes ?? []);
     setStatusMsg(null);
     remainingRef.current = next.durationMs;
-    setRemainingMs(next.durationMs);
     lastTickRef.current = Date.now();
   }, []);
 
@@ -133,27 +130,20 @@ export function ScreenshotToastWindow() {
   const payloadSeq = payload?.seq;
   const durationMs = payload?.durationMs ?? 0;
   useEffect(() => {
-    if (payloadSeq === undefined || durationMs <= 0) return;
+    if (payloadSeq === undefined || durationMs <= 0 || hovered || dismissedRef.current) return;
     lastTickRef.current = Date.now();
-    const id = window.setInterval(() => {
-      const now = Date.now();
-      const dt = now - lastTickRef.current;
-      lastTickRef.current = now;
-      if (dismissedRef.current) {
-        window.clearInterval(id);
-        return;
-      }
-      if (hoveredRef.current) return;
-      const next = Math.max(0, remainingRef.current - dt);
-      remainingRef.current = next;
-      setRemainingMs(next);
-      if (next === 0) {
-        window.clearInterval(id);
-        dismiss(payloadSeq);
-      }
-    }, 60);
-    return () => window.clearInterval(id);
-  }, [dismiss, durationMs, payloadSeq]);
+    const wait = Math.max(0, remainingRef.current);
+    const id = window.setTimeout(() => {
+      if (dismissedRef.current || hoveredRef.current) return;
+      remainingRef.current = 0;
+      dismiss(payloadSeq);
+    }, wait);
+    return () => {
+      const elapsed = Date.now() - lastTickRef.current;
+      remainingRef.current = Math.max(0, remainingRef.current - elapsed);
+      window.clearTimeout(id);
+    };
+  }, [dismiss, durationMs, hovered, payloadSeq]);
 
   useEffect(() => {
     if (!payload) return;
@@ -170,7 +160,6 @@ export function ScreenshotToastWindow() {
   if (!payload) return null;
 
   const { item, thumbnailDataUrl, warning } = payload;
-  const pct = durationMs > 0 ? Math.max(0, Math.min(100, (remainingMs / durationMs) * 100)) : 0;
   const firstQr = qrResults[0] ?? null;
 
   const handleScanQr = () => {
@@ -395,7 +384,13 @@ export function ScreenshotToastWindow() {
 
         {durationMs > 0 && (
           <div className="ss-toast-progress">
-            <div style={{ width: `${pct}%` }} />
+            <div
+              key={payload.seq}
+              style={{
+                animationDuration: `${durationMs}ms`,
+                animationPlayState: hovered ? "paused" : "running",
+              }}
+            />
           </div>
         )}
       </div>

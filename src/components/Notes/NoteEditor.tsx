@@ -807,7 +807,7 @@ export function NoteEditor({
         {editorMode !== "edit" && (
           <div className="editor-preview-pane" onClick={handlePreviewClick}>
             <MarkdownPreview
-              key={tab.path + (tab.content.length >= 16_384 ? ":long" : ":short")}
+              key={tab.path}
               content={tab.content}
               width={safeProseWidth}
               fontSize={fontSize}

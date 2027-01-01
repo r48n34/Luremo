@@ -90,6 +90,7 @@ pub fn is_seeded_default_note(repo_path: &str, bytes: &[u8]) -> bool {
 pub struct StorageManager {
     app_data_dir: PathBuf,
     config_lock: Arc<Mutex<()>>,
+    settings_cache: Arc<std::sync::RwLock<Option<AppSettings>>>,
 }
 
 fn set_owner_only_file_permissions(file: &fs::File) -> std::io::Result<()> {
@@ -188,6 +189,7 @@ impl StorageManager {
         let mgr = Self {
             app_data_dir,
             config_lock: Arc::new(Mutex::new(())),
+            settings_cache: Arc::new(std::sync::RwLock::new(None)),
         };
         mgr.ensure_initialized()?;
         Ok(mgr)
@@ -283,12 +285,34 @@ impl StorageManager {
     }
 
     fn load_settings_raw(&self) -> StorageResult<AppSettings> {
-        let path = self.settings_file();
-        if !path.try_exists()? {
-            return Ok(AppSettings::default());
+        if let Some(cached) = self
+            .settings_cache
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(cached);
         }
-        let raw = fs::read_to_string(path)?;
-        Ok(serde_json::from_str(&raw)?)
+        let path = self.settings_file();
+        let loaded = if !path.try_exists()? {
+            AppSettings::default()
+        } else {
+            let raw = fs::read_to_string(path)?;
+            serde_json::from_str(&raw)?
+        };
+        *self
+            .settings_cache
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(loaded.clone());
+        Ok(loaded)
+    }
+
+    #[allow(dead_code)]
+    pub fn invalidate_settings_cache(&self) {
+        *self
+            .settings_cache
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub fn get_settings(&self) -> StorageResult<AppSettings> {
@@ -313,6 +337,10 @@ impl StorageManager {
             }
         }
         self.write_json_atomic(&self.settings_file(), settings)?;
+        *self
+            .settings_cache
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(settings.clone());
         Ok(settings.clone())
     }
 
@@ -767,6 +795,74 @@ impl StorageManager {
         });
         results.truncate(max_results);
         Ok(results)
+    }
+
+    /// Streams SHA-256 digests of syncable files without holding all file bytes in RAM.
+    pub fn collect_syncable_hashes(&self) -> StorageResult<BTreeMap<String, String>> {
+        let mut hashes = BTreeMap::new();
+        let vault = self.active_vault_dir();
+        if !vault.is_dir() {
+            return Err(StorageError::NotFound(
+                "Vault unavailable, sync paused".into(),
+            ));
+        }
+        for entry in WalkDir::new(&vault).into_iter().filter_entry(|e| {
+            e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
+        }) {
+            let entry = entry.map_err(std::io::Error::other)?;
+            let path = entry.path();
+            if entry.path_is_symlink()
+                || (entry.file_type().is_dir()
+                    && is_reparse_or_symlink(&fs::symlink_metadata(path)?))
+            {
+                return Err(StorageError::InvalidPath(
+                    "Incomplete vault scan: linked entry".into(),
+                ));
+            }
+            if entry.file_type().is_file() && is_markdown_path(path) {
+                if let Ok(rel) = path.strip_prefix(&vault) {
+                    if has_hidden_component(rel) {
+                        continue;
+                    }
+                    let rel_str = path_to_unix_string(rel);
+                    if rel_str.is_empty() {
+                        continue;
+                    }
+                    let mut file = fs::File::open(path)?;
+                    let mut hasher = Sha256::new();
+                    let mut buf = [0u8; 32 * 1024];
+                    loop {
+                        let n = std::io::Read::read(&mut file, &mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        hasher.update(&buf[..n]);
+                    }
+                    hashes.insert(format!("notes/{}", rel_str), hex::encode(hasher.finalize()));
+                }
+            }
+        }
+
+        let settings_bytes = self.synced_settings_bytes()?;
+        hashes.insert("settings/app-settings.json".to_string(), sha256_hex(&settings_bytes));
+
+        if let Some(profiles) = self.get_terminal_profiles()? {
+            let profile_bytes = serde_json::to_string_pretty(&profiles)?.into_bytes();
+            hashes.insert("settings/terminal-profiles.json".to_string(), sha256_hex(&profile_bytes));
+        }
+
+        if let Some(bookmarks) = self.get_bookmarks()? {
+            let bookmark_bytes = serde_json::to_string_pretty(&bookmarks)?.into_bytes();
+            hashes.insert("settings/bookmarks.json".to_string(), sha256_hex(&bookmark_bytes));
+        }
+
+        if self.has_desktop_preferences() {
+            let os_path = OsKind::current().desktop_preferences_repo_path().to_string();
+            let desktop_bytes = self.synced_desktop_preferences_bytes()?;
+            hashes.insert(os_path, sha256_hex(&desktop_bytes));
+        }
+
+        Ok(hashes)
     }
 
     /// Collects all files participating in GitHub Sync:
@@ -1942,5 +2038,26 @@ mod tests {
             assert!(mgr.write_synced_file(other, b"{}").is_err());
             assert!(mgr.delete_synced_file(other).is_err());
         }
+    }
+
+    #[test]
+    fn settings_cache_and_streaming_hashes_stay_consistent() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = StorageManager::new(dir.path().to_path_buf()).unwrap();
+        let mut settings = mgr.get_settings().unwrap();
+        assert_ne!(settings.theme, "nord");
+        settings.theme = "nord".to_string();
+        mgr.save_settings(&settings).unwrap();
+        assert_eq!(mgr.get_settings().unwrap().theme, "nord");
+
+        mgr.create_note("HashCheck.md", Some("hello streaming sha256"))
+            .unwrap();
+        let files = mgr.collect_syncable_files().unwrap();
+        let expected: BTreeMap<String, String> = files
+            .iter()
+            .map(|(k, v)| (k.clone(), sha256_hex(v)))
+            .collect();
+        let actual = mgr.collect_syncable_hashes().unwrap();
+        assert_eq!(actual, expected);
     }
 }

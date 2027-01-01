@@ -71,7 +71,7 @@ export function NoteSearchPanel({
   const [scopeFilter, setScopeFilter] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  const [results, setResults] = useState<NoteSearchResult[]>([]);
+  const [backendResults, setBackendResults] = useState<NoteSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [collapsedPaths, setCollapsedPaths] = useState<Record<string, boolean>>({});
@@ -98,13 +98,22 @@ export function NoteSearchPanel({
     (scopeMode === "folders" && selectedFolders.length === 0) ||
     (scopeMode === "files" && selectedFiles.length === 0);
 
+  const scopeFolders = useMemo(
+    () => (scopeMode === "folders" ? selectedFolders : []),
+    [scopeMode, selectedFolders],
+  );
+  const scopeFiles = useMemo(
+    () => (scopeMode === "files" ? selectedFiles : []),
+    [scopeMode, selectedFiles],
+  );
+
   const runSearch = useCallback(
     async (rawQuery: string) => {
       const trimmed = rawQuery.trim();
       const mySeq = ++seqRef.current;
 
       if (!trimmed || needsScopePick) {
-        setResults([]);
+        setBackendResults([]);
         setSearching(false);
         setError(null);
         return;
@@ -112,8 +121,6 @@ export function NoteSearchPanel({
 
       setSearching(true);
       setError(null);
-      const scopeFolders = scopeMode === "folders" ? selectedFolders : [];
-      const scopeFiles = scopeMode === "files" ? selectedFiles : [];
       try {
         const backend = await api.searchNotes({
           query: trimmed,
@@ -124,35 +131,25 @@ export function NoteSearchPanel({
           maxMatchesPerNote: 40,
         });
         if (mySeq !== seqRef.current) return;
-        const merged = mergeSearchResults(
-          backend,
-          dirtyTabs,
-          trimmed,
-          matchCase,
-          scopeFolders,
-          scopeFiles,
-          200,
-          40,
-        );
-        setResults(merged);
+        setBackendResults(backend);
       } catch (err) {
         if (mySeq !== seqRef.current) return;
         setError(String(err));
-        setResults([]);
+        setBackendResults([]);
       } finally {
         if (mySeq === seqRef.current) {
           setSearching(false);
         }
       }
     },
-    [dirtyTabs, matchCase, needsScopePick, scopeMode, selectedFiles, selectedFolders],
+    [matchCase, needsScopePick, scopeFiles, scopeFolders],
   );
 
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed || needsScopePick) {
       ++seqRef.current;
-      setResults([]);
+      setBackendResults([]);
       setSearching(false);
       setError(null);
       return;
@@ -162,6 +159,21 @@ export function NoteSearchPanel({
     }, 120);
     return () => window.clearTimeout(timer);
   }, [needsScopePick, query, runSearch]);
+
+  const results = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed || needsScopePick) return [];
+    return mergeSearchResults(
+      backendResults,
+      dirtyTabs,
+      trimmed,
+      matchCase,
+      scopeFolders,
+      scopeFiles,
+      200,
+      40,
+    );
+  }, [backendResults, dirtyTabs, matchCase, needsScopePick, query, scopeFiles, scopeFolders]);
 
   const totalMatches = useMemo(
     () => results.reduce((sum, r) => sum + Math.max(r.matchCount, r.titleMatched ? 1 : 0), 0),

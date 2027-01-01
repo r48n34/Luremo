@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import {
   BACKGROUND_ANIMATION_PRESETS,
@@ -57,26 +57,40 @@ export function BackgroundSection({
 }: BackgroundSectionProps) {
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dropzoneRef = useRef<HTMLDivElement>(null);
   const dropPathRef = useRef(onDropPath);
   dropPathRef.current = onDropPath;
 
   const canReset = Boolean(image) || !isDefaultBackdropConfig(config);
-  const safeThumbUrl = image && isSafeImageDataUrl(image.dataUrl) ? image.dataUrl : null;
+  const safeThumbUrl = useMemo(
+    () => (image && isSafeImageDataUrl(image.dataUrl) ? image.dataUrl : null),
+    [image?.dataUrl],
+  );
   const imageControlsDisabled = !config.imageEnabled;
 
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
+    const isInsideDropzone = (pos?: { x: number; y: number }) => {
+      const el = dropzoneRef.current;
+      if (!el || !pos) return false;
+      const dpr = window.devicePixelRatio || 1;
+      const x = pos.x / dpr;
+      const y = pos.y / dpr;
+      const rect = el.getBoundingClientRect();
+      return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+    };
     try {
       void getCurrentWebview()
         .onDragDropEvent((event) => {
           const payload = event.payload;
           if (payload.type === "enter" || payload.type === "over") {
-            setDragOver(true);
+            setDragOver(isInsideDropzone(payload.position));
           } else if (payload.type === "leave") {
             setDragOver(false);
           } else if (payload.type === "drop") {
             setDragOver(false);
+            if (!isInsideDropzone(payload.position)) return;
             const firstPath = payload.paths[0];
             if (firstPath) {
               void dropPathRef.current(firstPath);
@@ -159,6 +173,7 @@ export function BackgroundSection({
         </div>
 
         <div
+          ref={dropzoneRef}
           className={`bg-upload-dropzone ${dragOver ? "is-drag-over" : ""} ${image ? "has-image" : ""}`}
           onDragOver={(e) => {
             e.preventDefault();

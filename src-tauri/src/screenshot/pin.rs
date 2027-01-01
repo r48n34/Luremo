@@ -307,27 +307,43 @@ pub async fn pin_screenshot_entry(
 }
 
 #[tauri::command]
-pub fn get_pinned_screenshot(
+pub async fn get_pinned_screenshot(
     window: WebviewWindow,
     pins: State<'_, PinnedShots>,
     pin_id: String,
 ) -> Result<PinnedScreenshotPayload, String> {
     require_pin_window_for(&window, &pin_id)?;
-    let store = pins.inner.lock().unwrap_or_else(|e| e.into_inner());
-    let entry = store
-        .entries
-        .get(&pin_id)
-        .ok_or_else(|| "Pinned screenshot is no longer available.".to_string())?;
+    let (id, png_bytes, width, height, initial_width, initial_height, title, screenshot_id, file_path) = {
+        let store = pins.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = store
+            .entries
+            .get(&pin_id)
+            .ok_or_else(|| "Pinned screenshot is no longer available.".to_string())?;
+        (
+            entry.id.clone(),
+            entry.png_bytes.clone(),
+            entry.width,
+            entry.height,
+            entry.initial_width,
+            entry.initial_height,
+            entry.title.clone(),
+            entry.screenshot_id.clone(),
+            entry.file_path.clone(),
+        )
+    };
+    let encoded = tauri::async_runtime::spawn_blocking(move || BASE64.encode(&png_bytes))
+        .await
+        .map_err(|_| "Failed encoding pinned screenshot.".to_string())?;
     Ok(PinnedScreenshotPayload {
-        pin_id: entry.id.clone(),
-        data_url: format!("data:image/png;base64,{}", BASE64.encode(&entry.png_bytes)),
-        width: entry.width,
-        height: entry.height,
-        initial_width: entry.initial_width,
-        initial_height: entry.initial_height,
-        title: entry.title.clone(),
-        screenshot_id: entry.screenshot_id.clone(),
-        file_path: entry.file_path.clone(),
+        pin_id: id,
+        data_url: format!("data:image/png;base64,{encoded}"),
+        width,
+        height,
+        initial_width,
+        initial_height,
+        title,
+        screenshot_id,
+        file_path,
     })
 }
 

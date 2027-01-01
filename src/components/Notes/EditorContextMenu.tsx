@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Bold,
   CheckSquare,
@@ -88,7 +88,10 @@ export function EditorContextMenu({
     }
   };
 
-  const active = getActiveInlineFormats(content, selectionStart, selectionEnd);
+  const active = useMemo(
+    () => (request ? getActiveInlineFormats(content, selectionStart, selectionEnd) : null),
+    [content, request, selectionEnd, selectionStart],
+  );
 
   // Show/hide native popover and sync dismissal back to React state.
   useEffect(() => {
@@ -221,21 +224,23 @@ export function EditorContextMenu({
     e.preventDefault();
   };
 
-  const selectedLength = Math.max(0, selectionEnd - selectionStart);
-  const wordCount = (() => {
-    if (selectedLength === 0) return 0;
+  const isVisible = Boolean(request);
+  const selectedLength = isVisible ? Math.max(0, selectionEnd - selectionStart) : 0;
+  const wordCount = useMemo(() => {
+    if (!isVisible || selectedLength === 0) return 0;
     const trimmed = content.slice(selectionStart, selectionEnd).trim();
     return trimmed ? trimmed.split(/\s+/).length : 0;
-  })();
+  }, [content, isVisible, selectedLength, selectionEnd, selectionStart]);
 
-  const isVisible = Boolean(request);
   const inlineButtons: {
     kind: InlineFormatKind;
     label: string;
     title: string;
     icon: React.ReactNode;
     accent?: "highlight";
-  }[] = [
+  }[] = !isVisible
+    ? []
+    : [
     { kind: "bold", label: "Bold", title: "Bold (**text**)", icon: <Bold size={14} /> },
     {
       kind: "italic",
@@ -270,7 +275,9 @@ export function EditorContextMenu({
     label: string;
     title: string;
     icon: React.ReactNode;
-  }[] = [
+  }[] = !isVisible
+    ? []
+    : [
     { kind: "h1", label: "Heading 1", title: "Heading 1 (#)", icon: <Heading1 size={14} /> },
     { kind: "h2", label: "Heading 2", title: "Heading 2 (##)", icon: <Heading2 size={14} /> },
     { kind: "h3", label: "Heading 3", title: "Heading 3 (###)", icon: <Heading3 size={14} /> },
@@ -320,12 +327,12 @@ export function EditorContextMenu({
                     tabIndex={!SUPPORTS_FOCUSGROUP && idx > 0 ? -1 : 0}
                     className={`editor-ctx-tool ${btn.accent === "highlight" ? "is-highlight" : ""}`}
                     aria-label={btn.label}
-                    aria-pressed={active[btn.kind]}
+                    aria-pressed={Boolean(active?.[btn.kind])}
                     title={btn.title}
                     onMouseDown={keepSelection}
                     onClick={() => {
                       onToggleInline(btn.kind);
-                      announce(`${btn.label} ${active[btn.kind] ? "off" : "on"}`);
+                      announce(`${btn.label} ${active?.[btn.kind] ? "off" : "on"}`);
                     }}
                   >
                     {btn.icon}
@@ -459,7 +466,7 @@ export function EditorContextMenu({
                 }}
               >
                 <Waypoints size={13} />
-                <span>{active.wikilink ? "Remove WikiLink" : "WikiLink"}</span>
+                <span>{active?.wikilink ? "Remove WikiLink" : "WikiLink"}</span>
                 <span className="editor-ctx-hint">[[note]]</span>
               </button>
               <button

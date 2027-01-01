@@ -428,7 +428,8 @@ export const api = {
 
   // PDF Studio (Rust lopdf runtime)
   probePdfFiles: (paths: string[]) => invoke<PdfFileInfo[]>("probe_pdf_files", { paths }),
-  readPdfForPreview: (path: string) => invoke<string>("read_pdf_for_preview", { path }),
+  readPdfForPreview: async (path: string) =>
+    new Uint8Array(await invoke<ArrayBuffer>("read_pdf_for_preview", { path })),
   mergePdfs: (request: PdfMergeRequest) => invoke<PdfOperationResult>("merge_pdfs", { request }),
   splitPdf: (request: PdfSplitRequest) => invoke<PdfOperationResult>("split_pdf", { request }),
   organizePdf: (request: PdfOrganizeRequest) =>

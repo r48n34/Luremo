@@ -382,9 +382,13 @@ mod imp {
 }
 
 #[tauri::command]
-pub fn get_context_menu_status(window: tauri::WebviewWindow) -> Result<ContextMenuStatus, String> {
+pub async fn get_context_menu_status(
+    window: tauri::WebviewWindow,
+) -> Result<ContextMenuStatus, String> {
     crate::require_main_window(&window)?;
-    Ok(imp::get_status())
+    tauri::async_runtime::spawn_blocking(imp::get_status)
+        .await
+        .map_err(|_| "Context menu status task failed.".to_string())
 }
 
 #[tauri::command]

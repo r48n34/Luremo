@@ -552,6 +552,106 @@ pub(crate) fn parse_page_ranges(raw: &str, total_pages: u32) -> Result<Vec<u32>,
     Ok(out)
 }
 
+fn remap_object_refs(
+    obj: &mut Object,
+    src_doc: &Document,
+    out_doc: &mut Document,
+    id_map: &mut HashMap<ObjectId, ObjectId>,
+    stack: &mut Vec<(ObjectId, ObjectId)>,
+) {
+    match obj {
+        Object::Reference(rid) => {
+            if !src_doc.objects.contains_key(rid) {
+                return;
+            }
+            let new_id = if let Some(&mapped) = id_map.get(rid) {
+                mapped
+            } else {
+                let nid = out_doc.new_object_id();
+                id_map.insert(*rid, nid);
+                stack.push((*rid, nid));
+                nid
+            };
+            *rid = new_id;
+        }
+        Object::Array(arr) => {
+            for item in arr.iter_mut() {
+                remap_object_refs(item, src_doc, out_doc, id_map, stack);
+            }
+        }
+        Object::Dictionary(dict) => {
+            for (k, v) in dict.iter_mut() {
+                if k == b"Parent" {
+                    continue;
+                }
+                remap_object_refs(v, src_doc, out_doc, id_map, stack);
+            }
+        }
+        Object::Stream(stream) => {
+            for (k, v) in stream.dict.iter_mut() {
+                if k == b"Parent" {
+                    continue;
+                }
+                remap_object_refs(v, src_doc, out_doc, id_map, stack);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn copy_page_subgraph(
+    src_doc: &Document,
+    src_page_map: &BTreeMap<u32, ObjectId>,
+    pnum: u32,
+    rotate_override: Option<i64>,
+    pages_id: ObjectId,
+    out_doc: &mut Document,
+    id_map: &mut HashMap<ObjectId, ObjectId>,
+) -> Result<(ObjectId, [f64; 4]), String> {
+    let Some(&src_pid) = src_page_map.get(&pnum) else {
+        return Err(format!("Page {pnum} does not exist in source PDF."));
+    };
+    let mut page_dict = src_doc
+        .get_dictionary(src_pid)
+        .map_err(|e| format!("Failed reading page {pnum}: {e}"))?
+        .clone();
+    let mbox = page_media_box(src_doc, src_pid);
+    if !page_dict.has(b"MediaBox") {
+        page_dict.set(
+            "MediaBox",
+            vec![
+                Object::Real(mbox[0]),
+                Object::Real(mbox[1]),
+                Object::Real(mbox[2]),
+                Object::Real(mbox[3]),
+            ],
+        );
+    }
+    page_dict.set("Parent", pages_id);
+    if let Some(rot_delta) = rotate_override {
+        let base_rot = get_page_rotation(src_doc, src_pid);
+        let next_rot = (base_rot + rot_delta).rem_euclid(360);
+        if next_rot != 0 {
+            page_dict.set("Rotate", next_rot);
+        } else {
+            page_dict.remove(b"Rotate");
+        }
+    }
+
+    let mut page_obj = Object::Dictionary(page_dict);
+    let mut stack: Vec<(ObjectId, ObjectId)> = Vec::new();
+    remap_object_refs(&mut page_obj, src_doc, out_doc, id_map, &mut stack);
+    let new_pid = out_doc.add_object(page_obj);
+
+    while let Some((orig_id, mapped_id)) = stack.pop() {
+        if let Ok(mut dep_obj) = src_doc.get_object(orig_id).cloned() {
+            remap_object_refs(&mut dep_obj, src_doc, out_doc, id_map, &mut stack);
+            out_doc.objects.insert(mapped_id, dep_obj);
+        }
+    }
+    Ok((new_pid, mbox))
+}
+
 fn build_pdf_from_selected_pages(
     sources: &[(Document, Vec<u32>, Option<String>)],
     add_bookmarks: bool,
@@ -947,8 +1047,41 @@ pub async fn split_pdf(
                 (idx as f32 / group_count as f32) * 95.0,
                 format!("Writing part {} of {}…", idx + 1, group_count),
             );
-            let (mut part_doc, pcount) =
-                build_pdf_from_selected_pages(&[(doc.clone(), pages.clone(), None)], false)?;
+            let src_page_map = doc.get_pages();
+            let mut part_doc = Document::with_version("1.5");
+            let pages_id = part_doc.new_object_id();
+            let catalog_id = part_doc.new_object_id();
+            let mut id_map = HashMap::new();
+            let mut kids = Vec::with_capacity(pages.len());
+            for &pnum in pages {
+                let (new_pid, _) = copy_page_subgraph(
+                    &doc,
+                    &src_page_map,
+                    pnum,
+                    None,
+                    pages_id,
+                    &mut part_doc,
+                    &mut id_map,
+                )?;
+                kids.push(Object::Reference(new_pid));
+            }
+            let pcount = kids.len() as u32;
+            part_doc.objects.insert(
+                pages_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Pages",
+                    "Kids" => kids,
+                    "Count" => pcount,
+                }),
+            );
+            part_doc.objects.insert(
+                catalog_id,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Catalog",
+                    "Pages" => pages_id,
+                }),
+            );
+            part_doc.trailer.set("Root", catalog_id);
             let label = if pages.len() == 1 {
                 format!("{stem}_p{:03}", pages[0])
             } else {
@@ -1047,27 +1180,12 @@ pub async fn organize_pdf(
 
         emit_progress(&app, &job_id, 30.0, "Rebuilding page tree…");
 
-        // Build base output with cloned objects for each occurrence (allows duplicate pages too!).
-        let mut max_id = 1u32;
-        let mut out_objects = BTreeMap::new();
-        let mut kids_ids: Vec<ObjectId> = Vec::with_capacity(request.pages.len());
-        let mut last_box = [0.0, 0.0, A4_WIDTH_PT, A4_HEIGHT_PT];
-
-        // Track which source pages have already used the original cloned object IDs
-        let mut used_pages = HashSet::new();
-        let mut first_clone = src_doc.clone();
-        first_clone.renumber_objects_with(max_id);
-        max_id = first_clone.max_id + 1;
-        let first_page_map = first_clone.get_pages();
-        for (id, obj) in first_clone.objects {
-            out_objects.insert(id, obj);
-        }
-
         let mut out = Document::with_version("1.5");
-        out.max_id = max_id;
-        out.objects = out_objects;
         let pages_id = out.new_object_id();
         let catalog_id = out.new_object_id();
+        let mut id_map = HashMap::new();
+        let mut kids_ids: Vec<ObjectId> = Vec::with_capacity(request.pages.len());
+        let mut last_box = [0.0, 0.0, A4_WIDTH_PT, A4_HEIGHT_PT];
 
         for (idx, spec) in request.pages.iter().enumerate() {
             if cancel_flag.load(Ordering::SeqCst) {
@@ -1104,37 +1222,16 @@ pub async fn organize_pdf(
                     kids_ids.push(blank_id);
                 }
                 Some(pnum) => {
-                    if !src_pages.contains_key(&pnum) {
-                        return Err(format!("Source page {pnum} does not exist."));
-                    }
-                    let pid = if used_pages.insert(pnum) {
-                        *first_page_map.get(&pnum).ok_or("Missing cloned page ID.")?
-                    } else {
-                        // Duplicate page occurrence: clone an isolated copy of the source doc
-                        let mut dup = src_doc.clone();
-                        dup.renumber_objects_with(out.max_id + 1);
-                        out.max_id = dup.max_id + 1;
-                        let dup_pid = *dup
-                            .get_pages()
-                            .get(&pnum)
-                            .ok_or("Missing duplicate page ID.")?;
-                        for (id, obj) in dup.objects {
-                            out.objects.insert(id, obj);
-                        }
-                        dup_pid
-                    };
-
-                    last_box = page_media_box(&out, pid);
-                    let base_rot = get_page_rotation(&out, pid);
-                    let next_rot = (base_rot + spec.rotate_deg).rem_euclid(360);
-                    if let Ok(dict) = out.get_dictionary_mut(pid) {
-                        dict.set("Parent", pages_id);
-                        if next_rot != 0 {
-                            dict.set("Rotate", next_rot);
-                        } else {
-                            dict.remove(b"Rotate");
-                        }
-                    }
+                    let (pid, mbox) = copy_page_subgraph(
+                        &src_doc,
+                        &src_pages,
+                        pnum,
+                        Some(spec.rotate_deg),
+                        pages_id,
+                        &mut out,
+                        &mut id_map,
+                    )?;
+                    last_box = mbox;
                     kids_ids.push(pid);
                 }
             }
@@ -2529,7 +2626,10 @@ pub async fn decrypt_pdf(
 }
 
 #[tauri::command]
-pub async fn read_pdf_for_preview(window: WebviewWindow, path: String) -> Result<String, String> {
+pub async fn read_pdf_for_preview(
+    window: WebviewWindow,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
     require_main_window(&window)?;
     let valid_path = validate_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -2552,7 +2652,7 @@ pub async fn read_pdf_for_preview(window: WebviewWindow, path: String) -> Result
             ));
         }
         let bytes = fs::read(&valid_path).map_err(|e| format!("Could not read PDF: {e}"))?;
-        Ok(BASE64.encode(bytes))
+        Ok(tauri::ipc::Response::new(bytes))
     })
     .await
     .map_err(|_| "Failed reading PDF preview bytes.".to_string())?

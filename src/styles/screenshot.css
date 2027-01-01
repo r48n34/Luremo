@@ -2306,7 +2306,19 @@ html.is-screenshot-aux-window #root {
 .ss-toast-progress > div {
   height: 100%;
   background: var(--aui-accent, #60a5fa);
-  transition: width 0.06s linear;
+  transform-origin: left center;
+  animation-name: ss-toast-shrink;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes ss-toast-shrink {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 /* Beautify Preset Settings Card */

@@ -1,3 +1,4 @@
+import "../../styles/app.css";
 import { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";

@@ -364,8 +364,37 @@ function escapeHtml(s: string): string {
 }
 
 export function countWords(text: string): { words: number; lines: number; chars: number } {
-  const trimmed = text.trim();
-  const words = trimmed ? trimmed.split(/\s+/).length : 0;
-  const lines = text ? text.split(/\r?\n/).length : 0;
-  return { words, lines, chars: text.length };
+  const len = text.length;
+  if (len === 0) return { words: 0, lines: 0, chars: 0 };
+  let words = 0;
+  let inWord = false;
+  let lines = 1;
+  for (let i = 0; i < len; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 13 /* \r */) {
+      lines++;
+      if (i + 1 < len && text.charCodeAt(i + 1) === 10 /* \n */) i++;
+      inWord = false;
+    } else if (code === 10 /* \n */) {
+      lines++;
+      inWord = false;
+    } else if (
+      code === 32 ||
+      code === 9 ||
+      code === 11 ||
+      code === 12 ||
+      code === 160 ||
+      (code >= 0x2000 && code <= 0x200a) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x3000 ||
+      code === 0xfeff
+    ) {
+      inWord = false;
+    } else if (!inWord) {
+      words++;
+      inWord = true;
+    }
+  }
+  return { words, lines, chars: len };
 }

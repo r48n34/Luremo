@@ -292,7 +292,7 @@ struct ActiveSession {
     started_at_ms: u64,
     output_dest: PathBuf,
     tmp_path: PathBuf,
-    tmp_file: Option<File>,
+    tmp_file: Option<std::io::BufWriter<File>>,
     bytes_written: u64,
     stop_flag: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
@@ -578,10 +578,11 @@ fn start_recording_inner(
     let session_id = uuid::Uuid::new_v4().to_string();
     let tmp_path = save_dir.join(format!(".luremo-rec-{session_id}.tmp"));
     let tmp_file = if rec_settings.format != ScreenRecordFormat::Gif {
-        Some(
+        Some(std::io::BufWriter::with_capacity(
+            256 * 1024,
             File::create(&tmp_path)
                 .map_err(|e| format!("Could not create temporary recording file: {e}"))?,
-        )
+        ))
     } else {
         None
     };
@@ -977,39 +978,45 @@ pub fn cancel_screen_recording(
 }
 
 #[tauri::command]
-pub fn get_screen_recordings_history(
+pub async fn get_screen_recordings_history(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<Vec<ScreenRecordingItem>, String> {
     crate::require_main_window(&window)?;
-    Ok(load_history(&app))
+    tauri::async_runtime::spawn_blocking(move || Ok(load_history(&app)))
+        .await
+        .map_err(|_| "Failed loading screen recording history.".to_string())?
 }
 
 #[tauri::command]
-pub fn delete_screen_recording(
+pub async fn delete_screen_recording(
     window: WebviewWindow,
     app: AppHandle,
     id: String,
     delete_file: bool,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
-    let mut hist = load_history(&app);
-    let Some(idx) = hist.iter().position(|e| e.id == id) else {
-        return Ok(());
-    };
-    if delete_file {
-        let path = &hist[idx].file_path;
-        if is_unc_or_device_path(path) {
-            return Err("Invalid recording path.".to_string());
-        }
-        if let Err(err) = fs::remove_file(path) {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!("Could not delete recording: {err}"));
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut hist = load_history(&app);
+        let Some(idx) = hist.iter().position(|e| e.id == id) else {
+            return Ok(());
+        };
+        if delete_file {
+            let path = &hist[idx].file_path;
+            if is_unc_or_device_path(path) {
+                return Err("Invalid recording path.".to_string());
+            }
+            if let Err(err) = fs::remove_file(path) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    return Err(format!("Could not delete recording: {err}"));
+                }
             }
         }
-    }
-    hist.remove(idx);
-    save_history(&app, &hist)
+        hist.remove(idx);
+        save_history(&app, &hist)
+    })
+    .await
+    .map_err(|_| "Failed deleting screen recording.".to_string())?
 }
 
 #[tauri::command]

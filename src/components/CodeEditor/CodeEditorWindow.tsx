@@ -1,3 +1,5 @@
+import "../../styles/app.css";
+import "../../styles/tools.css";
 import "../../styles/code-editor.css";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";

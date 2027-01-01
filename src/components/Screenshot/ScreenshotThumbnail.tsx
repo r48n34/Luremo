@@ -72,6 +72,27 @@ function pumpQueue() {
   }
 }
 
+const sharedObserverCallbacks = new WeakMap<Element, () => void>();
+let sharedObserver: IntersectionObserver | null = null;
+
+function getSharedObserver(): IntersectionObserver {
+  if (!sharedObserver) {
+    sharedObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const cb = sharedObserverCallbacks.get(entry.target);
+          sharedObserver?.unobserve(entry.target);
+          sharedObserverCallbacks.delete(entry.target);
+          cb?.();
+        }
+      },
+      { rootMargin: "300px" },
+    );
+  }
+  return sharedObserver;
+}
+
 export function ScreenshotThumbnail({ item, size }: { item: ScreenshotHistoryItem; size: number }) {
   const wrapRef = useRef<HTMLSpanElement>(null);
   const [src, setSrc] = useState<string | null>(() =>
@@ -96,19 +117,17 @@ export function ScreenshotThumbnail({ item, size }: { item: ScreenshotHistoryIte
       const url = await fetchThumbnailDeduped(item.id);
       if (!cancelled) setSrc(url);
     };
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (cancelled || !entry.isIntersecting) return;
-        observer.disconnect();
-        waiting.add(load);
-        pumpQueue();
-      },
-      { rootMargin: "300px" },
-    );
+    const observer = getSharedObserver();
+    sharedObserverCallbacks.set(el, () => {
+      if (cancelled) return;
+      waiting.add(load);
+      pumpQueue();
+    });
     observer.observe(el);
     return () => {
       cancelled = true;
-      observer.disconnect();
+      observer.unobserve(el);
+      sharedObserverCallbacks.delete(el);
       waiting.delete(load);
     };
   }, [item.hasThumbnail, item.id]);

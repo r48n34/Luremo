@@ -684,13 +684,20 @@ fn take_top_by<F>(items: &[ProcessEntry], limit: usize, cmp_fn: F) -> Vec<Proces
 where
     F: Fn(&ProcessEntry, &ProcessEntry) -> Ordering,
 {
-    let mut ranked = items.to_vec();
-    ranked.sort_by(|a, b| {
+    if limit == 0 || items.is_empty() {
+        return Vec::new();
+    }
+    let ord = |a: &ProcessEntry, b: &ProcessEntry| {
         cmp_fn(a, b)
             .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
             .then_with(|| a.pid.cmp(&b.pid))
-    });
-    ranked.truncate(limit);
+    };
+    let mut ranked = items.to_vec();
+    if ranked.len() > limit {
+        ranked.select_nth_unstable_by(limit, ord);
+        ranked.truncate(limit);
+    }
+    ranked.sort_by(ord);
     ranked
 }
 
@@ -760,18 +767,21 @@ const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(900);
 const MIN_PROCESS_SAMPLE_INTERVAL: Duration = Duration::from_millis(450);
 
 #[derive(Clone, Default)]
-pub struct Monitor(Arc<Mutex<Option<Sampler>>>);
+pub struct Monitor {
+    stats: Arc<Mutex<Option<Sampler>>>,
+    procs: Arc<Mutex<Option<Sampler>>>,
+}
 
 impl Monitor {
     pub fn sample_stats(&self) -> Result<Value, String> {
-        let mut lock = self.0.lock().map_err(|_| "Monitor is unavailable")?;
+        let mut lock = self.stats.lock().map_err(|_| "Monitor is unavailable")?;
         Ok(lock
             .get_or_insert_with(Sampler::new)
             .sample_cached(MIN_SAMPLE_INTERVAL))
     }
 
     pub fn sample_processes(&self, force: bool) -> Result<ProcessSnapshot, String> {
-        let mut lock = self.0.lock().map_err(|_| "Monitor is unavailable")?;
+        let mut lock = self.procs.lock().map_err(|_| "Monitor is unavailable")?;
         Ok(lock
             .get_or_insert_with(Sampler::new)
             .sample_processes_cached(if force {

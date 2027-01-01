@@ -224,13 +224,16 @@ async fn get_vault_tree(
 }
 
 #[tauri::command]
-fn read_note(
+async fn read_note(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     path: String,
 ) -> Result<NoteDocument, String> {
     require_main_or_note_window(&window)?;
-    state.storage.read_note(&path).map_err(|e| e.to_string())
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || storage.read_note(&path).map_err(|e| e.to_string()))
+        .await
+        .map_err(|_| "Failed to read note".to_string())?
 }
 
 #[tauri::command]
@@ -278,9 +281,15 @@ fn sync_note_draft(
         content,
         base_version,
         dirty,
-        source_window,
+        source_window.clone(),
     );
-    let _ = app.emit("rbox-note-draft", &event);
+    // Emit only to peer note windows ("main" and "note-*") so auxiliary windows
+    // (pill, scratchpad, editor, git, toast, pin) are not woken on every keystroke.
+    for target in app.webview_windows().keys() {
+        if target != &source_window && (target == "main" || target.starts_with("note-")) {
+            let _ = app.emit_to(target, "rbox-note-draft", &event);
+        }
+    }
     Ok(event)
 }
 
@@ -338,18 +347,22 @@ async fn save_note(
 }
 
 #[tauri::command]
-fn create_note(
+async fn create_note(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     path: String,
     content: Option<String>,
 ) -> Result<NoteDocument, String> {
     require_main_window(&window)?;
-    let _write = vault_guard::commit();
-    state
-        .storage
-        .create_note(&path, content.as_deref())
-        .map_err(|e| e.to_string())
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write = vault_guard::commit();
+        storage
+            .create_note(&path, content.as_deref())
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed to create note".to_string())?
 }
 
 #[tauri::command]
@@ -366,7 +379,7 @@ fn create_note_folder(
 }
 
 #[tauri::command]
-fn rename_note_entry(
+async fn rename_note_entry(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -374,44 +387,55 @@ fn rename_note_entry(
     new_path: String,
 ) -> Result<String, String> {
     require_main_window(&window)?;
-    let guard = vault_guard::commit();
-    let file = state
-        .storage
-        .resolve_vault_path(&old_path)
-        .map_err(|e| e.to_string())?;
-    guard.ensure_saved(&file)?;
-    let broker_key = note_broker::canonical_key(&file);
-    let renamed = state
-        .storage
-        .rename_entry(&old_path, &new_path)
-        .map_err(|e| e.to_string())?;
-    note_broker::remove_by_key(&broker_key);
-    let _ = app.emit(
-        "rbox-note-renamed",
-        serde_json::json!({ "oldPath": old_path, "newPath": renamed }),
-    );
-    Ok(renamed)
+    let storage = state.storage.clone();
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = vault_guard::commit();
+        let file = storage
+            .resolve_vault_path(&old_path)
+            .map_err(|e| e.to_string())?;
+        guard.ensure_saved(&file)?;
+        let broker_key = note_broker::canonical_key(&file);
+        let renamed = storage
+            .rename_entry(&old_path, &new_path)
+            .map_err(|e| e.to_string())?;
+        drop(guard);
+        note_broker::remove_by_key(&broker_key);
+        let _ = app_handle.emit(
+            "rbox-note-renamed",
+            serde_json::json!({ "oldPath": old_path, "newPath": renamed }),
+        );
+        Ok(renamed)
+    })
+    .await
+    .map_err(|_| "Failed to rename note entry".to_string())?
 }
 
 #[tauri::command]
-fn delete_note_entry(
+async fn delete_note_entry(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
     path: String,
 ) -> Result<(), String> {
     require_main_window(&window)?;
-    let guard = vault_guard::commit();
-    let file = state
-        .storage
-        .resolve_vault_path(&path)
-        .map_err(|e| e.to_string())?;
-    guard.ensure_saved(&file)?;
-    let broker_key = note_broker::canonical_key(&file);
-    state.storage.delete_entry(&path).map_err(|e| e.to_string())?;
-    note_broker::remove_by_key(&broker_key);
-    let _ = app.emit("rbox-note-deleted", serde_json::json!({ "path": path }));
-    Ok(())
+    let storage = state.storage.clone();
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let guard = vault_guard::commit();
+        let file = storage
+            .resolve_vault_path(&path)
+            .map_err(|e| e.to_string())?;
+        guard.ensure_saved(&file)?;
+        let broker_key = note_broker::canonical_key(&file);
+        storage.delete_entry(&path).map_err(|e| e.to_string())?;
+        drop(guard);
+        note_broker::remove_by_key(&broker_key);
+        let _ = app_handle.emit("rbox-note-deleted", serde_json::json!({ "path": path }));
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Failed to delete note entry".to_string())?
 }
 
 #[tauri::command]
@@ -1070,7 +1094,7 @@ fn get_desktop_preferences(
 }
 
 #[tauri::command]
-fn save_desktop_preferences(
+async fn save_desktop_preferences(
     window: tauri::WebviewWindow,
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1078,10 +1102,14 @@ fn save_desktop_preferences(
 ) -> Result<DesktopPreferences, String> {
     require_main_window(&window)?;
     let has_pill = preferences.pill.is_some();
-    let saved = state
-        .storage
-        .save_desktop_preferences(&preferences, true)
-        .map_err(|e| e.to_string())?;
+    let storage = state.storage.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        storage
+            .save_desktop_preferences(&preferences, true)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed to save desktop preferences".to_string())??;
     if has_pill {
         if let Some(ref cfg) = saved.pill {
             let _ = pill::apply_pill_config(&app, cfg);
@@ -1104,17 +1132,21 @@ fn get_terminal_profiles(
 }
 
 #[tauri::command]
-fn save_terminal_profiles(
+async fn save_terminal_profiles(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     profiles: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     require_main_window(&window)?;
-    let _write = vault_guard::commit();
-    state
-        .storage
-        .save_terminal_profiles(&profiles)
-        .map_err(|e| e.to_string())
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write = vault_guard::commit();
+        storage
+            .save_terminal_profiles(&profiles)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed to save terminal profiles".to_string())?
 }
 
 #[tauri::command]
@@ -1127,17 +1159,19 @@ fn get_bookmarks(
 }
 
 #[tauri::command]
-fn save_bookmarks(
+async fn save_bookmarks(
     window: tauri::WebviewWindow,
     state: State<'_, AppState>,
     bookmarks: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
     require_main_window(&window)?;
-    let _write = vault_guard::commit();
-    state
-        .storage
-        .save_bookmarks(&bookmarks)
-        .map_err(|e| e.to_string())
+    let storage = state.storage.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _write = vault_guard::commit();
+        storage.save_bookmarks(&bookmarks).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|_| "Failed to save bookmarks".to_string())?
 }
 
 #[tauri::command]

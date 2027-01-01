@@ -1004,14 +1004,16 @@ fn git_blame_line_inner(
 }
 
 #[tauri::command]
-pub fn list_project_dir(
+pub async fn list_project_dir(
     window: tauri::WebviewWindow,
     root: String,
     rel_dir: String,
     include_ignored: bool,
 ) -> Result<Vec<ProjectFileEntry>, String> {
     crate::require_project_root_access(&window, &root)?;
-    list_dir_inner(&root, &rel_dir, include_ignored)
+    tauri::async_runtime::spawn_blocking(move || list_dir_inner(&root, &rel_dir, include_ignored))
+        .await
+        .map_err(|_| "Failed reading directory.".to_string())?
 }
 
 #[tauri::command]
@@ -1026,13 +1028,15 @@ pub async fn list_project_files_index(
 }
 
 #[tauri::command]
-pub fn read_project_file_preview(
+pub async fn read_project_file_preview(
     window: tauri::WebviewWindow,
     root: String,
     rel_path: String,
 ) -> Result<ProjectFilePreview, String> {
     crate::require_project_root_access(&window, &root)?;
-    read_preview_inner(&root, &rel_path)
+    tauri::async_runtime::spawn_blocking(move || read_preview_inner(&root, &rel_path))
+        .await
+        .map_err(|_| "Failed reading file preview.".to_string())?
 }
 
 #[tauri::command]
@@ -1166,8 +1170,10 @@ pub(crate) fn trash_or_remove_path(target: &Path) -> Result<(), String> {
 
 fn delete_project_entry_inner(root: &str, rel_path: &str) -> Result<(), String> {
     let (target, _clean_rel) = validate_deletable_target(root, rel_path)?;
-    let guard = crate::vault_guard::commit();
-    guard.ensure_saved(&target)?;
+    {
+        let guard = crate::vault_guard::commit();
+        guard.ensure_saved(&target)?;
+    }
     trash_or_remove_path(&target)
 }
 
@@ -1197,14 +1203,16 @@ pub async fn delete_project_entry(
 }
 
 #[tauri::command]
-pub fn compare_env_files(
+pub async fn compare_env_files(
     window: tauri::WebviewWindow,
     root: String,
     env_rel: String,
     example_rel: String,
 ) -> Result<EnvComparison, String> {
     crate::require_project_root_access(&window, &root)?;
-    compare_env_inner(&root, &env_rel, &example_rel)
+    tauri::async_runtime::spawn_blocking(move || compare_env_inner(&root, &env_rel, &example_rel))
+        .await
+        .map_err(|_| "Failed comparing env files.".to_string())?
 }
 
 #[tauri::command]

@@ -1,3 +1,5 @@
+import "./styles/app.css";
+import "./styles/tools.css";
 import { onDemand } from "./lib/onDemand";
 import { DialogHost } from "./components/Layout/DialogHost";
 import { confirmDialog } from "./lib/dialogs";
@@ -697,14 +699,11 @@ export function App() {
   );
   const [vault, setVault] = useState("");
   const restoreNoteTabs = resolveRestoreNoteTabs(settings);
+  const tabPathsKey = useMemo(() => tabs.map((t) => t.path).join("\0"), [tabs]);
   useEffect(() => {
     if (!vault || !restoreNoteTabs || hydratedTabsVault !== vault) return;
-    saveVaultNoteTabs(
-      vault,
-      tabs.map((t) => t.path),
-      activeNotePath,
-    );
-  }, [activeNotePath, hydratedTabsVault, restoreNoteTabs, tabs, vault]);
+    saveVaultNoteTabs(vault, tabPathsKey ? tabPathsKey.split("\0") : [], activeNotePath);
+  }, [activeNotePath, hydratedTabsVault, restoreNoteTabs, tabPathsKey, vault]);
   const [notePins, setNotePins] = useLocal<NotePins>(NOTE_PINS_KEY, {}, normalizeNotePins);
   const pinnedNotes = useMemo(() => new Set(notePins[vault]), [notePins, vault]);
   const toggleNote = useCallback(
@@ -2494,30 +2493,35 @@ export function App() {
     toggleSidebar,
   ]);
 
-  // Sidebar resize drag
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+  // Sidebar resize drag — attach window listeners only while actively dragging
+  const stopResizeRef = useRef<(() => void) | null>(null);
+  const startSidebarResize = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    stopResizeRef.current?.();
+    resizingRef.current = true;
+    const onMove = (ev: MouseEvent) => {
       if (!resizingRef.current) return;
-      const clientX = e.clientX;
+      const clientX = ev.clientX;
       cancelAnimationFrame(resizeRafRef.current);
       resizeRafRef.current = requestAnimationFrame(() => {
         const next = Math.min(440, Math.max(210, clientX - 46));
         setSidebarWidth(next);
       });
     };
-    const onUp = () => {
+    const cleanup = () => {
       resizingRef.current = false;
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("blur", onUp);
-    return () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("blur", onUp);
-      cancelAnimationFrame(resizeRafRef.current);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (stopResizeRef.current === cleanup) stopResizeRef.current = null;
     };
+    stopResizeRef.current = cleanup;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
   }, []);
+  useEffect(() => () => stopResizeRef.current?.(), []);
 
   const activeSidebarOpen = mainView === "terminal" ? terminalSidebarOpen : sidebarOpen;
   const showSidebar = shouldShowSidebar(mainView, activeSidebarOpen);
@@ -2804,11 +2808,7 @@ export function App() {
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize sidebar"
-              onMouseDown={(e) => {
-                if (e.button !== 0) return;
-                e.preventDefault();
-                resizingRef.current = true;
-              }}
+              onMouseDown={startSidebarResize}
             />
           </aside>
         )}
