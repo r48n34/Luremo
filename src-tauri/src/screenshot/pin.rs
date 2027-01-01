@@ -313,7 +313,17 @@ pub async fn get_pinned_screenshot(
     pin_id: String,
 ) -> Result<PinnedScreenshotPayload, String> {
     require_pin_window_for(&window, &pin_id)?;
-    let (id, png_bytes, width, height, initial_width, initial_height, title, screenshot_id, file_path) = {
+    let (
+        id,
+        png_bytes,
+        width,
+        height,
+        initial_width,
+        initial_height,
+        title,
+        screenshot_id,
+        file_path,
+    ) = {
         let store = pins.inner.lock().unwrap_or_else(|e| e.into_inner());
         let entry = store
             .entries

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useModalFocusTrap } from "../../lib/useModalFocusTrap";
+import { useEffect, useState } from "react";
 import { AlertTriangle, CloudUpload, FileText, Save, Settings } from "lucide-react";
 import type { ExitPendingSummary } from "../../lib/exitGuard";
 
@@ -20,29 +21,11 @@ export function ExitConfirmModal({
   onCancel,
 }: ExitConfirmModalProps) {
   const [alsoSync, setAlsoSync] = useState(pending.unsyncedChanges > 0);
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useModalFocusTrap(true, () => !saving && onCancel());
 
   useEffect(() => {
     setAlsoSync(pending.unsyncedChanges > 0);
   }, [pending.unsyncedChanges]);
-
-  useEffect(() => {
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === "Escape" && !saving) {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      previousFocusRef.current?.focus?.();
-    };
-  }, [onCancel, saving]);
 
   const previewNotes = pending.unsavedNotes.slice(0, 5);
   const extraNotes = Math.max(0, pending.unsavedNotes.length - previewNotes.length);

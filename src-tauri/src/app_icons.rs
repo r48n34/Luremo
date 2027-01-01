@@ -733,11 +733,7 @@ mod mac_helpers {
                 continue;
             }
             let rel = Path::new(trimmed);
-            if rel.is_absolute()
-                || !rel
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(_)))
-            {
+            if rel.is_absolute() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
                 continue;
             }
             if !candidates.iter().any(|c| c.as_str() == trimmed) {
@@ -993,8 +989,10 @@ pub async fn app_icons(
             }
 
             if !uncached.is_empty() {
-                let batch_paths: Vec<String> = uncached.iter().map(|(raw, _, _)| raw.clone()).collect();
-                let (mut extracted, batch_ok) = mac_extractor::extract_batch_data_urls(&batch_paths);
+                let batch_paths: Vec<String> =
+                    uncached.iter().map(|(raw, _, _)| raw.clone()).collect();
+                let (mut extracted, batch_ok) =
+                    mac_extractor::extract_batch_data_urls(&batch_paths);
 
                 for (raw, key, modified) in uncached {
                     let data_url = extracted
@@ -1155,8 +1153,16 @@ mod tests {
             assert!(info.width > 0 && info.width <= ICON_SIZE);
             assert!(info.height > 0 && info.height <= ICON_SIZE);
             assert_eq!(info.color_type, png::ColorType::Rgba);
-            assert!(opaque > 0, "Expected non-empty alpha for {}", target.display());
-            assert!(unique_rgb.len() >= 2, "Expected multi-color icon for {}", target.display());
+            assert!(
+                opaque > 0,
+                "Expected non-empty alpha for {}",
+                target.display()
+            );
+            assert!(
+                unique_rgb.len() >= 2,
+                "Expected multi-color icon for {}",
+                target.display()
+            );
             println!(
                 "OK: {} -> {}x{} ({} bytes, opaque={}/{}, colors={})",
                 target.file_name().unwrap_or_default().to_string_lossy(),
@@ -1177,7 +1183,7 @@ mod tests {
 
     #[test]
     fn macos_batch_parser_validates_keys_and_png_payloads() {
-        let small_png = encode_png(&vec![255u8; 4 * 4 * 4], 4, 4).expect("small png");
+        let small_png = encode_png(&[255u8; 4 * 4 * 4], 4, 4).expect("small png");
         let small_b64 = BASE64_STANDARD.encode(&small_png);
         let large_png = encode_png(&vec![128u8; 128 * 128 * 4], 128, 128).expect("large png");
         let large_b64 = BASE64_STANDARD.encode(&large_png);

@@ -261,7 +261,7 @@ pub fn smooth_polyline(points: &[(i32, i32)], closed: bool) -> Vec<(f32, f32)> {
     // 2. Two Chaikin corner-cutting passes for C1-smooth organic curves.
     for _ in 0..2 {
         let len = cur.len();
-        if len < 3 || len > 2048 {
+        if !(3..=2048).contains(&len) {
             break;
         }
         next.clear();
@@ -353,6 +353,7 @@ pub fn mask_corner_radius(w: f32, h: f32, scale: f32) -> f32 {
 }
 
 /// Draws a single anti-aliased round-cap capsule segment with optional soft drop shadow.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_aa_capsule(
     surf: &mut BgraSurface<'_>,
     ax: f32,
@@ -545,6 +546,7 @@ pub fn draw_aa_polyline(
 
 /// Draws a sleek anti-aliased arrow with a stealth-notched chevron arrowhead
 /// and unified soft drop shadow.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_aa_arrow(
     surf: &mut BgraSurface<'_>,
     x0: f32,
@@ -630,6 +632,7 @@ pub fn draw_aa_arrow(
 }
 
 /// Draws an anti-aliased rounded rectangle outline with optional soft drop shadow.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_aa_rounded_rect_stroke(
     surf: &mut BgraSurface<'_>,
     left: f32,
@@ -781,6 +784,7 @@ pub fn draw_aa_rounded_rect_card(
 }
 
 /// Draws a gradient-normalized anti-aliased ellipse outline with optional soft drop shadow.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_aa_ellipse_stroke(
     surf: &mut BgraSurface<'_>,
     left: f32,
@@ -1053,7 +1057,7 @@ pub fn pixelate_bgra_rounded(
                     count += 1;
                 }
             }
-            if count > 0 {
+            if let Some(count) = std::num::NonZeroU64::new(count) {
                 let ab = (sb / count) as u8;
                 let ag = (sg / count) as u8;
                 let ar = (sr / count) as u8;

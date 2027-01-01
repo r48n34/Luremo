@@ -118,20 +118,7 @@ fn set_owner_only_dir_permissions(dir: &Path) {
     }
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
-}
+use crate::fs_util::is_reparse_or_symlink;
 
 // Stage on the same filesystem so readers never see a partial note.
 pub(crate) fn write_atomic(
@@ -353,6 +340,7 @@ impl StorageManager {
         Ok(serde_json::from_str(&raw)?)
     }
 
+    #[cfg(test)]
     pub fn save_pill_config(&self, config: &PillConfig) -> StorageResult<PillConfig> {
         let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.write_json_atomic(&self.pill_config_file(), config)?;
@@ -806,9 +794,10 @@ impl StorageManager {
                 "Vault unavailable, sync paused".into(),
             ));
         }
-        for entry in WalkDir::new(&vault).into_iter().filter_entry(|e| {
-            e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.')
-        }) {
+        for entry in WalkDir::new(&vault)
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !e.file_name().to_string_lossy().starts_with('.'))
+        {
             let entry = entry.map_err(std::io::Error::other)?;
             let path = entry.path();
             if entry.path_is_symlink()
@@ -844,20 +833,31 @@ impl StorageManager {
         }
 
         let settings_bytes = self.synced_settings_bytes()?;
-        hashes.insert("settings/app-settings.json".to_string(), sha256_hex(&settings_bytes));
+        hashes.insert(
+            "settings/app-settings.json".to_string(),
+            sha256_hex(&settings_bytes),
+        );
 
         if let Some(profiles) = self.get_terminal_profiles()? {
             let profile_bytes = serde_json::to_string_pretty(&profiles)?.into_bytes();
-            hashes.insert("settings/terminal-profiles.json".to_string(), sha256_hex(&profile_bytes));
+            hashes.insert(
+                "settings/terminal-profiles.json".to_string(),
+                sha256_hex(&profile_bytes),
+            );
         }
 
         if let Some(bookmarks) = self.get_bookmarks()? {
             let bookmark_bytes = serde_json::to_string_pretty(&bookmarks)?.into_bytes();
-            hashes.insert("settings/bookmarks.json".to_string(), sha256_hex(&bookmark_bytes));
+            hashes.insert(
+                "settings/bookmarks.json".to_string(),
+                sha256_hex(&bookmark_bytes),
+            );
         }
 
         if self.has_desktop_preferences() {
-            let os_path = OsKind::current().desktop_preferences_repo_path().to_string();
+            let os_path = OsKind::current()
+                .desktop_preferences_repo_path()
+                .to_string();
             let desktop_bytes = self.synced_desktop_preferences_bytes()?;
             hashes.insert(os_path, sha256_hex(&desktop_bytes));
         }
@@ -921,7 +921,9 @@ impl StorageManager {
         }
 
         if self.has_desktop_preferences() {
-            let os_path = OsKind::current().desktop_preferences_repo_path().to_string();
+            let os_path = OsKind::current()
+                .desktop_preferences_repo_path()
+                .to_string();
             let desktop_bytes = self.synced_desktop_preferences_bytes()?;
             files.insert(os_path, desktop_bytes);
         }
@@ -1707,8 +1709,7 @@ mod tests {
         assert!(!syncable.keys().any(|k| k.contains("pill")));
         let os_path = OsKind::current().desktop_preferences_repo_path();
         assert!(syncable.contains_key(os_path));
-        let exported: DesktopPreferences =
-            serde_json::from_slice(&syncable[os_path]).unwrap();
+        let exported: DesktopPreferences = serde_json::from_slice(&syncable[os_path]).unwrap();
         let exported_pill = exported.pill.expect("pill exported inside desktop prefs");
         assert!(exported_pill.enabled);
         assert!(exported_pill.items.storage);

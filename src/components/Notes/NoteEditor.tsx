@@ -41,6 +41,7 @@ import { useLocal } from "../../lib/workbench";
 import type { EditorMode, NoteJumpRequest, OpenTab } from "../../types";
 
 interface NoteEditorProps {
+  pending?: boolean;
   tab: OpenTab | null;
   editorMode: EditorMode;
   fontSize: number;
@@ -138,6 +139,7 @@ const INSERT_VARIANTS: readonly InsertVariant[] = [
 
 export function NoteEditor({
   tab,
+  pending,
   editorMode,
   fontSize,
   pendingJump,
@@ -759,6 +761,7 @@ export function NoteEditor({
               </pre>
             )}
             <textarea
+              readOnly={pending}
               key={tab.path}
               aria-label="Markdown editor"
               onKeyDown={handleKeyDown}

@@ -198,3 +198,30 @@ async fn ctrl_c_works_even_when_parent_ignores_ctrl_c() {
         );
     }
 }
+
+#[tokio::test]
+async fn closing_a_window_terminates_its_terminal_descendants() {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+    };
+
+    let shell = LiveTerminal::start(test_pane(
+        "$p = Start-Process powershell -ArgumentList '-NoProfile -Command Start-Sleep 30' -WindowStyle Hidden -PassThru; Write-Output ('childpid=' + $p.Id + '!'); Wait-Process -Id $p.Id"
+    ), true).await;
+    shell.wait_for("childpid=").await;
+    let text = shell.text();
+    let pid = text
+        .split("childpid=")
+        .find_map(|tail| tail.split_once('!')?.0.parse::<u32>().ok())
+        .expect("child PID");
+    let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+    assert!(!raw.is_null());
+    let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+    shell.state.close_for_window("test");
+    assert_eq!(
+        unsafe { WaitForSingleObject(handle.as_raw_handle(), 5000) },
+        WAIT_OBJECT_0
+    );
+}

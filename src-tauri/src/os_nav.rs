@@ -17,6 +17,7 @@ pub fn open_folder_in_explorer(path: &str) -> Result<(), String> {
         Command::new("explorer.exe")
             .arg(&target)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open Windows Explorer: {}", e))?;
         Ok(())
     }
@@ -26,6 +27,7 @@ pub fn open_folder_in_explorer(path: &str) -> Result<(), String> {
         Command::new("open")
             .arg(&target)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open Finder: {}", e))?;
         return Ok(());
     }
@@ -35,6 +37,7 @@ pub fn open_folder_in_explorer(path: &str) -> Result<(), String> {
         Command::new("xdg-open")
             .arg(&target)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open file manager: {}", e))?;
         Ok(())
     }
@@ -54,13 +57,12 @@ pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), Str
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
         // Skip wt.exe when the directory path contains ';', since Windows Terminal
         // re-parses semicolons as subcommand separators even within a single argv entry.
         if !target.contains(';') {
             if let Some(wt) = resolve_command_path("wt.exe") {
-                let mut cmd = Command::new(wt);
+                let mut cmd = crate::proc_util::hidden(wt);
                 cmd.arg("-w").arg("new").arg("-d").arg(&target);
                 match requested.as_str() {
                     "cmd" => {
@@ -74,8 +76,7 @@ pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), Str
                     }
                     _ => {}
                 }
-                cmd.creation_flags(CREATE_NO_WINDOW);
-                if cmd.spawn().is_ok() {
+                if cmd.spawn().map(crate::proc_util::reap).is_ok() {
                     return Ok(());
                 }
             }
@@ -91,6 +92,7 @@ pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), Str
             .current_dir(&target)
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open external terminal ({}): {}", exe, e))?;
         Ok(())
     }
@@ -103,6 +105,7 @@ pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), Str
             .arg("Terminal")
             .arg(&target)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open Terminal: {}", e))?;
         return Ok(());
     }
@@ -122,7 +125,7 @@ pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), Str
             if let Some(bin) = resolve_command_path(term) {
                 let mut cmd = Command::new(bin);
                 cmd.args(*base_args).current_dir(&target);
-                if cmd.spawn().is_ok() {
+                if cmd.spawn().map(crate::proc_util::reap).is_ok() {
                     return Ok(());
                 }
             }
@@ -143,6 +146,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
         Command::new("explorer.exe")
             .raw_arg(format!("/select,\"{}\"", target))
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to reveal item in Explorer: {}", e))?;
         Ok(())
     }
@@ -153,6 +157,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
             .arg("-R")
             .arg(&target)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to reveal item in Finder: {}", e))?;
         return Ok(());
     }
@@ -165,6 +170,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
         Command::new("xdg-open")
             .arg(parent)
             .spawn()
+            .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to reveal item: {}", e))?;
         Ok(())
     }
@@ -223,22 +229,16 @@ fn launch_ide(target: String, command: &str, args: Option<&str>) -> Result<(), S
                 cmd.arg("--args").args(&parsed_args);
             }
             cmd.spawn()
+                .map(crate::proc_util::reap)
                 .map_err(|e| format!("Failed to open IDE '{}': {}", cleaned_cmd, e))?;
             return Ok(());
         }
     }
 
-    let mut cmd = Command::new(&resolved);
+    let mut cmd = crate::proc_util::hidden(&resolved);
     cmd.args(&parsed_args).arg(&target);
 
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-
-    cmd.spawn().map_err(|e| {
+    cmd.spawn().map(crate::proc_util::reap).map_err(|e| {
         format!(
             "Failed to launch IDE '{}'. Check the path or command in Settings → Workspace & OS: {}",
             cleaned_cmd, e

@@ -33,14 +33,6 @@ impl OsKind {
         }
     }
 
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Windows => "windows",
-            Self::Macos => "macos",
-            Self::Linux => "linux",
-        }
-    }
-
     pub fn desktop_preferences_repo_path(self) -> &'static str {
         match self {
             Self::Windows => "settings/desktop-preferences.windows.json",

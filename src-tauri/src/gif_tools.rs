@@ -270,13 +270,15 @@ struct ActiveVideoSession {
     overwrite: bool,
     cancel_flag: Arc<AtomicBool>,
     frames: Vec<RawFrame>,
+    last_activity: Instant,
     total_bytes: usize,
 }
 
 #[derive(Default)]
 pub struct GifState {
+    eviction: std::sync::OnceLock<()>,
     active_jobs: Mutex<HashMap<String, Arc<AtomicBool>>>,
-    video_sessions: Mutex<HashMap<String, ActiveVideoSession>>,
+    video_sessions: Arc<Mutex<HashMap<String, ActiveVideoSession>>>,
 }
 
 impl GifState {
@@ -300,31 +302,33 @@ impl GifState {
     }
 
     pub fn cancel(&self, job_id: &str) -> bool {
-        let mut found = false;
-        if let Ok(map) = self.active_jobs.lock() {
-            if let Some(flag) = map.get(job_id) {
-                flag.store(true, Ordering::SeqCst);
-                found = true;
-            }
+        // Finish moves a session into active_jobs while holding video_sessions.
+        // Look in the same order so cancellation cannot miss that handoff.
+        let session = self
+            .video_sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(job_id);
+        if let Some(ref session) = session {
+            session.cancel_flag.store(true, Ordering::SeqCst);
         }
-        if let Ok(sessions) = self.video_sessions.lock() {
-            if let Some(sess) = sessions.get(job_id) {
-                sess.cancel_flag.store(true, Ordering::SeqCst);
-                found = true;
-            }
+        let jobs = self.active_jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(flag) = jobs.get(job_id) {
+            flag.store(true, Ordering::SeqCst);
+            return true;
         }
-        found
+        session.is_some()
     }
 
     pub fn stop_all(&self) {
-        if let Ok(map) = self.active_jobs.lock() {
-            for flag in map.values() {
-                flag.store(true, Ordering::SeqCst);
-            }
-        }
         if let Ok(mut sessions) = self.video_sessions.lock() {
             for (_, sess) in sessions.drain() {
                 sess.cancel_flag.store(true, Ordering::SeqCst);
+            }
+        }
+        if let Ok(map) = self.active_jobs.lock() {
+            for flag in map.values() {
+                flag.store(true, Ordering::SeqCst);
             }
         }
     }
@@ -393,7 +397,10 @@ fn validate_media_path(raw: &str, allow_video: bool) -> Result<(PathBuf, String,
     Ok((path, ext, meta.len()))
 }
 
-fn resolve_output_dir(app: &tauri::AppHandle, raw: Option<&str>) -> Result<Option<PathBuf>, String> {
+fn resolve_output_dir(
+    app: &tauri::AppHandle,
+    raw: Option<&str>,
+) -> Result<Option<PathBuf>, String> {
     let candidate = raw
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -455,7 +462,12 @@ fn compute_gif_dimensions(width: u32, height: u32, max_width: Option<u32>) -> (u
     (nw.min(MAX_GIF_DIMENSION), nh.min(MAX_GIF_DIMENSION))
 }
 
-fn resize_rgba(img: &RgbaImage, target_w: u32, target_h: u32, filter: GifResizeFilter) -> RgbaImage {
+fn resize_rgba(
+    img: &RgbaImage,
+    target_w: u32,
+    target_h: u32,
+    filter: GifResizeFilter,
+) -> RgbaImage {
     let target_w = target_w.max(1);
     let target_h = target_h.max(1);
     if img.width() == target_w && img.height() == target_h {
@@ -498,7 +510,12 @@ fn resize_rgba(img: &RgbaImage, target_w: u32, target_h: u32, filter: GifResizeF
     )
 }
 
-fn fit_contain_rgba(img: &RgbaImage, canvas_w: u32, canvas_h: u32, filter: GifResizeFilter) -> RgbaImage {
+fn fit_contain_rgba(
+    img: &RgbaImage,
+    canvas_w: u32,
+    canvas_h: u32,
+    filter: GifResizeFilter,
+) -> RgbaImage {
     if img.width() == canvas_w && img.height() == canvas_h {
         return img.clone();
     }
@@ -616,7 +633,8 @@ fn quantize_with_exoquant(
     let filler = palette[0];
     let exo_all: Vec<ExoColor> = (0..pixel_count)
         .map(|i| {
-            let is_t = has_transparent_mask.get(i).copied().unwrap_or(false) || pixels[i * 4 + 3] == 0;
+            let is_t =
+                has_transparent_mask.get(i).copied().unwrap_or(false) || pixels[i * 4 + 3] == 0;
             if is_t {
                 filler
             } else {
@@ -746,6 +764,7 @@ fn compute_frame_delta(prev: &RgbaImage, curr: &RgbaImage, fuzz: u8) -> DeltaRes
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode_pending_frame(
     rgba_rect: &[u8],
     rect_w: u16,
@@ -811,6 +830,7 @@ fn encode_pending_frame(
 pub(crate) fn encode_frames_to_file<F>(
     raw_frames: Vec<RawFrame>,
     dest: &Path,
+    overwrite: bool,
     opts: &GifEncodeOptions,
     cancel_flag: &AtomicBool,
     mut on_progress: F,
@@ -920,7 +940,7 @@ where
 
         // Full frame (first frame, delta disabled, or opaque->transparent clear)
         let curr_raw = current.as_raw();
-        let has_any_transparency = curr_raw.chunks_exact(4).any(|px| px[3] == 0);
+        let has_any_transparency = curr_raw.as_chunks::<4>().0.iter().any(|px| px[3] == 0);
         let dispose = if has_any_transparency {
             DisposalMethod::Background
         } else {
@@ -952,12 +972,13 @@ where
     let parent = dest
         .parent()
         .ok_or_else(|| "Output path has no parent directory.".to_string())?;
-    let staged = tempfile::NamedTempFile::new_in(parent)
+    let staged = tempfile::Builder::new()
+        .prefix(".luremo-gif-")
+        .rand_bytes(24)
+        .suffix(".tmp")
+        .tempfile_in(parent)
         .map_err(|e| format!("Failed to stage output file: {e}"))?;
-    let staged_path = staged.into_temp_path();
-    let file = File::create(&staged_path)
-        .map_err(|e| format!("Failed to create output file: {e}"))?;
-    let mut writer = BufWriter::new(file);
+    let mut writer = BufWriter::new(staged);
 
     {
         let mut encoder = GifEncoder::new(&mut writer, canvas_w as u16, canvas_h as u16, &[])
@@ -971,6 +992,9 @@ where
             let _ = encoder.set_repeat(repeat);
         }
         for pf in &encoded {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return Err("__CANCELLED__".into());
+            }
             let frame = GifFrame {
                 delay: pf.delay_cs,
                 dispose: pf.dispose,
@@ -993,18 +1017,26 @@ where
     writer
         .flush()
         .map_err(|e| format!("Failed to flush GIF output: {e}"))?;
-    drop(writer);
-    staged_path
-        .persist(dest)
-        .map_err(|e| format!("Failed to finalize GIF output: {e}"))?;
-    let size = fs::metadata(dest)
+    let staged = writer
+        .into_inner()
+        .map_err(|e| format!("Failed to flush GIF output: {e}"))?;
+    if cancel_flag.load(Ordering::SeqCst) {
+        return Err("__CANCELLED__".into());
+    }
+    let output = crate::fs_util::persist_output(staged, dest, overwrite)?;
+    let size = output
+        .metadata()
         .map(|m| m.len())
         .map_err(|e| format!("Failed to read GIF output size: {e}"))?;
 
     Ok((size, encoded.len(), canvas_w, canvas_h, total_duration_ms))
 }
 
-fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>, String> {
+fn load_gif_frames(
+    path: &Path,
+    opts: &GifEncodeOptions,
+    cancel: &AtomicBool,
+) -> Result<Vec<RawFrame>, String> {
     const MAX_INSPECTED_GIF_FRAMES: usize = 4_000;
     let file = File::open(path).map_err(|e| format!("Failed to open GIF: {e}"))?;
     let decoder =
@@ -1032,6 +1064,9 @@ fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>
     let mut seen_any = false;
 
     for (idx, frame_res) in decoder.into_frames().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("__CANCELLED__".into());
+        }
         if idx >= MAX_INSPECTED_GIF_FRAMES {
             break;
         }
@@ -1098,7 +1133,11 @@ fn load_gif_frames(path: &Path, opts: &GifEncodeOptions) -> Result<Vec<RawFrame>
     Ok(out)
 }
 
-fn load_static_image_frame(path: &Path, opts: &GifEncodeOptions, delay_ms: u32) -> Result<RawFrame, String> {
+fn load_static_image_frame(
+    path: &Path,
+    opts: &GifEncodeOptions,
+    delay_ms: u32,
+) -> Result<RawFrame, String> {
     let img: DynamicImage = crate::appearance::open_image_limited(path)
         .map_err(|e| format!("Failed to open image: {e}"))?;
     let rgba = img.to_rgba8();
@@ -1124,41 +1163,25 @@ fn probe_single_gif_media(raw: String) -> GifMediaInfo {
             if valid_ext == "gif" {
                 let mut frame_count = None;
                 let mut duration_secs = None;
-                let (mut width, mut height) = image::image_dimensions(&valid_path)
-                    .map(|(w, h)| (Some(w), Some(h)))
-                    .unwrap_or((None, None));
+                let mut width = None;
+                let mut height = None;
                 if let Ok(file) = File::open(&valid_path) {
-                    if let Ok(decoder) = GifDecoder::new(BufReader::new(file)) {
-                        let mut count = 0usize;
-                        let mut total_ms = 0.0f64;
-                        for frame_res in decoder.into_frames() {
-                            if let Ok(f) = frame_res {
-                                if count == 0 {
-                                    width = Some(f.buffer().width());
-                                    height = Some(f.buffer().height());
-                                }
-                                let (n, d) = f.delay().numer_denom_ms();
-                                total_ms += if d == 0 {
-                                    100.0
-                                } else {
-                                    f64::from(n) / f64::from(d)
-                                };
-                                count += 1;
-                                if count >= 2000 {
-                                    break;
-                                }
-                            } else {
+                    let mut options = gif::DecodeOptions::new();
+                    options.skip_frame_decoding(true);
+                    if let Ok(mut decoder) = options.read_info(BufReader::new(file)) {
+                        width = Some(u32::from(decoder.width()));
+                        height = Some(u32::from(decoder.height()));
+                        let mut count = 0;
+                        let mut ticks = 0u64;
+                        while count < 2000 {
+                            let Ok(Some(frame)) = decoder.next_frame_info() else {
                                 break;
-                            }
-                        }
-                        if count > 0 {
-                            frame_count = Some(count);
-                            duration_secs = if count > 1 {
-                                Some(total_ms / 1000.0)
-                            } else {
-                                None
                             };
+                            ticks += u64::from(frame.delay);
+                            count += 1;
                         }
+                        frame_count = (count > 0).then_some(count);
+                        duration_secs = (count > 1).then_some(ticks as f64 / 100.0);
                     }
                 }
                 GifMediaInfo {
@@ -1357,7 +1380,7 @@ pub async fn convert_media_to_gif(
                     first_src = Some(src.clone());
                 }
                 let loaded = if ext == "gif" {
-                    load_gif_frames(&src, &opts)
+                    load_gif_frames(&src, &opts, &cancel_flag)
                 } else {
                     load_static_image_frame(&src, &opts, delay_ms).map(|f| vec![f])
                 };
@@ -1450,26 +1473,33 @@ pub async fn convert_media_to_gif(
                 }
             };
 
-            let res = encode_frames_to_file(frames, &dest, &opts, &cancel_flag, |pct, detail| {
-                emit_gif_progress(
-                    &app_handle,
-                    GifJobProgressEvent {
-                        job_id: job_id.clone(),
-                        path: first_raw.clone(),
-                        status: "running".to_string(),
-                        progress: pct,
-                        detail: Some(detail.to_string()),
-                        output_path: None,
-                        output_size: None,
-                        frame_count: None,
-                        width: None,
-                        height: None,
-                        duration_ms: None,
-                        elapsed_ms: None,
-                        error: None,
-                    },
-                );
-            });
+            let res = encode_frames_to_file(
+                frames,
+                &dest,
+                overwrite,
+                &opts,
+                &cancel_flag,
+                |pct, detail| {
+                    emit_gif_progress(
+                        &app_handle,
+                        GifJobProgressEvent {
+                            job_id: job_id.clone(),
+                            path: first_raw.clone(),
+                            status: "running".to_string(),
+                            progress: pct,
+                            detail: Some(detail.to_string()),
+                            output_path: None,
+                            output_size: None,
+                            frame_count: None,
+                            width: None,
+                            height: None,
+                            duration_ms: None,
+                            elapsed_ms: None,
+                            error: None,
+                        },
+                    );
+                },
+            );
             let elapsed_ms = started.elapsed().as_millis() as u64;
             return match res {
                 Ok((size, frame_count, width, height, duration_ms)) => {
@@ -1627,10 +1657,10 @@ pub async fn convert_media_to_gif(
                                 },
                             );
 
-                            let outcome = validate_media_path(&raw, false).and_then(
-                                |(src, ext, _)| {
+                            let outcome =
+                                validate_media_path(&raw, false).and_then(|(src, ext, _)| {
                                     let frames = if ext == "gif" {
-                                        load_gif_frames(&src, &opts)?
+                                        load_gif_frames(&src, &opts, &cancel_flag)?
                                     } else {
                                         vec![load_static_image_frame(&src, &opts, 0)?]
                                     };
@@ -1644,6 +1674,7 @@ pub async fn convert_media_to_gif(
                                     let (size, fc, w, h, dur) = encode_frames_to_file(
                                         frames,
                                         &dest,
+                                        overwrite,
                                         &opts,
                                         &cancel_flag,
                                         |pct, detail| {
@@ -1668,8 +1699,7 @@ pub async fn convert_media_to_gif(
                                         },
                                     )?;
                                     Ok((dest, size, fc, w, h, dur))
-                                },
-                            );
+                                });
                             let elapsed_ms = started.elapsed().as_millis() as u64;
                             match outcome {
                                 Ok((dest, size, fc, w, h, dur)) => {
@@ -1836,7 +1866,9 @@ pub async fn read_gif_preview_bytes(
         return Err("Preview file must be a GIF.".to_string());
     }
     if size > MAX_PREVIEW_GIF_BYTES {
-        return Err("GIF is larger than 50 MB preview limit. Use Reveal to open externally.".to_string());
+        return Err(
+            "GIF is larger than 50 MB preview limit. Use Reveal to open externally.".to_string(),
+        );
     }
     let bytes = tauri::async_runtime::spawn_blocking(move || {
         fs::read(&valid_path).map_err(|e| format!("Failed to read GIF preview: {e}"))
@@ -1878,6 +1910,21 @@ pub fn gif_video_session_start(
                 .to_string(),
         );
     }
+    state.eviction.get_or_init(|| {
+        let registry = Arc::downgrade(&state.video_sessions);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                let Some(sessions) = registry.upgrade() else {
+                    break;
+                };
+                sessions
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|_, session| session.last_activity.elapsed().as_secs() < 300);
+            }
+        });
+    });
     sessions.insert(
         request.session_id.clone(),
         ActiveVideoSession {
@@ -1889,6 +1936,7 @@ pub fn gif_video_session_start(
             overwrite: request.overwrite,
             cancel_flag: Arc::new(AtomicBool::new(false)),
             frames: Vec::new(),
+            last_activity: Instant::now(),
             total_bytes: 0,
         },
     );
@@ -1966,6 +2014,7 @@ pub fn gif_video_session_push_frame(
     }
     let rgba = RgbaImage::from_raw(fw, fh, raw_bytes)
         .ok_or_else(|| "Failed to build frame image buffer.".to_string())?;
+    session.last_activity = Instant::now();
     session.total_bytes = next_bytes;
     session.frames.push(RawFrame { rgba, delay_ms });
     Ok(session.frames.len())
@@ -1980,12 +2029,26 @@ pub async fn gif_video_session_finish(
     source_path: String,
 ) -> Result<GifItemResult, String> {
     require_main_window(&window)?;
-    let session = state
-        .video_sessions
-        .lock()
-        .map_err(|_| "GIF session lock failed.".to_string())?
-        .remove(&session_id)
-        .ok_or_else(|| "Video GIF session not found.".to_string())?;
+    // Install the encoding flag before releasing the session lock so cancellation
+    // always finds the job during the handoff to the blocking worker.
+    let session = {
+        let mut sessions = state
+            .video_sessions
+            .lock()
+            .map_err(|_| "GIF session lock failed.")?;
+        let mut session = sessions
+            .remove(&session_id)
+            .ok_or("Video GIF session not found.")?;
+        if session.cancel_flag.load(Ordering::SeqCst) {
+            return Err("Cancelled".into());
+        }
+        session.cancel_flag = state.register_job(&session_id)?;
+        session
+    };
+    let _job = GifJobGuard {
+        state: &state,
+        job_id: session_id.clone(),
+    };
 
     let started = Instant::now();
     let app_handle = app.clone();
@@ -2026,6 +2089,7 @@ pub async fn gif_video_session_finish(
         let res = encode_frames_to_file(
             session.frames,
             &dest,
+            session.overwrite,
             &session.options,
             &session.cancel_flag,
             |pct, detail| {
@@ -2118,17 +2182,15 @@ pub async fn gif_video_session_finish(
 }
 
 #[tauri::command]
-pub fn gif_video_session_cancel(window: WebviewWindow, state: State<'_, GifState>, session_id: String) -> bool {
+pub fn gif_video_session_cancel(
+    window: WebviewWindow,
+    state: State<'_, GifState>,
+    session_id: String,
+) -> bool {
     if require_main_window(&window).is_err() {
         return false;
     }
-    if let Ok(mut sessions) = state.video_sessions.lock() {
-        if let Some(sess) = sessions.remove(&session_id) {
-            sess.cancel_flag.store(true, Ordering::SeqCst);
-            return true;
-        }
-    }
-    false
+    state.cancel(&session_id)
 }
 
 #[tauri::command]
@@ -2152,6 +2214,56 @@ mod tests {
             rgba: img,
             delay_ms,
         }
+    }
+
+    #[test]
+    fn concurrent_output_is_preserved_unless_overwrite_is_enabled() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("output.gif");
+        let encode = |overwrite| {
+            encode_frames_to_file(
+                vec![make_solid_frame(8, 8, [0, 0, 0, 255], 100)],
+                &dest,
+                overwrite,
+                &GifEncodeOptions::default(),
+                &AtomicBool::new(false),
+                |_, stage| {
+                    if stage.starts_with("Writing") {
+                        fs::write(&dest, b"other job").unwrap();
+                    }
+                },
+            )
+        };
+        assert!(encode(false).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"other job");
+        encode(true).unwrap();
+        assert!(fs::read(&dest).unwrap().starts_with(b"GIF8"));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn cancellation_during_final_write_preserves_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("output.gif");
+        fs::write(&dest, b"original").unwrap();
+        let state = GifState::default();
+        let flag = state.register_job("test").unwrap();
+        let frame = make_solid_frame(8, 8, [0, 0, 0, 255], 100);
+        let result = encode_frames_to_file(
+            vec![frame],
+            &dest,
+            true,
+            &GifEncodeOptions::default(),
+            &flag,
+            |_, stage| {
+                if stage.starts_with("Writing") {
+                    assert!(state.cancel("test"));
+                }
+            },
+        );
+        assert_eq!(result.unwrap_err(), "__CANCELLED__");
+        assert_eq!(fs::read(dest).unwrap(), b"original");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
@@ -2193,27 +2305,44 @@ mod tests {
         }
         let cancel = AtomicBool::new(false);
 
-        let mut opts = GifEncodeOptions::default();
-        opts.quantizer = GifQuantizer::Balanced;
-        opts.dither = GifDither::None;
-        opts.max_colors = 32;
-        opts.delta_optimize = true;
-        opts.fuzz_tolerance = 2;
+        let mut opts = GifEncodeOptions {
+            quantizer: GifQuantizer::Balanced,
+            dither: GifDither::None,
+            max_colors: 32,
+            delta_optimize: true,
+            fuzz_tolerance: 2,
+            ..Default::default()
+        };
 
-        let (sz_delta, fc_delta, w, h, dur) =
-            encode_frames_to_file(vec![f1.clone(), f2.clone(), f3.clone()], &dest_delta, &opts, &cancel, |_, _| {})
-                .expect("encode delta gif");
+        let (sz_delta, fc_delta, w, h, dur) = encode_frames_to_file(
+            vec![f1.clone(), f2.clone(), f3.clone()],
+            &dest_delta,
+            false,
+            &opts,
+            &cancel,
+            |_, _| {},
+        )
+        .expect("encode delta gif");
         assert_eq!((w, h), (64, 64));
         assert_eq!(fc_delta, 2, "identical frame should merge into prior frame");
         assert_eq!(dur, 300);
         assert!(sz_delta > 0);
 
         opts.delta_optimize = false;
-        let (sz_full, fc_full, _, _, _) =
-            encode_frames_to_file(vec![f1, f2, f3], &dest_full, &opts, &cancel, |_, _| {})
-                .expect("encode full gif");
+        let (sz_full, fc_full, _, _, _) = encode_frames_to_file(
+            vec![f1, f2, f3],
+            &dest_full,
+            false,
+            &opts,
+            &cancel,
+            |_, _| {},
+        )
+        .expect("encode full gif");
         assert_eq!(fc_full, 3);
-        assert!(sz_delta <= sz_full, "delta GIF ({sz_delta}) should be <= full GIF ({sz_full})");
+        assert!(
+            sz_delta <= sz_full,
+            "delta GIF ({sz_delta}) should be <= full GIF ({sz_full})"
+        );
 
         let bytes = fs::read(&dest_delta).expect("read delta gif");
         assert!(bytes.starts_with(b"GIF8"));
@@ -2248,7 +2377,7 @@ mod tests {
                 ..Default::default()
             };
             let (sz, fc, _, _, _) =
-                encode_frames_to_file(vec![frame.clone()], &dest, &opts, &cancel, |_, _| {})
+                encode_frames_to_file(vec![frame.clone()], &dest, false, &opts, &cancel, |_, _| {})
                     .expect("encode variant");
             assert!(sz > 0);
             assert_eq!(fc, 1);
@@ -2268,14 +2397,17 @@ mod tests {
             max_colors: 32,
             ..Default::default()
         };
-        encode_frames_to_file(vec![f1, f2], &src, &opts, &cancel, |_, _| {})
+        encode_frames_to_file(vec![f1, f2], &src, false, &opts, &cancel, |_, _| {})
             .expect("write src gif");
 
-        let loaded = load_gif_frames(&src, &opts).expect("reload animated gif");
+        let info = probe_single_gif_media(src.to_string_lossy().to_string());
+        assert_eq!(info.frame_count, Some(2));
+        assert_eq!(info.duration_secs, Some(0.2));
+        let loaded = load_gif_frames(&src, &opts, &cancel).expect("reload animated gif");
         assert_eq!(loaded.len(), 2);
 
         let (sz, fc, _, _, _) =
-            encode_frames_to_file(loaded, &out, &opts, &cancel, |_, _| {})
+            encode_frames_to_file(loaded, &out, false, &opts, &cancel, |_, _| {})
                 .expect("re-encode gif");
         assert!(sz > 0);
         assert_eq!(fc, 2);

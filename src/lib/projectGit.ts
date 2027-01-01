@@ -24,6 +24,17 @@ export function splitRelPath(relPath: string): { fileName: string; dirPath: stri
   };
 }
 
+// Git represents an indexed rename as a deletion and an addition. Reset
+// both paths together, but never unstage the source of a copy.
+export function gitStagePaths(files: GitChangedFile[], stage: boolean): string[] {
+  const paths = new Set<string>();
+  for (const file of files) {
+    paths.add(file.path);
+    if (!stage && file.indexCode === "R" && file.oldPath) paths.add(file.oldPath);
+  }
+  return [...paths];
+}
+
 export function gitStatusBadge(status: GitFileStatus): { glyph: string; label: string } {
   switch (status) {
     case "added":
@@ -69,7 +80,10 @@ export function resolveRemoteAction(overview: GitRepoOverview | null): {
   return { kind: "fetch", label: "Fetch origin", count: 0 };
 }
 
-export function formatRelativeCommitTime(unixSecs: number, nowSecs = Math.floor(Date.now() / 1000)): string {
+export function formatRelativeCommitTime(
+  unixSecs: number,
+  nowSecs = Math.floor(Date.now() / 1000),
+): string {
   if (!Number.isFinite(unixSecs) || unixSecs <= 0) return "";
   const delta = Math.max(0, nowSecs - unixSecs);
   if (delta < 60) return "just now";
@@ -133,13 +147,7 @@ export function buildHunkPatch(
   const newStart = newCount === 0 && hunk.newStart === 0 ? 0 : hunk.newStart;
   const header = `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`;
 
-  return [
-    `--- a/${clean}`,
-    `+++ b/${clean}`,
-    header,
-    ...outLines,
-    "",
-  ].join("\n");
+  return [`--- a/${clean}`, `+++ b/${clean}`, header, ...outLines, ""].join("\n");
 }
 
 function normalizeRepoKey(path: string): string {

@@ -35,6 +35,7 @@ struct Inner {
 pub struct ClipboardState {
     inner: Arc<Mutex<Inner>>,
     paused: Arc<AtomicBool>,
+    skip_on_resume: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 }
 
@@ -48,6 +49,7 @@ impl Default for ClipboardState {
                 secret_mode: SecretMode::Skip,
             })),
             paused: Arc::new(AtomicBool::new(false)),
+            skip_on_resume: Arc::new(AtomicBool::new(false)),
             stop: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -67,6 +69,16 @@ impl ClipboardState {
         let is_secret = is_likely_secret(truncated);
 
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if self.paused.load(Ordering::SeqCst) {
+            return;
+        }
+        if self.skip_on_resume.swap(false, Ordering::SeqCst) {
+            guard.last_seen = Some(truncated.to_owned());
+            return;
+        }
+        if guard.last_seen.as_deref() == Some(truncated) {
+            return;
+        }
         if guard.last_written.as_deref() == Some(truncated) {
             guard.last_written = None;
             guard.last_seen = Some(truncated.to_string());
@@ -121,28 +133,24 @@ impl ClipboardState {
         {
             let state = self.clone();
             std::thread::spawn(move || {
+                #[cfg(windows)]
                 let mut last_seq = windows_clipboard_seq();
-                let mut was_paused = state.paused.load(Ordering::SeqCst);
                 while !state.stop.load(Ordering::SeqCst) {
                     let interval = if cfg!(windows) { 700 } else { 1000 };
                     std::thread::sleep(Duration::from_millis(interval));
                     if state.stop.load(Ordering::SeqCst) {
                         break;
                     }
-                    let is_paused = state.paused.load(Ordering::SeqCst);
-                    if is_paused {
-                        was_paused = true;
-                        continue;
-                    }
-                    if was_paused {
-                        // Sync OS sequence number on resume so text copied while paused is never ingested.
-                        was_paused = false;
-                        last_seq = windows_clipboard_seq();
+                    if state.paused.load(Ordering::SeqCst) {
                         continue;
                     }
                     #[cfg(windows)]
                     {
                         let seq = windows_clipboard_seq();
+                        if state.skip_on_resume.swap(false, Ordering::SeqCst) {
+                            last_seq = seq;
+                            continue;
+                        }
                         if seq == last_seq {
                             continue;
                         }
@@ -150,18 +158,7 @@ impl ClipboardState {
                     }
                     if let Ok(mut cb) = arboard::Clipboard::new() {
                         if let Ok(text) = cb.get_text() {
-                            if !text.is_empty() {
-                                let already_seen = state
-                                    .inner
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .last_seen
-                                    .as_deref()
-                                    == Some(text.as_str());
-                                if !already_seen {
-                                    state.push_text(&text);
-                                }
-                            }
+                            state.push_text(&text);
                         }
                     }
                 }
@@ -176,11 +173,6 @@ fn windows_clipboard_seq() -> u32 {
         fn GetClipboardSequenceNumber() -> u32;
     }
     unsafe { GetClipboardSequenceNumber() }
-}
-
-#[cfg(not(windows))]
-fn windows_clipboard_seq() -> u32 {
-    0
 }
 
 fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
@@ -273,6 +265,10 @@ pub fn set_clipboard_paused(
     paused: bool,
 ) -> Result<bool, String> {
     crate::require_main_or_scratchpad_window(&window)?;
+    let _guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
+    if paused {
+        state.skip_on_resume.store(true, Ordering::SeqCst);
+    }
     state.paused.store(paused, Ordering::SeqCst);
     Ok(paused)
 }
@@ -374,6 +370,26 @@ pub fn copy_clipboard_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_paused_text_and_deduplicates_long_entries() {
+        let state = ClipboardState::default();
+        state.paused.store(true, Ordering::SeqCst);
+        state.skip_on_resume.store(true, Ordering::SeqCst);
+        state.push_text("private");
+        state.paused.store(false, Ordering::SeqCst);
+        state.push_text("private");
+        state.push_text("private");
+        assert!(state.inner.lock().unwrap().entries.is_empty());
+        let long = "word ".repeat(MAX_ITEM_BYTES);
+        state.push_text(&long);
+        let id = state.inner.lock().unwrap().entries[0].id.clone();
+        state.push_text(&long);
+        let guard = state.inner.lock().unwrap();
+        assert_eq!(guard.entries.len(), 1);
+        assert_eq!(guard.entries[0].id, id);
+        assert!(guard.entries[0].text.len() <= MAX_ITEM_BYTES);
+    }
 
     #[test]
     fn detects_common_secrets() {

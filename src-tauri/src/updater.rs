@@ -221,14 +221,6 @@ fn no_releases_result() -> UpdateCheckResult {
     }
 }
 
-fn build_http_client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
-        .user_agent(format!("Luremo/{}", current_version()))
-        .build()
-        .map_err(|err| format!("Failed to initialize HTTP client: {err}"))
-}
-
 #[tauri::command]
 pub fn get_updater_info(window: WebviewWindow) -> Result<UpdaterInfo, String> {
     crate::require_main_window(&window)?;
@@ -242,11 +234,16 @@ pub fn get_updater_info(window: WebviewWindow) -> Result<UpdaterInfo, String> {
 pub async fn check_app_update(window: WebviewWindow) -> Result<UpdateCheckResult, String> {
     crate::require_main_window(&window)?;
 
-    let client = build_http_client()?;
+    let client = crate::http::http_client()?;
     let current = current_version();
 
     // 1. Try the static release manifest first (no GitHub REST API rate limit).
-    if let Ok(resp) = client.get(LATEST_MANIFEST_URL).send().await {
+    if let Ok(resp) = client
+        .get(LATEST_MANIFEST_URL)
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
+        .send()
+        .await
+    {
         if resp.status().is_success() {
             if let Ok(manifest) = resp.json::<LatestManifest>().await {
                 if let Ok(res) = build_check_result(
@@ -266,6 +263,7 @@ pub async fn check_app_update(window: WebviewWindow) -> Result<UpdateCheckResult
     // 2. Fallback to GitHub REST API (works even if a release has no latest.json).
     let resp = client
         .get(LATEST_API_URL)
+        .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await

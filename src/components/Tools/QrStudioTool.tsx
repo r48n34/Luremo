@@ -1,3 +1,4 @@
+import { base64ToUint8Array } from "../../lib/base64";
 import {
   Camera,
   ClipboardPaste,
@@ -127,7 +128,19 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
       case "phone":
         return phoneValue.trim() ? `tel:${phoneValue.trim()}` : "";
     }
-  }, [email, phoneValue, sms, template, textValue, urlValue, vcard, wifiEnc, wifiHidden, wifiPass, wifiSsid]);
+  }, [
+    email,
+    phoneValue,
+    sms,
+    template,
+    textValue,
+    urlValue,
+    vcard,
+    wifiEnc,
+    wifiHidden,
+    wifiPass,
+    wifiSsid,
+  ]);
 
   const contrast = useMemo(() => qrContrastRatio(fgColor, bgColor), [bgColor, fgColor]);
 
@@ -175,15 +188,17 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
         onNotify("info", "No QR code detected in that image.");
         return;
       }
-      setHistory((prev) => [
-        ...items.map((item) => ({
-          id: crypto.randomUUID(),
-          text: item.text,
-          source,
-          timestamp: Date.now(),
-        })),
-        ...prev,
-      ].slice(0, 30));
+      setHistory((prev) =>
+        [
+          ...items.map((item) => ({
+            id: crypto.randomUUID(),
+            text: item.text,
+            source,
+            timestamp: Date.now(),
+          })),
+          ...prev,
+        ].slice(0, 30),
+      );
       onNotify("success", `Decoded ${items.length} QR code(s).`);
     },
     [onNotify],
@@ -249,7 +264,9 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
         if (busy || !video || video.readyState < 2) return;
         const canvas = document.createElement("canvas");
         canvas.width = Math.min(video.videoWidth, 960);
-        canvas.height = Math.round((video.videoHeight / Math.max(1, video.videoWidth)) * canvas.width);
+        canvas.height = Math.round(
+          (video.videoHeight / Math.max(1, video.videoWidth)) * canvas.width,
+        );
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -326,11 +343,7 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
   const handleCopyPng = async () => {
     if (!result) return;
     try {
-      const binary = atob(result.pngBase64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i);
-      }
+      const bytes = base64ToUint8Array(result.pngBase64);
       const blob = new Blob([bytes], { type: "image/png" });
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       onNotify("success", "QR image copied to clipboard.");
@@ -607,7 +620,11 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
               <label>
                 Foreground
                 <div className="qr-color-input">
-                  <input type="color" value={fgColor} onChange={(e) => setFgColor(e.target.value)} />
+                  <input
+                    type="color"
+                    value={fgColor}
+                    onChange={(e) => setFgColor(e.target.value)}
+                  />
                   <input
                     className="aui-input"
                     value={fgColor}
@@ -618,7 +635,11 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
               <label>
                 Background
                 <div className="qr-color-input">
-                  <input type="color" value={bgColor} onChange={(e) => setBgColor(e.target.value)} />
+                  <input
+                    type="color"
+                    value={bgColor}
+                    onChange={(e) => setBgColor(e.target.value)}
+                  />
                   <input
                     className="aui-input"
                     value={bgColor}
@@ -693,7 +714,8 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
 
             {contrast < 3.0 && (
               <div className="util-error" role="status">
-                Low color contrast ({contrast.toFixed(1)}:1). Phones may struggle to scan this QR code.
+                Low color contrast ({contrast.toFixed(1)}:1). Phones may struggle to scan this QR
+                code.
               </div>
             )}
 
@@ -710,7 +732,9 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
                   <textarea
                     className="aui-input"
                     rows={4}
-                    placeholder={"One per line: label, content\nmenu, https://example.com/menu\nguest-wifi, WIFI:T:WPA;S:Guest;P:pass;;"}
+                    placeholder={
+                      "One per line: label, content\nmenu, https://example.com/menu\nguest-wifi, WIFI:T:WPA;S:Guest;P:pass;;"
+                    }
                     value={batchText}
                     onChange={(e) => setBatchText(e.target.value)}
                   />
@@ -770,9 +794,7 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
                     type="button"
                     className="aui-btn aui-btn-sm"
                     onClick={() => {
-                      const bin = atob(result.pngBase64);
-                      const arr = new Uint8Array(bin.length);
-                      for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+                      const arr = base64ToUint8Array(result.pngBase64);
                       downloadBlob(arr, "image/png", "qr-code.png");
                     }}
                   >
@@ -920,7 +942,11 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
                           type="button"
                           className="aui-btn aui-btn-primary aui-btn-sm"
                           onClick={() =>
-                            downloadBlob(parsed.raw, "text/vcard", `${parsed.name || "contact"}.vcf`)
+                            downloadBlob(
+                              parsed.raw,
+                              "text/vcard",
+                              `${parsed.name || "contact"}.vcf`,
+                            )
                           }
                         >
                           <Download size={12} /> Save .vcf
@@ -937,11 +963,7 @@ export function QrStudioTool({ isDragOver, registerDropHandler, onNotify }: QrSt
             <div className="qr-history">
               <div className="media-label-row">
                 <strong>Recent scans ({history.length})</strong>
-                <button
-                  type="button"
-                  className="media-text-btn"
-                  onClick={() => setHistory([])}
-                >
+                <button type="button" className="media-text-btn" onClick={() => setHistory([])}>
                   <Trash2 size={12} /> Clear
                 </button>
               </div>

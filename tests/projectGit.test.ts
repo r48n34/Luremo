@@ -5,12 +5,28 @@ import {
   computeDiffStatPips,
   formatRelativeCommitTime,
   groupRepositories,
+  gitStagePaths,
   partitionChangedFiles,
   recordRecentRepo,
   resolveRemoteAction,
   splitRelPath,
 } from "../src/lib/projectGit";
 import type { GitChangedFile, GitDiffHunk, GitRepoOverview, GitRepoSummary } from "../src/types";
+
+test("unstaging a rename resets both paths and leaves copy sources alone", () => {
+  const rename: GitChangedFile = {
+    path: "new.md",
+    oldPath: "old.md",
+    status: "renamed",
+    staged: "all",
+    indexCode: "R",
+    worktreeCode: ".",
+    isBinaryHint: false,
+  };
+  expect(gitStagePaths([rename, rename], false)).toEqual(["new.md", "old.md"]);
+  expect(gitStagePaths([rename], true)).toEqual(["new.md"]);
+  expect(gitStagePaths([{ ...rename, indexCode: "C" }], false)).toEqual(["new.md"]);
+});
 
 const sampleHunk: GitDiffHunk = {
   header: "@@ -10,4 +10,5 @@",
@@ -31,7 +47,9 @@ const sampleHunk: GitDiffHunk = {
 test("buildHunkPatch builds full hunk patch and accurate partial-line patches", () => {
   const full = buildHunkPatch("src/math.ts", sampleHunk);
   expect(full).toContain("--- a/src/math.ts\n+++ b/src/math.ts\n@@ -10,3 +10,4 @@\n");
-  expect(full).toContain(" const a = 1;\n-const b = 2;\n+const b = 20;\n+const c = 30;\n return a + b;");
+  expect(full).toContain(
+    " const a = 1;\n-const b = 2;\n+const b = 20;\n+const c = 30;\n return a + b;",
+  );
 
   // Only select the first '+' line (index 2); unselected '-' (index 1) stays context,
   // unselected '+' (index 3) is omitted completely.
@@ -113,10 +131,38 @@ test("splitRelPath and formatRelativeCommitTime format cleanly", () => {
 
 test("groupRepositories builds Recent, alphabetical owner groups, Local last, and filters cleanly", () => {
   const repos: GitRepoSummary[] = [
-    { path: "D:/r/Luremo", name: "Luremo", isGitRepo: true, owner: "r48n34", hasRemote: true, hasChanges: true },
-    { path: "D:/r/big", name: "big-null.github.io", isGitRepo: true, owner: "Big-null", hasRemote: true, hasChanges: false },
-    { path: "D:/r/local-app", name: "local-app", isGitRepo: true, owner: null, hasRemote: false, hasChanges: false },
-    { path: "D:/r/alpha", name: "alpha", isGitRepo: true, owner: "r48n34", hasRemote: true, hasChanges: false },
+    {
+      path: "D:/r/Luremo",
+      name: "Luremo",
+      isGitRepo: true,
+      owner: "r48n34",
+      hasRemote: true,
+      hasChanges: true,
+    },
+    {
+      path: "D:/r/big",
+      name: "big-null.github.io",
+      isGitRepo: true,
+      owner: "Big-null",
+      hasRemote: true,
+      hasChanges: false,
+    },
+    {
+      path: "D:/r/local-app",
+      name: "local-app",
+      isGitRepo: true,
+      owner: null,
+      hasRemote: false,
+      hasChanges: false,
+    },
+    {
+      path: "D:/r/alpha",
+      name: "alpha",
+      isGitRepo: true,
+      owner: "r48n34",
+      hasRemote: true,
+      hasChanges: false,
+    },
   ];
 
   const grouped = groupRepositories(repos, ["D:/r/local-app", "d:\\r\\luremo"], "");

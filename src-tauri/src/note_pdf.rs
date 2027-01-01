@@ -59,7 +59,8 @@ pub async fn export_note_pdf(
     target_os = "netbsd",
     target_os = "openbsd"
 ))]
-type PdfResultSlot = std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+type PdfResultSlot =
+    std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
 
 #[cfg(any(
     target_os = "windows",
@@ -87,11 +88,7 @@ fn finish_pdf_slot(slot: &PdfResultSlot, res: Result<(), String>) {
     target_os = "netbsd",
     target_os = "openbsd"
 ))]
-async fn render_html_to_pdf(
-    app: &AppHandle,
-    html: &str,
-    output_path: &Path,
-) -> Result<(), String> {
+async fn render_html_to_pdf(app: &AppHandle, html: &str, output_path: &Path) -> Result<(), String> {
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -104,7 +101,11 @@ async fn render_html_to_pdf(
         let lower = html.to_ascii_lowercase();
         if let Some(pos) = lower.find("<head>") {
             let insert_at = pos + "<head>".len();
-            format!("{}{PDF_EXPORT_CSP}{}", &html[..insert_at], &html[insert_at..])
+            format!(
+                "{}{PDF_EXPORT_CSP}{}",
+                &html[..insert_at],
+                &html[insert_at..]
+            )
         } else {
             format!("<!doctype html><html><head>{PDF_EXPORT_CSP}</head><body>{html}</body></html>")
         }
@@ -311,8 +312,7 @@ fn trigger_platform_pdf_export(
             Err(format!("macOS WebKit PDF export failed: {desc}"))
         } else if !pdf_data.is_null() {
             let bytes = unsafe { (&*pdf_data).to_vec() };
-            fs::write(&output_path, &bytes)
-                .map_err(|e| format!("Failed to write PDF file: {e}"))
+            fs::write(&output_path, &bytes).map_err(|e| format!("Failed to write PDF file: {e}"))
         } else {
             Err("macOS WebKit returned empty PDF data.".to_string())
         };
@@ -376,10 +376,7 @@ fn trigger_platform_pdf_export(
 
     let tx_fail = Arc::clone(&tx_wv);
     print_op.connect_failed(move |_, err| {
-        finish_pdf_slot(
-            &tx_fail,
-            Err(format!("WebKitGTK PDF export failed: {err}")),
-        );
+        finish_pdf_slot(&tx_fail, Err(format!("WebKitGTK PDF export failed: {err}")));
     });
 
     print_op.print();

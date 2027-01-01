@@ -33,8 +33,7 @@ fn save_scratchpad_file(path: &std::path::Path, content: &str) -> Result<(), Str
         return Err("Scratchpad content exceeds 2 MiB limit.".to_string());
     }
     let _guard = SCRATCHPAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    crate::storage::write_atomic(path, content.as_bytes(), false, true)
-        .map_err(|e| e.to_string())
+    crate::storage::write_atomic(path, content.as_bytes(), false, true).map_err(|e| e.to_string())
 }
 
 fn scratchpad_is_focused(window: &WebviewWindow) -> bool {
@@ -51,7 +50,8 @@ pub fn toggle_window_inner(app: &AppHandle) -> Result<bool, String> {
     if let Some(existing) = app.get_webview_window(SCRATCHPAD_LABEL) {
         let visible = existing.is_visible().unwrap_or(false);
         if visible && scratchpad_is_focused(&existing) {
-            existing.hide().map_err(|e| e.to_string())?;
+            tauri::Emitter::emit_to(&existing, SCRATCHPAD_LABEL, "scratchpad-hide", ())
+                .map_err(|e| e.to_string())?;
             return Ok(false);
         }
         let _ = existing.unminimize();

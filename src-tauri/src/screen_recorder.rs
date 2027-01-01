@@ -10,7 +10,7 @@ use crate::storage::write_atomic;
 use crate::AppState;
 use chrono::{Local, Utc};
 use serde::{Deserialize, Serialize};
-use std::fs::{self, File};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -26,6 +26,8 @@ pub const RECORDING_SAVED_EVENT: &str = "screen-recording-saved";
 pub const RECORDER_ERROR_EVENT: &str = "screen-recorder-error";
 
 const SETTINGS_FILE: &str = "screen-recorder-settings.json";
+// Saves and deletes both read and replace the same history file.
+static HISTORY_WRITE: Mutex<()> = Mutex::new(());
 const HISTORY_FILE: &str = "screen-recordings.json";
 
 const BAR_WIDTH: f64 = 416.0;
@@ -283,6 +285,8 @@ fn resolve_unique_dest(dir: &Path, filename: &str) -> PathBuf {
     dir.join(format!("{stem}_{}.{ext}", uuid::Uuid::new_v4().simple()))
 }
 
+type LatestFrame = Arc<Mutex<Option<(u64, Vec<u8>)>>>;
+
 struct ActiveSession {
     id: String,
     format: ScreenRecordFormat,
@@ -291,13 +295,12 @@ struct ActiveSession {
     max_duration_secs: u32,
     started_at_ms: u64,
     output_dest: PathBuf,
-    tmp_path: PathBuf,
-    tmp_file: Option<std::io::BufWriter<File>>,
+    tmp_file: Option<std::io::BufWriter<tempfile::NamedTempFile>>,
     bytes_written: u64,
     stop_flag: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
     cancel_flag: Arc<AtomicBool>,
-    latest_frame: Arc<Mutex<Option<(u64, Vec<u8>)>>>,
+    latest_frame: LatestFrame,
     gif_frames: Arc<Mutex<Vec<RawFrame>>>,
     frame_count: Arc<AtomicUsize>,
     active_elapsed_ms: Arc<AtomicU64>,
@@ -329,20 +332,26 @@ impl ActiveSession {
 pub struct ScreenRecorderState {
     starting: Mutex<()>,
     inner: Mutex<Option<ActiveSession>>,
+    finishing: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 impl ScreenRecorderState {
     pub fn cancel_and_cleanup(&self, app: &AppHandle) {
         let session = self.inner.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(flag) = self
+            .finishing
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            flag.store(true, Ordering::SeqCst);
+        }
         if let Some(mut s) = session {
             s.cancel_flag.store(true, Ordering::SeqCst);
             s.stop_flag.store(true, Ordering::SeqCst);
             drop(s.tmp_file.take());
             if let Some(handle) = s.worker.take() {
                 let _ = handle.join();
-            }
-            if s.tmp_path.is_file() {
-                let _ = fs::remove_file(&s.tmp_path);
             }
         }
         close_recorder_bar_window(app);
@@ -516,7 +525,12 @@ fn start_recording_inner(
         .try_lock()
         .map_err(|_| "A screen recording is already starting.".to_string())?;
     // The bar still belongs to the previous session while its file is encoding.
-    if app.get_webview_window(RECORDER_LABEL).is_some()
+    if rec_state
+        .finishing
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+        || app.get_webview_window(RECORDER_LABEL).is_some()
         || rec_state
             .inner
             .lock()
@@ -576,11 +590,14 @@ fn start_recording_inner(
     let output_dest = resolve_unique_dest(&save_dir, &file_name);
 
     let session_id = uuid::Uuid::new_v4().to_string();
-    let tmp_path = save_dir.join(format!(".luremo-rec-{session_id}.tmp"));
     let tmp_file = if rec_settings.format != ScreenRecordFormat::Gif {
         Some(std::io::BufWriter::with_capacity(
             256 * 1024,
-            File::create(&tmp_path)
+            tempfile::Builder::new()
+                .prefix(".luremo-rec-")
+                .rand_bytes(24)
+                .suffix(".tmp")
+                .tempfile_in(&save_dir)
                 .map_err(|e| format!("Could not create temporary recording file: {e}"))?,
         ))
     } else {
@@ -590,7 +607,7 @@ fn start_recording_inner(
     let stop_flag = Arc::new(AtomicBool::new(false));
     let pause_flag = Arc::new(AtomicBool::new(false));
     let cancel_flag = Arc::new(AtomicBool::new(false));
-    let latest_frame: Arc<Mutex<Option<(u64, Vec<u8>)>>> = Arc::new(Mutex::new(None));
+    let latest_frame: LatestFrame = Arc::new(Mutex::new(None));
     let gif_frames: Arc<Mutex<Vec<RawFrame>>> = Arc::new(Mutex::new(Vec::new()));
     let frame_count = Arc::new(AtomicUsize::new(0));
     let active_elapsed_ms = Arc::new(AtomicU64::new(0));
@@ -677,7 +694,6 @@ fn start_recording_inner(
         max_duration_secs: rec_settings.max_duration_secs,
         started_at_ms,
         output_dest,
-        tmp_path,
         tmp_file,
         bytes_written: 0,
         stop_flag,
@@ -858,6 +874,8 @@ pub async fn finish_screen_recording(
             return Err("Active screen recording session not found.".to_string());
         }
         if let Some(s) = guard.as_mut() {
+            *state.finishing.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(s.cancel_flag.clone());
             s.encoding = true;
             s.stop_flag.store(true, Ordering::SeqCst);
         }
@@ -900,26 +918,30 @@ pub async fn finish_screen_recording(
                 trim_start_secs: None,
                 trim_end_secs: None,
             };
-            let cancel = AtomicBool::new(false);
-            let (sz, _fc, _w, _h, _dur) =
-                encode_frames_to_file(frames, &session.output_dest, &opts, &cancel, |_, _| {})?;
+            let (sz, _fc, _w, _h, _dur) = encode_frames_to_file(
+                frames,
+                &session.output_dest,
+                false,
+                &opts,
+                &session.cancel_flag,
+                |_, _| {},
+            )?;
             sz
         } else {
-            if let Some(mut f) = session.tmp_file.take() {
-                f.flush()
-                    .map_err(|e| format!("Failed flushing recording file: {e}"))?;
-            }
-            let meta = fs::metadata(&session.tmp_path)
-                .map_err(|e| format!("Recording output missing: {e}"))?;
+            let file = session
+                .tmp_file
+                .take()
+                .ok_or("Recording output missing.")?
+                .into_inner()
+                .map_err(|e| format!("Failed flushing recording file: {e}"))?;
+            let meta = file.as_file().metadata().map_err(|e| e.to_string())?;
             if meta.len() == 0 {
-                let _ = fs::remove_file(&session.tmp_path);
                 return Err("No video data was encoded.".to_string());
             }
-            fs::rename(&session.tmp_path, &session.output_dest)
-                .or_else(|_| {
-                    fs::copy(&session.tmp_path, &session.output_dest)?;
-                    fs::remove_file(&session.tmp_path)
-                })
+            if session.cancel_flag.load(Ordering::SeqCst) {
+                return Err("Cancelled".into());
+            }
+            file.persist_noclobber(&session.output_dest)
                 .map_err(|e| format!("Could not finalize recording file: {e}"))?;
             meta.len()
         };
@@ -945,20 +967,27 @@ pub async fn finish_screen_recording(
         };
         let _ = frames_captured;
 
+        let _history = HISTORY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
         let mut hist = load_history(&app_for_task);
         hist.insert(0, item.clone());
         save_history(&app_for_task, &hist)?;
         Ok::<_, String>(item)
     })
     .await
-    .map_err(|_| "Finish recording task failed.".to_string())?;
+    .unwrap_or_else(|_| Err("Finish recording task failed.".to_string()));
 
     close_recorder_bar_window(&app);
+    state
+        .finishing
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
 
     match result {
         Ok(ref item) => {
             let _ = app.emit(RECORDING_SAVED_EVENT, item);
         }
+        Err(ref err) if err == "__CANCELLED__" || err == "Cancelled" => {}
         Err(ref err) => {
             let _ = app.emit(RECORDER_ERROR_EVENT, err);
         }
@@ -997,6 +1026,7 @@ pub async fn delete_screen_recording(
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _history = HISTORY_WRITE.lock().unwrap_or_else(|e| e.into_inner());
         let mut hist = load_history(&app);
         let Some(idx) = hist.iter().position(|e| e.id == id) else {
             return Ok(());
@@ -1073,6 +1103,15 @@ pub async fn copy_screen_recording_path(
         .find(|e| e.id == id)
         .ok_or_else(|| "Recording not found.".to_string())?;
     crate::screenshot::copy_screenshot_text(window, item.file_path).await
+}
+
+pub(crate) fn cleanup_stale_outputs(app: &AppHandle) {
+    if let Ok(dir) = app.path().download_dir() {
+        crate::fs_util::sweep_media_temps(&dir);
+    }
+    if let Ok(dir) = load_config(app).and_then(|cfg| resolve_base_save_dir(app, &cfg)) {
+        crate::fs_util::sweep_media_temps(&dir.join("Recordings"));
+    }
 }
 
 #[cfg(test)]

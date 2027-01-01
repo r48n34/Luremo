@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -275,20 +274,7 @@ fn is_ignored_name(name: &str) -> bool {
     IGNORED_DIRS.contains(&lower.as_str())
 }
 
-pub(crate) fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
-}
+pub(crate) use crate::fs_util::is_reparse_or_symlink;
 
 fn validate_rel_path(rel_path: &str) -> Result<String, String> {
     let normalized = rel_path.replace('\\', "/").trim().to_string();
@@ -983,15 +969,9 @@ fn git_blame_line_inner(
     }
 
     let range = format!("{},{}", line, line);
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::proc_util::hidden("git");
     cmd.args(["blame", "-L", &range, "--porcelain", "--", &clean_rel])
         .current_dir(&root_canon);
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
 
     let Ok(output) = cmd.output() else {
         return Ok(None);
@@ -1051,21 +1031,7 @@ pub async fn read_project_media_preview(
         .map_err(|_| "Media preview task failed.".to_string())?
 }
 
-pub(crate) fn strip_windows_extended_prefix(path: &Path) -> String {
-    let s = path.to_string_lossy().into_owned();
-    #[cfg(windows)]
-    {
-        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-            format!(r"\\{rest}")
-        } else {
-            s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        s
-    }
-}
+pub(crate) use crate::fs_util::strip_windows_extended_prefix;
 
 #[cfg(windows)]
 fn move_to_trash_win(target: &str) -> Result<(), String> {
@@ -1128,8 +1094,8 @@ fn validate_deletable_target(root: &str, rel_path: &str) -> Result<(PathBuf, Str
         }
         return Ok((candidate, clean_rel));
     }
-    let target = fs::canonicalize(&candidate)
-        .map_err(|_| format!("Item does not exist: {clean_rel}"))?;
+    let target =
+        fs::canonicalize(&candidate).map_err(|_| format!("Item does not exist: {clean_rel}"))?;
     if target == root_canon {
         return Err("Cannot delete the project root folder.".to_string());
     }
@@ -1251,7 +1217,12 @@ impl Searches {
         ticket
     }
     pub fn cancel(&self, window: &str) {
-        if let Some(old) = self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(window) {
+        if let Some(old) = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(window)
+        {
             old.store(true, Ordering::Relaxed);
         }
     }
@@ -1548,7 +1519,9 @@ author Not Committed Yet
         }
         let (resolved, clean) = validate_deletable_target(&root, "link.txt").unwrap();
         assert_eq!(clean, "link.txt");
-        assert!(is_reparse_or_symlink(&fs::symlink_metadata(&resolved).unwrap()));
+        assert!(is_reparse_or_symlink(
+            &fs::symlink_metadata(&resolved).unwrap()
+        ));
         trash_or_remove_path(&resolved).unwrap();
         assert!(!link_path.exists());
         assert!(target_file.exists());

@@ -6,20 +6,7 @@ const KEYRING_SERVICE: &str = "luremo";
 const KEYRING_USER: &str = "github_access_token";
 pub const APP_USER_AGENT: &str = concat!("Luremo/", env!("CARGO_PKG_VERSION"));
 
-pub fn http_client() -> Result<&'static reqwest::Client, String> {
-    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
-        std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(60))
-                .user_agent(APP_USER_AGENT)
-                .build()
-                .map_err(|e| format!("Failed to initialize HTTP client: {}", e))
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
+pub(crate) use crate::http::http_client;
 
 pub fn save_token(token: &str) -> Result<(), String> {
     let trimmed = token.trim();

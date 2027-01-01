@@ -295,7 +295,9 @@ fn ensure_safe_extract_dir(
         match fs::symlink_metadata(&cur) {
             Ok(meta) => {
                 if is_symlink_or_reparse(&meta) {
-                    return Err("Blocked extraction through a symlink or junction directory.".to_string());
+                    return Err(
+                        "Blocked extraction through a symlink or junction directory.".to_string(),
+                    );
                 }
                 if !meta.is_dir() {
                     return Err("Extraction target collides with an existing file.".to_string());
@@ -480,8 +482,8 @@ fn extract_archive_inner(
     if !out_dir.exists() {
         fs::create_dir_all(&out_dir).map_err(|e| format!("Could not create output folder: {e}"))?;
     }
-    let out_root_canon = fs::canonicalize(&out_dir)
-        .map_err(|e| format!("Could not resolve output folder: {e}"))?;
+    let out_root_canon =
+        fs::canonicalize(&out_dir).map_err(|e| format!("Could not resolve output folder: {e}"))?;
     let fmt = detect_archive_format(&src)?;
     let selected: Option<HashSet<String>> = req
         .selected_entries
@@ -1608,7 +1610,9 @@ mod tests {
             root_hdr.set_size(0);
             root_hdr.set_mode(0o755);
             root_hdr.set_cksum();
-            builder.append_data(&mut root_hdr, "./", std::io::empty()).unwrap();
+            builder
+                .append_data(&mut root_hdr, "./", std::io::empty())
+                .unwrap();
 
             let payload = b"hello tar";
             let mut file_hdr = tar::Header::new_gnu();
@@ -1663,8 +1667,8 @@ mod tests {
         let enc = dir.path().join("nested.lenc");
         let salt = [1u8; 16];
         let base_nonce = [2u8; 12];
-        let key = derive_lenc_key("pw", &salt, LENC_KDF_MEM_KIB, LENC_KDF_TIME, LENC_KDF_PAR)
-            .unwrap();
+        let key =
+            derive_lenc_key("pw", &salt, LENC_KDF_MEM_KIB, LENC_KDF_TIME, LENC_KDF_PAR).unwrap();
         let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
         let mut header_prefix = Vec::with_capacity(LENC_HEADER_PREFIX_LEN);
         header_prefix.extend_from_slice(LENC_MAGIC);

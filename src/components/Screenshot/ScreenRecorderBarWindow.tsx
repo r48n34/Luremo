@@ -23,6 +23,7 @@ export function ScreenRecorderBarWindow() {
   const sessionRef = useRef<ActiveRecorderSessionInfo | null>(null);
   const pausedRef = useRef(false);
   const stoppingRef = useRef(false);
+  const cancellingRef = useRef(false);
   const elapsedRef = useRef(0);
   const framesRef = useRef(0);
   const lastSeqRef = useRef(0);
@@ -69,14 +70,17 @@ export function ScreenRecorderBarWindow() {
     };
   }, []);
 
-  const failRecording = useCallback(async (error: unknown) => {
-    stoppingRef.current = true;
-    setStopping(true);
-    stopStreamTracks();
-    setStatus(String(error));
-    await emit("screen-recorder-error", String(error)).catch(() => undefined);
-    await api.cancelScreenRecording().catch(() => getCurrentWindow().close());
-  }, [stopStreamTracks]);
+  const failRecording = useCallback(
+    async (error: unknown) => {
+      stoppingRef.current = true;
+      setStopping(true);
+      stopStreamTracks();
+      setStatus(String(error));
+      await emit("screen-recorder-error", String(error)).catch(() => undefined);
+      await api.cancelScreenRecording().catch(() => getCurrentWindow().close());
+    },
+    [stopStreamTracks],
+  );
 
   const handleStop = useCallback(async () => {
     const s = sessionRef.current;
@@ -94,6 +98,7 @@ export function ScreenRecorderBarWindow() {
         }
       }
       await chunkChainRef.current;
+      if (cancellingRef.current) return;
       stopStreamTracks();
       if (chunkErrorRef.current) {
         await failRecording(chunkErrorRef.current);
@@ -101,6 +106,7 @@ export function ScreenRecorderBarWindow() {
       }
       await api.finishScreenRecording(s.sessionId, elapsedRef.current, framesRef.current);
     } catch (err) {
+      if (cancellingRef.current) return;
       stopStreamTracks();
       setStatus(String(err));
       window.setTimeout(() => {
@@ -110,7 +116,8 @@ export function ScreenRecorderBarWindow() {
   }, [failRecording, stopStreamTracks]);
 
   const handleCancel = useCallback(async () => {
-    if (stoppingRef.current) return;
+    if (cancellingRef.current) return;
+    cancellingRef.current = true;
     stoppingRef.current = true;
     setStopping(true);
     setStatus("Cancelling…");
@@ -322,7 +329,11 @@ export function ScreenRecorderBarWindow() {
 
   return (
     <div className="rec-bar-shell" onMouseDown={handleDrag}>
-      <div className={`rec-bar-card ${paused ? "is-paused" : ""}`} role="toolbar" aria-label="Screen recorder controls">
+      <div
+        className={`rec-bar-card ${paused ? "is-paused" : ""}`}
+        role="toolbar"
+        aria-label="Screen recorder controls"
+      >
         {stopping ? (
           <Loader2 size={13} className="spin" aria-hidden="true" />
         ) : (
@@ -362,7 +373,7 @@ export function ScreenRecorderBarWindow() {
           <button
             type="button"
             className="rec-btn is-danger"
-            disabled={stopping}
+            disabled={cancellingRef.current}
             title="Cancel and discard"
             aria-label="Cancel and discard"
             onClick={() => void handleCancel()}

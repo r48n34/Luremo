@@ -219,7 +219,13 @@ export function ScreenshotPage({
   const [recSettings, setRecSettings] = useState<ScreenRecorderSettings>(
     DEFAULT_SCREEN_RECORDER_SETTINGS,
   );
-  const [recordings, setRecordings] = useState<ScreenRecordingItem[]>([]);
+  const [recordingHistory, setRecordings] = useState<ScreenRecordingItem[]>([]);
+  const [deleting, setDeleting] = useState(new Set<string>());
+  const recordings = useMemo(
+    () => recordingHistory.filter((r) => !deleting.has(r.id)),
+    [recordingHistory, deleting],
+  );
+  const recRead = useRef(0);
   const [recBusy, setRecBusy] = useState(false);
   const [recPreview, setRecPreview] = useState<{ item: ScreenRecordingItem; url: string } | null>(
     null,
@@ -282,8 +288,9 @@ export function ScreenshotPage({
 
   const refreshRecordings = useCallback(async () => {
     try {
+      const seq = ++recRead.current;
       const items = await api.getScreenRecordingsHistory();
-      setRecordings(items);
+      if (seq === recRead.current) setRecordings(items);
     } catch {
       // Ignore if unavailable during initial mount.
     }
@@ -291,10 +298,11 @@ export function ScreenshotPage({
 
   useEffect(() => {
     let active = true;
+    const seq = recSettingsSeqRef.current;
     void api
       .getScreenRecorderSettings()
       .then((s) => {
-        if (!active) return;
+        if (!active || seq !== recSettingsSeqRef.current) return;
         const safeFmt = pickFallbackScreenRecordFormat(s.format, supportedRecFormats);
         setRecSettings({ ...s, format: safeFmt });
       })
@@ -343,19 +351,21 @@ export function ScreenshotPage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [recPreview]);
 
+  const recWrites = useRef(Promise.resolve());
+  const recSettingsRef = useRef(recSettings);
+  recSettingsRef.current = recSettings;
   const updateRecSettings = useCallback(
     (patch: Partial<ScreenRecorderSettings>) => {
       const seq = ++recSettingsSeqRef.current;
-      setRecSettings((prev) => {
-        const next = normalizeScreenRecorderPatch(prev, patch);
-        void api
-          .saveScreenRecorderSettings(next)
-          .then((saved) => {
-            if (seq === recSettingsSeqRef.current) setRecSettings(saved);
-          })
-          .catch((err) => onNotify("error", String(err)));
-        return next;
-      });
+      const next = normalizeScreenRecorderPatch(recSettingsRef.current, patch);
+      recSettingsRef.current = next;
+      setRecSettings(next);
+      recWrites.current = recWrites.current
+        .then(() => api.saveScreenRecorderSettings(next))
+        .then((saved) => {
+          if (seq === recSettingsSeqRef.current) setRecSettings(saved);
+        })
+        .catch((err) => onNotify("error", String(err)));
     },
     [onNotify],
   );
@@ -364,6 +374,7 @@ export function ScreenshotPage({
     if (recBusy) return;
     setRecBusy(true);
     try {
+      await recWrites.current;
       const fmt = pickFallbackScreenRecordFormat(recSettings.format, supportedRecFormats);
       await api.startScreenRecording(fmt, recSettings.fps, false);
     } catch (err) {
@@ -385,11 +396,7 @@ export function ScreenshotPage({
       try {
         const bytes = await api.readScreenRecordingBytes(item.id);
         const mime =
-          item.format === "mp4"
-            ? "video/mp4"
-            : item.format === "webm"
-              ? "video/webm"
-              : "image/gif";
+          item.format === "mp4" ? "video/mp4" : item.format === "webm" ? "video/webm" : "image/gif";
         const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
         if (seq !== recPreviewSeqRef.current) {
           URL.revokeObjectURL(url);
@@ -420,14 +427,23 @@ export function ScreenshotPage({
         setRecPreviewLoadingId(null);
       }
       try {
+        setDeleting((prev) => new Set(prev).add(item.id));
         await api.deleteScreenRecording(item.id, deleteFile);
         setRecordings((prev) => prev.filter((r) => r.id !== item.id));
+        // A save event may have started a read before this deletion was committed.
+        void refreshRecordings();
         onNotify("info", deleteFile ? "Recording deleted." : "Removed from history.");
       } catch (err) {
         onNotify("error", String(err));
+      } finally {
+        setDeleting((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
       }
     },
-    [onNotify, recPreview, recPreviewLoadingId],
+    [onNotify, recPreview, recPreviewLoadingId, refreshRecordings],
   );
 
   const refreshHistory = useCallback(async () => {
@@ -599,7 +615,8 @@ export function ScreenshotPage({
     [history, query, filter],
   );
   const contextMenuItem = useMemo(
-    () => (contextMenu ? filteredHistory.find((item) => item.id === contextMenu.itemId) ?? null : null),
+    () =>
+      contextMenu ? (filteredHistory.find((item) => item.id === contextMenu.itemId) ?? null) : null,
     [contextMenu, filteredHistory],
   );
   useEffect(() => {
@@ -775,9 +792,7 @@ export function ScreenshotPage({
 
   const handleReveal = useCallback(
     (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => {
-      void api
-        .revealScreenshotInOs(item.id, format)
-        .catch((err) => onNotify("error", String(err)));
+      void api.revealScreenshotInOs(item.id, format).catch((err) => onNotify("error", String(err)));
     },
     [onNotify],
   );
@@ -894,7 +909,9 @@ export function ScreenshotPage({
       const ids = [...selectedIds];
       if (ids.length === 0) return;
       const idSet = new Set(ids);
-      const prevPinned = new Map(history.filter((x) => idSet.has(x.id)).map((x) => [x.id, x.pinned]));
+      const prevPinned = new Map(
+        history.filter((x) => idSet.has(x.id)).map((x) => [x.id, x.pinned]),
+      );
       setBatchBusy(true);
       setHistory((prev) => prev.map((x) => (idSet.has(x.id) ? { ...x, pinned } : x)));
       try {
@@ -926,10 +943,7 @@ export function ScreenshotPage({
     void api
       .copyScreenshotText(paths.join("\n"))
       .then(() =>
-        onNotify(
-          "success",
-          `Copied ${paths.length} file path${paths.length === 1 ? "" : "s"}`,
-        ),
+        onNotify("success", `Copied ${paths.length} file path${paths.length === 1 ? "" : "s"}`),
       )
       .catch(() => onNotify("error", "Could not copy paths to clipboard."));
   }, [history, onNotify, selectedIds]);
@@ -1128,11 +1142,7 @@ export function ScreenshotPage({
                 }
               >
                 {SCREEN_RECORD_FORMAT_OPTIONS.map((opt) => (
-                  <option
-                    key={opt.id}
-                    value={opt.id}
-                    disabled={!supportedRecFormats[opt.id]}
-                  >
+                  <option key={opt.id} value={opt.id} disabled={!supportedRecFormats[opt.id]}>
                     {opt.label}
                     {!supportedRecFormats[opt.id] ? " (N/A)" : ""}
                   </option>
@@ -1229,9 +1239,7 @@ export function ScreenshotPage({
             }}
           >
             <Video size={14} /> Recordings
-            {recordings.length > 0 && (
-              <span className="ss-tab-count">{recordings.length}</span>
-            )}
+            {recordings.length > 0 && <span className="ss-tab-count">{recordings.length}</span>}
           </button>
           <button
             type="button"
@@ -1375,10 +1383,12 @@ export function ScreenshotPage({
             </div>
 
             {selectMode && (
-              <div className="aui-card ss-batch-bar" role="region" aria-label="Batch selection actions">
-                <span className="ss-batch-count">
-                  {selectedIds.size} selected
-                </span>
+              <div
+                className="aui-card ss-batch-bar"
+                role="region"
+                aria-label="Batch selection actions"
+              >
+                <span className="ss-batch-count">{selectedIds.size} selected</span>
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
@@ -1442,7 +1452,10 @@ export function ScreenshotPage({
             {clearConfirmOpen && (
               <div className="aui-card ss-clear-banner">
                 <span>
-                  Clear {clearKeepPinned && pinnedCount > 0 ? history.length - pinnedCount : history.length}{" "}
+                  Clear{" "}
+                  {clearKeepPinned && pinnedCount > 0
+                    ? history.length - pinnedCount
+                    : history.length}{" "}
                   screenshot history entries?
                 </span>
                 {pinnedCount > 0 && (
@@ -1453,7 +1466,9 @@ export function ScreenshotPage({
                       checked={clearKeepPinned}
                       onChange={(e) => setClearKeepPinned(e.target.checked)}
                     />
-                    <span>Keep {pinnedCount} pinned favorite{pinnedCount === 1 ? "" : "s"}</span>
+                    <span>
+                      Keep {pinnedCount} pinned favorite{pinnedCount === 1 ? "" : "s"}
+                    </span>
                   </label>
                 )}
                 <label className="ss-check-inline">
@@ -1547,7 +1562,9 @@ export function ScreenshotPage({
                             setPreviewId(item.id);
                           }
                         }}
-                        aria-label={selectMode ? `Select ${item.fileName}` : `Preview ${item.fileName}`}
+                        aria-label={
+                          selectMode ? `Select ${item.fileName}` : `Preview ${item.fileName}`
+                        }
                       >
                         <ScreenshotThumbnail item={item} size={24} />
                         {selectMode ? (
@@ -1762,13 +1779,15 @@ export function ScreenshotPage({
                       return (
                         <tr
                           key={item.id}
-                          className={[
-                            isMissing ? "is-missing" : "",
-                            isSelected ? "is-selected" : "",
-                            isContextTarget ? "is-context-target" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ") || undefined}
+                          className={
+                            [
+                              isMissing ? "is-missing" : "",
+                              isSelected ? "is-selected" : "",
+                              isContextTarget ? "is-context-target" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ") || undefined
+                          }
                           onContextMenu={(e) => openCardContextMenu(e, item)}
                         >
                           {selectMode && (
@@ -1847,11 +1866,7 @@ export function ScreenshotPage({
                                 }}
                               >
                                 {item.pinned && (
-                                  <Star
-                                    size={11}
-                                    fill="currentColor"
-                                    className="ss-inline-star"
-                                  />
+                                  <Star size={11} fill="currentColor" className="ss-inline-star" />
                                 )}
                                 {item.fileName}
                               </button>
@@ -2284,7 +2299,9 @@ export function ScreenshotPage({
                   type="button"
                   className="aui-btn aui-btn-sm"
                   title="Reset beautify preset to defaults"
-                  onClick={() => void updateConfig({ beautify: { ...DEFAULT_SCREENSHOT_BEAUTIFY } })}
+                  onClick={() =>
+                    void updateConfig({ beautify: { ...DEFAULT_SCREENSHOT_BEAUTIFY } })
+                  }
                 >
                   <RotateCcw size={12} aria-hidden="true" /> Reset
                 </button>
@@ -2473,8 +2490,7 @@ export function ScreenshotPage({
                     <Video size={15} aria-hidden="true" /> Screen recorder (No audio v1)
                   </h2>
                   <p>
-                    Record any screen region locally as MP4, WebM, or GIF with zero FFmpeg
-                    required.
+                    Record any screen region locally as MP4, WebM, or GIF with zero FFmpeg required.
                   </p>
                 </div>
               </div>
@@ -2495,11 +2511,7 @@ export function ScreenshotPage({
                     }
                   >
                     {SCREEN_RECORD_FORMAT_OPTIONS.map((opt) => (
-                      <option
-                        key={opt.id}
-                        value={opt.id}
-                        disabled={!supportedRecFormats[opt.id]}
-                      >
+                      <option key={opt.id} value={opt.id} disabled={!supportedRecFormats[opt.id]}>
                         {opt.label}
                         {!supportedRecFormats[opt.id] ? " (Unavailable)" : ""}
                       </option>
@@ -2517,9 +2529,7 @@ export function ScreenshotPage({
                   <select
                     className="aui-select"
                     value={recSettings.maxDurationSecs}
-                    onChange={(e) =>
-                      updateRecSettings({ maxDurationSecs: Number(e.target.value) })
-                    }
+                    onChange={(e) => updateRecSettings({ maxDurationSecs: Number(e.target.value) })}
                   >
                     {SCREEN_RECORD_DURATION_OPTIONS.map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -2576,9 +2586,7 @@ export function ScreenshotPage({
                     </div>
                     <div className="ss-rec-meta">
                       <span>{formatScreenshotTimestamp(rec.createdAt)}</span>
-                      {!rec.fileExists && (
-                        <span className="ss-missing-badge">File missing</span>
-                      )}
+                      {!rec.fileExists && <span className="ss-missing-badge">File missing</span>}
                     </div>
                     <div className="ss-rec-actions">
                       <button
@@ -2795,7 +2803,11 @@ export function ScreenshotPage({
                   </span>
                   <div className="ss-preview-list">
                     {filenamePreviews.map((p) => (
-                      <code key={p} className="ss-preview-line" title={`${folderTail(effectiveSaveDir)}/${p}`}>
+                      <code
+                        key={p}
+                        className="ss-preview-line"
+                        title={`${folderTail(effectiveSaveDir)}/${p}`}
+                      >
                         <span className="ss-preview-dir">{folderTail(effectiveSaveDir)}/</span>
                         {p}
                       </code>

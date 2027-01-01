@@ -818,7 +818,9 @@ pub async fn sync_with_updates(
                     .map_err(|e| format!("Failed writing pulled file {}: {}", path, e))?;
                 if let Some(note_rel) = path.strip_prefix("notes/") {
                     if let Ok(file) = storage.resolve_vault_path(note_rel) {
-                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(&file));
+                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(
+                            &file,
+                        ));
                     }
                 }
                 // Recompute stored local hash (important for settings.json which preserves local vault_path stripped during collect)
@@ -1168,7 +1170,9 @@ pub async fn resolve_conflict(
                     .map_err(|e| e.to_string())?;
                 if let Some(note_rel) = repo_path.strip_prefix("notes/") {
                     if let Ok(file) = storage.resolve_vault_path(note_rel) {
-                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(&file));
+                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(
+                            &file,
+                        ));
                     }
                 }
             }
@@ -2210,8 +2214,12 @@ mod tests {
             (mac_path, "m_remote"),
             (linux_path, "l_remote"),
         ]);
-        let plan_win = compute_sync_plan_for_os(&local, &remote, &map(&[]), &map(&[]), OsKind::Windows);
-        assert_eq!(plan_win.actions.get(win_path), Some(&SyncAction::CheckContentConflict));
+        let plan_win =
+            compute_sync_plan_for_os(&local, &remote, &map(&[]), &map(&[]), OsKind::Windows);
+        assert_eq!(
+            plan_win.actions.get(win_path),
+            Some(&SyncAction::CheckContentConflict)
+        );
         assert!(!plan_win.actions.contains_key(mac_path));
         assert!(!plan_win.actions.contains_key(linux_path));
 

@@ -2301,54 +2301,54 @@ fn compress_pdf_document(
 
             let filter = stream.dict.get(b"Filter").ok();
             let orig_len = stream.content.len();
-            let decoded_rgb: Option<(Vec<u8>, u32, u32)> =
-                if filter.is_some_and(|o| filter_matches(o, b"DCTDecode")) {
-                    image::load_from_memory_with_format(&stream.content, ImageFormat::Jpeg)
-                        .ok()
-                        .map(|img| {
-                            let (iw, ih) = img.dimensions();
-                            (img.to_rgb8().into_raw(), iw, ih)
-                        })
-                } else {
-                    let raw_res = if filter.is_none() {
-                        (stream.content.len() <= 64 * 1024 * 1024).then(|| stream.content.clone())
-                    } else if filter.is_some_and(|o| filter_matches(o, b"FlateDecode")) {
-                        let expected_bytes = (w as u64)
-                            .saturating_mul(h as u64)
-                            .saturating_mul(if is_rgb { 3 } else { 1 });
-                        if expected_bytes > 64 * 1024 * 1024 {
-                            None
-                        } else {
-                            use std::io::Read;
-                            let mut decoder =
-                                flate2::read::ZlibDecoder::new(stream.content.as_slice());
-                            let mut buf = Vec::new();
-                            let cap = expected_bytes.saturating_add(1);
-                            match decoder.by_ref().take(cap).read_to_end(&mut buf) {
-                                Ok(_) if (buf.len() as u64) <= expected_bytes => Some(buf),
-                                _ => None,
-                            }
+            let decoded_rgb: Option<(Vec<u8>, u32, u32)> = if filter
+                .is_some_and(|o| filter_matches(o, b"DCTDecode"))
+            {
+                image::load_from_memory_with_format(&stream.content, ImageFormat::Jpeg)
+                    .ok()
+                    .map(|img| {
+                        let (iw, ih) = img.dimensions();
+                        (img.to_rgb8().into_raw(), iw, ih)
+                    })
+            } else {
+                let raw_res = if filter.is_none() {
+                    (stream.content.len() <= 64 * 1024 * 1024).then(|| stream.content.clone())
+                } else if filter.is_some_and(|o| filter_matches(o, b"FlateDecode")) {
+                    let expected_bytes = (w as u64)
+                        .saturating_mul(h as u64)
+                        .saturating_mul(if is_rgb { 3 } else { 1 });
+                    if expected_bytes > 64 * 1024 * 1024 {
+                        None
+                    } else {
+                        use std::io::Read;
+                        let mut decoder = flate2::read::ZlibDecoder::new(stream.content.as_slice());
+                        let mut buf = Vec::new();
+                        let cap = expected_bytes.saturating_add(1);
+                        match decoder.by_ref().take(cap).read_to_end(&mut buf) {
+                            Ok(_) if (buf.len() as u64) <= expected_bytes => Some(buf),
+                            _ => None,
                         }
+                    }
+                } else {
+                    None
+                };
+                raw_res.and_then(|raw| {
+                    let pixels = (w as usize).saturating_mul(h as usize);
+                    if is_rgb && raw.len() == pixels * 3 {
+                        Some((raw, w, h))
+                    } else if is_gray && raw.len() == pixels {
+                        let mut rgb = Vec::with_capacity(pixels * 3);
+                        for v in raw {
+                            rgb.push(v);
+                            rgb.push(v);
+                            rgb.push(v);
+                        }
+                        Some((rgb, w, h))
                     } else {
                         None
-                    };
-                    raw_res.and_then(|raw| {
-                        let pixels = (w as usize).saturating_mul(h as usize);
-                        if is_rgb && raw.len() == pixels * 3 {
-                            Some((raw, w, h))
-                        } else if is_gray && raw.len() == pixels {
-                            let mut rgb = Vec::with_capacity(pixels * 3);
-                            for v in raw {
-                                rgb.push(v);
-                                rgb.push(v);
-                                rgb.push(v);
-                            }
-                            Some((rgb, w, h))
-                        } else {
-                            None
-                        }
-                    })
-                };
+                    }
+                })
+            };
 
             let Some((rgb, iw, ih)) = decoded_rgb else {
                 continue;
@@ -2968,6 +2968,9 @@ mod tests {
             b,
             Object::Dictionary(dictionary! { "Parent" => Object::Reference(a) }),
         );
-        assert_eq!(get_page_mediabox(&doc, a), (0.0, 0.0, A4_WIDTH_PT, A4_HEIGHT_PT));
+        assert_eq!(
+            get_page_mediabox(&doc, a),
+            (0.0, 0.0, A4_WIDTH_PT, A4_HEIGHT_PT)
+        );
     }
 }

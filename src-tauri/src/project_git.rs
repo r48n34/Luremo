@@ -212,7 +212,7 @@ struct GitOutput {
 }
 
 fn configure_git_cmd(cwd: &Path, args: &[&str]) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::proc_util::hidden("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_LITERAL_PATHSPECS", "1")
         .env("LC_ALL", "C")
@@ -221,12 +221,7 @@ fn configure_git_cmd(cwd: &Path, args: &[&str]) -> Command {
         .current_dir(cwd)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+
     cmd
 }
 
@@ -248,9 +243,7 @@ fn run_git(cwd: &Path, args: &[&str], stdin_data: Option<&[u8]>) -> Result<GitOu
     let output = if let Some(bytes) = stdin_data {
         let pipe = child.stdin.take();
         std::thread::scope(|scope| {
-            let writer = pipe.map(|mut stdin| {
-                scope.spawn(move || stdin.write_all(bytes))
-            });
+            let writer = pipe.map(|mut stdin| scope.spawn(move || stdin.write_all(bytes)));
             let out = child
                 .wait_with_output()
                 .map_err(|e| format!("Failed waiting for git: {e}"));
@@ -285,19 +278,14 @@ fn run_git_with_timeout(
     timeout: std::time::Duration,
 ) -> Result<String, String> {
     use std::io::Read;
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::proc_util::hidden("git");
     cmd.current_dir(cwd)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .env("GIT_TERMINAL_PROMPT", "0");
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             "Git executable was not found on PATH.".to_string()
@@ -372,17 +360,12 @@ fn git_ok(cwd: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn is_git_available() -> bool {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::proc_util::hidden("git");
     cmd.arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
+
     cmd.status().map(|s| s.success()).unwrap_or(false)
 }
 
@@ -436,13 +419,13 @@ fn resolve_repo_file_no_escape(
     let parent = candidate
         .parent()
         .ok_or_else(|| "Invalid repository file path.".to_string())?;
-    let parent_canon = fs::canonicalize(parent)
-        .map_err(|_| "Could not resolve parent directory.".to_string())?;
+    let parent_canon =
+        fs::canonicalize(parent).map_err(|_| "Could not resolve parent directory.".to_string())?;
     if !parent_canon.starts_with(repo_root) {
         return Err("Target path escapes the Git repository.".to_string());
     }
-    let meta = fs::symlink_metadata(&candidate)
-        .map_err(|e| format!("Could not inspect file: {e}"))?;
+    let meta =
+        fs::symlink_metadata(&candidate).map_err(|e| format!("Could not inspect file: {e}"))?;
     if crate::project_fs::is_reparse_or_symlink(&meta) {
         if allow_symlink {
             return Ok(candidate);
@@ -454,8 +437,8 @@ fn resolve_repo_file_no_escape(
         }
         return Ok(resolved);
     }
-    let resolved = fs::canonicalize(&candidate)
-        .map_err(|_| "File could not be resolved.".to_string())?;
+    let resolved =
+        fs::canonicalize(&candidate).map_err(|_| "File could not be resolved.".to_string())?;
     if !resolved.starts_with(repo_root) {
         return Err("Target path escapes the Git repository.".to_string());
     }
@@ -864,13 +847,26 @@ fn unpushed_shas(repo_root: &Path, has_upstream: bool) -> std::collections::Hash
     set
 }
 
+// Avoid a separate git --version on the normal path. A .git directory alone
+// does not mean Git is installed, so preserve the installation prompt on failure.
+fn probe_repo(root: &str, canonical: &Path) -> Result<Option<PathBuf>, String> {
+    if !has_git_repo(canonical) {
+        return Ok(None);
+    }
+    match validate_repo_root(root) {
+        Ok(repo) => Ok(Some(repo)),
+        Err(_) if !is_git_available() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn overview_inner(root: &str) -> Result<GitRepoOverview, String> {
     let (root_canon, _, _) = resolve_contained_path(root, "")?;
     let display_root = strip_windows_extended_prefix(&root_canon);
-    if !is_git_available() {
+    let Some(repo_root) = probe_repo(root, &root_canon)? else {
         return Ok(GitRepoOverview {
             is_git_repo: false,
-            git_available: false,
+            git_available: is_git_available(),
             repo_root: display_root,
             branch: String::new(),
             detached_head: false,
@@ -883,25 +879,7 @@ fn overview_inner(root: &str) -> Result<GitRepoOverview, String> {
             stash_count: 0,
             last_commit: None,
         });
-    }
-    if !has_git_repo(&root_canon) {
-        return Ok(GitRepoOverview {
-            is_git_repo: false,
-            git_available: true,
-            repo_root: display_root,
-            branch: String::new(),
-            detached_head: false,
-            unborn_head: false,
-            upstream: None,
-            ahead: 0,
-            behind: 0,
-            has_origin: false,
-            merge_state: GitMergeState::None,
-            stash_count: 0,
-            last_commit: None,
-        });
-    }
-    let repo_root = validate_repo_root(root)?;
+    };
     let repo_display = strip_windows_extended_prefix(&repo_root);
     let merge_state = detect_merge_state(&repo_root);
 
@@ -1043,7 +1021,8 @@ fn working_diff_inner(root: &str, rel_path: &str, ignore_ws: bool) -> Result<Git
 
     if status == GitFileStatus::Untracked {
         let full = resolve_repo_file_no_escape(&repo_root, &clean_rel, false)?;
-        let meta = fs::symlink_metadata(&full).map_err(|e| format!("Could not inspect file: {e}"))?;
+        let meta =
+            fs::symlink_metadata(&full).map_err(|e| format!("Could not inspect file: {e}"))?;
         if is_image {
             return Ok(GitFileDiff {
                 path: clean_rel,
@@ -1352,8 +1331,8 @@ fn workspace_snapshot_inner(
 ) -> Result<GitWorkspaceSnapshot, String> {
     let (root_canon, _, _) = resolve_contained_path(root, "")?;
     let display_root = strip_windows_extended_prefix(&root_canon);
-    let git_available = is_git_available();
-    if !git_available || !has_git_repo(&root_canon) {
+    let Some(repo_root) = probe_repo(root, &root_canon)? else {
+        let git_available = is_git_available();
         return Ok(GitWorkspaceSnapshot {
             overview: GitRepoOverview {
                 is_git_repo: false,
@@ -1375,9 +1354,7 @@ fn workspace_snapshot_inner(
             stashes: Vec::new(),
             commits: Vec::new(),
         });
-    }
-
-    let repo_root = validate_repo_root(root)?;
+    };
     let repo_display = strip_windows_extended_prefix(&repo_root);
     let merge_state = detect_merge_state(&repo_root);
 
@@ -1429,7 +1406,7 @@ fn workspace_snapshot_inner(
     let stashes = list_stashes_inner(&repo_root);
     let stash_count = stashes.len();
     let branches = list_branches_inner(&repo_root)?;
-    let unpushed = if unborn_head {
+    let unpushed = if unborn_head || (upstream.is_some() && ahead == 0) {
         std::collections::HashSet::new()
     } else {
         unpushed_shas(&repo_root, upstream.is_some())
@@ -1745,25 +1722,18 @@ pub async fn git_set_files_staged(
             .iter()
             .map(|p| validate_rel_git_path(p))
             .collect::<Result<Vec<_>, _>>()?;
-        let path_refs: Vec<&str> = clean.iter().map(String::as_str).collect();
         if staged {
-            let mut args = vec!["add", "--"];
-            args.extend(path_refs);
-            git_ok(&repo_root, &args)?;
+            git_path_batch(&repo_root, &["add"], &clean)?;
         } else {
             let has_head = run_git(&repo_root, &["rev-parse", "--verify", "HEAD"], None)
                 .map(|o| o.ok)
                 .unwrap_or(false);
-            let mut args = if has_head {
-                vec!["reset", "-q", "HEAD", "--"]
+            let args = if has_head {
+                &["reset", "-q", "HEAD"][..]
             } else {
-                vec!["rm", "--cached", "-q", "-f", "--"]
+                &["rm", "--cached", "-q", "-f"][..]
             };
-            args.extend(path_refs);
-            let out = run_git(&repo_root, &args, None)?;
-            if !out.ok {
-                return Err(out.stderr);
-            }
+            git_path_batch(&repo_root, args, &clean)?;
         }
         Ok(())
     })
@@ -1804,6 +1774,18 @@ pub async fn git_apply_patch(
     .map_err(|_| "Git apply patch task failed.".to_string())?
 }
 
+fn git_path_batch(repo: &Path, command: &[&str], paths: &[String]) -> Result<(), String> {
+    let mut args = command.to_vec();
+    args.extend(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+    let input = paths.join("\0");
+    let out = run_git(repo, &args, Some(input.as_bytes()))?;
+    if out.ok {
+        Ok(())
+    } else {
+        Err(out.stderr)
+    }
+}
+
 #[tauri::command]
 pub async fn git_discard_files(
     window: tauri::WebviewWindow,
@@ -1816,74 +1798,79 @@ pub async fn git_discard_files(
             return Ok(());
         }
         let repo_root = validate_repo_root(&root)?;
-        let status_out = run_git(
-            &repo_root,
-            &["status", "--porcelain=v2", "-z", "-uall"],
-            None,
-        )?;
-        let status_map: HashMap<String, GitChangedFile> = parse_porcelain_v2_z(&status_out.stdout)
-            .into_iter()
-            .map(|f| (f.path.clone(), f))
-            .collect();
-        let has_head = run_git(&repo_root, &["rev-parse", "--verify", "HEAD"], None)
-            .map(|o| o.ok)
-            .unwrap_or(false);
-
-        for raw in paths {
-            let clean = validate_rel_git_path(&raw)?;
-            let entry = status_map.get(&clean);
-            if matches!(entry.map(|e| e.status), Some(GitFileStatus::Untracked)) {
-                remove_untracked_or_symlink(&repo_root, &clean)?;
-                continue;
-            }
-            if !has_head && matches!(entry.map(|e| e.status), Some(GitFileStatus::Added)) {
-                let _ = run_git(&repo_root, &["rm", "--cached", "-f", "--", &clean], None);
-                remove_untracked_or_symlink(&repo_root, &clean)?;
-                continue;
-            }
-            if has_head && matches!(entry.map(|e| e.status), Some(GitFileStatus::Added)) {
-                let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", &clean], None);
-                remove_untracked_or_symlink(&repo_root, &clean)?;
-                continue;
-            }
-            if matches!(entry.map(|e| e.status), Some(GitFileStatus::Renamed)) {
-                let old_path = entry.and_then(|e| e.old_path.clone());
-                if has_head {
-                    let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", &clean], None);
-                    if let Some(ref op) = old_path {
-                        let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", op], None);
-                    }
-                }
-                if let Some(ref op) = old_path {
-                    if op != &clean {
-                        remove_untracked_or_symlink(&repo_root, &clean)?;
-                    }
-                    if has_head {
-                        let out = run_git(&repo_root, &["checkout", "--", op], None)?;
-                        if !out.ok {
-                            return Err(out.stderr);
-                        }
-                        continue;
-                    }
-                }
-                let out = run_git(&repo_root, &["checkout", "--", &clean], None)?;
-                if !out.ok {
-                    return Err(out.stderr);
-                }
-                continue;
-            }
-            if has_head {
-                let _ = run_git(&repo_root, &["reset", "-q", "HEAD", "--", &clean], None);
-            }
-            let out = run_git(&repo_root, &["checkout", "--", &clean], None)?;
-            if !out.ok {
-                return Err(out.stderr);
-            }
-        }
-        Ok(())
+        discard_paths(&repo_root, paths)
     })
     .await
     .map_err(|_| "Git discard task failed.".to_string())?
+}
+
+fn discard_paths(repo_root: &Path, paths: Vec<String>) -> Result<(), String> {
+    let status_out = run_git(
+        repo_root,
+        &["status", "--porcelain=v2", "-z", "-uall"],
+        None,
+    )?;
+    if !status_out.ok {
+        return Err(status_out.stderr);
+    }
+    let status_map: HashMap<String, GitChangedFile> = parse_porcelain_v2_z(&status_out.stdout)
+        .into_iter()
+        .map(|f| (f.path.clone(), f))
+        .collect();
+    let has_head = run_git(repo_root, &["rev-parse", "--verify", "HEAD"], None)
+        .map(|o| o.ok)
+        .unwrap_or(false);
+
+    let mut reset = Vec::new();
+    let mut restore = Vec::new();
+    let mut remove = Vec::new();
+    for raw in paths {
+        let path = validate_rel_git_path(&raw)?;
+        let Some(entry) = status_map.get(&path) else {
+            continue;
+        };
+        if entry.status == GitFileStatus::Untracked {
+            remove.push(path);
+            continue;
+        }
+        reset.push(path.clone());
+        match entry.status {
+            GitFileStatus::Added => remove.push(path),
+            // A copy has a source path too, but discarding it must never reset the source.
+            GitFileStatus::Renamed if entry.index_code == "C" => remove.push(path),
+            GitFileStatus::Renamed if has_head && entry.old_path.is_some() => {
+                let old = validate_rel_git_path(entry.old_path.as_deref().unwrap_or_default())?;
+                let case_only =
+                    cfg!(any(windows, target_os = "macos")) && old.eq_ignore_ascii_case(&path);
+                if status_map.contains_key(&old)
+                    || (!case_only && repo_root.join(&old).symlink_metadata().is_ok())
+                {
+                    return Err(format!("Cannot discard rename: {old} has other changes."));
+                }
+                reset.push(old.clone());
+                if old != path {
+                    remove.push(path);
+                }
+                restore.push(old);
+            }
+            _ => restore.push(path),
+        }
+    }
+    if !reset.is_empty() {
+        let args = if has_head {
+            &["reset", "-q", "HEAD"][..]
+        } else {
+            &["rm", "--cached", "-f"][..]
+        };
+        git_path_batch(repo_root, args, &reset)?;
+    }
+    for path in remove {
+        remove_untracked_or_symlink(repo_root, &path)?;
+    }
+    if !restore.is_empty() {
+        git_path_batch(repo_root, &["checkout"], &restore)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2466,16 +2453,17 @@ pub async fn git_inspect_repos(
                 }
             }
         }
-        if unique.len() <= 4 {
-            return unique.iter().map(|r| inspect_single_repo(r)).collect();
+        let mut summaries = Vec::with_capacity(unique.len());
+        for batch in unique.chunks(4) {
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = batch
+                    .iter()
+                    .map(|root| scope.spawn(move || inspect_single_repo(root)))
+                    .collect();
+                summaries.extend(workers.into_iter().filter_map(|w| w.join().ok()));
+            });
         }
-        std::thread::scope(|s| {
-            let handles: Vec<_> = unique
-                .iter()
-                .map(|r| s.spawn(move || inspect_single_repo(r)))
-                .collect();
-            handles.into_iter().filter_map(|h| h.join().ok()).collect()
-        })
+        summaries
     })
     .await
     .map_err(|_| "Git inspect repos task failed.".to_string())
@@ -2624,6 +2612,66 @@ origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
     }
 
     #[test]
+    fn discard_rename_preserves_recreated_source_and_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_ok(root, &["init"]).unwrap();
+        fs::write(root.join("original"), "committed").unwrap();
+        git_path_batch(root, &["add"], &["original".into()]).unwrap();
+        git_ok(
+            root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "-m",
+                "base",
+            ],
+        )
+        .unwrap();
+        git_ok(root, &["config", "status.renames", "true"]).unwrap();
+        git_ok(root, &["mv", "original", "renamed"]).unwrap();
+        fs::write(root.join("original"), "new work").unwrap();
+        let before = git_ok(root, &["write-tree"]).unwrap();
+        assert!(discard_paths(root, vec!["renamed".into()]).is_err());
+        assert_eq!(git_ok(root, &["write-tree"]).unwrap(), before);
+        assert_eq!(fs::read(root.join("original")).unwrap(), b"new work");
+        assert_eq!(fs::read(root.join("renamed")).unwrap(), b"committed");
+
+        fs::write(root.join("renamed"), "edited").unwrap();
+        git_path_batch(
+            root,
+            &["reset", "-q", "HEAD"],
+            &["original".into(), "renamed".into()],
+        )
+        .unwrap();
+        git_path_batch(root, &["checkout"], &["original".into()]).unwrap();
+        assert_eq!(fs::read(root.join("original")).unwrap(), b"committed");
+        assert_eq!(fs::read(root.join("renamed")).unwrap(), b"edited");
+    }
+
+    #[test]
+    fn discard_path_batch_accepts_spaces_and_literal_brackets() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git_ok(root, &["init"]).unwrap();
+        let paths = vec![String::from("with spaces"), String::from("[ab]")];
+        for name in ["with spaces", "[ab]", "a"] {
+            std::fs::write(root.join(name), "content").unwrap();
+        }
+        git_ok(root, &["add", "--", "."]).unwrap();
+        git_path_batch(root, &["rm", "--cached", "-f"], &paths).unwrap();
+        assert_eq!(
+            run_git(root, &["ls-files", "-z"], None).unwrap().stdout,
+            b"a\0"
+        );
+    }
+
+    #[test]
     fn stages_only_the_selected_literal_path() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
@@ -2639,9 +2687,26 @@ origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
 
     #[test]
     fn lists_real_repo_branches_with_for_each_ref() {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("workspace root");
+        let dir = tempfile::tempdir().unwrap();
+        let repo_root = dir.path();
+        git_ok(repo_root, &["init", "-b", "main"]).unwrap();
+        git_ok(
+            repo_root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "-c",
+                "commit.gpgSign=false",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "fixture",
+            ],
+        )
+        .unwrap();
+        git_ok(repo_root, &["branch", "dev"]).unwrap();
         let branches = list_branches_inner(repo_root).expect("list branches");
         let local_names: Vec<&str> = branches
             .iter()

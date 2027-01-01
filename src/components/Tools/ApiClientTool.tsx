@@ -1,3 +1,4 @@
+import { useModalFocusTrap } from "../../lib/useModalFocusTrap";
 import {
   Braces,
   Clock3,
@@ -86,8 +87,10 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
 
   // Modals
   const [curlModalOpen, setCurlModalOpen] = useState(false);
+  const curlRef = useModalFocusTrap(curlModalOpen, () => setCurlModalOpen(false));
   const [curlInput, setCurlInput] = useState("");
   const [envModalOpen, setEnvModalOpen] = useState(false);
+  const envRef = useModalFocusTrap(envModalOpen, () => setEnvModalOpen(false));
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [storedSecretIds, setStoredSecretIds] = useState<Set<string>>(new Set());
 
@@ -238,9 +241,7 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
     setSendingId(reqId);
     // Strip query string from url when sending params table so query keys are never duplicated
     const cleanRequest: ApiSavedRequest =
-      request.params.length > 0
-        ? { ...request, url: request.url.split("?")[0] }
-        : request;
+      request.params.length > 0 ? { ...request, url: request.url.split("?")[0] } : request;
     try {
       const resp = await api.apiClientSend({
         requestId: reqId,
@@ -653,7 +654,9 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
                       checked={p.enabled}
                       onChange={(e) =>
                         setRequest((r) => {
-                          const params = updateKvList(r.params, p.id, { enabled: e.target.checked });
+                          const params = updateKvList(r.params, p.id, {
+                            enabled: e.target.checked,
+                          });
                           return { ...r, params, url: applyQueryParamsToUrl(r.url, params) };
                         })
                       }
@@ -1277,7 +1280,15 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
 
       {curlModalOpen && (
         <div className="api-modal-backdrop" onClick={() => setCurlModalOpen(false)}>
-          <div className="api-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={curlRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Import cURL"
+            tabIndex={-1}
+            className="api-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="color-strip-head">
               <strong>Import cURL command</strong>
               <button
@@ -1321,7 +1332,15 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
 
       {envModalOpen && (
         <div className="api-modal-backdrop" onClick={() => setEnvModalOpen(false)}>
-          <div className="api-modal api-env-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={envRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Environment"
+            tabIndex={-1}
+            className="api-modal api-env-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="color-strip-head">
               <strong>Environments &amp; Secrets</strong>
               <div className="pdf-panel-toolbar">
@@ -1442,7 +1461,10 @@ export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: Api
                                       else next.delete(v.id);
                                       return next;
                                     });
-                                    onNotify("success", val ? "Secret stored in OS keyring" : "Secret cleared");
+                                    onNotify(
+                                      "success",
+                                      val ? "Secret stored in OS keyring" : "Secret cleared",
+                                    );
                                   })
                                   .catch((err) => onNotify("error", String(err)));
                               }}

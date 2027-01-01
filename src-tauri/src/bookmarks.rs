@@ -1,29 +1,11 @@
 use crate::auth::APP_USER_AGENT;
 use reqwest::header::{ACCEPT, CONTENT_TYPE, USER_AGENT};
-use reqwest::redirect::Policy;
-use std::sync::OnceLock;
-use std::time::Duration;
 
 const MAX_BOOKMARK_URL_LEN: usize = 2048;
 const MAX_TITLE_FETCH_BYTES: usize = 128 * 1024;
 const MAX_TITLE_LEN: usize = 200;
-const FETCH_TIMEOUT_SECS: u64 = 6;
-const MAX_REDIRECTS: usize = 5;
 
-fn bookmark_http_client() -> Result<&'static reqwest::Client, String> {
-    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
-                .redirect(Policy::limited(MAX_REDIRECTS))
-                .user_agent(APP_USER_AGENT)
-                .build()
-                .map_err(|e| format!("Failed to initialize HTTP client: {}", e))
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
+use crate::http::bookmark_http_client;
 
 fn validate_fetch_url(raw_url: &str) -> Result<reqwest::Url, String> {
     let trimmed = raw_url.trim();
@@ -266,8 +248,10 @@ pub async fn fetch_url_title(raw_url: &str) -> Result<String, String> {
         buf.extend_from_slice(&chunk[..take]);
 
         // Stop downloading as soon as the closing </head> tag arrives
-        let preview = String::from_utf8_lossy(&buf);
-        if preview.to_ascii_lowercase().contains("</head>") {
+        if buf[(buf.len() - take).saturating_sub(6)..]
+            .windows(7)
+            .any(|w| w.eq_ignore_ascii_case(b"</head>"))
+        {
             break;
         }
     }

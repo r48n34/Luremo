@@ -120,6 +120,8 @@ function getChildrenByDir(tree: VaultEntry[], dirPath: string): VaultEntry[] {
 }
 
 interface NoteTreeProps {
+  rawCustomOrder: NoteTreeCustomOrder;
+  setRawCustomOrder: React.Dispatch<React.SetStateAction<NoteTreeCustomOrder>>;
   pinnedNotes: ReadonlySet<string>;
   onTogglePin: (path: string) => void;
   entries: VaultEntry[];
@@ -129,10 +131,10 @@ interface NoteTreeProps {
   searchOpenSeq?: number;
   onOpenNote: (path: string) => void;
   onOpenSearchMatch: (path: string, line: number, query: string, matchCase: boolean) => void;
-  onCreateNote: (relPath: string, initialContent?: string) => Promise<void>;
-  onCreateFolder: (relPath: string) => Promise<void>;
-  onRenameEntry: (oldPath: string, newPath: string) => Promise<void>;
-  onDeleteEntry: (path: string) => Promise<void>;
+  onCreateNote: (relPath: string, initialContent?: string) => Promise<boolean>;
+  onCreateFolder: (relPath: string) => Promise<boolean>;
+  onRenameEntry: (oldPath: string, newPath: string) => Promise<boolean>;
+  onDeleteEntry: (path: string) => Promise<boolean>;
   onRevealInOs: (path: string) => Promise<void>;
   onExportNote: (path: string, format: NoteExportFormat) => Promise<void>;
   onPopOutNote: (path: string, x?: number, y?: number) => void;
@@ -143,6 +145,8 @@ export const NoteTree = memo(function NoteTree({
   onTogglePin,
   onSearchMode,
   entries,
+  rawCustomOrder,
+  setRawCustomOrder,
   dirtyTabs,
   activePath,
   searchOpenSeq = 0,
@@ -165,11 +169,28 @@ export const NoteTree = memo(function NoteTree({
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [rawPrefs, setRawPrefs] = useLocal<NoteTreePrefs>("noteTreePrefs", DEFAULT_NOTE_TREE_PREFS);
   const prefs = useMemo(() => normalizeNoteTreePrefs(rawPrefs), [rawPrefs]);
-  const [rawCustomOrder, setRawCustomOrder] = useLocal<NoteTreeCustomOrder>(
-    "noteTreeCustomOrder",
-    {},
+  const [previewOrder, setPreviewOrder] = useState<NoteTreeCustomOrder | null>(null);
+  const customOrder = useMemo(
+    () => previewOrder ?? normalizeCustomOrder(rawCustomOrder),
+    [previewOrder, rawCustomOrder],
   );
-  const customOrder = useMemo(() => normalizeCustomOrder(rawCustomOrder), [rawCustomOrder]);
+  const submitting = useRef(false);
+  const ordering = useRef(false);
+  async function commitOrder(next: NoteTreeCustomOrder, action: () => Promise<boolean>) {
+    if (ordering.current) return;
+    ordering.current = true;
+    setPreviewOrder(next);
+    try {
+      if (await action()) {
+        setRawCustomOrder(next);
+        return true;
+      }
+    } finally {
+      ordering.current = false;
+      setPreviewOrder(null);
+    }
+    return false;
+  }
   const updatePrefs = (patch: Partial<NoteTreePrefs>) => {
     setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), ...patch }));
   };
@@ -312,9 +333,7 @@ export const NoteTree = memo(function NoteTree({
     const submenuWidth = 172;
     const submenuHeight = 104;
     const fitsRight = rect.right + 4 + submenuWidth + 8 <= window.innerWidth;
-    const left = fitsRight
-      ? rect.right + 4
-      : Math.max(8, rect.left - submenuWidth - 4);
+    const left = fitsRight ? rect.right + 4 : Math.max(8, rect.left - submenuWidth - 4);
     const top = Math.max(8, Math.min(rect.top - 4, window.innerHeight - submenuHeight - 8));
     setExportSubmenuPos({ top, left });
   };
@@ -390,22 +409,27 @@ export const NoteTree = memo(function NoteTree({
   const submitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newName.trim();
-    if (!trimmed || !creatingKind) return;
-    const raw = createPrefix ? `${createPrefix}/${trimmed}` : trimmed;
-    if (creatingKind === "note" || creatingKind === "mdx") {
-      const tpl = getNoteTemplate(templateId);
-      const ext = tpl?.ext ?? (creatingKind === "mdx" ? "mdx" : "md");
-      const target = /\.mdx?$/i.test(raw) ? raw : ext === "mdx" ? `${raw}.mdx` : raw;
-      const content =
-        tpl && tpl.id !== "blank-md" ? tpl.build(cleanTemplateTitle(target)) : undefined;
-      await onCreateNote(target, content);
-    } else {
-      await onCreateFolder(raw);
-      setExpandedDirs((prev) => ({ ...prev, [raw]: true }));
+    if (!trimmed || !creatingKind || submitting.current) return;
+    submitting.current = true;
+    try {
+      const raw = createPrefix ? `${createPrefix}/${trimmed}` : trimmed;
+      if (creatingKind === "note" || creatingKind === "mdx") {
+        const tpl = getNoteTemplate(templateId);
+        const ext = tpl?.ext ?? (creatingKind === "mdx" ? "mdx" : "md");
+        const target = /\.mdx?$/i.test(raw) ? raw : ext === "mdx" ? `${raw}.mdx` : raw;
+        const content =
+          tpl && tpl.id !== "blank-md" ? tpl.build(cleanTemplateTitle(target)) : undefined;
+        if (!(await onCreateNote(target, content))) return;
+      } else {
+        if (!(await onCreateFolder(raw))) return;
+        setExpandedDirs((prev) => ({ ...prev, [raw]: true }));
+      }
+      setCreatingKind(null);
+      setCreatePrefix("");
+      setNewName("");
+    } finally {
+      submitting.current = false;
     }
-    setCreatingKind(null);
-    setCreatePrefix("");
-    setNewName("");
   };
 
   const startRename = (entry: VaultEntry) => {
@@ -422,10 +446,12 @@ export const NoteTree = memo(function NoteTree({
       const oldLeaf = noteFileName(oldPath);
       const oldExt = /\.(mdx?)$/i.exec(oldLeaf)?.[1];
       const nextWithExt = oldExt && !/\.mdx?$/i.test(trimmed) ? `${trimmed}.${oldExt}` : trimmed;
-      await onRenameEntry(oldPath, trimmed);
-      setRawCustomOrder((prev) =>
-        renameCustomOrderEntries(normalizeCustomOrder(prev), oldPath, nextWithExt),
-      );
+      if (
+        !(await commitOrder(renameCustomOrderEntries(customOrder, oldPath, nextWithExt), () =>
+          onRenameEntry(oldPath, nextWithExt),
+        ))
+      )
+        return;
     }
     setRenamingPath(null);
   };
@@ -487,69 +513,33 @@ export const NoteTree = memo(function NoteTree({
   };
 
   const applyDropAction = (sourcePath: string, sourceIsDir: boolean, action: NoteDropAction) => {
+    if (ordering.current) return;
     const sourceParent = noteParentDir(sourcePath);
     const sourceLeaf = noteFileName(sourcePath);
-
-    if (action.kind === "into") {
-      const targetDir = action.targetDir;
+    const targetDir = action.kind === "into" ? action.targetDir : action.parentDir;
+    const targetLeaf = action.kind === "into" ? null : noteFileName(action.targetPath);
+    if (action.kind === "into" || sourceParent.toLowerCase() !== targetDir.toLowerCase()) {
       const nextPath = moveNoteTargetPath(sourcePath, targetDir);
       if (!nextPath) return;
-
-      // Guard against duplicate leaf name before updating custom order
-      const targetSiblings = getChildrenByDir(entriesRef.current, targetDir);
-      const collides = targetSiblings.some(
-        (s) => noteFileName(s.path).toLowerCase() === sourceLeaf.toLowerCase(),
+      const leaves = snapshotVisibleLeaves(targetDir);
+      if (leaves.some((leaf) => leaf.toLowerCase() === sourceLeaf.toLowerCase())) {
+        void onRenameEntryRef.current(sourcePath, nextPath);
+        return;
+      }
+      if (targetDir) setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
+      const migrated = renameCustomOrderEntries(customOrderRef.current, sourcePath, nextPath);
+      migrated[targetDir] = placeLeafInOrderList(
+        leaves,
+        sourceLeaf,
+        targetLeaf,
+        action.kind === "into" ? undefined : action.position,
       );
-      if (targetDir !== "") {
-        setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
-      }
-      if (!collides) {
-        setRawCustomOrder((prev) => {
-          const base = normalizeCustomOrder(prev);
-          const migrated = renameCustomOrderEntries(base, sourcePath, nextPath);
-          const destLeaves =
-            prefsRef.current.sort === "custom" && migrated[targetDir]
-              ? migrated[targetDir]
-              : snapshotVisibleLeaves(targetDir);
-          migrated[targetDir] = placeLeafInOrderList(destLeaves, sourceLeaf, null);
-          return migrated;
-        });
-      }
-      void onRenameEntryRef.current(sourcePath, nextPath);
-      return;
-    }
-
-    // Reorder (same folder OR cross-folder insertion at exact slot)
-    const targetDir = action.parentDir;
-    const targetLeaf = noteFileName(action.targetPath);
-    const isCrossFolder = sourceParent.toLowerCase() !== targetDir.toLowerCase();
-
-    if (isCrossFolder) {
-      const nextPath = moveNoteTargetPath(sourcePath, targetDir);
-      if (!nextPath) return;
-      const targetSiblings = getChildrenByDir(entriesRef.current, targetDir);
-      const collides = targetSiblings.some(
-        (s) => noteFileName(s.path).toLowerCase() === sourceLeaf.toLowerCase(),
+      void commitOrder(migrated, () => onRenameEntryRef.current(sourcePath, nextPath)).then(
+        (ok) => {
+          if (ok && action.kind !== "into")
+            setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), sort: "custom" }));
+        },
       );
-      if (targetDir !== "") {
-        setExpandedDirs((prev) => ({ ...prev, [targetDir]: true }));
-      }
-      if (!collides) {
-        setRawCustomOrder((prev) => {
-          const base = normalizeCustomOrder(prev);
-          const migrated = renameCustomOrderEntries(base, sourcePath, nextPath);
-          const destLeaves = snapshotVisibleLeaves(targetDir);
-          migrated[targetDir] = placeLeafInOrderList(
-            destLeaves,
-            sourceLeaf,
-            targetLeaf,
-            action.position,
-          );
-          return migrated;
-        });
-        setRawPrefs((prev) => ({ ...normalizeNoteTreePrefs(prev), sort: "custom" }));
-      }
-      void onRenameEntryRef.current(sourcePath, nextPath);
       return;
     }
 
@@ -1449,7 +1439,19 @@ export const NoteTree = memo(function NoteTree({
                           confirmLabel: "Delete",
                           tone: "danger",
                         });
-                        if (ok) void onDeleteEntry(target.path);
+                        if (ok) {
+                          const order = { ...customOrder };
+                          for (const key of Object.keys(order)) {
+                            if (key === target.path || key.startsWith(target.path + "/"))
+                              delete order[key];
+                          }
+                          const parent = noteParentDir(target.path);
+                          if (order[parent])
+                            order[parent] = order[parent].filter(
+                              (leaf) => leaf !== noteFileName(target.path),
+                            );
+                          await commitOrder(order, () => onDeleteEntry(target.path));
+                        }
                       })();
                     }}
                   >

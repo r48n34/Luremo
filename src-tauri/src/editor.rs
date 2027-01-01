@@ -82,8 +82,16 @@ pub fn request_quit(app: &tauri::AppHandle, closed: Option<&str>) -> bool {
 
 pub fn closed(app: &tauri::AppHandle, label: &str) -> bool {
     let state = app.state::<Editors>();
-    state.windows.lock().unwrap_or_else(|e| e.into_inner()).remove(label);
-    state.pending_files.lock().unwrap_or_else(|e| e.into_inner()).remove(label);
+    state
+        .windows
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
+    state
+        .pending_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
     let mut pending = state.quitting.lock().unwrap_or_else(|e| e.into_inner());
     if pending.as_deref() == Some(label) {
         *pending = None;
@@ -97,7 +105,10 @@ pub fn queue_pending_files(app: &tauri::AppHandle, label: &str, files: &[String]
         return;
     }
     let state = app.state::<Editors>();
-    let mut pending = state.pending_files.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pending = state
+        .pending_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let entry = pending.entry(label.to_owned()).or_default();
     for file in files {
         if !entry.contains(file) {
@@ -110,7 +121,10 @@ pub fn queue_pending_files(app: &tauri::AppHandle, label: &str, files: &[String]
 pub fn editor_take_pending_files(window: WebviewWindow) -> Result<Vec<String>, String> {
     check(&window)?;
     let state = window.state::<Editors>();
-    let mut pending = state.pending_files.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pending = state
+        .pending_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     Ok(pending.remove(window.label()).unwrap_or_default())
 }
 
@@ -563,7 +577,11 @@ mod tests {
             .insert(path.clone());
         assert!(save(&state, "one", &path, "conflict", Some(&v)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
-        state.windows.lock().unwrap_or_else(|e| e.into_inner()).remove("two");
+        state
+            .windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove("two");
         fs::remove_file(&path).unwrap();
         assert!(save(&state, "one", &path, "lost", Some(&v)).is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

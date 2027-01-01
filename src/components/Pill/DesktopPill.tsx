@@ -408,11 +408,24 @@ export function DesktopPill() {
     void api.openMainWindow(view);
   };
 
+  const mediaRequest = useRef(0);
   const handleMediaControl = (action: PillMediaControlAction) => {
-    api
+    const seq = ++mediaRequest.current;
+    const optimistic =
+      action === "toggle" && media ? { ...media, isPlaying: !media.isPlaying } : null;
+    if (optimistic) {
+      mediaAnchorRef.current = { posMs: mediaPosMs, atMs: Date.now() };
+      setMedia(optimistic);
+    }
+    void api
       .pillMediaControl(action)
-      .then((snap) => applyMediaSnapshot(snap))
-      .catch(() => undefined);
+      .then((snapshot) => {
+        if (seq === mediaRequest.current) applyMediaSnapshot(snapshot);
+      })
+      .catch(() => {
+        if (optimistic && seq === mediaRequest.current)
+          setMedia((current) => (current === optimistic ? media : current));
+      });
   };
 
   const handleMediaSeek = (posMs: number) => {

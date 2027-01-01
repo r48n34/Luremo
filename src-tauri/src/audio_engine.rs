@@ -12,7 +12,6 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler};
 use rusty_aac::{audio_specific_config_bytes, AacEncoder, AacEncoderConfig};
 use rusty_mp3::{Mp3Encoder, Mp3EncoderConfig};
-use rusty_vorbis::{VorbisEncoder, VorbisEncoderConfig};
 use std::fs::File;
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
@@ -27,6 +26,7 @@ use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia_opus::OpusDecoder;
+use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoder, VorbisEncoderBuilder};
 
 pub const TARGET_SAMPLE_RATE: u32 = 48_000;
 pub const TARGET_CHANNELS: usize = 2;
@@ -349,7 +349,7 @@ enum AudioSink {
     Wav(hound::WavWriter<BufWriter<File>>),
     Flac(FlacStreamingWriter),
     Mp3(Box<Mp3StreamingWriter>),
-    Ogg(OggBufferingWriter),
+    Ogg(Box<OggStreamingWriter>),
     M4a(M4aStreamingWriter),
 }
 
@@ -373,9 +373,10 @@ impl AudioSink {
                 dest,
                 safe_bitrate,
             )?))),
-            AudioOutputFormat::Ogg => {
-                Ok(Self::Ogg(OggBufferingWriter::create(dest, safe_bitrate)?))
-            }
+            AudioOutputFormat::Ogg => Ok(Self::Ogg(Box::new(OggStreamingWriter::create(
+                dest,
+                safe_bitrate,
+            )?))),
             AudioOutputFormat::M4a => {
                 Ok(Self::M4a(M4aStreamingWriter::create(dest, safe_bitrate)?))
             }
@@ -596,89 +597,63 @@ impl Mp3StreamingWriter {
     }
 }
 
-struct OggBufferingWriter {
-    dest: std::path::PathBuf,
-    encoder: VorbisEncoder,
+struct OggStreamingWriter {
+    encoder: VorbisEncoder<BufWriter<File>>,
+    left: Vec<f32>,
+    right: Vec<f32>,
 }
 
-impl OggBufferingWriter {
+impl OggStreamingWriter {
     fn create(dest: &Path, bitrate_kbps: u32) -> Result<Self, String> {
-        let encoder = VorbisEncoder::new(VorbisEncoderConfig {
-            bitrate_bps: Some(bitrate_kbps.saturating_mul(1000)),
-            ..Default::default()
-        });
+        let out = File::create(dest).map_err(|e| format!("Failed to create OGG file: {e}"))?;
+        let mut builder = VorbisEncoderBuilder::new(
+            TARGET_SAMPLE_RATE.try_into().unwrap(),
+            2.try_into().unwrap(),
+            BufWriter::new(out),
+        )
+        .map_err(|e| e.to_string())?;
+        let encoder = builder
+            .bitrate_management_strategy(VorbisBitrateManagementStrategy::Vbr {
+                target_bitrate: bitrate_kbps
+                    .saturating_mul(1000)
+                    .clamp(48000, 320000)
+                    .try_into()
+                    .unwrap(),
+            })
+            .build()
+            .map_err(|e| format!("Vorbis initialization failed: {e}"))?;
         Ok(Self {
-            dest: dest.to_path_buf(),
             encoder,
+            left: Vec::new(),
+            right: Vec::new(),
         })
     }
 
     fn push_stereo(&mut self, interleaved: &[f32]) -> Result<(), String> {
-        self.encoder
-            .push_pcm_f32(interleaved, TARGET_CHANNELS as u16, TARGET_SAMPLE_RATE)
-            .map_err(|e| format!("Vorbis encode error: {e}"))
+        for block in interleaved.chunks(8192) {
+            self.left.clear();
+            self.right.clear();
+            for &[left, right] in block.as_chunks::<2>().0 {
+                self.left.push(left);
+                self.right.push(right);
+            }
+            self.encoder
+                .encode_audio_block([&self.left, &self.right])
+                .map_err(|e| format!("Vorbis encode error: {e}"))?;
+        }
+        Ok(())
     }
 
-    fn finish(mut self, cancel_flag: &AtomicBool) -> Result<bool, String> {
+    fn finish(self, cancel_flag: &AtomicBool) -> Result<bool, String> {
         if cancel_flag.load(Ordering::SeqCst) {
             return Ok(false);
         }
-        self.encoder.finish();
-        let headers = self.encoder.headers();
-        if headers.len() < 3 {
-            return Err("Vorbis encoder failed to produce stream headers.".to_string());
-        }
-        let header_refs: Vec<&[u8]> = headers.iter().take(3).map(Vec::as_slice).collect();
-        let extradata = oxideav_ogg::mux::xiph_lace(&header_refs)
-            .ok_or_else(|| "Failed to pack Vorbis Ogg headers.".to_string())?;
-
-        let mut params = CodecParameters::audio(CodecId::new("vorbis"));
-        params.channels = Some(TARGET_CHANNELS as u16);
-        params.sample_rate = Some(TARGET_SAMPLE_RATE);
-        params.extradata = extradata;
-
-        let tb = TimeBase::from_rate(TARGET_SAMPLE_RATE);
-        let streams = vec![OxideStreamInfo {
-            index: 0,
-            time_base: tb,
-            duration: None,
-            start_time: Some(0),
-            params,
-        }];
-
-        let out_file =
-            File::create(&self.dest).map_err(|e| format!("Failed to create OGG file: {e}"))?;
-        let out: Box<dyn WriteSeek> = Box::new(out_file);
-        let mut mux = oxideav_ogg::mux::open(out, &streams)
-            .map_err(|e| format!("Failed to initialize OGG muxer: {e}"))?;
-        mux.write_header()
-            .map_err(|e| format!("Failed to write OGG header: {e}"))?;
-
-        let mut header_packets_left = 3usize;
-        loop {
-            if cancel_flag.load(Ordering::SeqCst) {
-                return Ok(false);
-            }
-            match self.encoder.next_packet() {
-                Ok(pkt) => {
-                    if header_packets_left > 0 {
-                        header_packets_left -= 1;
-                        continue;
-                    }
-                    let mut opkt = OxidePacket::new(0, tb, pkt.data)
-                        .with_pts(pkt.pts)
-                        .with_duration(pkt.duration);
-                    opkt.flags.keyframe = true;
-                    mux.write_packet(&opkt)
-                        .map_err(|e| format!("Failed to write OGG packet: {e}"))?;
-                }
-                Err(rusty_vorbis::Error::Eof) | Err(rusty_vorbis::Error::Again) => break,
-                Err(e) => return Err(format!("Vorbis encode error: {e}")),
-            }
-        }
-        mux.write_trailer()
-            .map_err(|e| format!("Failed to finalize OGG file: {e}"))?;
-        Ok(true)
+        self.encoder
+            .finish()
+            .map_err(|e| format!("Failed to finalize OGG file: {e}"))?
+            .flush()
+            .map_err(|e| e.to_string())?;
+        Ok(!cancel_flag.load(Ordering::SeqCst))
     }
 }
 

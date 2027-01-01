@@ -1477,6 +1477,7 @@ fn finalize_capture(
 }
 
 /// Pixelate a rectangle in the current canvas, preserving earlier redactions.
+#[cfg(test)]
 pub fn pixelate_bgra_buffer(
     buf: &mut [u8],
     stride: usize,
@@ -3684,6 +3685,7 @@ pub(crate) mod platform {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn invalidate_motion_dirty(
         hwnd: HWND,
         st: &SelectorState,

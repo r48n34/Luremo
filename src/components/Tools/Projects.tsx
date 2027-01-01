@@ -1,3 +1,4 @@
+import { AnchoredMenu } from "../Layout/AnchoredMenu";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -74,10 +75,14 @@ type Props = {
   onOpenGit?: (root: string) => void;
 };
 
-function makeEditablePane(pane: Pane): Pane {
+type EditablePane = Pane & { editId: string };
+type EditableProfile = Omit<Profile, "panes"> & { panes: EditablePane[] };
+
+function makeEditablePane(pane: Pane): EditablePane {
   const steps = getPaneSteps(pane);
   return {
     ...pane,
+    editId: crypto.randomUUID(),
     shells: paneShellsForEditor(pane),
     icon: pane.icon ?? "",
     color: pane.color ?? "",
@@ -87,7 +92,7 @@ function makeEditablePane(pane: Pane): Pane {
   };
 }
 
-function makeEditableProfile(profile: Profile): Profile {
+function makeEditableProfile(profile: Profile): EditableProfile {
   return {
     ...profile,
     description: profile.description ?? "",
@@ -142,7 +147,7 @@ function finalizeProfileForSave(draft: Profile): Profile {
   };
 }
 
-function freshProfile(groupName?: string): Profile {
+function freshProfile(groupName?: string): EditableProfile {
   const trimmedGroup = (groupName ?? "").trim();
   return {
     id: crypto.randomUUID(),
@@ -158,6 +163,7 @@ function freshProfile(groupName?: string): Profile {
     askBeforeRun: false,
     panes: [
       {
+        editId: crypto.randomUUID(),
         name: "Shell",
         cwd: "",
         shell: "",
@@ -414,7 +420,9 @@ function TerminalPaneCard({
               {SHELL_OS_LIST.map((os) => (
                 <label
                   key={os}
-                  className={os === currentOs ? "term-os-shell-field is-current" : "term-os-shell-field"}
+                  className={
+                    os === currentOs ? "term-os-shell-field is-current" : "term-os-shell-field"
+                  }
                 >
                   <span className="term-os-shell-head">
                     <span>{SHELL_OS_LABELS[os]}</span>
@@ -590,7 +598,13 @@ interface PendingGroupDrag {
 
 const PROFILE_DRAG_THRESHOLD_PX = 4;
 
-export function Projects({ work, vault, openNewProfile = false, onConsumeNewProfile, onOpenGit }: Props) {
+export function Projects({
+  work,
+  vault,
+  openNewProfile = false,
+  onConsumeNewProfile,
+  onOpenGit,
+}: Props) {
   const {
     startOnRoot,
     profiles,
@@ -610,7 +624,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
     selectedRoot,
     addRoot,
   } = work;
-  const [draft, set] = useState<Profile | null>(null);
+  const [draft, set] = useState<EditableProfile | null>(null);
   const [inlineRoot, setInlineRoot] = useState("");
   const [profileQuery, setProfileQuery] = useState("");
   const [profileMenu, setProfileMenu] = useState<{
@@ -753,16 +767,6 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   }, [groupMenu]);
 
   useLayoutEffect(() => {
-    const el = profileMenuRef.current;
-    if (!profileMenu || !el) return;
-    const rect = el.getBoundingClientRect();
-    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
-    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
-    el.style.top = `${Math.max(8, Math.min(profileMenu.top, maxTop))}px`;
-    el.style.left = `${Math.max(8, Math.min(profileMenu.left, maxLeft))}px`;
-  }, [profileMenu]);
-
-  useLayoutEffect(() => {
     const el = groupSubmenuRef.current;
     if (!groupSubmenu || !el) return;
     const rect = el.getBoundingClientRect();
@@ -775,16 +779,6 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
       el.style.left = "8px";
     }
   }, [groupSubmenu]);
-
-  useLayoutEffect(() => {
-    const el = groupMenuRef.current;
-    if (!groupMenu || !el) return;
-    const rect = el.getBoundingClientRect();
-    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
-    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
-    el.style.top = `${Math.max(8, Math.min(groupMenu.top, maxTop))}px`;
-    el.style.left = `${Math.max(8, Math.min(groupMenu.left, maxLeft))}px`;
-  }, [groupMenu]);
 
   const cancelGroupSubmenuClose = () => {
     window.clearTimeout(groupSubmenuTimerRef.current);
@@ -843,9 +837,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   );
   const visibleGroups = useMemo(
     () =>
-      isFiltering
-        ? groupedUnpinned.filter((entry) => entry.profiles.length > 0)
-        : groupedUnpinned,
+      isFiltering ? groupedUnpinned.filter((entry) => entry.profiles.length > 0) : groupedUnpinned,
     [groupedUnpinned, isFiltering],
   );
   const newGroupDuplicate = useMemo(
@@ -1406,11 +1398,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
         }}
       >
         {canDrag && (
-          <span
-            className="term-profile-drag-handle"
-            aria-hidden="true"
-            title="Drag to reorder"
-          >
+          <span className="term-profile-drag-handle" aria-hidden="true" title="Drag to reorder">
             <GripVertical size={14} />
           </span>
         )}
@@ -1437,7 +1425,10 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
               </span>
             )}
             {isPinned && resolvedGroup && (
-              <span className="term-badge term-profile-group-chip" title={`Group: ${resolvedGroup.name}`}>
+              <span
+                className="term-badge term-profile-group-chip"
+                title={`Group: ${resolvedGroup.name}`}
+              >
                 <Folder size={10} aria-hidden="true" />
                 {resolvedGroup.name}
               </span>
@@ -1518,7 +1509,11 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
   };
 
   const isEditingExisting = Boolean(draft && profiles.some((p) => p.id === draft.id));
-  const draftModeKey = draft ? (isEditingExisting ? `edit:${draft.id}` : `new:${draft.id}`) : "list";
+  const draftModeKey = draft
+    ? isEditingExisting
+      ? `edit:${draft.id}`
+      : `new:${draft.id}`
+    : "list";
 
   useEffect(() => {
     panelScrollRef.current?.scrollTo({ top: 0 });
@@ -1673,8 +1668,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                   </div>
                 ) : (
                   <small>
-                    Default folder for every terminal. Supports{" "}
-                    <code>{"${workspaceFolder}"}</code>.
+                    Default folder for every terminal. Supports <code>{"${workspaceFolder}"}</code>.
                   </small>
                 )}
               </label>
@@ -1718,6 +1712,7 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                     panes: [
                       ...draft.panes,
                       {
+                        editId: crypto.randomUUID(),
                         name: "Shell " + (draft.panes.length + 1),
                         cwd: "",
                         shell: "",
@@ -1740,19 +1735,25 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
             <div className="term-editor-pane-list">
               {draft.panes.map((pane, i) => (
                 <TerminalPaneCard
-                  key={i}
+                  key={pane.editId}
                   index={i}
                   pane={pane}
                   profileColor={draft.color}
                   canRemove={draft.panes.length > 1}
                   canDuplicate={draft.panes.length < 4}
                   onChange={(updated) =>
-                    set({ ...draft, panes: draft.panes.map((x, n) => (n === i ? updated : x)) })
+                    set({
+                      ...draft,
+                      panes: draft.panes.map((x, n) =>
+                        n === i ? { ...updated, editId: pane.editId } : x,
+                      ),
+                    })
                   }
                   onDuplicate={() => {
                     if (draft.panes.length >= 4) return;
-                    const copy: Pane = {
+                    const copy: EditablePane = {
                       ...pane,
+                      editId: crypto.randomUUID(),
                       name: `${pane.name || `Shell ${i + 1}`} copy`,
                       steps: (pane.steps ?? getPaneSteps(pane)).map((s) => ({
                         ...s,
@@ -1763,7 +1764,9 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
                     nextPanes.splice(i + 1, 0, copy);
                     set({ ...draft, panes: nextPanes });
                   }}
-                  onRemove={() => set({ ...draft, panes: draft.panes.filter((_, n) => n !== i) })}
+                  onRemove={() => {
+                    set({ ...draft, panes: draft.panes.filter((_, n) => n !== i) });
+                  }}
                 />
               ))}
             </div>
@@ -2294,109 +2297,106 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
             document.body,
           )}
 
-        {activeMenuProfile &&
-          profileMenu &&
-          createPortal(
-            <div
-              ref={profileMenuRef}
-              className="term-menu-popover term-profile-menu"
-              role="menu"
-              aria-label={`Actions for ${activeMenuProfile.name}`}
-              style={{ top: profileMenu.top, left: profileMenu.left }}
+        {activeMenuProfile && profileMenu && (
+          <AnchoredMenu
+            ref={profileMenuRef}
+            className="term-menu-popover term-profile-menu"
+            role="menu"
+            aria-label={`Actions for ${activeMenuProfile.name}`}
+            anchor={profileMenu}
+          >
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onMouseEnter={scheduleGroupSubmenuClose}
+              onClick={() => {
+                togglePinProfile(activeMenuProfile.id);
+                setProfileMenu(null);
+              }}
             >
-              <button
-                type="button"
-                className="term-menu-item"
-                role="menuitem"
-                onMouseEnter={scheduleGroupSubmenuClose}
-                onClick={() => {
-                  togglePinProfile(activeMenuProfile.id);
-                  setProfileMenu(null);
-                }}
-              >
-                <Pin size={14} aria-hidden="true" />
-                <span className="term-menu-item-body">
-                  <strong>{activeMenuProfile.pinned ? "Unpin profile" : "Pin to top"}</strong>
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`term-menu-item ${groupSubmenu ? "is-sub-open" : ""}`}
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={Boolean(groupSubmenu)}
-                onMouseEnter={(e) => {
-                  const count = profileGroups.length + (activeMenuGroup ? 2 : 1);
-                  openGroupSubmenuFromItem(e.currentTarget, count);
-                }}
-                onMouseLeave={scheduleGroupSubmenuClose}
-                onClick={(e) => {
-                  const count = profileGroups.length + (activeMenuGroup ? 2 : 1);
-                  openGroupSubmenuFromItem(e.currentTarget, count);
-                }}
-              >
-                <FolderInput size={14} aria-hidden="true" />
-                <span className="term-menu-item-body">
-                  <strong>Move to group</strong>
-                </span>
-                {activeMenuGroup && <span className="term-menu-meta">{activeMenuGroup.name}</span>}
-                <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="term-menu-item"
-                role="menuitem"
-                onMouseEnter={scheduleGroupSubmenuClose}
-                onClick={() => {
-                  duplicateProfile(activeMenuProfile);
-                  setProfileMenu(null);
-                }}
-              >
-                <Copy size={14} aria-hidden="true" />
-                <span className="term-menu-item-body">
-                  <strong>Copy / Duplicate</strong>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="term-menu-item"
-                role="menuitem"
-                onMouseEnter={scheduleGroupSubmenuClose}
-                onClick={() => {
-                  set(makeEditableProfile(activeMenuProfile));
-                  setProfileMenu(null);
-                }}
-              >
-                <Pencil size={14} aria-hidden="true" />
-                <span className="term-menu-item-body">
-                  <strong>Edit</strong>
-                </span>
-              </button>
-              <div className="term-menu-divider" role="separator" />
-              <button
-                type="button"
-                className="term-menu-item danger"
-                role="menuitem"
-                onMouseEnter={scheduleGroupSubmenuClose}
-                onClick={() => {
-                  const target = activeMenuProfile;
-                  const trigger =
-                    profilesListRef.current?.querySelector<HTMLElement>(
-                      `.term-profile-card[data-profile-id="${CSS.escape(target.id)}"] .term-profile-menu-btn`,
-                    ) ?? null;
-                  setProfileMenu(null);
-                  setRemovalReturnFocus(trigger);
-                  setPendingProfileRemoval(target);
-                }}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-                <span className="term-menu-item-body">
-                  <strong>Delete</strong>
-                </span>
-              </button>
-            </div>,
-            document.body,
-          )}
+              <Pin size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>{activeMenuProfile.pinned ? "Unpin profile" : "Pin to top"}</strong>
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`term-menu-item ${groupSubmenu ? "is-sub-open" : ""}`}
+              role="menuitem"
+              aria-haspopup="menu"
+              aria-expanded={Boolean(groupSubmenu)}
+              onMouseEnter={(e) => {
+                const count = profileGroups.length + (activeMenuGroup ? 2 : 1);
+                openGroupSubmenuFromItem(e.currentTarget, count);
+              }}
+              onMouseLeave={scheduleGroupSubmenuClose}
+              onClick={(e) => {
+                const count = profileGroups.length + (activeMenuGroup ? 2 : 1);
+                openGroupSubmenuFromItem(e.currentTarget, count);
+              }}
+            >
+              <FolderInput size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>Move to group</strong>
+              </span>
+              {activeMenuGroup && <span className="term-menu-meta">{activeMenuGroup.name}</span>}
+              <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onMouseEnter={scheduleGroupSubmenuClose}
+              onClick={() => {
+                duplicateProfile(activeMenuProfile);
+                setProfileMenu(null);
+              }}
+            >
+              <Copy size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>Copy / Duplicate</strong>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onMouseEnter={scheduleGroupSubmenuClose}
+              onClick={() => {
+                set(makeEditableProfile(activeMenuProfile));
+                setProfileMenu(null);
+              }}
+            >
+              <Pencil size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>Edit</strong>
+              </span>
+            </button>
+            <div className="term-menu-divider" role="separator" />
+            <button
+              type="button"
+              className="term-menu-item danger"
+              role="menuitem"
+              onMouseEnter={scheduleGroupSubmenuClose}
+              onClick={() => {
+                const target = activeMenuProfile;
+                const trigger =
+                  profilesListRef.current?.querySelector<HTMLElement>(
+                    `.term-profile-card[data-profile-id="${CSS.escape(target.id)}"] .term-profile-menu-btn`,
+                  ) ?? null;
+                setProfileMenu(null);
+                setRemovalReturnFocus(trigger);
+                setPendingProfileRemoval(target);
+              }}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>Delete</strong>
+              </span>
+            </button>
+          </AnchoredMenu>
+        )}
 
         {activeMenuProfile &&
           profileMenu &&
@@ -2467,62 +2467,60 @@ export function Projects({ work, vault, openNewProfile = false, onConsumeNewProf
             document.body,
           )}
 
-        {groupMenu &&
-          createPortal(
-            <div
-              ref={groupMenuRef}
-              className="term-menu-popover term-group-context-menu"
-              role="menu"
-              aria-label={`Actions for group ${groupMenu.group.name}`}
-              style={{ top: groupMenu.top, left: groupMenu.left }}
+        {groupMenu && (
+          <AnchoredMenu
+            ref={groupMenuRef}
+            className="term-menu-popover term-group-context-menu"
+            role="menu"
+            aria-label={`Actions for group ${groupMenu.group.name}`}
+            anchor={groupMenu}
+          >
+            <div className="term-menu-header" title={groupMenu.group.name}>
+              {groupMenu.group.name}
+            </div>
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const name = groupMenu.group.name;
+                setGroupMenu(null);
+                set(freshProfile(name));
+              }}
             >
-              <div className="term-menu-header" title={groupMenu.group.name}>
-                {groupMenu.group.name}
-              </div>
-              <button
-                type="button"
-                className="term-menu-item"
-                role="menuitem"
-                onClick={() => {
-                  const name = groupMenu.group.name;
-                  setGroupMenu(null);
-                  set(freshProfile(name));
-                }}
-              >
-                <Plus size={14} />
-                <span className="term-menu-item-body">
-                  <strong>New profile…</strong>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="term-menu-item"
-                role="menuitem"
-                onClick={() => startRenameGroup(groupMenu.group)}
-              >
-                <Pencil size={14} />
-                <span className="term-menu-item-body">
-                  <strong>Rename group</strong>
-                </span>
-              </button>
-              <div className="term-menu-divider" />
-              <button
-                type="button"
-                className="term-menu-item danger"
-                role="menuitem"
-                onClick={() => {
-                  const group = groupMenu.group;
-                  openRemoveGroupConfirm(group, groupToggleButtonFor(group.id));
-                }}
-              >
-                <Trash2 size={14} />
-                <span className="term-menu-item-body">
-                  <strong>Delete group</strong>
-                </span>
-              </button>
-            </div>,
-            document.body,
-          )}
+              <Plus size={14} />
+              <span className="term-menu-item-body">
+                <strong>New profile…</strong>
+              </span>
+            </button>
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onClick={() => startRenameGroup(groupMenu.group)}
+            >
+              <Pencil size={14} />
+              <span className="term-menu-item-body">
+                <strong>Rename group</strong>
+              </span>
+            </button>
+            <div className="term-menu-divider" />
+            <button
+              type="button"
+              className="term-menu-item danger"
+              role="menuitem"
+              onClick={() => {
+                const group = groupMenu.group;
+                openRemoveGroupConfirm(group, groupToggleButtonFor(group.id));
+              }}
+            >
+              <Trash2 size={14} />
+              <span className="term-menu-item-body">
+                <strong>Delete group</strong>
+              </span>
+            </button>
+          </AnchoredMenu>
+        )}
 
         {pendingProfileRemoval && (
           <TerminalRemoveConfirmModal

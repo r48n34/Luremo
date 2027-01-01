@@ -67,6 +67,7 @@ impl BrokerState {
         self.next_rev
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_draft(
         &mut self,
         file: &Path,
@@ -155,7 +156,15 @@ pub fn update_draft(
     dirty: bool,
     source_window: String,
 ) -> NoteDraftEvent {
-    lock().update_draft(file, path, name, content, base_version, dirty, source_window)
+    lock().update_draft(
+        file,
+        path,
+        name,
+        content,
+        base_version,
+        dirty,
+        source_window,
+    )
 }
 
 pub fn record_save(file: &Path, doc: NoteDocument, source_window: String) -> NoteUpdatedEvent {
@@ -223,7 +232,8 @@ mod tests {
         assert_eq!(broker.get_draft(&file).unwrap().source_window, "note-1");
 
         // Saving older text rebases the live draft onto v2 instead of clearing it.
-        let saved_old = broker.record_save(&file, doc("Work/Plan.md", "hello", "v2"), "main".into());
+        let saved_old =
+            broker.record_save(&file, doc("Work/Plan.md", "hello", "v2"), "main".into());
         assert_eq!(saved_old.rev, 3);
         let live = broker.get_draft(&file).unwrap();
         assert_eq!(live.content, "hello world");

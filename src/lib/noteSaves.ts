@@ -208,10 +208,10 @@ export function hasVaultNoteUpdate(paths: readonly string[], notePath: string): 
 }
 
 export function canReloadNoteTab(
-  tab: Pick<OpenTab, "content" | "savedContent" | "saveFailed">,
+  tab: Pick<OpenTab, "content" | "savedContent" | "saveFailed" | "unloaded">,
   hasPendingSave: boolean,
 ): boolean {
-  return !hasPendingSave && !tab.saveFailed && tab.content === tab.savedContent;
+  return !tab.unloaded && !hasPendingSave && !tab.saveFailed && tab.content === tab.savedContent;
 }
 
 export function shouldApplyRemoteNoteEvent(
@@ -259,11 +259,7 @@ export function shouldAcceptNoteRev(
 export function applyRemoteNoteDraft(tab: OpenTab, draft: NoteDraftEvent): OpenTab {
   if (!isSameNotePath(tab.path, draft.path)) return tab;
   const nextDirtySource = draft.dirty ? "remote" : undefined;
-  if (
-    tab.content === draft.content &&
-    tab.dirtySource === nextDirtySource &&
-    !tab.saveFailed
-  ) {
+  if (tab.content === draft.content && tab.dirtySource === nextDirtySource && !tab.saveFailed) {
     return tab;
   }
   return {

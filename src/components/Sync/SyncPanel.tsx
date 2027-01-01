@@ -82,6 +82,7 @@ export function SyncPanel({
   const [expandedConflicts, setExpandedConflicts] = useState<Set<string>>(() => new Set());
 
   // Repo setup state
+  const reposRequest = useRef(0);
   const [repos, setRepos] = useState<GitHubRepo[]>([]);
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [repoSearch, setRepoSearch] = useState("");
@@ -107,21 +108,24 @@ export function SyncPanel({
     };
   }, []);
 
+  const needsRepos = Boolean(syncStatus?.connected && (!syncStatus.repo || showRepoPicker));
   useEffect(() => {
-    if (syncStatus?.connected && (!syncStatus.repo || showRepoPicker)) {
-      void loadRepos();
-    }
-  }, [syncStatus?.connected, syncStatus?.repo, showRepoPicker]);
+    if (needsRepos) void loadRepos();
+    return () => {
+      ++reposRequest.current;
+    };
+  }, [needsRepos]);
 
   const loadRepos = async () => {
+    const id = ++reposRequest.current;
     setLoadingRepos(true);
     try {
       const list = await api.githubListRepos();
-      setRepos(list);
+      if (id === reposRequest.current) setRepos(list);
     } catch (e) {
-      onNotify("error", String(e));
+      if (id === reposRequest.current) onNotify("error", String(e));
     } finally {
-      setLoadingRepos(false);
+      if (id === reposRequest.current) setLoadingRepos(false);
     }
   };
 
@@ -920,7 +924,11 @@ export function SyncPanel({
               {lastReport.deferred.length > 0 && (
                 <div role="status">
                   These files were skipped. Save any drafts and sync again to retry.
-                  <ul>{lastReport.deferred.map((path) => <li key={path}>{path}</li>)}</ul>
+                  <ul>
+                    {lastReport.deferred.map((path) => (
+                      <li key={path}>{path}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
               {lastReport.steps.map((s, idx) => (
@@ -954,11 +962,13 @@ export function SyncPanel({
               <div>
                 <h2 className="aui-card-title">Recent Sync History</h2>
                 <p className="aui-card-desc">
-                  {syncStatus.scanFailed ? "Vault scan incomplete. Changes are unknown."
-                    : syncStatus.pendingReviews ? `${syncStatus.pendingReviews} file(s) pending. Sync again to refresh the comparison.`
-                    : syncStatus.pendingLocalChanges > 0
-                    ? `${syncStatus.pendingLocalChanges} local file(s) changed since last sync.`
-                    : "All local notes and settings match your last sync snapshot."}
+                  {syncStatus.scanFailed
+                    ? "Vault scan incomplete. Changes are unknown."
+                    : syncStatus.pendingReviews
+                      ? `${syncStatus.pendingReviews} file(s) pending. Sync again to refresh the comparison.`
+                      : syncStatus.pendingLocalChanges > 0
+                        ? `${syncStatus.pendingLocalChanges} local file(s) changed since last sync.`
+                        : "All local notes and settings match your last sync snapshot."}
                 </p>
               </div>
               <Cloud size={16} style={{ color: "var(--aui-ink-muted)" }} />

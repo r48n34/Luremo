@@ -293,9 +293,7 @@ fn is_template_only(val: &str) -> bool {
     trimmed.starts_with("{{")
         && trimmed.ends_with("}}")
         && trimmed.len() > 4
-        && trimmed[2..trimmed.len() - 2]
-            .find("}}")
-            .is_none()
+        && trimmed[2..trimmed.len() - 2].find("}}").is_none()
         && !trimmed[2..trimmed.len() - 2].contains("{{")
 }
 
@@ -511,8 +509,8 @@ pub async fn api_client_send(
         let r = request.request;
         let raw_url = interpolate_template(r.url.trim(), &vars);
         let masked_raw_url = interpolate_template(r.url.trim(), &masked_vars);
-        let parsed_url =
-            reqwest::Url::parse(&raw_url).map_err(|e| format!("Invalid URL \"{masked_raw_url}\": {e}"))?;
+        let parsed_url = reqwest::Url::parse(&raw_url)
+            .map_err(|e| format!("Invalid URL \"{masked_raw_url}\": {e}"))?;
         if !matches!(parsed_url.scheme(), "http" | "https") {
             return Err("Only http:// and https:// URLs are supported.".to_string());
         }

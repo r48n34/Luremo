@@ -11,6 +11,13 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System, Update
 #[derive(Default)]
 pub struct PortsState {
     sys: Arc<Mutex<System>>,
+    cache: Arc<Mutex<Option<CachedPorts>>>,
+}
+
+struct CachedPorts {
+    updated: std::time::Instant,
+    udp: bool,
+    snapshot: PortSnapshot,
 }
 
 const MAX_CMDLINE_CHARS: usize = 280;
@@ -497,10 +504,17 @@ fn parse_lsof_endpoint(raw: &str, ipv6: bool) -> Option<(String, u16, &'static s
 
 #[cfg(target_os = "macos")]
 fn collect_raw_sockets(include_udp: bool) -> (Vec<RawSocket>, Option<String>) {
-    use std::process::Command;
+    use tokio::process::Command;
 
     fn run_lsof(args: &[&str], protocol: PortProtocol) -> Vec<RawSocket> {
-        let Ok(out) = Command::new("lsof").args(args).output() else {
+        let result = tauri::async_runtime::block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                Command::new("lsof").args(args).kill_on_drop(true).output(),
+            )
+            .await
+        });
+        let Ok(Ok(out)) = result else {
             return Vec::new();
         };
         let text = String::from_utf8_lossy(&out.stdout);
@@ -814,9 +828,22 @@ pub async fn machine_listening_ports(
     crate::require_main_window(&window)?;
     let udp = include_udp.unwrap_or(false);
     let sys_arc = state.sys.clone();
+    let cache = state.cache.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut sys = sys_arc.lock().unwrap_or_else(|e| e.into_inner());
-        snapshot_ports(&mut sys, udp)
+        let mut cached = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cached.as_ref() {
+            if entry.udp == udp && entry.updated.elapsed().as_secs() < 1 {
+                return entry.snapshot.clone();
+            }
+        }
+        let snapshot = snapshot_ports(&mut sys, udp);
+        *cached = Some(CachedPorts {
+            updated: std::time::Instant::now(),
+            udp,
+            snapshot: snapshot.clone(),
+        });
+        snapshot
     })
     .await
     .map_err(|_| "Listening ports scan failed.".to_string())
@@ -829,6 +856,13 @@ pub async fn terminate_local_process(
     force: Option<bool>,
 ) -> Result<(), String> {
     crate::require_main_window(&window)?;
+    use tauri::Manager;
+    window
+        .state::<PortsState>()
+        .cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
     let force_kill = force.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
         let self_pid = std::process::id();

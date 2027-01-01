@@ -292,6 +292,7 @@ export interface CommitSettingsPreview {
 }
 
 export interface OpenTab {
+  unloaded?: boolean;
   version: string;
   path: string;
   name: string;
@@ -514,7 +515,13 @@ export interface ProjectGitBlameLine {
 }
 
 export type GitMergeState = "none" | "merging" | "rebasing" | "cherryPicking";
-export type GitFileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+export type GitFileStatus =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "untracked"
+  | "conflicted";
 export type GitStageState = "all" | "partial" | "none";
 export type GitDiffLineKind = "context" | "add" | "del";
 

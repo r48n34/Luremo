@@ -177,7 +177,10 @@ fn compute_windows_gpu_by_pid(pid_engines: &HashMap<(u32, String), f64>) -> Hash
 fn parse_number_after_key(text: &str, key: &str) -> Option<f64> {
     let idx = text.find(key)?;
     let rest = text[idx + key.len()..].trim_start();
-    let rest = rest.strip_prefix('=').or_else(|| rest.strip_prefix(':'))?.trim_start();
+    let rest = rest
+        .strip_prefix('=')
+        .or_else(|| rest.strip_prefix(':'))?
+        .trim_start();
     let end = rest
         .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(rest.len());
@@ -629,11 +632,11 @@ fn current_os_name() -> &'static str {
 fn gpu_source_name() -> &'static str {
     #[cfg(windows)]
     {
-        return gpu::SOURCE_NAME;
+        gpu::SOURCE_NAME
     }
     #[cfg(target_os = "macos")]
     {
-        return gpu::SOURCE_NAME;
+        gpu::SOURCE_NAME
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
@@ -689,7 +692,11 @@ where
     }
     let ord = |a: &ProcessEntry, b: &ProcessEntry| {
         cmp_fn(a, b)
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            .then_with(|| {
+                a.name
+                    .to_ascii_lowercase()
+                    .cmp(&b.name.to_ascii_lowercase())
+            })
             .then_with(|| a.pid.cmp(&b.pid))
     };
     let mut ranked = items.to_vec();
@@ -741,7 +748,9 @@ fn rank_top_sections(
     gpu_per_process_available: bool,
 ) -> (Vec<ProcessEntry>, Vec<ProcessEntry>, Vec<ProcessEntry>) {
     let top_memory = take_top_by(entries, TOP_PROCESS_LIMIT, |a, b| {
-        b.memory.cmp(&a.memory).then_with(|| cmp_f64_desc(a.cpu, b.cpu))
+        b.memory
+            .cmp(&a.memory)
+            .then_with(|| cmp_f64_desc(a.cpu, b.cpu))
     });
     let top_cpu = take_top_by(entries, TOP_PROCESS_LIMIT, |a, b| {
         cmp_f64_desc(a.cpu, b.cpu).then_with(|| b.memory.cmp(&a.memory))
@@ -833,10 +842,10 @@ impl Sampler {
             if let Some(ref mut counter) = self.gpu {
                 return counter.sample(include_processes);
             }
-            return GpuSample {
+            GpuSample {
                 note: Some("GPU telemetry is unavailable on this system.".into()),
                 ..Default::default()
-            };
+            }
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
@@ -1104,7 +1113,10 @@ fn app_display_name_groups_macos_bundles_and_strips_windows_exe() {
         "Google Chrome"
     );
     assert_eq!(
-        app_display_name("Code.exe", Some(Path::new(r"C:\Program Files\VS Code\Code.exe"))),
+        app_display_name(
+            "Code.exe",
+            Some(Path::new(r"C:\Program Files\VS Code\Code.exe"))
+        ),
         "Code"
     );
     assert_eq!(app_display_name("node", None), "node");

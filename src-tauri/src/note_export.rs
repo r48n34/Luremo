@@ -408,9 +408,7 @@ fn is_table_separator(line: &str) -> bool {
     }
     stripped.split('|').all(|cell| {
         let c = cell.trim();
-        !c.is_empty()
-            && c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' ')
-            && c.contains('-')
+        !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' ') && c.contains('-')
     })
 }
 
@@ -575,10 +573,7 @@ fn render_markdown_to_word_body(title: &str, markdown: &str) -> String {
         }
 
         // GFM Table
-        if trimmed.contains('|')
-            && idx + 1 < lines.len()
-            && is_table_separator(lines[idx + 1])
-        {
+        if trimmed.contains('|') && idx + 1 < lines.len() && is_table_separator(lines[idx + 1]) {
             let headers = split_table_row(line);
             idx += 2;
             let mut rows: Vec<Vec<String>> = Vec::new();

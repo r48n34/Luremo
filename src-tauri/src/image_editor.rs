@@ -430,7 +430,7 @@ pub(crate) fn apply_frame(inner: RgbaImage, opts: &EditorFrameOptions) -> RgbaIm
     for y in 0..out_h {
         let row = &mut canvas_buf[(y as usize * row_stride)..((y as usize + 1) * row_stride)];
         let y_f = y as f32;
-        for (x, px) in row.chunks_exact_mut(4).enumerate() {
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let t = ((x as f32 + y_f) * inv_denom).clamp(0.0, 1.0);
             px[0] = (sr + dr * t).round() as u8;
             px[1] = (sg + dg * t).round() as u8;
@@ -462,7 +462,12 @@ pub(crate) fn apply_frame(inner: RgbaImage, opts: &EditorFrameOptions) -> RgbaIm
                 &src_buf[(y as usize * src_stride)..(y as usize * src_stride + copy_w * 4)];
             let dst_row = &mut dst_buf[(ty as usize * row_stride + pad_x * 4)
                 ..(ty as usize * row_stride + (pad_x + copy_w) * 4)];
-            for (src_px, dst_px) in src_row.chunks_exact(4).zip(dst_row.chunks_exact_mut(4)) {
+            for (src_px, dst_px) in src_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst_row.as_chunks_mut::<4>().0)
+            {
                 let a = src_px[3];
                 if a > 0 {
                     dst_px[3] = (f32::from(a) * 0.42) as u8;
@@ -515,9 +520,8 @@ pub(crate) fn render_edited_image(
     request: &ImageEditorExportRequest,
 ) -> Result<DynamicImage, String> {
     let src_path = validate_image_path(&request.source_path)?;
-    let mut img =
-        crate::appearance::open_image_limited(&src_path)
-            .map_err(|e| format!("Failed to decode source image: {e}"))?;
+    let mut img = crate::appearance::open_image_limited(&src_path)
+        .map_err(|e| format!("Failed to decode source image: {e}"))?;
 
     // 1. Crop (normalized coordinates against source orientation)
     if let Some(crop) = &request.crop {

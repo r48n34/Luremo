@@ -104,20 +104,7 @@ fn is_safe_stored_file(name: &str) -> bool {
         && name != META_FILE
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
-}
+use crate::fs_util::is_reparse_or_symlink;
 
 fn remove_stale_images(meta_dir: &Path, keep_file: Option<&str>) {
     for ext in IMAGE_EXTS {
@@ -150,6 +137,17 @@ pub(crate) fn load_image_limited(bytes: &[u8]) -> image::ImageResult<image::Dyna
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     reader.limits(default_decode_limits());
     reader.decode()
+}
+
+pub(crate) fn load_image_with_profile(
+    bytes: &[u8],
+) -> image::ImageResult<(image::DynamicImage, Option<Vec<u8>>)> {
+    use image::ImageDecoder;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(default_decode_limits());
+    let mut decoder = reader.into_decoder()?;
+    let profile = decoder.icc_profile()?;
+    Ok((image::DynamicImage::from_decoder(decoder)?, profile))
 }
 
 fn make_reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {

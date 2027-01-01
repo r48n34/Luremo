@@ -35,6 +35,7 @@ import {
 import { localWindowControlsSide } from "../../lib/platform";
 import {
   formatRelativeCommitTime,
+  gitStagePaths,
   gitStatusBadge,
   groupRepositories,
   partitionChangedFiles,
@@ -93,7 +94,11 @@ function readRecentRepos(): string[] {
 type SideTab = "changes" | "history";
 type ActiveDrawer = "repos" | "branches" | "stashes" | null;
 
-function formatBusyLabel(busyAction: string | null, loading: boolean, diffLoading: boolean): string {
+function formatBusyLabel(
+  busyAction: string | null,
+  loading: boolean,
+  diffLoading: boolean,
+): string {
   switch (busyAction) {
     case "fetch":
       return "Fetching origin…";
@@ -151,7 +156,7 @@ export function ProjectGitView({
   onNotify,
 }: ProjectGitViewProps) {
   const [overview, setOverview] = useState<GitRepoOverview | null>(null);
-  const [files, setFiles] = useState<GitChangedFile[]>([]);
+  const [confirmedFiles, setFiles] = useState<GitChangedFile[]>([]);
   const [branches, setBranches] = useState<GitBranchEntry[]>([]);
   const [stashes, setStashes] = useState<GitStashEntry[]>([]);
   const [commits, setCommits] = useState<GitCommitEntry[]>([]);
@@ -198,11 +203,26 @@ export function ProjectGitView({
   const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
   const [confirmDiscardCtx, setConfirmDiscardCtx] = useState(false);
   const [diffNonce, setDiffNonce] = useState(0);
-  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; file: GitChangedFile } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; file: GitChangedFile } | null>(
+    null,
+  );
 
   const [loading, setLoading] = useState(false);
   const [loadingMoreCommits, setLoadingMoreCommits] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [operation, setBusyAction] = useState<string | null>(null);
+  const [staging, setStaging] = useState(new Map<string, boolean>());
+  const stageQueue = useRef(Promise.resolve());
+  const pendingPaths = useRef(new Set<string>());
+  const busyAction = operation ?? (staging.size ? "stage-file" : null);
+  const files = useMemo(
+    () =>
+      confirmedFiles.map((file) =>
+        staging.has(file.path)
+          ? { ...file, staged: staging.get(file.path) ? ("all" as const) : ("none" as const) }
+          : file,
+      ),
+    [confirmedFiles, staging],
+  );
   const [errorBanner, setErrorBanner] = useState("");
 
   const masterCheckRef = useRef<HTMLInputElement>(null);
@@ -259,7 +279,7 @@ export function ProjectGitView({
   }, [closeMenus]);
 
   const loadRepoData = useCallback(
-    async (keepSelection = true) => {
+    async (keepSelection = true, refreshDiff = true) => {
       const seq = ++refreshSeqRef.current;
       lastRefreshAtRef.current = Date.now();
       setLoading(true);
@@ -280,6 +300,7 @@ export function ProjectGitView({
           return;
         }
         setFiles(snap.files);
+        if (refreshDiff) setDiffNonce((n) => n + 1);
         setBranches(snap.branches);
         setStashes(snap.stashes);
         setCommits(snap.commits);
@@ -317,14 +338,15 @@ export function ProjectGitView({
     setDiff(null);
     setImageDiff(null);
     setErrorBanner("");
-    void loadRepoData(false);
+    pendingPaths.current = new Set();
+    setStaging(new Map());
+    void loadRepoData(false, false);
   }, [root, loadRepoData]);
 
   useEffect(() => {
     const onFocus = () => {
       if (!busyAction && Date.now() - lastRefreshAtRef.current >= 1500) {
         void loadRepoData(true);
-        setDiffNonce((n) => n + 1);
       }
     };
     window.addEventListener("focus", onFocus);
@@ -333,15 +355,15 @@ export function ProjectGitView({
 
   const selectedFileSig = useMemo(() => {
     if (!selectedFile) return "";
-    const entry = files.find((f) => f.path === selectedFile);
+    const entry = confirmedFiles.find((f) => f.path === selectedFile);
     if (!entry) return "";
     return `${entry.path}:${entry.indexCode}${entry.worktreeCode}:${entry.staged}`;
-  }, [files, selectedFile]);
+  }, [confirmedFiles, selectedFile]);
 
   const selectedFileOldPath = useMemo(() => {
     if (!selectedFile) return null;
-    return files.find((f) => f.path === selectedFile)?.oldPath ?? null;
-  }, [files, selectedFile]);
+    return confirmedFiles.find((f) => f.path === selectedFile)?.oldPath ?? null;
+  }, [confirmedFiles, selectedFile]);
 
   // Load working-tree diff
   useEffect(() => {
@@ -510,10 +532,7 @@ export function ProjectGitView({
   );
 
   const navOrderFiles = useMemo(
-    () => [
-      ...(stagedCollapsed ? [] : stagedFiles),
-      ...(unstagedCollapsed ? [] : unstagedFiles),
-    ],
+    () => [...(stagedCollapsed ? [] : stagedFiles), ...(unstagedCollapsed ? [] : unstagedFiles)],
     [stagedCollapsed, stagedFiles, unstagedCollapsed, unstagedFiles],
   );
 
@@ -529,12 +548,12 @@ export function ProjectGitView({
   const remoteAction = useMemo(() => resolveRemoteAction(overview), [overview]);
 
   const runAction = async (label: string, fn: () => Promise<void>, refreshDiff = false) => {
+    if (busyAction || pendingPaths.current.size) return;
     setBusyAction(label);
     setErrorBanner("");
     try {
       await fn();
-      await loadRepoData(true);
-      if (refreshDiff) setDiffNonce((n) => n + 1);
+      await loadRepoData(true, refreshDiff);
     } catch (err) {
       setErrorBanner(String(err));
       onNotify("error", String(err));
@@ -550,55 +569,61 @@ export function ProjectGitView({
     });
 
   const setBatchStaged = (targetFiles: GitChangedFile[], nextStaged: boolean) => {
-    if (targetFiles.length === 0) return;
-    const prevFiles = files;
-    const targetPaths = new Set(targetFiles.map((f) => f.path));
-    setFiles((cur) =>
-      cur.map((f) => (targetPaths.has(f.path) ? { ...f, staged: nextStaged ? "all" : "none" } : f)),
+    const pending = pendingPaths.current;
+    const paths = gitStagePaths(
+      targetFiles.filter(
+        (file) =>
+          !pending.has(file.path) &&
+          (nextStaged || file.indexCode !== "R" || !file.oldPath || !pending.has(file.oldPath)),
+      ),
+      nextStaged,
     );
-    void (async () => {
-      setBusyAction("stage-all");
-      setErrorBanner("");
+    if (!paths.length || operation || loading) return;
+    paths.forEach((path) => pending.add(path));
+    setStaging((prev) => {
+      const next = new Map(prev);
+      paths.forEach((path) => next.set(path, nextStaged));
+      return next;
+    });
+    setErrorBanner("");
+    // Git serializes index writers. Keep later clicks visible over each confirmed status.
+    stageQueue.current = stageQueue.current.then(async () => {
+      let applied = false;
       try {
-        await api.gitSetFilesStaged(root, [...targetPaths], nextStaged);
-        await loadRepoData(true);
-        setDiffNonce((n) => n + 1);
-      } catch (err) {
-        setFiles(prevFiles);
-        setErrorBanner(String(err));
-        onNotify("error", String(err));
+        await api.gitSetFilesStaged(root, paths, nextStaged);
+        applied = true;
+        const status = await api.gitStatus(root);
+        if (pending !== pendingPaths.current) return;
+        setFiles(status);
+        setSelectedFile((old) =>
+          status.some((f) => f.path === old) ? old : (status[0]?.path ?? null),
+        );
+        lastRefreshAtRef.current = Date.now();
+      } catch (error) {
+        if (pending !== pendingPaths.current) return;
+        if (applied) {
+          setFiles((current) =>
+            current.map((file) =>
+              paths.includes(file.path) ? { ...file, staged: nextStaged ? "all" : "none" } : file,
+            ),
+          );
+        }
+        setErrorBanner(String(error));
+        onNotify("error", String(error));
       } finally {
-        setBusyAction(null);
+        paths.forEach((path) => pending.delete(path));
+        if (pending === pendingPaths.current)
+          setStaging((prev) => {
+            const next = new Map(prev);
+            paths.forEach((path) => next.delete(path));
+            return next;
+          });
       }
-    })();
+    });
   };
 
-  const handleToggleAll = () => {
-    setBatchStaged(files, !allStaged);
-  };
-
-  const handleToggleFile = (file: GitChangedFile) => {
-    const prevFiles = files;
-    const nextStaged = file.staged !== "all";
-    setFiles((cur) =>
-      cur.map((f) => (f.path === file.path ? { ...f, staged: nextStaged ? "all" : "none" } : f)),
-    );
-    void (async () => {
-      setBusyAction("stage-file");
-      setErrorBanner("");
-      try {
-        await api.gitSetFilesStaged(root, [file.path], nextStaged);
-        await loadRepoData(true);
-        if (selectedFile === file.path) setDiffNonce((n) => n + 1);
-      } catch (err) {
-        setFiles(prevFiles);
-        setErrorBanner(String(err));
-        onNotify("error", String(err));
-      } finally {
-        setBusyAction(null);
-      }
-    })();
-  };
+  const handleToggleAll = () => setBatchStaged(files, !allStaged);
+  const handleToggleFile = (file: GitChangedFile) => setBatchStaged([file], file.staged !== "all");
 
   const handleApplyPatch = async (patch: string, cached: boolean, reverse: boolean) => {
     await runAction(
@@ -889,7 +914,7 @@ export function ProjectGitView({
           ref={(el) => {
             if (el) el.indeterminate = file.staged === "partial";
           }}
-          disabled={Boolean(busyAction)}
+          disabled={loading || Boolean(operation) || staging.has(file.path)}
           aria-label={`Stage ${file.path}`}
           onClick={(e) => e.stopPropagation()}
           onChange={() => handleToggleFile(file)}
@@ -922,9 +947,7 @@ export function ProjectGitView({
   const busyStatusText = formatBusyLabel(busyAction, loading, diffLoading);
   const showDescInput = descOpen || description.length > 0;
   const isBranchBusy =
-    busyAction === "checkout" ||
-    busyAction === "create-branch" ||
-    busyAction === "delete-branch";
+    busyAction === "checkout" || busyAction === "create-branch" || busyAction === "delete-branch";
 
   return (
     <div className="git-view">
@@ -1195,7 +1218,6 @@ export function ProjectGitView({
               disabled={loading || Boolean(busyAction)}
               onClick={() => {
                 void loadRepoData(true);
-                setDiffNonce((n) => n + 1);
               }}
             >
               <RefreshCw size={16} className={loading ? "spin" : undefined} aria-hidden="true" />
@@ -1228,11 +1250,7 @@ export function ProjectGitView({
         {/* Left-anchored Slide Drawers */}
         {activeDrawer && (
           <>
-            <div
-              className="git-drawer-backdrop"
-              aria-hidden="true"
-              onClick={() => closeMenus()}
-            />
+            <div className="git-drawer-backdrop" aria-hidden="true" onClick={() => closeMenus()} />
 
             {activeDrawer === "repos" && (
               <div className="git-drawer" role="dialog" aria-label="Switch repository">
@@ -1415,9 +1433,7 @@ export function ProjectGitView({
                   </form>
                 </div>
                 <div className="git-drawer-list">
-                  {localBranches.length > 0 && (
-                    <div className="git-repo-group-title">Local</div>
-                  )}
+                  {localBranches.length > 0 && <div className="git-repo-group-title">Local</div>}
                   {localBranches.map((b) => (
                     <div className="git-dropdown-row" key={b.name}>
                       <button
@@ -1448,9 +1464,7 @@ export function ProjectGitView({
                       )}
                     </div>
                   ))}
-                  {remoteBranches.length > 0 && (
-                    <div className="git-repo-group-title">Remote</div>
-                  )}
+                  {remoteBranches.length > 0 && <div className="git-repo-group-title">Remote</div>}
                   {remoteBranches.map((b) => (
                     <button
                       key={b.name}
@@ -1969,7 +1983,10 @@ export function ProjectGitView({
                     <div className="git-undo-strip">
                       <span className="git-undo-strip-copy">
                         <span className="git-sha-pill">{overview.lastCommit.shortSha}</span>
-                        <span className="git-undo-strip-summary" title={overview.lastCommit.summary}>
+                        <span
+                          className="git-undo-strip-summary"
+                          title={overview.lastCommit.summary}
+                        >
                           Last commit: {overview.lastCommit.summary}
                         </span>
                       </span>
@@ -2206,7 +2223,9 @@ export function ProjectGitView({
             onClick={() => {
               const path = ctxMenu.file.path;
               closeMenus();
-              void api.revealProjectEntryInOs(root, path).catch((e) => onNotify("error", String(e)));
+              void api
+                .revealProjectEntryInOs(root, path)
+                .catch((e) => onNotify("error", String(e)));
             }}
           >
             <FolderOpen size={13} aria-hidden="true" /> Reveal in folder
