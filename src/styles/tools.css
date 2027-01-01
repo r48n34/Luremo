@@ -1166,6 +1166,7 @@ button.tool-card:hover,
 .settings-row:not(.settings-row-stacked) {
   flex-wrap: wrap;
 }
+.tool-page > header > .tool-header-actions,
 .tool-page > header > .monitor-header-actions {
   flex: 0 0 auto;
   display: flex;

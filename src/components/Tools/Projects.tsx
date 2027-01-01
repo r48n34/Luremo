@@ -1844,22 +1844,21 @@ export function Projects({
               the left to run them inside that root.
             </p>
           </div>
-          <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <div className="tool-header-actions">
             {onOpenGit && (selectedRoot || work.roots[0]) && (
               <button
                 type="button"
-                className="aui-btn aui-btn-sm"
+                className="aui-btn tool-header-icon-btn"
                 title="Open Git view for selected repository"
                 aria-label="Open Git view"
                 onClick={() => onOpenGit(selectedRoot || work.roots[0])}
               >
-                <GitBranch size={14} aria-hidden="true" />
-                <span>Git</span>
+                <GitBranch size={15} aria-hidden="true" />
               </button>
             )}
             <button
               type="button"
-              className="aui-btn aui-btn-primary tool-header-icon-btn"
+              className="aui-btn tool-header-icon-btn"
               title="New profile"
               aria-label="New profile"
               onClick={() => set(freshProfile())}
