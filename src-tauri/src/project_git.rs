@@ -1873,6 +1873,61 @@ fn discard_paths(repo_root: &Path, paths: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Formats a validated repo-relative literal file path as an anchored
+/// `.gitignore` entry so it only matches that exact path at the repo root.
+fn format_anchored_gitignore_entry(clean_rel: &str) -> String {
+    let mut out = String::with_capacity(clean_rel.len() + 4);
+    out.push('/');
+    let chars: Vec<char> = clean_rel.chars().collect();
+    for (i, &ch) in chars.iter().enumerate() {
+        match ch {
+            '\\' | '*' | '?' | '[' | ']' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            ' ' if i + 1 == chars.len() => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn append_gitignore_entry(repo_root: &Path, pattern: &str) -> Result<(), String> {
+    let clean = validate_rel_git_path(pattern)?;
+    let entry = format_anchored_gitignore_entry(&clean);
+    let gitignore = repo_root.join(".gitignore");
+    let existing = match fs::symlink_metadata(&gitignore) {
+        Ok(meta) => {
+            if crate::project_fs::is_reparse_or_symlink(&meta) {
+                return Err("Refusing to modify .gitignore because it is a symlink.".to_string());
+            }
+            if !meta.is_file() {
+                return Err(".gitignore is not a regular file.".to_string());
+            }
+            fs::read_to_string(&gitignore).map_err(|e| format!("Failed reading .gitignore: {e}"))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("Failed inspecting .gitignore: {e}")),
+    };
+    if existing.lines().any(|l| {
+        let line = l.trim_end_matches('\r');
+        line == entry || line == clean
+    }) {
+        return Ok(());
+    }
+    let mut next = existing;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(&entry);
+    next.push('\n');
+    crate::storage::write_atomic(&gitignore, next.as_bytes(), false, false)
+        .map_err(|e| format!("Failed updating .gitignore: {e}"))
+}
+
 #[tauri::command]
 pub async fn git_ignore_pattern(
     window: tauri::WebviewWindow,
@@ -1882,19 +1937,7 @@ pub async fn git_ignore_pattern(
     crate::require_project_root_access(&window, &root)?;
     tauri::async_runtime::spawn_blocking(move || {
         let repo_root = validate_repo_root(&root)?;
-        let clean = validate_rel_git_path(&pattern)?;
-        let gitignore = repo_root.join(".gitignore");
-        let existing = fs::read_to_string(&gitignore).unwrap_or_default();
-        if existing.lines().any(|l| l.trim() == clean) {
-            return Ok(());
-        }
-        let mut next = existing;
-        if !next.is_empty() && !next.ends_with('\n') {
-            next.push('\n');
-        }
-        next.push_str(&clean);
-        next.push('\n');
-        fs::write(&gitignore, next).map_err(|e| format!("Failed updating .gitignore: {e}"))
+        append_gitignore_entry(&repo_root, &pattern)
     })
     .await
     .map_err(|_| "Git ignore task failed.".to_string())?
@@ -2738,5 +2781,38 @@ origin/main\x1f \x1frefs/remotes/origin/main\x1f\x1f1798622032
         let out = run_git(dir.path(), &["hash-object", "--stdin"], Some(&payload)).unwrap();
         assert!(out.ok);
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim().len(), 40);
+    }
+
+    #[test]
+    fn append_gitignore_entry_anchors_escapes_and_deduplicates() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        append_gitignore_entry(root, "foo.txt").unwrap();
+        append_gitignore_entry(root, "foo.txt").unwrap();
+        append_gitignore_entry(root, "dir/file [1].log").unwrap();
+        append_gitignore_entry(root, "trailing ").unwrap();
+
+        let content = fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert_eq!(content, "/foo.txt\n/dir/file \\[1\\].log\n/trailing\\ \n");
+    }
+
+    #[test]
+    fn append_gitignore_entry_refuses_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let target = dir.path().join("outside.txt");
+        fs::write(&target, "keep").unwrap();
+        let link = root.join(".gitignore");
+
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&target, &link).is_ok();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&target, &link).is_ok();
+
+        if linked {
+            assert!(append_gitignore_entry(root, "secret.env").is_err());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        }
     }
 }

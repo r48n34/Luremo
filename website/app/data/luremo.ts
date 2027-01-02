@@ -1,7 +1,7 @@
 export const SITE = {
   name: 'Luremo',
   tagline: 'Your calm, fast developer workspace',
-  version: '0.1.1',
+  version: '0.2.0',
   url: (import.meta.env.VITE_SITE_URL || 'https://luremo.vercel.app').replace(/\/$/, ''),
   githubUrl: 'https://github.com/r48n34/Luremo',
   releasesUrl: 'https://github.com/r48n34/Luremo/releases',
@@ -404,16 +404,16 @@ export const PLATFORM_SPECS = [
   {
     id: 'macos',
     label: 'macOS',
-    headline: 'macOS desktop support (source build)',
-    note: 'Prebuilt macOS .dmg installers are coming soon. Today you can build Luremo natively on Apple Silicon or Intel Macs from source with Rust and Bun.',
+    headline: 'macOS Apple Silicon & Intel',
+    note: 'Prebuilt Apple Silicon (.dmg) installers are published through GitHub Releases. Intel Macs can build Luremo natively from source with Rust and Bun.',
     requirements: [
-      'macOS with Apple Silicon or Intel (build from source for your architecture)',
+      'macOS on Apple Silicon (prebuilt .dmg) or Intel (build from source)',
       'Use Cmd in place of Ctrl for global and window shortcuts',
       'Credentials stored securely in macOS Keychain',
       'Allow Screen Recording for screenshots, video capture, and the eyedropper',
     ],
-    ctaLabel: 'Build on macOS from source',
-    buildHint: 'Run bun run tauri build on macOS to produce a native app bundle.',
+    ctaLabel: 'Download from GitHub Releases',
+    buildHint: 'Run bun run tauri build on macOS to produce a native .dmg bundle.',
   },
 ] as const;
 

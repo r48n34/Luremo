@@ -2,7 +2,7 @@
 
 A detailed look at everything built into Luremo, organized by section. For a quick overview, see the [README](../README.md). For keybindings, see [Keyboard Shortcuts](./SHORTCUTS.md).
 
-> **Note on disabled features:** GitHub browser sign-in (OAuth Device Flow), AI Usage tracking, and Scheduled Jobs are temporarily disabled in `v0.1.0`.
+> **Note on disabled features:** GitHub browser sign-in (OAuth Device Flow), AI Usage tracking, and Scheduled Jobs are currently disabled.
 
 ---
 
@@ -26,11 +26,12 @@ A detailed look at everything built into Luremo, organized by section. For a qui
 
 ---
 
-## Screenshots
+## Screenshots & Screen Recorder
 
-Open **Screenshots** from the left menu to browse your capture history and customize how screenshots work.
+Open **Screenshots** from the left menu to browse your capture history, record silent region clips, and customize how captures work.
 
 - **Region capture (`Ctrl+Alt+S`):** On **Windows**, freezes the screen with a full custom overlay (crosshair, pixel magnifier, dimmed backdrop, window snapping, inline annotation toolbar, and selection confirmation). On **macOS**, invokes native `/usr/sbin/screencapture -i` (no custom overlay, window snap, or Last Region). Not yet implemented on Linux.
+- **Screen Recorder (`Ctrl+Alt+R`):** Record a screen region to **MP4**, **WebM** *(OS codec dependent)*, or **GIF** with configurable FPS, cursor visibility, and max duration. Use the floating control bar to pause/resume, stop & save, or press `Esc` to discard. Browse, preview, copy path, reveal, or delete clips in **Screenshots → Recordings**. Recordings have no audio. On macOS, grant Screen Recording permission; region matching recovers the selected area from a pre-selection snapshot and requires distinct static content *(recording the last region is Windows-only)*. Not yet implemented on Linux.
 - **Last region capture (Windows):** Optional hotkey to re-capture the exact bounds of your previous region shot.
 - **Capture options:** Include/exclude cursor, add a delay (`0–10 s`), hide the main window while capturing, and auto-copy the image or file path.
 - **Pop-up preview toast:** After capturing, a quick toast lets you copy, pin to screen, open in the Image Editor, scan QR codes, reveal the file, or delete — with configurable duration (`3 s`, `5 s`, `8 s`, `12 s`, or stay until closed).
@@ -140,17 +141,23 @@ All **12** tools run locally on your computer with no file uploads. Filter by ca
 
 - Live view of **CPU**, **GPU** (busiest engine on Windows; total via `ioreg` on macOS), **Memory**, **Network** (download/upload), and **Storage**.
 - Live **Top 5 CPU, Memory, and GPU** consumers table (grouped by App or individual Process) with pause/resume, detail inspection, and copy info.
+- **Ports Inspector:** View listening **TCP** and **UDP** ports, filter and inspect the owning process (PID, command line, executable path, CPU/memory), open local URLs in your browser or API Client, reveal the executable, or terminate non-protected processes.
 - Pin your preferred stats to the bottom Status Bar (left or right side).
 
 ---
 
-## Terminals & Code Editor
+## Terminals, Git Panel & Code Editor
 
 ### Terminals
 - Multi-pane terminal sessions with saved workspaces/profiles.
-- Organize project folders into custom **groups**, pin favorites, and drag-and-drop to reorder.
+- Organize project folders into **nested directory groups & subgroups** (drag to nest or reorder, search across collapsed folders), bulk-import multiple folders, pin favorites, and switch workspaces quickly.
 - Clickable URLs and file path links (`file:line`), quick command snippets bar, and one-click launchers for external IDEs/editors and AI agents (**Codex CLI**, **Claude Code**, **Antigravity**, plus custom launchers).
 - Terminal snippets stay local and never sync to GitHub.
+
+### Git Panel & Detached Git Window
+- Open the **Git panel** inside **Terminals** or pop it out into a dedicated **Git window** that supports switching across multiple repositories.
+- Review changed files with side-by-side and inline diffs (including image diff two-up/swipe preview), stage/unstage files or individual hunks/lines, discard changes, add literal files to `.gitignore` (root-anchored, symlink-safe), commit, undo the last commit, browse commit history, manage branches, fetch/pull/push, and handle stashes.
+- Operates on your selected project repositories separately from Luremo's optional GitHub Sync workspace backup.
 
 ### Built-in Code Editor
 - Open any folder from **Terminals → Open code editor**, or press `Ctrl+K` → **Open Code Editor** for a standalone scratch tab.
@@ -191,8 +198,9 @@ All **12** tools run locally on your computer with no file uploads. Filter by ca
 | Feature | Windows | macOS | Linux |
 | :--- | :--- | :--- | :--- |
 | Notes, MDX, Templates, Live Sync, Export (PDF/DOCX/TXT) | Full | Full | Full |
-| Release Installers (CI) | Prebuilt (`.msi`/`.exe`) | Build from source | Build from source |
+| Release Installers (CI) | Prebuilt x64 (`.msi`/`.exe`) | Prebuilt Apple Silicon (`.dmg`) | Build from source |
 | Region Screenshot Overlay & Last Region | Full custom overlay | Native `screencapture -i` | Not yet supported |
+| Screen Recorder (MP4/WebM/GIF) | Full | Snapshot-matched region *(no Last Region)* | Not yet supported |
 | Desktop Pill: Now Playing & System Volume | Full (GSMTC + WASAPI) | Stubbed / unavailable | Stubbed / unavailable |
 | Color Studio: Rust Screen Pixel Loupe | Full | Browser `EyeDropper` only | Browser `EyeDropper` only |
 | Installed Applications & Native Icons | Full | Full | Not yet supported |

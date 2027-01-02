@@ -1,6 +1,6 @@
 [package]
 name = "luremo"
-version = "0.1.1"
+version = "0.2.0"
 description = "Fast, lightweight Rust desktop workspace for Markdown notes, Quick Command, and GitHub sync."
 license = "MIT"
 authors = ["Luremo"]

@@ -4,7 +4,8 @@ use crate::gif_tools::{
     RawFrame,
 };
 use crate::screenshot::{
-    load_config, platform, resolve_base_save_dir, SavedRegion, ScreenshotConfig,
+    load_config, platform, resolve_base_save_dir, select_region_for_recording, DisplayBounds,
+    SavedRegion, ScreenshotConfig,
 };
 use crate::storage::write_atomic;
 use crate::AppState;
@@ -550,12 +551,39 @@ fn start_recording_inner(
     rec_settings = rec_settings.normalized();
 
     let shot_cfg = load_config(app)?;
-    let selected = if use_last_region {
-        shot_cfg
-            .last_region
-            .clone()
-            .ok_or_else(|| "No previous region saved yet. Select a region first.".to_string())?
+    let (selected, capture_rect_override) = if use_last_region {
+        #[cfg(target_os = "macos")]
+        {
+            return Err(
+                "Recording the last region is not yet supported on macOS. Select a region to record."
+                    .to_string(),
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let last = shot_cfg.last_region.clone().ok_or_else(|| {
+                "No previous region saved yet. Select a region first.".to_string()
+            })?;
+            (last, None)
+        }
     } else {
+        let displays: Vec<DisplayBounds> = app
+            .available_monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| {
+                let pos = m.position();
+                let size = m.size();
+                let scale = m.scale_factor();
+                let logical_pos = pos.to_logical::<i32>(scale);
+                DisplayBounds {
+                    origin_px: (pos.x, pos.y),
+                    origin_logical: (logical_pos.x, logical_pos.y),
+                    size_px: (size.width, size.height),
+                    scale,
+                }
+            })
+            .collect();
         let hidden = app.get_webview_window("main").filter(|win| {
             shot_cfg.hide_main_window
                 && win.is_visible().unwrap_or(false)
@@ -567,20 +595,22 @@ fn start_recording_inner(
         }
         let mut select_cfg: ScreenshotConfig = shot_cfg.clone();
         select_cfg.region_confirm_selection = false;
-        let pick_res = platform::select_region_native(&select_cfg);
+        let pick_res = select_region_for_recording(&select_cfg, &displays);
         if let Some(win) = hidden {
             let _ = win.show();
             if from_main_ui {
                 let _ = win.set_focus();
             }
         }
-        let Some((_img, region, _action)) = pick_res? else {
+        let Some(picked) = pick_res? else {
             return Ok(None);
         };
-        region
+        (picked.region, picked.logical_rect)
     };
 
     let region = snap_record_region(selected)?;
+    let capture_bounds =
+        capture_rect_override.unwrap_or((region.x, region.y, region.width, region.height));
 
     let base_dir = resolve_base_save_dir(app, &shot_cfg)?;
     let save_dir = base_dir.join("Recordings");
@@ -620,7 +650,6 @@ fn start_recording_inner(
     let count_t = frame_count.clone();
     let elapsed_t = active_elapsed_ms.clone();
     let app_t = app.clone();
-    let reg_t = region.clone();
     let fps = rec_settings.fps;
     let fmt = rec_settings.format;
     let include_cursor = rec_settings.include_cursor;
@@ -652,23 +681,29 @@ fn start_recording_inner(
                 break;
             }
 
-            if let Ok(rgba) =
-                platform::capture_rect(reg_t.x, reg_t.y, reg_t.width, reg_t.height, include_cursor)
-            {
+            if let Ok(rgba) = platform::capture_rect(
+                capture_bounds.0,
+                capture_bounds.1,
+                capture_bounds.2,
+                capture_bounds.3,
+                include_cursor,
+            ) {
                 if fmt == ScreenRecordFormat::Gif {
                     let frame_len = rgba.as_raw().len();
                     let mut list = gif_t.lock().unwrap_or_else(|e| e.into_inner());
-                    if list.len() >= MAX_GIF_FRAMES || gif_bytes + frame_len > MAX_GIF_BYTES {
+                    if list.len() >= MAX_GIF_FRAMES
+                        || gif_bytes.saturating_add(frame_len) > MAX_GIF_BYTES
+                    {
                         stop_t.store(true, Ordering::SeqCst);
                         let _ = app_t.emit(RECORDER_STATE_EVENT, "max-frames");
                         break;
                     }
-                    gif_bytes += frame_len;
+                    gif_bytes = gif_bytes.saturating_add(frame_len);
                     list.push(RawFrame { rgba, delay_ms });
                     count_t.fetch_add(1, Ordering::Relaxed);
                 } else {
                     seq += 1;
-                    let packet = pack_frame_packet(seq, reg_t.width, reg_t.height, rgba.as_raw());
+                    let packet = pack_frame_packet(seq, rgba.width(), rgba.height(), rgba.as_raw());
                     *latest_t.lock().unwrap_or_else(|e| e.into_inner()) = Some((seq, packet));
                     count_t.fetch_add(1, Ordering::Relaxed);
                 }

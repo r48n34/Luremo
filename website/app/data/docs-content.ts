@@ -267,11 +267,15 @@ const DOC_PAGES: Record<string, DocPage> = {
     lead: [
       'Luremo supports ',
       { strong: 'Windows 10 / 11' },
-      ' (prebuilt installers) and ',
+      ' (prebuilt ',
+      { code: '.msi' },
+      ' / ',
+      { code: '.exe' },
+      ') and ',
       { strong: 'macOS' },
-      ' (build from source; prebuilt ',
+      ' (prebuilt Apple Silicon ',
       { code: '.dmg' },
-      ' installers coming soon).',
+      ', or build from source on Intel Macs).',
     ],
     introBlocks: [
       {
@@ -358,9 +362,15 @@ const DOC_PAGES: Record<string, DocPage> = {
           {
             type: 'paragraph',
             content: [
-              'Prebuilt macOS ',
+              'Prebuilt macOS Apple Silicon ',
               { code: '.dmg' },
-              ' installers are coming soon. Today you can build Luremo natively from source on Apple Silicon or Intel Macs using the commands below (see ',
+              ' installers are published through ',
+              {
+                link: 'GitHub Releases',
+                to: 'https://github.com/r48n34/Luremo/releases',
+                external: true,
+              },
+              '. On Intel Macs, you can build Luremo natively from source using the commands below (see ',
               { link: 'Build from Source', to: '#build-from-source' },
               ').',
             ],
@@ -1450,7 +1460,7 @@ bun run tauri build`,
             type: 'callout',
             tone: 'info',
             content: [
-              'Recordings have no audio. Adjust the duration limit and cursor visibility in Screenshots → Capture & After Capture. On macOS, grant Screen Recording permission and check a short test clip first. The recorder may capture from the top left instead of the selected position. Linux region capture is unavailable.',
+              'Recordings have no audio. Adjust the duration limit and cursor visibility in Screenshots → Capture & After Capture. On macOS, grant Screen Recording permission; the recorder matches your selected region from a pre-selection snapshot, so select an area with distinct static content (Last Region recording is Windows-only). Linux region capture is unavailable.',
             ],
           },
         ],

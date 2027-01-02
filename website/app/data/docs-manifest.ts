@@ -31,7 +31,7 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'Installation',
         description:
           'Install Luremo on Windows or macOS from GitHub Releases, or build locally from source.',
-        updatedAt: '2026-12-31',
+        updatedAt: '2027-01-02',
       },
       {
         slug: 'quick-start',
@@ -72,7 +72,7 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'Screenshots & Screen Recorder',
         description:
           'Take and annotate screenshots or use Screen Recorder to save a region as MP4, WebM, or GIF.',
-        updatedAt: '2026-12-31',
+        updatedAt: '2027-01-02',
       },
       {
         slug: 'desktop-pill',

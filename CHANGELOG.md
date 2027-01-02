@@ -2,7 +2,31 @@
 
 All notable changes to Luremo are documented in this file.
 
-## [0.1.0] - Unreleased
+## [0.2.0] - 2027-01-02
+
+### Added
+
+- **Git Panel & Detached Git Window:** Side-by-side and inline diffs (including image diff two-up/swipe), hunk and line staging/unstaging, discard changes, literal `.gitignore` entries, commit and undo last commit, history browser, branch management, fetch/pull/push, stashes, and a detached multi-repo Git window.
+- **Screen Recorder (`Ctrl+Alt+R`):** Silent region recording to MP4, WebM *(OS codec dependent)*, or GIF with configurable FPS, cursor visibility, max duration, floating control bar (pause/resume, stop, `Esc` to cancel), and Recordings history with preview, copy path, reveal, and delete.
+- **Ports Inspector:** Live view of listening TCP and UDP ports in System Monitor with owning process details (PID, command line, executable path, CPU/memory), quick open in browser or API Client, reveal executable, and safe termination of non-protected processes.
+- **Nested Terminal Subgroups & Bulk Import:** Multi-level directory groups and subgroups with drag-to-nest/reorder, search across collapsed folders, and bulk folder import.
+- **Cross-Platform CI & Docs:** Expanded GitHub Actions checks to run Rust `fmt`, `clippy`, and `test --locked` on both Windows and macOS, plus website checks and build.
+
+### Fixed
+
+- **macOS Screen Recorder region & Retina scaling:** Recover true screen coordinates from pre-selection display snapshots (with change tolerance and identical dual-monitor handling), convert bounds to logical points for `screencapture -R`, pack actual frame dimensions in frame packets, and return clear errors instead of silently recording the top-left corner or reusing unlocated last regions.
+- **`.gitignore` safety:** Anchor literal file paths added from the Git panel with `/`, escape glob/trailing-space characters, refuse symlink or non-regular `.gitignore` files, handle CRLF deduplication, and write atomically.
+- **Stability & Responsiveness:** Hardened file, image, media, PDF, note, large-file, Screen Recorder, Git panel, Ports Inspector, GIF buffer arithmetic (`saturating_add`), and project header action workflows.
+
+## [0.1.1] - 2026-12-30
+
+### Fixed
+
+- Fixed NSIS template compatibility with Tauri CLI 2.13.1.
+- Fixed Windows installer tasks, file opening, and editor edge cases.
+- Removed hardcoded version references across the app and website.
+
+## [0.1.0] - 2026-12-30
 
 ### Added
 

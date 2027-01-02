@@ -22,7 +22,7 @@ export function meta() {
     keywords: [
       'download Luremo',
       'Luremo Windows installer',
-      'Luremo macOS source build',
+      'Luremo macOS installer',
       'free developer workspace download',
       'local-first notes app Windows',
     ],
@@ -89,14 +89,15 @@ export default function DownloadPage() {
                     <div className="platform-actions">
                       {platform.id === 'macos' ? (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('source')}
+                          <a
+                            href={SITE.releasesUrl}
+                            target="_blank"
+                            rel="noreferrer"
                             className="btn-primary"
                           >
-                            <Terminal size={16} aria-hidden="true" />
+                            <Download size={16} aria-hidden="true" />
                             <span>{platform.ctaLabel}</span>
-                          </button>
+                          </a>
                           <Link to="/docs/installation#macos" className="btn-secondary">
                             <span>macOS install guide</span>
                           </Link>
