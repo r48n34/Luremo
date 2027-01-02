@@ -58,11 +58,13 @@ fn insert_cache_entry(
 pub fn is_unc_or_device_path(raw: &str) -> bool {
     let trimmed = raw.trim();
     let bytes = trimmed.as_bytes();
-    if bytes.len() >= 2 && matches!(bytes[0], b'\\' | b'/') && matches!(bytes[1], b'\\' | b'/') {
-        return true;
-    }
+    let is_unc =
+        bytes.len() >= 2 && matches!(bytes[0], b'\\' | b'/') && matches!(bytes[1], b'\\' | b'/');
     #[cfg(windows)]
     {
+        if is_unc {
+            return true;
+        }
         if let Some(name) = Path::new(trimmed).file_name().and_then(|n| n.to_str()) {
             let base = name
                 .split('.')
@@ -98,8 +100,12 @@ pub fn is_unc_or_device_path(raw: &str) -> bool {
                 return true;
             }
         }
+        false
     }
-    false
+    #[cfg(not(windows))]
+    {
+        is_unc
+    }
 }
 
 pub fn is_allowed_app_path(path: &Path) -> bool {
@@ -142,6 +148,7 @@ pub fn clear_cache() {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn extract_icon_cached(path_str: &str, extractor: Option<&IconExtractor>) -> Option<String> {
     let path = Path::new(path_str);
     if !is_allowed_app_path(path) {
@@ -182,11 +189,13 @@ fn extract_icon_cached(path_str: &str, extractor: Option<&IconExtractor>) -> Opt
     extracted
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn extract_icon_data_url_with(path: &Path, extractor: &IconExtractor) -> Option<String> {
     let (rgba, width, height) = extractor.extract_rgba(path)?;
     rgba_to_png_data_url(rgba, width, height)
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn extract_icon_data_url(path: &Path) -> Option<String> {
     let (rgba, width, height) = extract_rgba(path)?;
     rgba_to_png_data_url(rgba, width, height)
@@ -911,8 +920,10 @@ function run(argv) {
         png_bytes_to_data_url(&bytes)
     }
 
+    #[allow(dead_code)]
     pub struct IconExtractor;
 
+    #[allow(dead_code)]
     impl IconExtractor {
         pub fn new() -> Option<Self> {
             Some(Self)
@@ -944,6 +955,7 @@ impl IconExtractor {
     }
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn extract_rgba(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     IconExtractor::new()?.extract_rgba(path)
 }
@@ -1019,7 +1031,7 @@ pub async fn app_icons(
                 }
             }
 
-            return out;
+            out
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -1053,6 +1065,7 @@ pub fn clear_app_icon_cache(window: tauri::WebviewWindow) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
     use std::path::PathBuf;
 
     #[test]

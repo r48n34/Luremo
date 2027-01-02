@@ -29,11 +29,13 @@ const MODERN_MSIX_NAME: &str = "luremo-context-menu.msix";
 #[allow(dead_code)]
 const MODERN_DLL_NAME: &str = "luremo_shell_ext.dll";
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn format_context_menu_command(exe_path: &str, token: &str) -> String {
     let cleaned = exe_path.trim().trim_matches('"');
     format!("\"{cleaned}\" --open-editor \"{token}\"")
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn format_context_menu_icon(exe_path: &str) -> String {
     let cleaned = exe_path.trim().trim_matches('"');
     format!("\"{cleaned}\",0")

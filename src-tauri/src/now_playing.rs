@@ -13,6 +13,7 @@ pub struct NowPlayingState {
     thumb_cache: Mutex<Option<(String, Option<String>)>>,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn make_track_key(title: &str, artist: &str, duration_ms: u64) -> String {
     let dur_bucket = duration_ms / 2000;
     format!(

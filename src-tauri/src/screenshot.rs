@@ -25,10 +25,12 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
 mod history;
 pub mod pin;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod render;
 pub mod toast;
 #[cfg(windows)]
 mod win_clipboard;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod win_snap;
 use history::{load_history_from_meta, load_history_raw_from_meta};
 
@@ -1539,6 +1541,7 @@ pub fn pixelate_bgra_buffer(
 }
 
 /// Mask an RGBA image to an inscribed ellipse (transparent outside).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn apply_ellipse_mask(img: &mut RgbaImage) {
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
@@ -1558,6 +1561,7 @@ pub fn apply_ellipse_mask(img: &mut RgbaImage) {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn polygon_crossings(poly: &[(i32, i32)], y: usize, crossings: &mut Vec<usize>) {
     let py = y as f64 + 0.5;
     crossings.clear();
@@ -1586,6 +1590,7 @@ fn polygon_has_pixels(poly: &[(i32, i32)], height: usize) -> bool {
 
 /// Use even-odd scanlines at pixel centers. Erase RGB as well as alpha so
 /// transparent PNG pixels cannot disclose the desktop outside the selection.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn apply_polygon_mask(img: &mut RgbaImage, poly: &[(i32, i32)]) {
     let mut crossings = Vec::new();
     for (y, row) in img.rows_mut().enumerate() {
@@ -1604,6 +1609,7 @@ pub fn apply_polygon_mask(img: &mut RgbaImage, poly: &[(i32, i32)]) {
 }
 
 /// Dim tightly-packed 32-bit BGRA pixels by 50% using word-level bit masking.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn dim_bgra_rect_into(
     src: &[u8],
     dst: &mut [u8],
@@ -1635,6 +1641,7 @@ pub fn dim_bgra_rect_into(
 }
 
 /// Dim tightly-packed 32-bit BGRA pixels in place by 50% using word-level bit masking.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn dim_bgra_rect_in_place(
     buf: &mut [u8],
     full_w: usize,
@@ -1663,12 +1670,14 @@ pub fn dim_bgra_rect_in_place(
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ConfirmExitBtn {
     Stay,
     Leave,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct ConfirmExitLayout {
     card: (i32, i32, i32, i32),
@@ -1677,10 +1686,12 @@ struct ConfirmExitLayout {
     leave_btn: (i32, i32, i32, i32),
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn should_prompt_exit_confirmation(annotation_count: usize) -> bool {
     annotation_count > 0
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn confirm_exit_message(annotation_count: usize) -> String {
     if annotation_count == 1 {
         "You have 1 item in this capture region. Leaving now will discard it.".to_string()
@@ -1691,6 +1702,7 @@ fn confirm_exit_message(annotation_count: usize) -> String {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn compute_confirm_exit_layout(monitor: (i32, i32, i32, i32), scale: f32) -> ConfirmExitLayout {
     let sc = |px: i32| (px as f32 * scale).round().max(1.0) as i32;
     let (ml, mt, mr, mb) = monitor;
@@ -1744,10 +1756,12 @@ fn compute_confirm_exit_layout(monitor: (i32, i32, i32, i32), scale: f32) -> Con
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn rect_contains(r: (i32, i32, i32, i32), px: i32, py: i32) -> bool {
     px >= r.0 && px < r.2 && py >= r.1 && py < r.3
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn confirm_exit_hit_test(layout: &ConfirmExitLayout, px: i32, py: i32) -> Option<ConfirmExitBtn> {
     if rect_contains(layout.stay_btn, px, py) {
         Some(ConfirmExitBtn::Stay)
@@ -6566,6 +6580,7 @@ pub(crate) mod platform {
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn capture_screen_rect(
     x: i32,
     y: i32,
@@ -7816,7 +7831,7 @@ mod tests {
             image::Rgba([
                 ((x * 3 + y) % 256) as u8,
                 ((x + y * 5) % 256) as u8,
-                ((x * 7 ^ y * 3) % 256) as u8,
+                (((x * 7) ^ (y * 3)) % 256) as u8,
                 255,
             ])
         });

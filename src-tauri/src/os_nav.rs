@@ -29,7 +29,7 @@ pub fn open_folder_in_explorer(path: &str) -> Result<(), String> {
             .spawn()
             .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open Finder: {}", e))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
@@ -107,7 +107,7 @@ pub fn open_external_terminal(path: &str, shell: Option<&str>) -> Result<(), Str
             .spawn()
             .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to open Terminal: {}", e))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
@@ -159,7 +159,7 @@ pub fn reveal_in_explorer(path: &str) -> Result<(), String> {
             .spawn()
             .map(crate::proc_util::reap)
             .map_err(|e| format!("Failed to reveal item in Finder: {}", e))?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]

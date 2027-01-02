@@ -1,5 +1,6 @@
 use crate::app_icons::is_unc_or_device_path;
 use crate::require_main_window;
+#[cfg(windows)]
 use crate::screenshot::capture_screen_rect;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -10,7 +11,9 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use tauri::WebviewWindow;
 
+#[cfg(windows)]
 const LOUPE_SIZE: u32 = 11;
+#[cfg(windows)]
 const LOUPE_RADIUS: i32 = (LOUPE_SIZE as i32) / 2;
 
 #[derive(Debug, Clone, Serialize)]

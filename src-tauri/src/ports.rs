@@ -2,6 +2,7 @@ use crate::app_icons::is_unc_or_device_path;
 use crate::desktop::app_display_name;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+#[cfg(any(windows, target_os = "linux", test))]
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
