@@ -24,14 +24,14 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'What is Luremo?',
         description:
           'Overview of Luremo, its local-first workspace design, and what is included out of the box.',
-        updatedAt: '2026-12-30',
+        updatedAt: '2026-12-31',
       },
       {
         slug: 'installation',
         title: 'Installation',
         description:
           'Install Luremo on Windows or macOS from GitHub Releases, or build locally from source.',
-        updatedAt: '2026-12-30',
+        updatedAt: '2027-01-02',
       },
       {
         slug: 'quick-start',
@@ -51,7 +51,7 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'Quick Search & Shortcuts',
         description:
           'Master Quick Search (Ctrl+K) prefixes, global hotkeys, and everyday personalization basics.',
-        updatedAt: '2026-12-29',
+        updatedAt: '2026-12-31',
       },
       {
         slug: 'notes-vault',
@@ -64,15 +64,15 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         slug: 'terminals-and-editor',
         title: 'Terminals & Code Editor',
         description:
-          'Organize multi-pane terminals, snippets, IDE launchers, and the built-in split code editor.',
-        updatedAt: '2026-12-29',
+          'Organize projects with terminal subgroups, stage changes in the Git panel, and edit files in split panes.',
+        updatedAt: '2026-12-31',
       },
       {
         slug: 'screenshots',
-        title: 'Screenshots',
+        title: 'Screenshots & Screen Recorder',
         description:
-          'Capture screen regions with a magnifier, pin shots on screen, annotate, and manage history.',
-        updatedAt: '2026-12-29',
+          'Take and annotate screenshots or use Screen Recorder to save a region as MP4, WebM, or GIF.',
+        updatedAt: '2027-01-02',
       },
       {
         slug: 'desktop-pill',
@@ -85,8 +85,8 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         slug: 'system-monitor',
         title: 'System Monitor',
         description:
-          'Track CPU, GPU, memory, storage, and Top 5 apps or processes with health checks and inspection.',
-        updatedAt: '2026-12-30',
+          'Track resource use and find which processes own listening TCP and UDP ports with Ports Inspector.',
+        updatedAt: '2026-12-31',
       },
       {
         slug: 'built-in-tools',
@@ -126,7 +126,7 @@ export const DOC_SIDEBAR_GROUPS: DocSidebarGroup[] = [
         title: 'Keyboard Shortcuts',
         description:
           'Global hotkeys, Quick Search prefixes, main window shortcuts, and Code Editor keybindings.',
-        updatedAt: '2026-12-29',
+        updatedAt: '2026-12-31',
       },
       {
         slug: 'privacy',

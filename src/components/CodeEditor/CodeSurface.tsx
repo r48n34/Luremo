@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { EditorView } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { ChevronUp, ChevronDown, X } from "lucide-react";
@@ -112,7 +112,8 @@ export function CodeSurface(props: Props) {
   const text = doc.state.doc;
   const hasQuery = searching && query.length > 0;
   const content = useMemo(() => (hasQuery ? text.toString() : ""), [text, hasQuery]);
-  const matches = useMemo(() => matchOffsets(content, query), [content, query]);
+  const deferredContent = useDeferredValue(content);
+  const matches = useMemo(() => matchOffsets(deferredContent, query), [deferredContent, query]);
   const current = matches.length ? Math.min(index, matches.length - 1) : 0;
   const match = matches[current];
 

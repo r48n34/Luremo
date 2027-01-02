@@ -254,8 +254,10 @@ export function useAppBackdrop(showSettings = false) {
   }, [flushPersist]);
 
   const needsImage = config.imageEnabled || showSettings;
+  const fetchedOnceRef = useRef(false);
   useEffect(() => {
-    if (!needsImage || image || uploading) return;
+    if (!needsImage || image || uploading || fetchedOnceRef.current) return;
+    fetchedOnceRef.current = true;
     const seq = ++opSeqRef.current;
     void api
       .getAppBackgroundImage()
@@ -390,6 +392,7 @@ export function useAppBackdrop(showSettings = false) {
     const prevImage = imageRef.current;
     const prevEnabled = configRef.current.imageEnabled;
 
+    fetchedOnceRef.current = true;
     setError(null);
     setUploading(false);
     setImage(null);
@@ -411,6 +414,7 @@ export function useAppBackdrop(showSettings = false) {
     const prevImage = imageRef.current;
     const prevConfig = configRef.current;
 
+    fetchedOnceRef.current = true;
     setError(null);
     setUploading(false);
     setImage(null);

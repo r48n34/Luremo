@@ -36,8 +36,10 @@ pub const CAPTURED_EVENT: &str = "screenshot-captured";
 
 pub const HOTKEY_REGION: &str = "screenshot.region";
 pub const HOTKEY_LAST_REGION: &str = "screenshot.lastRegion";
+pub const HOTKEY_RECORD_REGION: &str = "screenshot.recordRegion";
 
-pub const ALL_SCREENSHOT_HOTKEYS: &[&str] = &[HOTKEY_REGION, HOTKEY_LAST_REGION];
+pub const ALL_SCREENSHOT_HOTKEYS: &[&str] =
+    &[HOTKEY_REGION, HOTKEY_LAST_REGION, HOTKEY_RECORD_REGION];
 
 const MAX_HISTORY_ITEMS: usize = 500;
 const MAX_PREVIEW_BYTES: u64 = 25 * 1024 * 1024;
@@ -58,6 +60,109 @@ fn default_preview_popup_duration_secs() -> u32 {
 
 fn default_filename_pattern() -> String {
     "screenshot_%y-%mo-%d_%h-%mi-%s".to_string()
+}
+
+fn default_beautify_preset_id() -> String {
+    "ocean".to_string()
+}
+
+fn default_beautify_padding() -> u32 {
+    48
+}
+
+fn default_beautify_radius() -> u32 {
+    14
+}
+
+fn default_beautify_bg() -> String {
+    "#2563eb".to_string()
+}
+
+fn default_beautify_gradient_end() -> Option<String> {
+    Some("#7c3aed".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotBeautifyConfig {
+    #[serde(default = "default_beautify_preset_id")]
+    pub preset_id: String,
+    #[serde(default = "default_beautify_padding")]
+    pub padding: u32,
+    #[serde(default = "default_beautify_radius")]
+    pub radius: u32,
+    #[serde(default = "default_true")]
+    pub shadow: bool,
+    #[serde(default = "default_beautify_bg")]
+    pub background: String,
+    #[serde(default = "default_beautify_gradient_end")]
+    pub gradient_end: Option<String>,
+}
+
+impl Default for ScreenshotBeautifyConfig {
+    fn default() -> Self {
+        Self {
+            preset_id: default_beautify_preset_id(),
+            padding: default_beautify_padding(),
+            radius: default_beautify_radius(),
+            shadow: true,
+            background: default_beautify_bg(),
+            gradient_end: default_beautify_gradient_end(),
+        }
+    }
+}
+
+impl ScreenshotBeautifyConfig {
+    pub fn normalized(mut self) -> Self {
+        self.padding = self.padding.min(400);
+        self.radius = self.radius.min(128);
+        let preset = self.preset_id.trim();
+        self.preset_id = if preset.is_empty() {
+            default_beautify_preset_id()
+        } else {
+            preset.chars().take(32).collect()
+        };
+        let bg = self.background.trim();
+        self.background = if bg.is_empty() {
+            default_beautify_bg()
+        } else {
+            bg.chars().take(16).collect()
+        };
+        self.gradient_end = self
+            .gradient_end
+            .map(|s| s.trim().chars().take(16).collect::<String>())
+            .filter(|s| !s.is_empty());
+        self
+    }
+
+    pub fn to_frame_options(&self) -> crate::image_editor::EditorFrameOptions {
+        crate::image_editor::EditorFrameOptions {
+            enabled: true,
+            padding: self.padding,
+            radius: self.radius,
+            shadow: self.shadow,
+            background: self.background.clone(),
+            gradient_end: self.gradient_end.clone(),
+        }
+    }
+}
+
+pub(crate) fn beautify_rgba(
+    img: RgbaImage,
+    cfg: &ScreenshotBeautifyConfig,
+) -> Result<RgbaImage, String> {
+    let (w, h) = img.dimensions();
+    let max_edge = crate::image_editor::MAX_EDITOR_EDGE;
+    if w > max_edge || h > max_edge {
+        return Err("Screenshot exceeds maximum beautify dimensions.".to_string());
+    }
+    let norm = cfg.clone().normalized();
+    let max_pad_w = max_edge.saturating_sub(w) / 2;
+    let max_pad_h = max_edge.saturating_sub(h) / 2;
+    let safe_pad = norm.padding.min(max_pad_w).min(max_pad_h);
+    let mut frame_opts = norm.to_frame_options();
+    frame_opts.padding = safe_pad;
+    Ok(crate::image_editor::apply_frame(img, &frame_opts))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -82,6 +187,13 @@ fn default_hotkey_region() -> HotkeyBinding {
     HotkeyBinding {
         enabled: true,
         shortcut: "CmdOrCtrl+Alt+S".to_string(),
+    }
+}
+
+fn default_hotkey_record_region() -> HotkeyBinding {
+    HotkeyBinding {
+        enabled: true,
+        shortcut: "CmdOrCtrl+Alt+R".to_string(),
     }
 }
 
@@ -203,6 +315,8 @@ pub struct ScreenshotHotkeys {
     pub region: HotkeyBinding,
     #[serde(default)]
     pub last_region: HotkeyBinding,
+    #[serde(default = "default_hotkey_record_region")]
+    pub record_region: HotkeyBinding,
 }
 
 impl Default for ScreenshotHotkeys {
@@ -210,6 +324,7 @@ impl Default for ScreenshotHotkeys {
         Self {
             region: default_hotkey_region(),
             last_region: HotkeyBinding::default(),
+            record_region: default_hotkey_record_region(),
         }
     }
 }
@@ -219,6 +334,7 @@ impl ScreenshotHotkeys {
         match action_id {
             HOTKEY_REGION => Some(&self.region),
             HOTKEY_LAST_REGION => Some(&self.last_region),
+            HOTKEY_RECORD_REGION => Some(&self.record_region),
             _ => None,
         }
     }
@@ -227,6 +343,7 @@ impl ScreenshotHotkeys {
         match action_id {
             HOTKEY_REGION => Some(&mut self.region),
             HOTKEY_LAST_REGION => Some(&mut self.last_region),
+            HOTKEY_RECORD_REGION => Some(&mut self.record_region),
             _ => None,
         }
     }
@@ -287,6 +404,9 @@ pub struct ScreenshotConfig {
     pub additional_formats: Vec<ScreenshotFormat>,
     #[serde(default)]
     pub duplicate_action: DuplicateAction,
+    // Beautify preset for one-click copy
+    #[serde(default)]
+    pub beautify: ScreenshotBeautifyConfig,
     // Last captured region
     #[serde(default)]
     pub last_region: Option<SavedRegion>,
@@ -322,6 +442,7 @@ impl Default for ScreenshotConfig {
             multi_format_enabled: false,
             additional_formats: Vec::new(),
             duplicate_action: DuplicateAction::AppendNumber,
+            beautify: ScreenshotBeautifyConfig::default(),
             last_region: None,
             hotkeys: ScreenshotHotkeys::default(),
         }
@@ -347,6 +468,7 @@ impl ScreenshotConfig {
         self.jpeg_quality = self.jpeg_quality.clamp(10, 100);
         self.additional_formats =
             normalized_additional_formats(self.format, self.additional_formats);
+        self.beautify = self.beautify.normalized();
         if self.filename_pattern.trim().is_empty() {
             self.filename_pattern = default_filename_pattern();
         } else {
@@ -520,7 +642,7 @@ fn write_json_owner_only<T: Serialize>(path: &Path, value: &T) -> Result<(), Str
     replace_file(tmp, path).map_err(|e| e.to_string())
 }
 
-fn load_config(app: &AppHandle) -> Result<ScreenshotConfig, String> {
+pub(crate) fn load_config(app: &AppHandle) -> Result<ScreenshotConfig, String> {
     load_config_from_meta(&app.state::<AppState>().storage.meta_dir())
 }
 
@@ -582,7 +704,10 @@ pub fn default_screenshot_dir(app: &AppHandle) -> PathBuf {
     base.join("Luremo").join("Screenshots")
 }
 
-fn resolve_base_save_dir(app: &AppHandle, config: &ScreenshotConfig) -> Result<PathBuf, String> {
+pub(crate) fn resolve_base_save_dir(
+    app: &AppHandle,
+    config: &ScreenshotConfig,
+) -> Result<PathBuf, String> {
     if let Some(ref custom) = config.save_dir {
         let trimmed = custom.trim();
         if !trimmed.is_empty() {
@@ -1352,6 +1477,7 @@ fn finalize_capture(
 }
 
 /// Pixelate a rectangle in the current canvas, preserving earlier redactions.
+#[cfg(test)]
 pub fn pixelate_bgra_buffer(
     buf: &mut [u8],
     stride: usize,
@@ -1753,7 +1879,7 @@ pub fn rasterize_highlighter_mask(
 // =========================================================================
 
 #[cfg(target_os = "windows")]
-mod platform {
+pub(crate) mod platform {
     use super::render::{self, BgraSurface, ShadowStyle};
     use super::win_snap::{enumerate_snap_windows, hit_test_snap_window, SnapWindow};
     use super::{
@@ -1784,14 +1910,14 @@ mod platform {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, DrawIconEx,
         GetCursorInfo, GetCursorPos, GetIconInfo, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
-        LoadCursorW, PostQuitMessage, RegisterClassExW, SetCursor, SetForegroundWindow,
-        SetWindowLongPtrW, ShowWindow, TranslateMessage, UnregisterClassW, CS_DBLCLKS, CURSORINFO,
-        CURSOR_SHOWING, DI_NORMAL, GWLP_USERDATA, HCURSOR, ICONINFO, IDC_ARROW, IDC_CROSS,
-        IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, MSG, SM_CXVIRTUALSCREEN,
-        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW, WM_CREATE, WM_DESTROY,
-        WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-        WM_MOUSEMOVE, WM_PAINT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW,
-        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+        LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW, SetCursor,
+        SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, UnregisterClassW,
+        CS_DBLCLKS, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, GWLP_USERDATA, HCURSOR, ICONINFO,
+        IDC_ARROW, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, MSG,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_SHOW,
+        WM_CLOSE, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK,
+        WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN,
+        WM_RBUTTONUP, WM_SETCURSOR, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
     };
 
     const VK_TAB_CODE: u16 = 0x09;
@@ -3161,7 +3287,7 @@ mod platform {
                 polygon,
                 action,
             });
-            let _ = DestroyWindow(hwnd);
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
 
         fn update_drag(&mut self, x: i32, y: i32) {
@@ -3453,7 +3579,7 @@ mod platform {
         unsafe fn discard_and_exit(&mut self, hwnd: HWND) {
             let _ = ReleaseCapture();
             self.result = None;
-            let _ = DestroyWindow(hwnd);
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
         }
 
         unsafe fn request_exit(&mut self, hwnd: HWND) {
@@ -3476,7 +3602,7 @@ mod platform {
                     polygon: Vec::new(),
                     action: OverlayAction::Default,
                 });
-                let _ = DestroyWindow(hwnd);
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
         }
     }
@@ -3559,6 +3685,7 @@ mod platform {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn invalidate_motion_dirty(
         hwnd: HWND,
         st: &SelectorState,
@@ -4953,7 +5080,7 @@ mod platform {
             }
             ToolbarItem::Cancel => {
                 st.result = None;
-                let _ = DestroyWindow(hwnd);
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             }
             ToolbarItem::Sep => {}
         }
@@ -4969,6 +5096,16 @@ mod platform {
             let cs = &*(lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize);
             return LRESULT(0);
+        }
+
+        if msg == WM_CLOSE {
+            let _ = DestroyWindow(hwnd);
+            return LRESULT(0);
+        }
+
+        if msg == WM_NCDESTROY {
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            return DefWindowProcW(hwnd, msg, wparam, lparam);
         }
 
         let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut SelectorState;
@@ -5149,7 +5286,7 @@ mod platform {
                         Some(action) => st.commit_locked_with_action(hwnd, action),
                         None => {
                             st.result = None;
-                            let _ = DestroyWindow(hwnd);
+                            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                         }
                     }
                     return LRESULT(0);
@@ -5358,7 +5495,7 @@ mod platform {
                                 polygon,
                                 action: OverlayAction::Default,
                             });
-                            let _ = DestroyWindow(hwnd);
+                            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                             return LRESULT(0);
                         }
                     }
@@ -5966,9 +6103,227 @@ mod platform {
     }
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DisplayBounds {
+    pub origin_px: (i32, i32),
+    pub origin_logical: (i32, i32),
+    pub size_px: (u32, u32),
+    pub scale: f64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CaptureRegionResult {
+    pub region: SavedRegion,
+    /// On macOS, logical point bounds suitable for `/usr/sbin/screencapture -R`.
+    pub logical_rect: Option<(i32, i32, u32, u32)>,
+}
+
+/// Converts a matched physical-pixel region on a monitor into global logical
+/// points suitable for macOS `/usr/sbin/screencapture -R x,y,w,h`.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn physical_to_logical_rect(
+    region: SavedRegion,
+    monitor_origin_px: (i32, i32),
+    monitor_origin_logical: (i32, i32),
+    monitor_scale: f64,
+) -> (i32, i32, u32, u32) {
+    let scale = if monitor_scale.is_finite() && monitor_scale > 0.0 {
+        monitor_scale
+    } else {
+        1.0
+    };
+    let offset_x = f64::from(region.x.saturating_sub(monitor_origin_px.0));
+    let offset_y = f64::from(region.y.saturating_sub(monitor_origin_px.1));
+    let lx = monitor_origin_logical
+        .0
+        .saturating_add((offset_x / scale).round() as i32);
+    let ly = monitor_origin_logical
+        .1
+        .saturating_add((offset_y / scale).round() as i32);
+    let lw = (f64::from(region.width) / scale).round().max(1.0) as u32;
+    let lh = (f64::from(region.height) / scale).round().max(1.0) as u32;
+    (lx, ly, lw, lh)
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[inline]
+fn rgb_l1_dist(a: [u8; 3], b: [u8; 3]) -> u32 {
+    u32::from(a[0].abs_diff(b[0])) + u32::from(a[1].abs_diff(b[1])) + u32::from(a[2].abs_diff(b[2]))
+}
+
+/// Recovers the pixel `(x, y)` origin of `crop` inside `full` using sampled
+/// RGB points with tolerance for small changes (e.g. cursor/caret/clock).
+/// Returns `None` if `crop` is larger than `full`, visually uniform (ambiguous
+/// location), or matches multiple distant locations identically.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn locate_crop_in_snapshot(full: &RgbaImage, crop: &RgbaImage) -> Option<(u32, u32)> {
+    const ANCHOR_TOL: u32 = 16;
+    const MIN_CONTRAST: u32 = 18;
+    const GRID_SIDE: usize = 8;
+
+    let (fw, fh) = full.dimensions();
+    let (cw, ch) = crop.dimensions();
+    if cw == 0 || ch == 0 || cw > fw || ch > fh {
+        return None;
+    }
+
+    let crop_raw = crop.as_raw();
+    let full_raw = full.as_raw();
+    let cw_usize = cw as usize;
+    let fw_usize = fw as usize;
+
+    let pad_x = (cw / 16).min(cw.saturating_sub(1) / 2);
+    let pad_y = (ch / 16).min(ch.saturating_sub(1) / 2);
+    let span_x = cw.saturating_sub(pad_x * 2).max(1);
+    let span_y = ch.saturating_sub(pad_y * 2).max(1);
+
+    let nx = (span_x as usize).min(GRID_SIDE);
+    let ny = (span_y as usize).min(GRID_SIDE);
+
+    let mut samples: Vec<(u32, u32, [u8; 3])> = Vec::with_capacity(nx * ny);
+    let mut sum_r = 0u64;
+    let mut sum_g = 0u64;
+    let mut sum_b = 0u64;
+    for iy in 0..ny {
+        let sy = if ny == 1 {
+            pad_y
+        } else {
+            pad_y + ((span_y - 1) as u64 * iy as u64 / (ny - 1) as u64) as u32
+        };
+        for ix in 0..nx {
+            let sx = if nx == 1 {
+                pad_x
+            } else {
+                pad_x + ((span_x - 1) as u64 * ix as u64 / (nx - 1) as u64) as u32
+            };
+            let idx = (sy as usize * cw_usize + sx as usize) * 4;
+            let rgb = [crop_raw[idx], crop_raw[idx + 1], crop_raw[idx + 2]];
+            sum_r += u64::from(rgb[0]);
+            sum_g += u64::from(rgb[1]);
+            sum_b += u64::from(rgb[2]);
+            samples.push((sx, sy, rgb));
+        }
+    }
+    let total = samples.len();
+    if total < 2 {
+        return None;
+    }
+
+    let mean = [
+        (sum_r / total as u64) as u8,
+        (sum_g / total as u64) as u8,
+        (sum_b / total as u64) as u8,
+    ];
+
+    let mut anchor0_idx = 0usize;
+    let mut best_d0 = 0u32;
+    for (i, &(_, _, rgb)) in samples.iter().enumerate() {
+        let d = rgb_l1_dist(rgb, mean);
+        if d > best_d0 {
+            best_d0 = d;
+            anchor0_idx = i;
+        }
+    }
+    if best_d0 < MIN_CONTRAST / 2 {
+        return None;
+    }
+
+    let a0 = samples[anchor0_idx];
+    let mut anchor1_idx = anchor0_idx;
+    let mut best_d1 = 0u32;
+    for (i, &(_, _, rgb)) in samples.iter().enumerate() {
+        if i == anchor0_idx {
+            continue;
+        }
+        let d = rgb_l1_dist(rgb, a0.2);
+        if d > best_d1 {
+            best_d1 = d;
+            anchor1_idx = i;
+        }
+    }
+    if best_d1 < MIN_CONTRAST {
+        return None;
+    }
+    let a1 = samples[anchor1_idx];
+    let min_matches = (total * 9).div_ceil(10);
+
+    let max_x = fw - cw;
+    let max_y = fh - ch;
+
+    let mut best: Option<(u32, u32, usize, u64)> = None;
+    let mut ambiguous = false;
+
+    for fy in 0..=max_y {
+        let row0 = (fy + a0.1) as usize * fw_usize;
+        let row1 = (fy + a1.1) as usize * fw_usize;
+        for fx in 0..=max_x {
+            let idx0 = (row0 + (fx + a0.0) as usize) * 4;
+            let p0 = [full_raw[idx0], full_raw[idx0 + 1], full_raw[idx0 + 2]];
+            let m0 = rgb_l1_dist(p0, a0.2) <= ANCHOR_TOL;
+            let m1 = if m0 {
+                true
+            } else {
+                let idx1 = (row1 + (fx + a1.0) as usize) * 4;
+                let p1 = [full_raw[idx1], full_raw[idx1 + 1], full_raw[idx1 + 2]];
+                rgb_l1_dist(p1, a1.2) <= ANCHOR_TOL
+            };
+            if !m0 && !m1 {
+                continue;
+            }
+
+            let mut matched = 0usize;
+            let mut total_err = 0u64;
+            let max_misses = total - min_matches;
+            let mut misses = 0usize;
+            for &(sx, sy, rgb) in &samples {
+                let fidx = ((fy + sy) as usize * fw_usize + (fx + sx) as usize) * 4;
+                let fpix = [full_raw[fidx], full_raw[fidx + 1], full_raw[fidx + 2]];
+                let d = rgb_l1_dist(fpix, rgb);
+                total_err += u64::from(d);
+                if d <= ANCHOR_TOL {
+                    matched += 1;
+                } else {
+                    misses += 1;
+                    if misses > max_misses {
+                        break;
+                    }
+                }
+            }
+            if matched < min_matches {
+                continue;
+            }
+
+            match best {
+                None => {
+                    best = Some((fx, fy, matched, total_err));
+                    ambiguous = false;
+                }
+                Some((bx, by, bmatched, berr)) => {
+                    let far = fx.abs_diff(bx) > 4 || fy.abs_diff(by) > 4;
+                    if matched > bmatched || (matched == bmatched && total_err < berr) {
+                        ambiguous = false;
+                        best = Some((fx, fy, matched, total_err));
+                    } else if far && matched == bmatched && total_err == berr {
+                        ambiguous = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if ambiguous {
+        return None;
+    }
+    best.map(|(x, y, _, _)| (x, y))
+}
+
 #[cfg(target_os = "macos")]
-mod platform {
-    use super::{OverlayAction, SavedRegion, ScreenshotConfig};
+pub(crate) mod platform {
+    use super::{
+        locate_crop_in_snapshot, physical_to_logical_rect, CaptureRegionResult, DisplayBounds,
+        OverlayAction, SavedRegion, ScreenshotConfig,
+    };
     use image::RgbaImage;
     use std::process::Command;
 
@@ -5980,6 +6335,96 @@ mod platform {
         format!(
             "macOS screen capture failed ({detail}). Grant Screen Recording access in System Settings → Privacy & Security → Screen Recording, then restart Luremo."
         )
+    }
+
+    fn capture_display_snapshot(display_index: usize) -> Option<RgbaImage> {
+        let tmp = tempfile::Builder::new().suffix(".png").tempfile().ok()?;
+        let tmp_path = tmp.path().to_string_lossy().to_string();
+        let output = Command::new("/usr/sbin/screencapture")
+            .arg("-D")
+            .arg(display_index.to_string())
+            .arg("-x")
+            .arg("-t")
+            .arg("png")
+            .arg(&tmp_path)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let bytes = std::fs::read(tmp.path()).ok()?;
+        if bytes.is_empty() {
+            return None;
+        }
+        image::load_from_memory(&bytes)
+            .ok()
+            .map(|img| img.to_rgba8())
+    }
+
+    fn match_region_to_snapshots(
+        crop: &RgbaImage,
+        snapshots: &[(usize, RgbaImage)],
+        displays: &[DisplayBounds],
+    ) -> Option<(SavedRegion, (i32, i32, u32, u32))> {
+        for (idx, snap) in snapshots {
+            let Some((mx, my)) = locate_crop_in_snapshot(snap, crop) else {
+                continue;
+            };
+            let snap_dims = snap.dimensions();
+            let display = displays
+                .get(idx.saturating_sub(1))
+                .filter(|d| d.size_px == snap_dims)
+                .or_else(|| displays.iter().find(|d| d.size_px == snap_dims))
+                .or_else(|| displays.get(idx.saturating_sub(1)))
+                .copied()
+                .unwrap_or(DisplayBounds {
+                    origin_px: (0, 0),
+                    origin_logical: (0, 0),
+                    size_px: snap_dims,
+                    scale: 1.0,
+                });
+            let region = SavedRegion {
+                x: display.origin_px.0.saturating_add(mx as i32),
+                y: display.origin_px.1.saturating_add(my as i32),
+                width: crop.width(),
+                height: crop.height(),
+            };
+            let logical = physical_to_logical_rect(
+                region.clone(),
+                display.origin_px,
+                display.origin_logical,
+                display.scale,
+            );
+            return Some((region, logical));
+        }
+        None
+    }
+
+    pub fn select_region_for_recording(
+        config: &ScreenshotConfig,
+        displays: &[DisplayBounds],
+    ) -> Result<Option<CaptureRegionResult>, String> {
+        let count = displays.len().max(1);
+        let mut snapshots: Vec<(usize, RgbaImage)> = Vec::with_capacity(count);
+        for idx in 1..=count {
+            if let Some(snap) = capture_display_snapshot(idx) {
+                snapshots.push((idx, snap));
+            }
+        }
+        let Some((img, _fallback_region, _action)) = select_region_native(config)? else {
+            return Ok(None);
+        };
+        let Some((region, logical_rect)) = match_region_to_snapshots(&img, &snapshots, displays)
+        else {
+            return Err(
+                "Could not determine the selected screen region on macOS. Select an area with distinct static content and try again."
+                    .to_string(),
+            );
+        };
+        Ok(Some(CaptureRegionResult {
+            region,
+            logical_rect: Some(logical_rect),
+        }))
     }
 
     pub fn select_region_native(
@@ -6067,12 +6512,42 @@ mod platform {
     }
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) fn select_region_for_recording(
+    config: &ScreenshotConfig,
+    _displays: &[DisplayBounds],
+) -> Result<Option<CaptureRegionResult>, String> {
+    Ok(
+        platform::select_region_native(config)?.map(|(_image, region, _action)| {
+            CaptureRegionResult {
+                region,
+                logical_rect: None,
+            }
+        }),
+    )
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn select_region_for_recording(
+    config: &ScreenshotConfig,
+    displays: &[DisplayBounds],
+) -> Result<Option<CaptureRegionResult>, String> {
+    platform::select_region_for_recording(config, displays)
+}
+
 #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-mod platform {
-    use super::{OverlayAction, SavedRegion, ScreenshotConfig};
+pub(crate) mod platform {
+    use super::{CaptureRegionResult, DisplayBounds, OverlayAction, SavedRegion, ScreenshotConfig};
     use image::RgbaImage;
 
     pub fn wait_for_compositor() {}
+
+    pub fn select_region_for_recording(
+        _config: &ScreenshotConfig,
+        _displays: &[DisplayBounds],
+    ) -> Result<Option<CaptureRegionResult>, String> {
+        Err("Screen capture is currently supported on Windows and macOS.".to_string())
+    }
 
     pub fn select_region_native(
         _config: &ScreenshotConfig,
@@ -6233,7 +6708,16 @@ pub fn register_configured_hotkeys(app: &AppHandle) {
             continue;
         };
         if binding.enabled && !binding.shortcut.trim().is_empty() {
-            if let Some(mode) = mode_for_hotkey_id(action_id) {
+            if action_id == HOTKEY_RECORD_REGION {
+                if let Err(err) = crate::hotkeys::register_action(
+                    app,
+                    action_id,
+                    &binding.shortcut,
+                    crate::screen_recorder::trigger_hotkey_record_region,
+                ) {
+                    eprintln!("{err}");
+                }
+            } else if let Some(mode) = mode_for_hotkey_id(action_id) {
                 if let Err(err) = crate::hotkeys::register_action(
                     app,
                     action_id,
@@ -6578,6 +7062,31 @@ pub async fn copy_screenshot_image(
 }
 
 #[tauri::command]
+pub async fn copy_screenshot_beautified(
+    window: WebviewWindow,
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    crate::require_main_or_screenshot_aux_window(&window)?;
+    if !is_valid_entry_id(&id) {
+        return Err("Invalid screenshot ID.".to_string());
+    }
+    let meta_dir = state.storage.meta_dir();
+    let cfg = load_config(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let (bytes, _) = read_screenshot(&meta_dir, &id)?;
+        let rgba = image::load_from_memory(&bytes)
+            .map_err(|e| format!("Could not decode screenshot image: {e}"))?
+            .into_rgba8();
+        let framed = beautify_rgba(rgba, &cfg.beautify)?;
+        copy_rgba_to_clipboard(&app, &framed)
+    })
+    .await
+    .map_err(|_| "Copy beautified image task failed.".to_string())?
+}
+
+#[tauri::command]
 pub fn copy_screenshot_path(
     window: WebviewWindow,
     state: State<'_, AppState>,
@@ -6655,9 +7164,11 @@ pub fn set_screenshot_hotkey(
     shortcut: String,
 ) -> Result<HotkeyStatus, String> {
     crate::require_main_window(&window)?;
-    let Some(mode) = mode_for_hotkey_id(&action_id) else {
+    let is_record = action_id == HOTKEY_RECORD_REGION;
+    let mode_opt = mode_for_hotkey_id(&action_id);
+    if !is_record && mode_opt.is_none() {
         return Err(format!("Unknown screenshot hotkey action: {action_id}"));
-    };
+    }
 
     let trimmed = shortcut.trim().to_string();
     if enabled && trimmed.is_empty() {
@@ -6667,9 +7178,18 @@ pub fn set_screenshot_hotkey(
     let previous = registry.status(&action_id);
     let apply = |shortcut: Option<&str>| {
         if let Some(key) = shortcut {
-            crate::hotkeys::register_action(&app, &action_id, key, move |handle| {
-                spawn_hotkey_capture(handle, mode)
-            })?;
+            if is_record {
+                crate::hotkeys::register_action(
+                    &app,
+                    &action_id,
+                    key,
+                    crate::screen_recorder::trigger_hotkey_record_region,
+                )?;
+            } else if let Some(mode) = mode_opt {
+                crate::hotkeys::register_action(&app, &action_id, key, move |handle| {
+                    spawn_hotkey_capture(handle, mode)
+                })?;
+            }
         } else {
             crate::hotkeys::unregister_action(&app, &action_id);
         }
@@ -7234,5 +7754,122 @@ mod tests {
         assert!(layout.card.2 <= 320 && layout.card.3 <= 200);
         assert!(layout.stay_btn.0 >= layout.card.0);
         assert!(layout.leave_btn.2 <= layout.card.2);
+    }
+
+    #[test]
+    fn legacy_screenshot_config_defaults_beautify_preset() {
+        let cfg: ScreenshotConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.beautify, ScreenshotBeautifyConfig::default());
+        assert_eq!(cfg.beautify.preset_id, "ocean");
+        assert_eq!(cfg.beautify.padding, 48);
+        assert_eq!(cfg.beautify.radius, 14);
+        assert!(cfg.beautify.shadow);
+    }
+
+    #[test]
+    fn beautify_config_normalizes_bounds_and_blank_strings() {
+        let raw = ScreenshotBeautifyConfig {
+            preset_id: "   ".to_string(),
+            padding: 999,
+            radius: 500,
+            shadow: false,
+            background: " ".to_string(),
+            gradient_end: Some("  ".to_string()),
+        };
+        let norm = raw.normalized();
+        assert_eq!(norm.preset_id, "ocean");
+        assert_eq!(norm.padding, 400);
+        assert_eq!(norm.radius, 128);
+        assert!(!norm.shadow);
+        assert_eq!(norm.background, "#2563eb");
+        assert_eq!(norm.gradient_end, None);
+    }
+
+    #[test]
+    fn beautify_rgba_applies_frame_padding_and_clamps_edge_limit() {
+        let img = RgbaImage::new(80, 40);
+        let cfg = ScreenshotBeautifyConfig {
+            padding: 12,
+            radius: 6,
+            shadow: true,
+            ..Default::default()
+        };
+        let framed = beautify_rgba(img, &cfg).unwrap();
+        assert_eq!(framed.dimensions(), (104, 64));
+
+        // Near MAX_EDITOR_EDGE: padding clamps safely so output never exceeds MAX_EDITOR_EDGE.
+        let near_edge = RgbaImage::new(crate::image_editor::MAX_EDITOR_EDGE - 6, 4);
+        let clamped_cfg = ScreenshotBeautifyConfig {
+            padding: 40,
+            radius: 0,
+            shadow: false,
+            ..Default::default()
+        };
+        let clamped = beautify_rgba(near_edge, &clamped_cfg).unwrap();
+        assert_eq!(clamped.width(), crate::image_editor::MAX_EDITOR_EDGE);
+        assert_eq!(clamped.height(), 10);
+    }
+
+    #[test]
+    fn locate_crop_in_snapshot_recovers_origin_and_tolerates_small_changes() {
+        let mut full = RgbaImage::from_fn(240, 160, |x, y| {
+            image::Rgba([
+                ((x * 3 + y) % 256) as u8,
+                ((x + y * 5) % 256) as u8,
+                ((x * 7 ^ y * 3) % 256) as u8,
+                255,
+            ])
+        });
+        let (ox, oy, cw, ch) = (93u32, 47u32, 64u32, 48u32);
+        let mut crop = RgbaImage::new(cw, ch);
+        for y in 0..ch {
+            for x in 0..cw {
+                crop.put_pixel(x, y, *full.get_pixel(ox + x, oy + y));
+            }
+        }
+        assert_eq!(locate_crop_in_snapshot(&full, &crop), Some((ox, oy)));
+
+        // Simulate a small cursor/caret change inside the crop.
+        for y in 20..24 {
+            for x in 20..24 {
+                crop.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+            }
+        }
+        assert_eq!(locate_crop_in_snapshot(&full, &crop), Some((ox, oy)));
+
+        // Uniform solid regions are ambiguous and must return None rather than (0, 0).
+        let solid = RgbaImage::from_pixel(64, 48, image::Rgba([240, 240, 240, 255]));
+        full = RgbaImage::from_pixel(240, 160, image::Rgba([240, 240, 240, 255]));
+        assert_eq!(locate_crop_in_snapshot(&full, &solid), None);
+    }
+
+    #[test]
+    fn physical_to_logical_rect_handles_retina_and_offsets() {
+        let region = SavedRegion {
+            x: 200,
+            y: 100,
+            width: 800,
+            height: 600,
+        };
+        assert_eq!(
+            physical_to_logical_rect(region.clone(), (0, 0), (0, 0), 2.0),
+            (100, 50, 400, 300)
+        );
+        // Secondary monitor with logical origin offset and non-zero physical origin.
+        let secondary = SavedRegion {
+            x: 3080,
+            y: 120,
+            width: 400,
+            height: 300,
+        };
+        assert_eq!(
+            physical_to_logical_rect(secondary, (2880, 0), (1440, 0), 2.0),
+            (1540, 60, 200, 150)
+        );
+        // Invalid scale safely falls back to 1.0.
+        assert_eq!(
+            physical_to_logical_rect(region, (0, 0), (0, 0), 0.0),
+            (200, 100, 800, 600)
+        );
     }
 }

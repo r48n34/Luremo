@@ -176,6 +176,15 @@ export function GifStudioTool({
   const cancelRequestedRef = useRef(false);
   const previewUrlRef = useRef<string | null>(null);
   const videoBlobCacheRef = useRef<Map<string, string>>(new Map());
+  const queueRef = useRef<GifQueueItem[]>([]);
+  queueRef.current = queue;
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const exportDir = useMediaOutputDir("media.gifOutputDir", onNotify);
 
@@ -334,20 +343,35 @@ export function GifStudioTool({
           newItems.push(item);
         }
 
-        setQueue((prev) => {
-          const existing = new Set(prev.map((q) => q.path.toLowerCase()));
-          return [...prev, ...newItems.filter((n) => !existing.has(n.path.toLowerCase()))];
+        const existingPaths = new Set(queueRef.current.map((q) => q.path.toLowerCase()));
+        const uniqueItems = newItems.filter((n) => {
+          const key = n.path.toLowerCase();
+          if (existingPaths.has(key)) return false;
+          existingPaths.add(key);
+          return true;
         });
+        if (uniqueItems.length > 0) {
+          setQueue((prev) => {
+            const seen = new Set(prev.map((q) => q.path.toLowerCase()));
+            return [...prev, ...uniqueItems.filter((n) => !seen.has(n.path.toLowerCase()))];
+          });
+        }
 
         // Probe metadata for added videos via WebView2 <video>
-        for (const item of newItems) {
+        for (const item of uniqueItems) {
           if (item.kind !== "video" || item.jobError) continue;
           try {
             const bytes = await api.readMediaVideoBytes(item.path);
+            if (!mountedRef.current) return;
             const blob = new Blob([bytes], { type: guessVideoMimeType(item.name) });
             const url = URL.createObjectURL(blob);
+            if (!mountedRef.current) {
+              URL.revokeObjectURL(url);
+              return;
+            }
             videoBlobCacheRef.current.set(item.id, url);
             const meta = await probeVideoBlob(url);
+            if (!mountedRef.current) return;
             setQueue((prev) =>
               prev.map((q) =>
                 q.id === item.id

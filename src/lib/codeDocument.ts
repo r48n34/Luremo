@@ -1,12 +1,15 @@
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap, indentWithTab, redo } from "@codemirror/commands";
 import {
+  Annotation,
   Compartment,
   EditorState,
   EditorSelection,
   Transaction,
   type Text,
 } from "@codemirror/state";
+
+const syncAnnotation = Annotation.define<boolean>();
 import {
   Decoration,
   EditorView,
@@ -153,21 +156,29 @@ export class CodeDocument {
       parent,
       state,
       dispatchTransactions: (transactions, source) => {
+        const isSync = transactions.some((tr) => tr.annotation(syncAnnotation));
         const changed = transactions.some((tr) => tr.docChanged);
         const dirty = changed && this.dirty;
         source.update(transactions);
         this.state = source.state;
-        if (!changed) return;
+        if (isSync || !changed) return;
         this.needsRefresh = false;
         for (const [key, other] of this.views) {
           if (key === pane) continue;
-          const selection = transactions.reduce(
+          const mappedSel = transactions.reduce(
             (sel, tr) => sel.map(tr.changes),
             other.state.selection,
           );
           const { scrollTop, scrollLeft } = other.scrollDOM;
-          other.setState(
-            this.state.update({ selection, annotations: Transaction.addToHistory.of(false) }).state,
+          other.dispatch(
+            ...transactions.map((tr) => ({
+              changes: tr.changes,
+              annotations: [Transaction.addToHistory.of(false), syncAnnotation.of(true)],
+            })),
+            {
+              selection: mappedSel,
+              annotations: [Transaction.addToHistory.of(false), syncAnnotation.of(true)],
+            },
           );
           other.scrollDOM.scrollTo(scrollLeft, scrollTop);
         }

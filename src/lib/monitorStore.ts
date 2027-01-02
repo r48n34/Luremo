@@ -31,8 +31,23 @@ let processPollGeneration = 0;
 let processRequestSeq = 0;
 
 const listeners = new Set<() => void>();
+const statsListeners = new Set<() => void>();
 
-function emit() {
+let statsSnapshot = {
+  samples: state.samples,
+  error: state.error,
+  paused: state.paused,
+};
+
+function emit(statsChanged = false) {
+  if (statsChanged) {
+    statsSnapshot = {
+      samples: state.samples,
+      error: state.error,
+      paused: state.paused,
+    };
+    for (const listener of statsListeners) listener();
+  }
   for (const listener of listeners) listener();
 }
 
@@ -41,30 +56,62 @@ function subscribe(listener: () => void) {
   return () => listeners.delete(listener);
 }
 
+function subscribeStats(listener: () => void) {
+  statsListeners.add(listener);
+  return () => statsListeners.delete(listener);
+}
+
 function getSnapshot(): MonitorSnapshot {
   return state;
 }
 
-async function tick(gen: number) {
-  if (!pollingActive || gen !== pollGeneration) return;
-  if (!document.hidden) {
-    try {
-      const sample = await invoke<MachineStats>("machine_stats");
-      if (!pollingActive || gen !== pollGeneration) return;
-      state = {
-        ...state,
-        samples: [...state.samples.slice(-(MAX_SAMPLES - 1)), sample],
-        error: "",
-      };
-      emit();
-    } catch (err) {
-      if (!pollingActive || gen !== pollGeneration) return;
-      state = { ...state, error: String(err) };
-      emit();
-    }
+function getStatsSnapshot() {
+  return statsSnapshot;
+}
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    window.clearTimeout(timer);
+    timer = undefined;
+    window.clearTimeout(processTimer);
+    processTimer = undefined;
+    return;
   }
-  if (pollingActive && gen === pollGeneration) {
+  if (pollingActive && timer === undefined) {
+    void tick(pollGeneration);
+  }
+  if (processPollingActive && processTimer === undefined) {
+    void tickProcesses(processPollGeneration);
+  }
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", handleVisibilityChange);
+}
+
+async function tick(gen: number) {
+  if (!pollingActive || gen !== pollGeneration || document.hidden) {
+    timer = undefined;
+    return;
+  }
+  try {
+    const sample = await invoke<MachineStats>("machine_stats");
+    if (!pollingActive || gen !== pollGeneration) return;
+    state = {
+      ...state,
+      samples: [...state.samples.slice(-(MAX_SAMPLES - 1)), sample],
+      error: "",
+    };
+    emit(true);
+  } catch (err) {
+    if (!pollingActive || gen !== pollGeneration) return;
+    state = { ...state, error: String(err) };
+    emit(true);
+  }
+  if (pollingActive && gen === pollGeneration && !document.hidden) {
     timer = window.setTimeout(() => void tick(gen), 2000);
+  } else {
+    timer = undefined;
   }
 }
 
@@ -96,17 +143,20 @@ async function fetchProcesses(force: boolean): Promise<ProcessSnapshot | null> {
 }
 
 async function tickProcesses(gen: number) {
-  if (!processPollingActive || gen !== processPollGeneration) return;
-  let nextDelay = 2000;
-  if (!document.hidden) {
-    const snapshot = await fetchProcesses(false);
-    if (!processPollingActive || gen !== processPollGeneration) return;
-    if (snapshot?.warmingUp) {
-      nextDelay = 600;
-    }
+  if (!processPollingActive || gen !== processPollGeneration || document.hidden) {
+    processTimer = undefined;
+    return;
   }
-  if (processPollingActive && gen === processPollGeneration) {
+  let nextDelay = 2000;
+  const snapshot = await fetchProcesses(false);
+  if (!processPollingActive || gen !== processPollGeneration) return;
+  if (snapshot?.warmingUp) {
+    nextDelay = 600;
+  }
+  if (processPollingActive && gen === processPollGeneration && !document.hidden) {
     processTimer = window.setTimeout(() => void tickProcesses(gen), nextDelay);
+  } else {
+    processTimer = undefined;
   }
 }
 
@@ -140,6 +190,10 @@ export function setProcessPollingEnabled(enabled: boolean) {
 }
 
 export async function refreshMonitorNow() {
+  if (pollingActive) {
+    window.clearTimeout(timer);
+    timer = undefined;
+  }
   const jobs: Promise<unknown>[] = [
     invoke<MachineStats>("machine_stats")
       .then((sample) => {
@@ -148,24 +202,32 @@ export async function refreshMonitorNow() {
           samples: [...state.samples.slice(-(MAX_SAMPLES - 1)), sample],
           error: "",
         };
-        emit();
+        emit(true);
       })
       .catch((err) => {
         state = { ...state, error: String(err) };
-        emit();
+        emit(true);
       }),
     fetchProcesses(true),
   ];
   await Promise.all(jobs);
+  if (pollingActive && !document.hidden && timer === undefined) {
+    const gen = pollGeneration;
+    timer = window.setTimeout(() => void tick(gen), 2000);
+  }
 }
 
 export function toggleMonitorPaused(pollingRequested: boolean) {
   state = { ...state, paused: !state.paused };
-  emit();
+  emit(true);
   setMonitorPollingEnabled(pollingRequested);
   syncProcessPolling();
 }
 
 export function useMonitorSnapshot(): MonitorSnapshot {
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useMonitorStats() {
+  return useSyncExternalStore(subscribeStats, getStatsSnapshot, getStatsSnapshot);
 }

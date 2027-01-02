@@ -89,9 +89,14 @@ fn sanitize_type_step(input: &str) -> String {
 }
 
 struct Session {
+    // Drop the job before the PTY master so descendant pipes cannot stall teardown.
+    #[cfg(windows)]
+    _job: std::os::windows::io::OwnedHandle,
     owner_window: String,
     writer: mpsc::SyncSender<String>,
     master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    #[cfg(unix)]
+    shell_pid: Option<libc::pid_t>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     cancel_steps: Option<mpsc::SyncSender<()>>,
 }
@@ -114,6 +119,22 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.cancel_steps();
+        #[cfg(unix)]
+        if let Some(pid) = self.shell_pid {
+            let foreground = self
+                .master
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .process_group_leader();
+            // A shell running with job control puts its foreground pipeline in a separate group.
+            for group in [foreground, Some(pid)].into_iter().flatten() {
+                if group > 1 && group != unsafe { libc::getpgrp() } {
+                    unsafe {
+                        libc::killpg(group, libc::SIGKILL);
+                    }
+                }
+            }
+        }
         let _ = self.killer.kill();
     }
 }
@@ -240,7 +261,13 @@ fn shell_command(
     job: bool,
     interactive_steps: bool,
 ) -> Result<CommandBuilder, String> {
+    if crate::app_icons::is_unc_or_device_path(&pane.cwd) {
+        return Err("Network/UNC or device working directories are not allowed.".into());
+    }
     let cwd_path = std::path::Path::new(&pane.cwd);
+    if !cwd_path.is_absolute() {
+        return Err("Working directory must be an absolute path.".into());
+    }
     if cwd_path
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -407,6 +434,23 @@ async fn spawn(
             .spawn_command(command)
             .map_err(|e| e.to_string())?;
         drop(pair.slave);
+        #[cfg(windows)]
+        let job = {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+            let job = crate::proc_util::create_kill_on_close_job().filter(|job| {
+                child.as_raw_handle().is_some_and(|handle| unsafe {
+                    AssignProcessToJobObject(job.as_raw_handle(), handle) != 0
+                })
+            });
+            let Some(job) = job else {
+                let error = std::io::Error::last_os_error();
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Could not attach terminal to job: {error}"));
+            };
+            job
+        };
         let (writer, requests) = mpsc::sync_channel::<String>(1024);
         std::thread::spawn(move || {
             for data in requests {
@@ -438,6 +482,10 @@ async fn spawn(
                     owner_window,
                     writer,
                     master: Arc::new(Mutex::new(pair.master)),
+                    #[cfg(windows)]
+                    _job: job,
+                    #[cfg(unix)]
+                    shell_pid: child.process_id().and_then(|pid| pid.try_into().ok()),
                     killer: child.clone_killer(),
                     cancel_steps: cancel_tx,
                 },
@@ -599,12 +647,20 @@ mod tests {
         let mut pane = Pane {
             cwd: ".".into(),
             root: None,
-            shell: "invalid".into(),
+            shell: "powershell".into(),
             command: "echo 1".into(),
             env: HashMap::new(),
             steps: Vec::new(),
             execution_mode: String::new(),
         };
+        assert!(shell_command(&pane, true, false).is_err());
+        pane.cwd = r"\\server\share".into();
+        assert!(shell_command(&pane, true, false).is_err());
+        pane.cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        pane.shell = "invalid".into();
         assert!(shell_command(&pane, false, false).is_err());
         pane.shell = "powershell".into();
         assert!(shell_command(&pane, true, false).is_ok());

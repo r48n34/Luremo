@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import {
   Activity,
   AppWindow,
@@ -169,14 +169,17 @@ export function toggleRibbonItem(items: RibbonMenuItem[], id: RibbonItemId): Rib
 
 export function useRibbonMenu() {
   const [raw, setRaw] = useLocal<RibbonMenuItem[]>("ribbonMenu", defaultRibbonMenu());
-  const menu = normalizeRibbonMenu(raw);
-  const setMenu = (updater: RibbonMenuItem[] | ((prev: RibbonMenuItem[]) => RibbonMenuItem[])) => {
-    setRaw((prev) => {
-      const normalized = normalizeRibbonMenu(prev);
-      return typeof updater === "function" ? updater(normalized) : updater;
-    });
-  };
-  return { menu, setMenu };
+  const menu = useMemo(() => normalizeRibbonMenu(raw), [raw]);
+  const setMenu = useCallback(
+    (updater: RibbonMenuItem[] | ((prev: RibbonMenuItem[]) => RibbonMenuItem[])) => {
+      setRaw((prev) => {
+        const normalized = normalizeRibbonMenu(prev);
+        return typeof updater === "function" ? updater(normalized) : updater;
+      });
+    },
+    [setRaw],
+  );
+  return useMemo(() => ({ menu, setMenu }), [menu, setMenu]);
 }
 
 export type ActiveRibbonItem = RibbonItemId | "sync" | "settings";
@@ -377,24 +380,33 @@ export function filterUsageMetrics(
 export function useAiUsagePrefs() {
   const [raw, setRaw] = useLocal<AiUsagePrefs>("aiUsagePrefs", defaultAiUsagePrefs());
   const prefs = useMemo(() => normalizeAiUsagePrefs(raw), [raw]);
-  const toggleProvider = (id: AiProviderId) =>
-    setRaw((prev) => {
-      const next = normalizeAiUsagePrefs(prev);
-      return {
-        ...next,
-        visibleProviders: { ...next.visibleProviders, [id]: !next.visibleProviders[id] },
-      };
-    });
-  const toggleField = (id: UsageFieldId) =>
-    setRaw((prev) => {
-      const next = normalizeAiUsagePrefs(prev);
-      return {
-        ...next,
-        visibleFields: { ...next.visibleFields, [id]: !next.visibleFields[id] },
-      };
-    });
-  const reset = () => setRaw(defaultAiUsagePrefs());
-  return { prefs, toggleProvider, toggleField, reset };
+  const toggleProvider = useCallback(
+    (id: AiProviderId) =>
+      setRaw((prev) => {
+        const next = normalizeAiUsagePrefs(prev);
+        return {
+          ...next,
+          visibleProviders: { ...next.visibleProviders, [id]: !next.visibleProviders[id] },
+        };
+      }),
+    [setRaw],
+  );
+  const toggleField = useCallback(
+    (id: UsageFieldId) =>
+      setRaw((prev) => {
+        const next = normalizeAiUsagePrefs(prev);
+        return {
+          ...next,
+          visibleFields: { ...next.visibleFields, [id]: !next.visibleFields[id] },
+        };
+      }),
+    [setRaw],
+  );
+  const reset = useCallback(() => setRaw(defaultAiUsagePrefs()), [setRaw]);
+  return useMemo(
+    () => ({ prefs, toggleProvider, toggleField, reset }),
+    [prefs, reset, toggleField, toggleProvider],
+  );
 }
 
 export function formatCompactNumber(value: number): string {
@@ -503,9 +515,12 @@ export function useTopBarConfig() {
     defaultTopBarConfig(),
     normalizeTopBarConfig,
   );
-  const updateConfig = (patch: Partial<TopBarConfig>) =>
-    setConfig((prev) => normalizeTopBarConfig({ ...prev, ...patch }));
-  return { config, updateConfig };
+  const updateConfig = useCallback(
+    (patch: Partial<TopBarConfig>) =>
+      setConfig((prev) => normalizeTopBarConfig({ ...prev, ...patch })),
+    [setConfig],
+  );
+  return useMemo(() => ({ config, updateConfig }), [config, updateConfig]);
 }
 
 export type MonitorItemId = "cpu" | "gpu" | "memory" | "networkDown" | "networkUp" | "storage";
@@ -562,11 +577,14 @@ export function useMonitorVisibility() {
     "monitorVisibility",
     defaultMonitorVisibility(),
   );
-  const visibility = normalizeMonitorVisibility(raw);
-  const toggle = (id: MonitorItemId) =>
-    setRaw((prev) => toggleMonitorItem(normalizeMonitorVisibility(prev), id));
-  const showAll = () => setRaw(defaultMonitorVisibility());
-  return { visibility, toggle, showAll };
+  const visibility = useMemo(() => normalizeMonitorVisibility(raw), [raw]);
+  const toggle = useCallback(
+    (id: MonitorItemId) =>
+      setRaw((prev) => toggleMonitorItem(normalizeMonitorVisibility(prev), id)),
+    [setRaw],
+  );
+  const showAll = useCallback(() => setRaw(defaultMonitorVisibility()), [setRaw]);
+  return useMemo(() => ({ visibility, toggle, showAll }), [showAll, toggle, visibility]);
 }
 
 export type MonitorBarPosition = "left" | "right";
@@ -577,9 +595,12 @@ export function normalizeMonitorBarPosition(raw: unknown): MonitorBarPosition {
 
 export function useMonitorBarPosition() {
   const [raw, setRaw] = useLocal<MonitorBarPosition>("monitorBarPosition", "left");
-  const position = normalizeMonitorBarPosition(raw);
-  const setPosition = (next: MonitorBarPosition) => setRaw(normalizeMonitorBarPosition(next));
-  return { position, setPosition };
+  const position = useMemo(() => normalizeMonitorBarPosition(raw), [raw]);
+  const setPosition = useCallback(
+    (next: MonitorBarPosition) => setRaw(normalizeMonitorBarPosition(next)),
+    [setRaw],
+  );
+  return useMemo(() => ({ position, setPosition }), [position, setPosition]);
 }
 
 export interface MachineStats {
@@ -628,6 +649,37 @@ export interface ProcessSnapshot {
   topMemoryProcesses: ProcessEntry[];
   topCpuProcesses: ProcessEntry[];
   topGpuProcesses: ProcessEntry[];
+}
+
+export type PortProtocol = "tcp" | "udp";
+export type PortCategory = "dev" | "database" | "other" | "system";
+
+export interface ListeningPortEntry {
+  port: number;
+  protocol: PortProtocol;
+  address: string;
+  ipVersions: string[];
+  pid: number;
+  name: string;
+  rawName: string;
+  exePath: string | null;
+  cmdline: string | null;
+  cwd: string | null;
+  memory: number;
+  cpu: number;
+  runTime: number;
+  category: PortCategory;
+  isLoopback: boolean;
+  isSelf: boolean;
+  canTerminate: boolean;
+}
+
+export interface PortSnapshot {
+  timestamp: number;
+  entries: ListeningPortEntry[];
+  devCount: number;
+  totalCount: number;
+  note: string | null;
 }
 
 export interface StatusBarStatItem {

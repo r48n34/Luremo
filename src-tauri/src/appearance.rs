@@ -48,7 +48,11 @@ struct StoredBackgroundMeta {
 
 fn require_appearance_window(window: &tauri::WebviewWindow) -> Result<(), String> {
     let label = window.label();
-    if label == "main" || label.starts_with("note-") || label.starts_with("editor-") {
+    if label == "main"
+        || label.starts_with("note-")
+        || label.starts_with("editor-")
+        || label.starts_with("git-")
+    {
         Ok(())
     } else {
         Err("Command is not permitted from this window.".to_string())
@@ -61,6 +65,7 @@ fn require_window_radius_window(window: &tauri::WebviewWindow) -> Result<(), Str
         || label == "scratchpad"
         || label.starts_with("note-")
         || label.starts_with("editor-")
+        || label.starts_with("git-")
     {
         Ok(())
     } else {
@@ -99,20 +104,7 @@ fn is_safe_stored_file(name: &str) -> bool {
         && name != META_FILE
 }
 
-fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
-            return true;
-        }
-    }
-    false
-}
+use crate::fs_util::is_reparse_or_symlink;
 
 fn remove_stale_images(meta_dir: &Path, keep_file: Option<&str>) {
     for ext in IMAGE_EXTS {
@@ -127,14 +119,40 @@ fn remove_stale_images(meta_dir: &Path, keep_file: Option<&str>) {
     }
 }
 
-fn make_reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
+fn default_decode_limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODE_DIMENSION);
     limits.max_image_height = Some(MAX_DECODE_DIMENSION);
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    limits
+}
 
+pub(crate) fn open_image_limited(path: &Path) -> image::ImageResult<image::DynamicImage> {
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(default_decode_limits());
+    reader.decode()
+}
+
+pub(crate) fn load_image_limited(bytes: &[u8]) -> image::ImageResult<image::DynamicImage> {
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(default_decode_limits());
+    reader.decode()
+}
+
+pub(crate) fn load_image_with_profile(
+    bytes: &[u8],
+) -> image::ImageResult<(image::DynamicImage, Option<Vec<u8>>)> {
+    use image::ImageDecoder;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    reader.limits(default_decode_limits());
+    let mut decoder = reader.into_decoder()?;
+    let profile = decoder.icc_profile()?;
+    Ok((image::DynamicImage::from_decoder(decoder)?, profile))
+}
+
+fn make_reader(bytes: &[u8], format: ImageFormat) -> ImageReader<Cursor<&[u8]>> {
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
+    reader.limits(default_decode_limits());
     reader
 }
 
@@ -468,12 +486,14 @@ pub fn set_window_radius(
     {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND,
-            DWMWCP_ROUNDSMALL, DWM_WINDOW_CORNER_PREFERENCE,
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND, DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
+            DWM_WINDOW_CORNER_PREFERENCE,
         };
 
         let is_glass = glass.unwrap_or(false);
         let is_note = window.label().starts_with("note-");
+        let is_git = window.label().starts_with("git-");
         let is_sharp = radius == "sharp";
 
         // In opaque mode, CSS draws the exact anti-aliased corner radius on the
@@ -502,10 +522,19 @@ pub fn set_window_radius(
                     &pref as *const DWM_WINDOW_CORNER_PREFERENCE as *const core::ffi::c_void,
                     std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
                 );
+                if !is_glass {
+                    let border_color: u32 = DWMWA_COLOR_NONE;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_BORDER_COLOR,
+                        &border_color as *const u32 as *const core::ffi::c_void,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+                }
             }
         }
 
-        if !is_note {
+        if !is_note && !is_git {
             let want_shadow = is_sharp || is_glass;
             let _ = window.set_shadow(want_shadow);
         }

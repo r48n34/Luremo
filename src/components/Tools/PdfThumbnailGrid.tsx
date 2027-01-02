@@ -48,29 +48,35 @@ export function PdfThumbnailGrid({
       setThumbError(null);
       setThumbs({});
       try {
-        const base64 = await api.readPdfForPreview(pdfPath);
-        const binary = atob(base64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i += 1) {
-          bytes[i] = binary.charCodeAt(i);
-        }
+        const bytes = await api.readPdfForPreview(pdfPath);
+        if (!active) return;
         pdfTask = pdfjsLib.getDocument({ data: bytes });
         const doc = await pdfTask.promise;
         const maxPages = Math.min(doc.numPages, 60);
         for (let p = 1; p <= maxPages; p += 1) {
           if (!active) return;
           const page = await doc.getPage(p);
+          if (!active) {
+            page.cleanup();
+            return;
+          }
           const viewport = page.getViewport({ scale: 0.36 });
           const canvas = document.createElement("canvas");
-          canvas.width = Math.max(1, Math.round(viewport.width));
-          canvas.height = Math.max(1, Math.round(viewport.height));
-          const ctx = canvas.getContext("2d");
-          if (ctx) {
-            await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-            const url = canvas.toDataURL("image/jpeg", 0.72);
-            if (active) {
-              setThumbs((prev) => ({ ...prev, [p]: url }));
+          try {
+            canvas.width = Math.max(1, Math.round(viewport.width));
+            canvas.height = Math.max(1, Math.round(viewport.height));
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+              const url = canvas.toDataURL("image/jpeg", 0.72);
+              if (active) {
+                setThumbs((prev) => ({ ...prev, [p]: url }));
+              }
             }
+          } finally {
+            canvas.width = 0;
+            canvas.height = 0;
+            page.cleanup();
           }
         }
       } catch (err) {

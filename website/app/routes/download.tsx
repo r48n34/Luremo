@@ -3,14 +3,42 @@ import { CopyButton, Tabs } from '@mantine/core';
 import { Check, Copy, Download, ExternalLink, Lock, ShieldCheck, Terminal } from 'lucide-react';
 import { Link } from 'react-router';
 import { GitHubMark } from '~/components/BrandMark';
-import { BUILD_COMMANDS, buildPageMeta, PLATFORM_SPECS, SITE } from '~/data/luremo';
+import {
+  BUILD_COMMANDS,
+  buildBreadcrumbJsonLd,
+  buildPageMeta,
+  PLATFORM_SPECS,
+  SITE,
+} from '~/data/luremo';
 
 export function meta() {
+  const description =
+    'Download free Luremo installers for Windows 10 and Windows 11 from GitHub Releases, or build natively from source on macOS and Windows with Rust and Bun.';
+
   return buildPageMeta({
-    title: 'Download Luremo | Windows, macOS source build, and GitHub',
-    description:
-      'Download Luremo Windows installers from GitHub Releases, or build directly from source on Windows and macOS with Rust and Bun.',
+    title: 'Download Luremo for Windows & macOS | Free Developer Workspace',
+    description,
     path: '/download',
+    keywords: [
+      'download Luremo',
+      'Luremo Windows installer',
+      'Luremo macOS installer',
+      'free developer workspace download',
+      'local-first notes app Windows',
+    ],
+    jsonLd: [
+      buildBreadcrumbJsonLd([
+        { name: 'Home', path: '/' },
+        { name: 'Download', path: '/download' },
+      ]),
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebPage',
+        name: 'Download Luremo for Windows & macOS',
+        url: `${SITE.url}/download`,
+        description,
+      },
+    ],
   });
 }
 
@@ -20,10 +48,13 @@ export default function DownloadPage() {
   return (
     <div className="subpage-flow">
       <section className="section-container subpage-hero">
+        <p className="subpage-eyebrow">
+          Windows 10/11 &amp; macOS · Free MIT License · v{SITE.version}
+        </p>
         <h1 className="subpage-title">Download Luremo</h1>
         <p className="subpage-subtitle">
-          Get official Windows installers from GitHub Releases, or build from source on Windows or
-          macOS.
+          Get official Windows installers from GitHub Releases, or build directly from source on
+          Windows or macOS.
         </p>
       </section>
 
@@ -58,14 +89,15 @@ export default function DownloadPage() {
                     <div className="platform-actions">
                       {platform.id === 'macos' ? (
                         <>
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab('source')}
+                          <a
+                            href={SITE.releasesUrl}
+                            target="_blank"
+                            rel="noreferrer"
                             className="btn-primary"
                           >
-                            <Terminal size={16} aria-hidden="true" />
+                            <Download size={16} aria-hidden="true" />
                             <span>{platform.ctaLabel}</span>
-                          </button>
+                          </a>
                           <Link to="/docs/installation#macos" className="btn-secondary">
                             <span>macOS install guide</span>
                           </Link>
@@ -146,8 +178,8 @@ export default function DownloadPage() {
             <ShieldCheck size={22} className="pane-icon" aria-hidden="true" />
             <h2 className="bento-heading">Local by default</h2>
             <p className="bento-text">
-              Your Obsidian-like notes stay as plain markdown files on disk, while quick terminals,
-              the code editor, screenshots, and system pills run fast and offline.
+              Keep Markdown notes on disk, organize project terminals, review Git changes, inspect
+              ports, and capture screenshots or silent recordings.
             </p>
           </article>
 

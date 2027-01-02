@@ -295,7 +295,9 @@ fn ensure_safe_extract_dir(
         match fs::symlink_metadata(&cur) {
             Ok(meta) => {
                 if is_symlink_or_reparse(&meta) {
-                    return Err("Blocked extraction through a symlink or junction directory.".to_string());
+                    return Err(
+                        "Blocked extraction through a symlink or junction directory.".to_string(),
+                    );
                 }
                 if !meta.is_dir() {
                     return Err("Extraction target collides with an existing file.".to_string());
@@ -480,8 +482,8 @@ fn extract_archive_inner(
     if !out_dir.exists() {
         fs::create_dir_all(&out_dir).map_err(|e| format!("Could not create output folder: {e}"))?;
     }
-    let out_root_canon = fs::canonicalize(&out_dir)
-        .map_err(|e| format!("Could not resolve output folder: {e}"))?;
+    let out_root_canon =
+        fs::canonicalize(&out_dir).map_err(|e| format!("Could not resolve output folder: {e}"))?;
     let fmt = detect_archive_format(&src)?;
     let selected: Option<HashSet<String>> = req
         .selected_entries
@@ -552,6 +554,14 @@ fn extract_archive_inner(
                 .map_err(|e| format!("Could not create temp file: {e}"))?;
             let mut buf = [0u8; 32_768];
             loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Ok(ArchiveOperationResult {
+                        output_path: out_dir.to_string_lossy().to_string(),
+                        item_count: extracted_count,
+                        output_size_bytes: total_bytes,
+                        cancelled: true,
+                    });
+                }
                 let n = file
                     .read(&mut buf)
                     .map_err(|e| format!("Extraction read error (check password): {e}"))?;
@@ -632,6 +642,14 @@ fn extract_archive_inner(
                 .map_err(|e| format!("Could not create temp file: {e}"))?;
             let mut buf = [0u8; 32_768];
             loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Ok(ArchiveOperationResult {
+                        output_path: out_dir.to_string_lossy().to_string(),
+                        item_count: extracted_count,
+                        output_size_bytes: total_bytes,
+                        cancelled: true,
+                    });
+                }
                 let n = entry
                     .read(&mut buf)
                     .map_err(|e| format!("TAR read error: {e}"))?;
@@ -836,7 +854,26 @@ fn create_archive_inner(
                 .start_file(name, opts)
                 .map_err(|e| format!("ZIP entry start failed: {e}"))?;
             let mut f = File::open(src).map_err(|e| format!("Read failed ({name}): {e}"))?;
-            std::io::copy(&mut f, &mut writer).map_err(|e| format!("ZIP write failed: {e}"))?;
+            let mut copy_buf = [0u8; 64 * 1024];
+            loop {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Ok(ArchiveOperationResult {
+                        output_path: dest.to_string_lossy().to_string(),
+                        item_count: idx,
+                        output_size_bytes: 0,
+                        cancelled: true,
+                    });
+                }
+                let n = f
+                    .read(&mut copy_buf)
+                    .map_err(|e| format!("Read failed ({name}): {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                writer
+                    .write_all(&copy_buf[..n])
+                    .map_err(|e| format!("ZIP write failed: {e}"))?;
+            }
             if idx + 1 == total || last_emit.elapsed() >= Duration::from_millis(40) {
                 on_progress(((idx + 1) as f32 / total as f32) * 100.0, name);
                 last_emit = Instant::now();
@@ -1020,6 +1057,7 @@ fn encrypt_vault_inner(
     let mut cur_len = read_full_chunk(&mut reader, &mut buf)?;
     let mut chunk_idx = 1u64;
     let mut bytes_done = 0u64;
+    let mut last_emit = Instant::now();
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -1049,9 +1087,10 @@ fn encrypt_vault_inner(
             .map_err(|e| format!("Write failed: {e}"))?;
 
         bytes_done = bytes_done.saturating_add(cur_len as u64);
-        if orig_size > 0 {
+        if orig_size > 0 && (is_final || last_emit.elapsed() >= Duration::from_millis(40)) {
             let pct = 10.0 + ((bytes_done as f32 / orig_size as f32) * 88.0).min(88.0);
             on_progress(pct, "Encrypting chunks…");
+            last_emit = Instant::now();
         }
         if is_final {
             break;
@@ -1184,6 +1223,7 @@ fn decrypt_vault_inner(
     let mut bytes_read = (LENC_HEADER_PREFIX_LEN + 2 + meta_len) as u64;
     let mut total_decrypted = 0u64;
     let mut saw_final = false;
+    let mut last_emit = Instant::now();
 
     loop {
         if cancel_flag.load(Ordering::SeqCst) {
@@ -1228,11 +1268,12 @@ fn decrypt_vault_inner(
         writer
             .write_all(&pt)
             .map_err(|e| format!("Write failed: {e}"))?;
-        if file_size > 0 {
+        if file_size > 0 && (is_final || last_emit.elapsed() >= Duration::from_millis(40)) {
             on_progress(
                 10.0 + ((bytes_read as f32 / file_size as f32) * 88.0).min(88.0),
                 "Decrypting & verifying chunks…",
             );
+            last_emit = Instant::now();
         }
         if is_final {
             let mut trailing = [0u8; 1];
@@ -1569,7 +1610,9 @@ mod tests {
             root_hdr.set_size(0);
             root_hdr.set_mode(0o755);
             root_hdr.set_cksum();
-            builder.append_data(&mut root_hdr, "./", std::io::empty()).unwrap();
+            builder
+                .append_data(&mut root_hdr, "./", std::io::empty())
+                .unwrap();
 
             let payload = b"hello tar";
             let mut file_hdr = tar::Header::new_gnu();
@@ -1624,8 +1667,8 @@ mod tests {
         let enc = dir.path().join("nested.lenc");
         let salt = [1u8; 16];
         let base_nonce = [2u8; 12];
-        let key = derive_lenc_key("pw", &salt, LENC_KDF_MEM_KIB, LENC_KDF_TIME, LENC_KDF_PAR)
-            .unwrap();
+        let key =
+            derive_lenc_key("pw", &salt, LENC_KDF_MEM_KIB, LENC_KDF_TIME, LENC_KDF_PAR).unwrap();
         let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
         let mut header_prefix = Vec::with_capacity(LENC_HEADER_PREFIX_LEN);
         header_prefix.extend_from_slice(LENC_MAGIC);

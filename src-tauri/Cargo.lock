@@ -109,6 +109,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
+name = "aotuv_lancer_vorbis_sys"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5bc4fd1a61860d2f1198b60bedd30910eaffa978f1ee6214dfb24ac70d589225"
+dependencies = [
+ "cc",
+ "ogg_next_sys",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2821,7 +2831,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "luremo"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -2841,12 +2851,12 @@ dependencies = [
  "image",
  "kamadak-exif",
  "keyring",
+ "libc",
  "lopdf",
  "objc2-foundation",
  "objc2-web-kit",
  "oxideav-core",
  "oxideav-mp4",
- "oxideav-ogg",
  "oxipng",
  "png",
  "portable-pty",
@@ -2857,7 +2867,6 @@ dependencies = [
  "rubato",
  "rusty_aac",
  "rusty_mp3",
- "rusty_vorbis",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2877,6 +2886,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
+ "vorbis_rs",
  "walkdir",
  "webkit2gtk",
  "webview2-com",
@@ -3499,6 +3509,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ogg_next_sys"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed2d7a48e247c2bb07e633aefb65a38648ea58c7eedd4e4408a5861721ab049b"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3572,15 +3591,6 @@ dependencies = [
  "aes 0.8.4",
  "cbc 0.1.2",
  "ctr",
- "oxideav-core",
-]
-
-[[package]]
-name = "oxideav-ogg"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbc58c92abfc18cbaad7c7416a9410e288cdcbce47bf99eccd45dea6d3291432"
-dependencies = [
  "oxideav-core",
 ]
 
@@ -4396,12 +4406,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fbcf09e75fd90bdd9aa240ada0dd04d67fe3f6009f6c67cc8059b0035dd2c612"
 
 [[package]]
-name = "rusty_vorbis"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af3ee5c30215b1927391f20706fa0840de3e04985cb47672e6b543794d963e95"
-
-[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4939,7 +4943,6 @@ dependencies = [
  "symphonia-codec-pcm",
  "symphonia-codec-vorbis",
  "symphonia-core",
- "symphonia-format-caf",
  "symphonia-format-isomp4",
  "symphonia-format-mkv",
  "symphonia-format-ogg",
@@ -5046,19 +5049,7 @@ dependencies = [
  "lazy_static",
  "log",
  "num-complex",
- "rustfft",
  "smallvec",
-]
-
-[[package]]
-name = "symphonia-format-caf"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab64327ee1920531c5bf86cf7e9cd1a599d57013ddc30691da62683cefc65191"
-dependencies = [
- "log",
- "symphonia-common",
- "symphonia-core",
 ]
 
 [[package]]
@@ -6142,6 +6133,20 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "vorbis_rs"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "49c5da94d280f7a27e8c937e9b73df2da3e23a2583f48471fd8fb4c72f9c1933"
+dependencies = [
+ "aotuv_lancer_vorbis_sys",
+ "errno",
+ "getrandom 0.4.4",
+ "ogg_next_sys",
+ "thiserror 2.0.21",
+ "tinyvec",
 ]
 
 [[package]]

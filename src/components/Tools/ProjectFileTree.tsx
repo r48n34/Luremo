@@ -1,5 +1,5 @@
-import { useCallback, useReducer, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { AnchoredMenu } from "../Layout/AnchoredMenu";
+import { useCallback, useReducer, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import {
   ChevronDown,
@@ -228,16 +228,6 @@ export function ProjectFileTree({
     setMenu({ target, relPath, name, isExpanded, top: e.clientY, left: e.clientX });
   };
 
-  useLayoutEffect(() => {
-    if (!menu || !menuRef.current) return;
-    const rect = menuRef.current.getBoundingClientRect();
-    const clampedLeft = Math.max(8, Math.min(menu.left, window.innerWidth - rect.width - 8));
-    const clampedTop = Math.max(8, Math.min(menu.top, window.innerHeight - rect.height - 8));
-    if (clampedLeft !== menu.left || clampedTop !== menu.top) {
-      setMenu((prev) => (prev ? { ...prev, left: clampedLeft, top: clampedTop } : prev));
-    }
-  }, [menu]);
-
   const runDelete = async (relPath: string, name: string, isDir: boolean) => {
     const usesRecycleBin = localOsLabel === "Windows";
     const label = usesRecycleBin
@@ -290,9 +280,7 @@ export function ProjectFileTree({
       void api.openFolderInExplorer(root).catch((err) => notify("error", String(err)));
       return;
     }
-    void api
-      .revealProjectEntryInOs(root, relPath)
-      .catch((err) => notify("error", String(err)));
+    void api.revealProjectEntryInOs(root, relPath).catch((err) => notify("error", String(err)));
   };
 
   const runOpenTerminal = (relDir: string) => {
@@ -367,7 +355,11 @@ export function ProjectFileTree({
 
   const menuFullPath = menu ? joinOsPath(root, menu.relPath) : "";
   const menuFolderRel =
-    menu?.target === "dir" ? menu.relPath : menu?.target === "file" ? parentDirOf(menu.relPath) : "";
+    menu?.target === "dir"
+      ? menu.relPath
+      : menu?.target === "file"
+        ? parentDirOf(menu.relPath)
+        : "";
 
   return (
     <div
@@ -463,52 +455,17 @@ export function ProjectFileTree({
         )}
       </div>
 
-      {menu &&
-        createPortal(
-          <div
-            ref={menuRef}
-            className="term-menu-popover proj-tree-menu"
-            role="menu"
-            aria-label={menu.name || "Project actions"}
-            style={{ top: menu.top, left: menu.left }}
-          >
-            {menu.target === "file" && (onOpenToSide || isEnvFileName(menu.name)) && (
-              <>
-                {onOpenToSide && (
-                  <button
-                    type="button"
-                    className="term-menu-item"
-                    role="menuitem"
-                    onClick={() => {
-                      const target = menu.relPath;
-                      setMenu(null);
-                      onOpenToSide(root, target);
-                    }}
-                  >
-                    <Columns2 size={14} aria-hidden="true" />
-                    <span>Open to the Side</span>
-                  </button>
-                )}
-                {isEnvFileName(menu.name) && (
-                  <button
-                    type="button"
-                    className="term-menu-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenu(null);
-                      onCompareEnv(root);
-                    }}
-                  >
-                    <ShieldCheck size={14} aria-hidden="true" />
-                    <span>Compare .env keys</span>
-                  </button>
-                )}
-                <div className="term-menu-divider" role="separator" />
-              </>
-            )}
-
-            {menu.target === "dir" && (
-              <>
+      {menu && (
+        <AnchoredMenu
+          ref={menuRef}
+          className="term-menu-popover proj-tree-menu"
+          role="menu"
+          aria-label={menu.name || "Project actions"}
+          anchor={menu}
+        >
+          {menu.target === "file" && (onOpenToSide || isEnvFileName(menu.name)) && (
+            <>
+              {onOpenToSide && (
                 <button
                   type="button"
                   className="term-menu-item"
@@ -516,204 +473,237 @@ export function ProjectFileTree({
                   onClick={() => {
                     const target = menu.relPath;
                     setMenu(null);
-                    toggleDir(target);
+                    onOpenToSide(root, target);
                   }}
                 >
-                  {menu.isExpanded ? (
-                    <ChevronDown size={14} aria-hidden="true" />
-                  ) : (
-                    <ChevronRight size={14} aria-hidden="true" />
-                  )}
-                  <span>{menu.isExpanded ? "Collapse" : "Expand"}</span>
+                  <Columns2 size={14} aria-hidden="true" />
+                  <span>Open to the Side</span>
                 </button>
-                <div className="term-menu-divider" role="separator" />
-              </>
-            )}
+              )}
+              {isEnvFileName(menu.name) && (
+                <button
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenu(null);
+                    onCompareEnv(root);
+                  }}
+                >
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  <span>Compare .env keys</span>
+                </button>
+              )}
+              <div className="term-menu-divider" role="separator" />
+            </>
+          )}
 
-            <button
-              type="button"
-              className="term-menu-item"
-              role="menuitem"
-              onClick={() => {
-                const target = menu.relPath;
-                setMenu(null);
-                runReveal(target);
-              }}
-            >
-              <FolderSearch size={14} aria-hidden="true" />
-              <span>
-                {menu.target === "root" ? "Reveal Root in Explorer" : "Reveal in File Explorer"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="term-menu-item"
-              role="menuitem"
-              onClick={() => {
-                setMenu(null);
-                runOpenTerminal(menuFolderRel);
-              }}
-            >
-              <SquareTerminal size={14} aria-hidden="true" />
-              <span>
-                {menu.target === "file" ? "Open Containing Folder in Terminal" : "Open in Terminal"}
-              </span>
-            </button>
-
-            {onFindInFolder && (
+          {menu.target === "dir" && (
+            <>
               <button
                 type="button"
                 className="term-menu-item"
                 role="menuitem"
                 onClick={() => {
+                  const target = menu.relPath;
                   setMenu(null);
-                  onFindInFolder(menuFolderRel);
+                  toggleDir(target);
                 }}
               >
-                <FileSearch size={14} aria-hidden="true" />
-                <span>{menuFolderRel ? "Find in Folder…" : "Find in Project…"}</span>
+                {menu.isExpanded ? (
+                  <ChevronDown size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={14} aria-hidden="true" />
+                )}
+                <span>{menu.isExpanded ? "Collapse" : "Expand"}</span>
               </button>
-            )}
+              <div className="term-menu-divider" role="separator" />
+            </>
+          )}
 
-            {menu.target === "dir" && (
-              <>
-                <div className="term-menu-divider" role="separator" />
-                <button
-                  type="button"
-                  className="term-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    const targetFull = menuFullPath;
-                    setMenu(null);
-                    void api
-                      .openCodeEditorWindow(targetFull)
-                      .catch((err) => notify("error", String(err)));
-                  }}
-                >
-                  <Code2 size={14} aria-hidden="true" />
-                  <span>Open Folder in Luremo Editor</span>
-                </button>
-                <button
-                  type="button"
-                  className="term-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    const targetFull = menuFullPath;
-                    setMenu(null);
-                    void api
-                      .openMainTerminalForRoot(targetFull)
-                      .catch((err) => notify("error", String(err)));
-                  }}
-                >
-                  <SquareTerminal size={14} aria-hidden="true" />
-                  <span>Open Folder in Luremo Terminals</span>
-                </button>
-              </>
-            )}
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.relPath;
+              setMenu(null);
+              runReveal(target);
+            }}
+          >
+            <FolderSearch size={14} aria-hidden="true" />
+            <span>
+              {menu.target === "root" ? "Reveal Root in Explorer" : "Reveal in File Explorer"}
+            </span>
+          </button>
 
-            <div className="term-menu-divider" role="separator" />
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              runOpenTerminal(menuFolderRel);
+            }}
+          >
+            <SquareTerminal size={14} aria-hidden="true" />
+            <span>
+              {menu.target === "file" ? "Open Containing Folder in Terminal" : "Open in Terminal"}
+            </span>
+          </button>
 
-            <button
-              type="button"
-              className="term-menu-item"
-              role="menuitem"
-              onClick={() => {
-                const value = menuFullPath;
-                setMenu(null);
-                copyValue(value, menu.target === "root" ? "Root path" : "Path");
-              }}
-            >
-              <Copy size={14} aria-hidden="true" />
-              <span>{menu.target === "root" ? "Copy Root Path" : "Copy Path"}</span>
-            </button>
-
-            {menu.target !== "root" && (
-              <>
-                <button
-                  type="button"
-                  className="term-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    const value = menu.relPath;
-                    setMenu(null);
-                    copyValue(value, "Relative path");
-                  }}
-                >
-                  <Copy size={14} aria-hidden="true" />
-                  <span>Copy Relative Path</span>
-                </button>
-                <button
-                  type="button"
-                  className="term-menu-item"
-                  role="menuitem"
-                  onClick={() => {
-                    const value = menu.name;
-                    setMenu(null);
-                    copyValue(value, menu.target === "dir" ? "Folder name" : "File name");
-                  }}
-                >
-                  <Copy size={14} aria-hidden="true" />
-                  <span>{menu.target === "dir" ? "Copy Folder Name" : "Copy File Name"}</span>
-                </button>
-              </>
-            )}
-
-            <div className="term-menu-divider" role="separator" />
-
-            <button
-              type="button"
-              className="term-menu-item"
-              role="menuitem"
-              onClick={() => {
-                const target = menu.target === "dir" ? menu.relPath : "";
-                setMenu(null);
-                if (target) {
-                  setExpanded((prev) => ({ ...prev, [target]: true }));
-                  void loadDir(target);
-                } else {
-                  refreshAll();
-                }
-              }}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              <span>{menu.target === "dir" ? "Refresh Folder" : "Refresh"}</span>
-            </button>
-
+          {onFindInFolder && (
             <button
               type="button"
               className="term-menu-item"
               role="menuitem"
               onClick={() => {
                 setMenu(null);
-                setExpanded({});
+                onFindInFolder(menuFolderRel);
               }}
             >
-              <ChevronsDownUp size={14} aria-hidden="true" />
-              <span>Collapse All Folders</span>
+              <FileSearch size={14} aria-hidden="true" />
+              <span>{menuFolderRel ? "Find in Folder…" : "Find in Project…"}</span>
             </button>
+          )}
 
-            {menu.target !== "root" && (
-              <>
-                <div className="term-menu-divider" role="separator" />
-                <button
-                  type="button"
-                  className="term-menu-item danger"
-                  role="menuitem"
-                  onClick={() => {
-                    const { relPath, name, target } = menu;
-                    setMenu(null);
-                    void runDelete(relPath, name, target === "dir");
-                  }}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  <span>Delete</span>
-                </button>
-              </>
-            )}
-          </div>,
-          document.body,
-        )}
+          {menu.target === "dir" && (
+            <>
+              <div className="term-menu-divider" role="separator" />
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const targetFull = menuFullPath;
+                  setMenu(null);
+                  void api
+                    .openCodeEditorWindow(targetFull)
+                    .catch((err) => notify("error", String(err)));
+                }}
+              >
+                <Code2 size={14} aria-hidden="true" />
+                <span>Open Folder in Luremo Editor</span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const targetFull = menuFullPath;
+                  setMenu(null);
+                  void api
+                    .openMainTerminalForRoot(targetFull)
+                    .catch((err) => notify("error", String(err)));
+                }}
+              >
+                <SquareTerminal size={14} aria-hidden="true" />
+                <span>Open Folder in Luremo Terminals</span>
+              </button>
+            </>
+          )}
+
+          <div className="term-menu-divider" role="separator" />
+
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const value = menuFullPath;
+              setMenu(null);
+              copyValue(value, menu.target === "root" ? "Root path" : "Path");
+            }}
+          >
+            <Copy size={14} aria-hidden="true" />
+            <span>{menu.target === "root" ? "Copy Root Path" : "Copy Path"}</span>
+          </button>
+
+          {menu.target !== "root" && (
+            <>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const value = menu.relPath;
+                  setMenu(null);
+                  copyValue(value, "Relative path");
+                }}
+              >
+                <Copy size={14} aria-hidden="true" />
+                <span>Copy Relative Path</span>
+              </button>
+              <button
+                type="button"
+                className="term-menu-item"
+                role="menuitem"
+                onClick={() => {
+                  const value = menu.name;
+                  setMenu(null);
+                  copyValue(value, menu.target === "dir" ? "Folder name" : "File name");
+                }}
+              >
+                <Copy size={14} aria-hidden="true" />
+                <span>{menu.target === "dir" ? "Copy Folder Name" : "Copy File Name"}</span>
+              </button>
+            </>
+          )}
+
+          <div className="term-menu-divider" role="separator" />
+
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              const target = menu.target === "dir" ? menu.relPath : "";
+              setMenu(null);
+              if (target) {
+                setExpanded((prev) => ({ ...prev, [target]: true }));
+                void loadDir(target);
+              } else {
+                refreshAll();
+              }
+            }}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>{menu.target === "dir" ? "Refresh Folder" : "Refresh"}</span>
+          </button>
+
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setMenu(null);
+              setExpanded({});
+            }}
+          >
+            <ChevronsDownUp size={14} aria-hidden="true" />
+            <span>Collapse All Folders</span>
+          </button>
+
+          {menu.target !== "root" && (
+            <>
+              <div className="term-menu-divider" role="separator" />
+              <button
+                type="button"
+                className="term-menu-item danger"
+                role="menuitem"
+                onClick={() => {
+                  const { relPath, name, target } = menu;
+                  setMenu(null);
+                  void runDelete(relPath, name, target === "dir");
+                }}
+              >
+                <Trash2 size={14} aria-hidden="true" />
+                <span>Delete</span>
+              </button>
+            </>
+          )}
+        </AnchoredMenu>
+      )}
     </div>
   );
 }

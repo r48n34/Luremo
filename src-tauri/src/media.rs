@@ -580,6 +580,16 @@ pub(crate) fn encode_image_to_file(
     format: ImageOutputFormat,
     quality: u8,
 ) -> Result<u64, String> {
+    encode_image_to_file_cancellable(img, dest, format, quality, None)
+}
+
+pub(crate) fn encode_image_to_file_cancellable(
+    img: &DynamicImage,
+    dest: &Path,
+    format: ImageOutputFormat,
+    quality: u8,
+    cancel_flag: Option<&AtomicBool>,
+) -> Result<u64, String> {
     let parent = dest
         .parent()
         .ok_or_else(|| "Output path has no parent directory.".to_string())?;
@@ -714,6 +724,10 @@ pub(crate) fn encode_image_to_file(
     }
     drop(writer);
 
+    if cancel_flag.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        return Err("__CANCELLED__".to_string());
+    }
+
     staged_path
         .persist(dest)
         .map_err(|e| format!("Failed to finalize output file: {e}"))?;
@@ -736,8 +750,10 @@ fn convert_single_image(
     src: &Path,
     dest: &Path,
     opts: &ImageConvertOptions,
+    cancel_flag: Option<&AtomicBool>,
 ) -> Result<u64, String> {
-    let decoded = image::open(src).map_err(|e| format!("Failed to decode image: {e}"))?;
+    let decoded = crate::appearance::open_image_limited(src)
+        .map_err(|e| format!("Failed to decode image: {e}"))?;
     let (target_w, target_h) = compute_target_dimensions(
         decoded.width(),
         decoded.height(),
@@ -753,7 +769,7 @@ fn convert_single_image(
         decoded
     };
     // Encoding fresh RGB/RGBA buffers naturally strips EXIF, IPTC, and XMP metadata.
-    encode_image_to_file(&img, dest, opts.format, opts.quality)
+    encode_image_to_file_cancellable(&img, dest, opts.format, opts.quality, cancel_flag)
 }
 
 fn emit_running(app: &tauri::AppHandle, job_id: &str, path: &str, progress: f32) {
@@ -1008,7 +1024,13 @@ pub async fn convert_images(
     tauri::async_runtime::spawn_blocking(move || {
         let worker_count = image_worker_count(paths.len());
         let next_idx = AtomicUsize::new(0);
-        let reserved = Mutex::new(HashSet::new());
+        // An earlier export must never replace another input in this batch.
+        let reserved = Mutex::new(
+            paths
+                .iter()
+                .map(|raw| path_key(Path::new(raw.trim())))
+                .collect(),
+        );
         let results: Vec<Mutex<Option<MediaItemResult>>> =
             (0..paths.len()).map(|_| Mutex::new(None)).collect();
 
@@ -1044,11 +1066,8 @@ pub async fn convert_images(
                                             target_height,
                                             keep_aspect,
                                         },
+                                        Some(&cancel_flag),
                                     )?;
-                                    if cancel_flag.load(Ordering::SeqCst) {
-                                        let _ = fs::remove_file(&dest);
-                                        return Err("__CANCELLED__".to_string());
-                                    }
                                     Ok((dest, size))
                                 });
                             match res {
@@ -1519,6 +1538,7 @@ mod tests {
                     target_height: None,
                     keep_aspect: true,
                 },
+                None,
             )
             .unwrap();
             assert!(size > 0, "expected non-empty output for {:?}", fmt);
@@ -1559,6 +1579,7 @@ mod tests {
                 target_height: None,
                 keep_aspect: true,
             },
+            None,
         )
         .unwrap();
         let reopened = image::open(&dest).unwrap();
@@ -1576,6 +1597,7 @@ mod tests {
                 target_height: None,
                 keep_aspect: true,
             },
+            None,
         )
         .unwrap();
         let reopened_exact = image::open(&dest_exact).unwrap();

@@ -59,7 +59,8 @@ pub async fn export_note_pdf(
     target_os = "netbsd",
     target_os = "openbsd"
 ))]
-type PdfResultSlot = std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
+type PdfResultSlot =
+    std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Result<(), String>>>>>;
 
 #[cfg(any(
     target_os = "windows",
@@ -87,11 +88,7 @@ fn finish_pdf_slot(slot: &PdfResultSlot, res: Result<(), String>) {
     target_os = "netbsd",
     target_os = "openbsd"
 ))]
-async fn render_html_to_pdf(
-    app: &AppHandle,
-    html: &str,
-    output_path: &Path,
-) -> Result<(), String> {
+async fn render_html_to_pdf(app: &AppHandle, html: &str, output_path: &Path) -> Result<(), String> {
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -99,29 +96,55 @@ async fn render_html_to_pdf(
     use tauri::webview::PageLoadEvent;
     use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
+    const PDF_EXPORT_CSP: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; script-src 'none';">"#;
+    let safe_html = {
+        let lower = html.to_ascii_lowercase();
+        if let Some(pos) = lower.find("<head>") {
+            let insert_at = pos + "<head>".len();
+            format!(
+                "{}{PDF_EXPORT_CSP}{}",
+                &html[..insert_at],
+                &html[insert_at..]
+            )
+        } else {
+            format!("<!doctype html><html><head>{PDF_EXPORT_CSP}</head><body>{html}</body></html>")
+        }
+    };
+
     let mut temp_file = tempfile::Builder::new()
         .prefix("luremo-note-pdf-")
         .suffix(".html")
         .tempfile()
         .map_err(|e| format!("Failed to prepare temporary HTML for PDF export: {e}"))?;
     temp_file
-        .write_all(html.as_bytes())
+        .write_all(safe_html.as_bytes())
         .and_then(|()| temp_file.flush())
         .map_err(|e| format!("Failed to prepare temporary HTML for PDF export: {e}"))?;
     let temp_path = temp_file.into_temp_path();
 
     let file_url = Url::from_file_path(&temp_path)
         .map_err(|_| "Failed to construct file URL for PDF export.".to_string())?;
+    let allowed_url = file_url.clone();
+
+    let parent_dir = output_path
+        .parent()
+        .ok_or_else(|| "Output path has no parent directory.".to_string())?;
+    let staged_pdf = tempfile::Builder::new()
+        .prefix(".luremo-pdf-export-")
+        .suffix(".pdf")
+        .tempfile_in(parent_dir)
+        .map_err(|e| format!("Failed to stage PDF output: {e}"))?
+        .into_temp_path();
+    let staged_path_buf = staged_pdf.to_path_buf();
 
     let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let tx: PdfResultSlot = Arc::new(Mutex::new(Some(tx)));
     let started = Arc::new(AtomicBool::new(false));
-    let out_path_buf = output_path.to_path_buf();
     let label = format!("pdf-export-{}", uuid::Uuid::new_v4().simple());
 
     let tx_load = Arc::clone(&tx);
     let started_load = Arc::clone(&started);
-    let out_path_load = out_path_buf.clone();
+    let out_path_load = staged_path_buf;
 
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(file_url))
         .title("Export Note PDF")
@@ -129,6 +152,7 @@ async fn render_html_to_pdf(
         .visible(false)
         .skip_taskbar(true)
         .decorations(false)
+        .on_navigation(move |url| *url == allowed_url)
         .on_page_load(move |win, payload| {
             if !matches!(payload.event(), PageLoadEvent::Finished) {
                 return;
@@ -176,7 +200,14 @@ async fn render_html_to_pdf(
     }
 
     match wait_result {
-        Ok(Ok(res)) => res,
+        Ok(Ok(Ok(()))) => {
+            crate::vault_guard::commit().ensure_saved(output_path)?;
+            staged_pdf
+                .persist(output_path)
+                .map_err(|e| format!("Failed to finalize exported PDF: {e}"))?;
+            Ok(())
+        }
+        Ok(Ok(Err(err))) => Err(err),
         Ok(Err(_)) => Err("PDF export was interrupted.".to_string()),
         Err(_) => {
             finish_pdf_slot(&tx, Err("PDF export timed out.".to_string()));
@@ -281,8 +312,7 @@ fn trigger_platform_pdf_export(
             Err(format!("macOS WebKit PDF export failed: {desc}"))
         } else if !pdf_data.is_null() {
             let bytes = unsafe { (&*pdf_data).to_vec() };
-            fs::write(&output_path, &bytes)
-                .map_err(|e| format!("Failed to write PDF file: {e}"))
+            fs::write(&output_path, &bytes).map_err(|e| format!("Failed to write PDF file: {e}"))
         } else {
             Err("macOS WebKit returned empty PDF data.".to_string())
         };
@@ -346,10 +376,7 @@ fn trigger_platform_pdf_export(
 
     let tx_fail = Arc::clone(&tx_wv);
     print_op.connect_failed(move |_, err| {
-        finish_pdf_slot(
-            &tx_fail,
-            Err(format!("WebKitGTK PDF export failed: {err}")),
-        );
+        finish_pdf_slot(&tx_fail, Err(format!("WebKitGTK PDF export failed: {err}")));
     });
 
     print_op.print();

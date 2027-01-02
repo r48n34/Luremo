@@ -7,6 +7,7 @@ import {
   Link,
   Pencil,
   Pin,
+  Sparkles,
   Star,
   Trash2,
 } from "lucide-react";
@@ -35,6 +36,7 @@ interface ScreenshotCardContextMenuProps {
   onPinToScreen: (item: ScreenshotHistoryItem) => void;
   onEditImage?: (filePath: string) => void;
   onCopyImage: (item: ScreenshotHistoryItem) => void;
+  onCopyBeautified?: (item: ScreenshotHistoryItem) => void;
   onCopyPath: (item: ScreenshotHistoryItem) => void;
   onReveal: (item: ScreenshotHistoryItem) => void;
   onRename: (item: ScreenshotHistoryItem) => void;
@@ -57,6 +59,7 @@ export function ScreenshotCardContextMenu({
   onPinToScreen,
   onEditImage,
   onCopyImage,
+  onCopyBeautified,
   onCopyPath,
   onReveal,
   onRename,
@@ -287,6 +290,18 @@ export function ScreenshotCardContextMenu({
                 <Copy size={13} aria-hidden="true" />
                 <span>Copy image</span>
               </button>
+
+              {onCopyBeautified && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="tree-menu-item ss-ctx-item"
+                  onClick={() => runAction(() => onCopyBeautified(item))}
+                >
+                  <Sparkles size={13} aria-hidden="true" />
+                  <span>Copy beautified</span>
+                </button>
+              )}
 
               <button
                 type="button"

@@ -12,7 +12,7 @@
 <br />
 
 [![Status: Beta](https://img.shields.io/badge/status-beta-f59e0b?style=flat-square&labelColor=131317)](#in-beta-built-independently)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(source)-34d399?style=flat-square&labelColor=131317)](#platforms)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20(ARM64)-34d399?style=flat-square&labelColor=131317)](#platforms)
 [![License: MIT](https://img.shields.io/badge/license-MIT-e4e4e7?style=flat-square&labelColor=131317)](./LICENSE)
 [![Local First](https://img.shields.io/badge/privacy-local--first-e4e4e7?style=flat-square&labelColor=131317)](#privacy)
 
@@ -38,9 +38,9 @@
 | | |
 | :--- | :--- |
 | **Notes & Scratchpad** | Local `.md` / `.mdx` notes with Edit/Split/Preview, `[[links]]`, templates, detached floating windows, and **PDF / DOCX / TXT** export. Press `Ctrl+Shift+Space` anywhere for the Quick Scratchpad. |
-| **Screenshots** | Press `Ctrl+Alt+S` to capture a region *(window snap, magnifier & annotations on Windows; native `screencapture` on macOS)*. Copy, pin on screen, edit, scan QR, or browse searchable history. |
-| **Apps, Bookmarks & Monitor** | Launch installed apps and pinned websites with auto-fetched titles, and track live CPU, GPU, RAM, network, disk, and Top 5 apps/processes. |
-| **Terminals & Code Editor** | Multi-pane terminals with groups, clickable `file:line` links, and IDE/AI CLI launchers — plus a built-in Code Editor with split panes, search, outline, and integrated terminal. |
+| **Screenshots & Recording** | Press `Ctrl+Alt+S` to capture a region *(window snap, magnifier & annotations on Windows; native `screencapture` on macOS)*, or `Ctrl+Alt+R` to record a silent MP4, WebM, or GIF clip. Copy, pin on screen, edit, scan QR, or browse searchable history & recordings. |
+| **Apps, Bookmarks & Monitor** | Launch installed apps and pinned websites with auto-fetched titles, track live CPU, GPU, RAM, network, disk, and Top 5 apps/processes, and inspect listening TCP/UDP ports with **Ports Inspector**. |
+| **Terminals, Git & Code Editor** | Multi-pane terminals with nested directory **subgroups**, bulk folder import, clickable `file:line` links, and IDE/AI CLI launchers — plus an integrated **Git panel / detached Git window** (side-by-side diff, hunk/line staging, history, branches, stashes) and a built-in Code Editor with split panes, search, outline, and integrated terminal. |
 
 ---
 
@@ -102,8 +102,8 @@ Optionally back up and sync notes, bookmarks, terminal profiles, and per-OS pref
 
 ## Platforms
 
-- **Windows:** Prebuilt `.msi` / `.exe` installers via GitHub Releases *(currently unsigned — SmartScreen may prompt once)*.
-- **macOS:** Build from source *(Now Playing, system volume, custom screenshot overlay, Rust pixel loupe, and Explorer menu are Windows-only)*.
+- **Windows:** Prebuilt x64 `.msi` / `.exe` installers via GitHub Releases *(currently unsigned — SmartScreen may prompt once)*.
+- **macOS:** Prebuilt Apple Silicon (`.dmg`) installers via GitHub Releases, or build from source on Intel Macs *(Now Playing, system volume, custom screenshot overlay, Rust pixel loupe, and Explorer menu are Windows-only)*.
 - **Linux:** Experimental/partial support *(capture and app scanning not yet implemented)*.
 
 ---

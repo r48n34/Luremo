@@ -13,7 +13,7 @@ import {
   resolveNoteDropDir,
 } from "../src/lib/noteDrag";
 import { tokenizeMarkdown } from "../src/lib/mdHighlight";
-import { parseMdxDocument } from "../src/lib/markdown";
+import { countWords, parseMdxDocument } from "../src/lib/markdown";
 import {
   applyCodeBlockFormat,
   applyInlineFormat,
@@ -815,4 +815,20 @@ test("noteSearch searches titles and content, respects scope and case, overlays 
   ];
   expect(collectVaultFolders(tree)).toEqual(["Work"]);
   expect(collectVaultNotes(tree).map((n) => n.path)).toEqual(["Home.md", "Work/Plan.md"]);
+});
+
+test("countWords matches zero-alloc single-pass semantics across edge cases", () => {
+  expect(countWords("")).toEqual({ words: 0, lines: 0, chars: 0 });
+  expect(countWords("   \t\r\n  ")).toEqual({ words: 0, lines: 2, chars: 8 });
+  expect(countWords("hello")).toEqual({ words: 1, lines: 1, chars: 5 });
+  expect(countWords("one two\r\nthree\nfour\rfive")).toEqual({
+    words: 5,
+    lines: 4,
+    chars: 24,
+  });
+  expect(countWords("alpha\u00a0beta\u3000gamma")).toEqual({
+    words: 3,
+    lines: 1,
+    chars: 16,
+  });
 });

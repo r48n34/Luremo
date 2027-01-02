@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useModalFocusTrap } from "../../lib/useModalFocusTrap";
+import { useState } from "react";
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import type { ConflictItem, ConflictResolution } from "../../types";
 
@@ -24,26 +25,7 @@ export function ConflictResolverModal({
   onDismiss,
 }: ConflictResolverModalProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const dialogRef = useRef<HTMLDivElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (conflicts.length === 0) return;
-    previousFocusRef.current = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
-      if (e.key === "Escape" && !resolving) {
-        e.preventDefault();
-        onDismiss();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      previousFocusRef.current?.focus?.();
-    };
-  }, [conflicts.length > 0, onDismiss, resolving]);
+  const dialogRef = useModalFocusTrap(conflicts.length > 0, () => !resolving && onDismiss());
 
   if (conflicts.length === 0) return null;
 

@@ -31,6 +31,25 @@ pub struct Editors {
     recents: Mutex<()>,
 }
 
+impl Editors {
+    pub(crate) fn is_file_granted(&self, label: &str, path: &Path) -> bool {
+        let Ok(canon) = fs::canonicalize(path) else {
+            return false;
+        };
+        let target_key = display(&canon).to_lowercase();
+        let windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        windows.get(label).is_some_and(|ws| {
+            ws.paths.iter().any(|p| {
+                if cfg!(windows) {
+                    display(p).to_lowercase() == target_key
+                } else {
+                    p == &canon
+                }
+            })
+        })
+    }
+}
+
 fn check(window: &WebviewWindow) -> Result<(), String> {
     if !window.label().starts_with("editor-") {
         return Err("Only an editor can access code documents.".into());
@@ -42,7 +61,7 @@ fn check(window: &WebviewWindow) -> Result<(), String> {
 // handles tray Quit and requests from the main window.
 pub fn request_quit(app: &tauri::AppHandle, closed: Option<&str>) -> bool {
     let state = app.state::<Editors>();
-    let mut pending = state.quitting.lock().unwrap();
+    let mut pending = state.quitting.lock().unwrap_or_else(|e| e.into_inner());
     if pending.is_some() {
         return true;
     }
@@ -54,7 +73,7 @@ pub fn request_quit(app: &tauri::AppHandle, closed: Option<&str>) -> bool {
         *pending = Some(label);
         drop(pending);
         if win.close().is_err() {
-            *state.quitting.lock().unwrap() = None;
+            *state.quitting.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
         return true;
     }
@@ -63,9 +82,17 @@ pub fn request_quit(app: &tauri::AppHandle, closed: Option<&str>) -> bool {
 
 pub fn closed(app: &tauri::AppHandle, label: &str) -> bool {
     let state = app.state::<Editors>();
-    state.windows.lock().unwrap().remove(label);
-    state.pending_files.lock().unwrap().remove(label);
-    let mut pending = state.quitting.lock().unwrap();
+    state
+        .windows
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
+    state
+        .pending_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(label);
+    let mut pending = state.quitting.lock().unwrap_or_else(|e| e.into_inner());
     if pending.as_deref() == Some(label) {
         *pending = None;
         return true;
@@ -78,7 +105,10 @@ pub fn queue_pending_files(app: &tauri::AppHandle, label: &str, files: &[String]
         return;
     }
     let state = app.state::<Editors>();
-    let mut pending = state.pending_files.lock().unwrap();
+    let mut pending = state
+        .pending_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let entry = pending.entry(label.to_owned()).or_default();
     for file in files {
         if !entry.contains(file) {
@@ -91,14 +121,17 @@ pub fn queue_pending_files(app: &tauri::AppHandle, label: &str, files: &[String]
 pub fn editor_take_pending_files(window: WebviewWindow) -> Result<Vec<String>, String> {
     check(&window)?;
     let state = window.state::<Editors>();
-    let mut pending = state.pending_files.lock().unwrap();
+    let mut pending = state
+        .pending_files
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     Ok(pending.remove(window.label()).unwrap_or_default())
 }
 
 #[tauri::command]
 pub fn editor_cancel_quit(window: WebviewWindow) {
     let state = window.state::<Editors>();
-    let mut pending = state.quitting.lock().unwrap();
+    let mut pending = state.quitting.lock().unwrap_or_else(|e| e.into_inner());
     if pending.as_deref() == Some(window.label()) {
         *pending = None;
     }
@@ -195,7 +228,7 @@ fn remember(window: &WebviewWindow, path: &Path) {
         return;
     }
     let state = window.state::<Editors>();
-    let _guard = state.recents.lock().unwrap();
+    let _guard = state.recents.lock().unwrap_or_else(|e| e.into_inner());
     if let (Ok(dest), Ok(mut files)) = (recent_path(window), editor_recent_files(window.clone())) {
         let file = display(path);
         if files.first() == Some(&file) {
@@ -304,7 +337,7 @@ pub async fn read_editor_file(
         let granted = state
             .windows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .get(window.label())
             .is_some_and(|a| a.paths.contains(&path));
         if !granted
@@ -320,13 +353,16 @@ pub async fn read_editor_file(
         }
         resolve_contained_path(&root, &rel_path)?.1
     };
-    let mut doc = load(&path)?;
+    let path_for_load = path.clone();
+    let mut doc = tauri::async_runtime::spawn_blocking(move || load(&path_for_load))
+        .await
+        .map_err(|_| "Failed reading file.".to_string())??;
     doc.rel_path = rel_path;
     if doc.version.is_some() {
         state
             .windows
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(window.label().into())
             .or_default()
             .paths
@@ -372,7 +408,7 @@ pub async fn editor_pick_save(
         .state::<Editors>()
         .windows
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .entry(window.label().into())
         .or_default()
         .paths
@@ -389,7 +425,7 @@ pub fn editor_set_dirty(window: WebviewWindow, path: String, dirty: bool) -> Res
     check(&window)?;
     let state = window.state::<Editors>();
     let mut drafts = crate::vault_guard::commit();
-    let mut windows = state.windows.lock().unwrap();
+    let mut windows = state.windows.lock().unwrap_or_else(|e| e.into_inner());
     let access = windows.entry(window.label().into()).or_default();
     if let Some(key) = access.paths.iter().find(|p| display(p) == path) {
         drafts.mark(window.label(), key, dirty);
@@ -407,7 +443,7 @@ pub fn ensure_deletable(window: &WebviewWindow, path: &Path) -> Result<(), Strin
         .state::<Editors>()
         .windows
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .values()
         .any(|a| a.dirty.iter().any(|p| p.starts_with(path)))
     {
@@ -429,7 +465,7 @@ fn save(
     if !state
         .windows
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .get(label)
         .is_some_and(|a| a.paths.contains(path))
     {
@@ -439,7 +475,7 @@ fn save(
     let tmp = stage_atomic(parent, content.as_bytes()).map_err(|e| e.to_string())?;
     let new_version = version(content.as_bytes());
     // Serialize editor commits, without blocking drops or dirty-state updates during disk I/O.
-    let _commit = state.saves.lock().unwrap();
+    let _commit = state.saves.lock().unwrap_or_else(|e| e.into_inner());
     let _write = crate::vault_guard::commit();
     if let Some(expected) = expected {
         if load(path).ok().and_then(|doc| doc.version).as_deref() != Some(expected) {
@@ -448,7 +484,7 @@ fn save(
             );
         }
     }
-    let windows = state.windows.lock().unwrap();
+    let windows = state.windows.lock().unwrap_or_else(|e| e.into_inner());
     if !windows.contains_key(label) {
         return Err("Editor closed.".into());
     }
@@ -471,8 +507,15 @@ pub async fn save_editor_file(
 ) -> Result<Destination, String> {
     check(&window)?;
     let path = local_path(&path)?;
-    let state = window.state::<Editors>();
-    let saved = save(&state, window.label(), &path, &content, version.as_deref())?;
+    let app_handle = window.app_handle().clone();
+    let label = window.label().to_owned();
+    let path_for_save = path.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        let state = app_handle.state::<Editors>();
+        save(&state, &label, &path_for_save, &content, version.as_deref())
+    })
+    .await
+    .map_err(|_| "Failed saving file.".to_string())??;
     remember(&window, &path);
     Ok(Destination {
         path: display(&path),
@@ -534,7 +577,11 @@ mod tests {
             .insert(path.clone());
         assert!(save(&state, "one", &path, "conflict", Some(&v)).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
-        state.windows.lock().unwrap().remove("two");
+        state
+            .windows
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove("two");
         fs::remove_file(&path).unwrap();
         assert!(save(&state, "one", &path, "lost", Some(&v)).is_err());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

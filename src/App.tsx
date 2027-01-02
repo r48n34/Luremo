@@ -1,12 +1,25 @@
+import type { NoteTreeCustomOrder } from "./lib/noteTree";
+import { buildCommands } from "./lib/commands";
+import {
+  useNotesStore,
+  hasVaultPath,
+  projectTree,
+  projectTabs,
+  touches,
+  unloadedTab,
+  type TreeChange,
+} from "./lib/notesStore";
+import "./styles/app.css";
+import "./styles/tools.css";
 import { onDemand } from "./lib/onDemand";
 import { DialogHost } from "./components/Layout/DialogHost";
 import { confirmDialog } from "./lib/dialogs";
 import { AI_USAGE_ENABLED, SCHEDULED_JOBS_ENABLED } from "./lib/featureFlags";
-import { latestRefresh } from "./lib/refresh";
+import { useSyncStore } from "./lib/syncStore";
+import { useSettingsStore } from "./lib/settingsStore";
 import { useLook, nextTheme } from "./lib/appearance";
 import { lazy, Suspense } from "react";
 import {
-  tools,
   useLocal,
   useWorkbench,
   blankPane,
@@ -17,26 +30,14 @@ import {
   uniquePaths,
   type Session,
 } from "./lib/workbench";
-import {
-  getBookmarkHost,
-  normalizeBookmarks,
-  sortBookmarksPinnedFirst,
-  type Bookmark,
-} from "./lib/bookmarks";
+import { normalizeBookmarks, type Bookmark } from "./lib/bookmarks";
 import { useIdeEntries } from "./lib/ides";
 import {
-  AppWindow,
-  Archive,
   FileCode2,
-  Bookmark as BookmarkIcon,
-  Camera,
   SquareTerminal,
-  Clock3,
   Command,
-  Crop,
   FilePlus2,
   FileText,
-  Film,
   FolderOpen,
   PanelLeft,
   PanelLeftClose,
@@ -44,19 +45,9 @@ import {
   RotateCw,
   Save,
   Search,
-  Sparkles,
-  Image as ImageIcon,
-  Mic,
-  Minimize2,
-  Music,
-  Pipette,
-  QrCode,
-  Send,
   Settings,
   StickyNote,
-  Wrench,
 } from "lucide-react";
-import type { CommandItem } from "./components/CommandPalette/CommandPalette";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { evaluateQuotaAlerts, resolveHighestPercent, useAiQuotaAlertConfig } from "./lib/aiAlerts";
 import { useAiLaunchers, type AiCliLauncher } from "./lib/aiLaunchers";
@@ -100,8 +91,6 @@ import {
   applyRemoteNoteSave,
   applyRemoteNoteUpdate,
   canReloadNoteTab,
-  createDraftBroadcaster,
-  createNoteSaves,
   isSameNotePath,
   normalizeNotePath,
   overlayLiveDraft,
@@ -122,10 +111,7 @@ import {
   suggestNoteExportFileName,
   type NoteExportFormat,
 } from "./lib/notePdf";
-import {
-  isDesktopPreferencesRepoPath,
-  resolveRestoreNoteTabs,
-} from "./lib/settingsSync";
+import { isDesktopPreferencesRepoPath, resolveRestoreNoteTabs } from "./lib/settingsSync";
 import { findNoteByTarget, reorderTabs } from "./lib/noteDrag";
 import { stripNoteExtension } from "./lib/noteFormat";
 import { countWords } from "./lib/markdown";
@@ -145,8 +131,6 @@ import type {
   OpenTab,
   PillConfig,
   ScreenshotCaptureResult,
-  SyncReport,
-  SyncStatusSummary,
   ToastMessage,
   VaultEntry,
 } from "./types";
@@ -229,21 +213,9 @@ function findFirstNote(entries: VaultEntry[]): VaultEntry | null {
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
-  const [vaultTree, setVaultTree] = useState<VaultEntry[]>([]);
-  const [tabs, setTabs] = useState<OpenTab[]>([]);
-  const [hydratedTabsVault, setHydratedTabsVault] = useState<string | null>(null);
-  const selection = useRef(0);
-  const treeRead = useRef(0);
-  const [searchingNotes, setSearchingNotes] = useState(false);
-  const tabsRef = useRef<OpenTab[]>([]);
-  const [activeNotePath, setActiveNotePath] = useState<string | null>(null);
   useEffect(() => {
     settingsRef.current = settings;
   }, [settings]);
-  useEffect(() => {
-    tabsRef.current = tabs;
-  }, [tabs]);
-
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [ribbonVisible, setRibbonVisible] = useState(true);
   const [terminalSidebarOpen, setTerminalSidebarOpen] = useState(true);
@@ -279,6 +251,7 @@ export function App() {
   });
   const [mediaTool, setMediaTool] = useState<MediaToolId | null>(null);
   const [editorImagePath, setEditorImagePath] = useState<string | null>(null);
+  const [pendingApiUrl, setPendingApiUrl] = useState<{ url: string; seq: number } | null>(null);
   const [pendingScreenshotPreviewId, setPendingScreenshotPreviewId] = useState<string | null>(null);
   const [pdfTab, setPdfTab] = useState<PdfTab>("merge");
   const alertedQuotaKeysRef = useRef<Set<string>>(new Set());
@@ -302,12 +275,23 @@ export function App() {
   const [pendingJump, setPendingJump] = useState<NoteJumpRequest | null>(null);
   const jumpSeqRef = useRef(0);
 
-  const [syncStatus, setSyncStatus] = useState<SyncStatusSummary | null>(null);
-  const syncRunning = useRef(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncReport, setLastSyncReport] = useState<SyncReport | null>(null);
-  const [conflicts, setConflicts] = useState<ConflictItem[]>([]);
-  const [conflictModalOpen, setConflictModalOpen] = useState(false);
+  const {
+    syncStatus,
+    syncRunning,
+    isSyncing,
+    setIsSyncing,
+    lastSyncReport,
+    setLastSyncReport,
+    conflicts,
+    setConflicts,
+    conflictModalOpen,
+    setConflictModalOpen,
+    checkingStatus,
+    refreshSyncStatus,
+    statusTimer,
+    queueStatus,
+    setSyncStatus,
+  } = useSyncStore();
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [busy, setBusy] = useState(false);
@@ -380,8 +364,33 @@ export function App() {
   } = useAppOpacity();
   const backdrop = useAppBackdrop(mainView === "settings");
   const desktopPrefsHydratedRef = useRef(false);
-  const desktopPrefsTimerRef = useRef<number | null>(null);
-  const pendingDesktopPrefsRef = useRef<DesktopPreferences | null>(null);
+  const {
+    vaultTree,
+    setVaultTree,
+    tabs,
+    setTabs,
+    hydratedTabsVault,
+    setHydratedTabsVault,
+    selection,
+    openingPath,
+    treeRead,
+    searchingNotes,
+    setSearchingNotes,
+    tabsRef,
+    activeNotePath,
+    setActiveNotePath,
+    saves,
+    saveNoteNow,
+    lastNoteRevRef,
+    draftBroadcaster,
+    flushAllDirtyTabs,
+    change,
+    setChange,
+    changing,
+    visibleTree,
+    visibleTabs,
+  } = useNotesStore(notify, queueStatus);
+  const writers = useSettingsStore(notify, queueStatus);
   const lastSavedDesktopPrefsJsonRef = useRef<string | null>(null);
   const desktopPrefsStateRef = useRef({
     opacity: appOpacity,
@@ -446,34 +455,11 @@ export function App() {
     [],
   );
 
-  const flushDesktopPreferences = useCallback(async () => {
-    if (desktopPrefsTimerRef.current !== null) {
-      window.clearTimeout(desktopPrefsTimerRef.current);
-      desktopPrefsTimerRef.current = null;
-    }
-    const pending = pendingDesktopPrefsRef.current;
-    if (!pending) return;
-    pendingDesktopPrefsRef.current = null;
-    const json = JSON.stringify(pending);
-    await api.saveDesktopPreferences(pending);
-    lastSavedDesktopPrefsJsonRef.current = json;
-  }, []);
-
   useEffect(() => {
-    const onBeforeUnload = () => {
-      if (pendingDesktopPrefsRef.current) {
-        void flushDesktopPreferences().catch(() => undefined);
-      }
-    };
+    const onBeforeUnload = () => void writers.flush().catch(() => undefined);
     window.addEventListener("beforeunload", onBeforeUnload);
-    return () => {
-      window.removeEventListener("beforeunload", onBeforeUnload);
-      if (desktopPrefsTimerRef.current !== null) {
-        window.clearTimeout(desktopPrefsTimerRef.current);
-        desktopPrefsTimerRef.current = null;
-      }
-    };
-  }, [flushDesktopPreferences]);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [writers]);
 
   useEffect(() => {
     if (!desktopPrefsHydratedRef.current) return;
@@ -485,15 +471,9 @@ export function App() {
     };
     const json = JSON.stringify(snapshot);
     if (json === lastSavedDesktopPrefsJsonRef.current) return;
-    pendingDesktopPrefsRef.current = snapshot;
-    if (desktopPrefsTimerRef.current !== null) {
-      window.clearTimeout(desktopPrefsTimerRef.current);
-    }
-    desktopPrefsTimerRef.current = window.setTimeout(() => {
-      desktopPrefsTimerRef.current = null;
-      void flushDesktopPreferences().catch(() => undefined);
-    }, 250);
-  }, [appOpacity, backdrop.config, appearance.look, zoom, flushDesktopPreferences]);
+    lastSavedDesktopPrefsJsonRef.current = json;
+    writers.desktop.schedule(snapshot);
+  }, [appOpacity, backdrop.config, appearance.look, zoom, writers]);
   const { menu: ribbonMenu, setMenu: setRibbonMenu } = useRibbonMenu();
   const { config: topBarConfig, updateConfig: updateTopBarConfig } = useTopBarConfig();
   const {
@@ -694,16 +674,17 @@ export function App() {
     },
     [setRawBookmarks],
   );
+  const [rawCustomOrder, setRawCustomOrder] = useLocal<NoteTreeCustomOrder>(
+    "noteTreeCustomOrder",
+    {},
+  );
   const [vault, setVault] = useState("");
   const restoreNoteTabs = resolveRestoreNoteTabs(settings);
+  const tabPathsKey = useMemo(() => tabs.map((t) => t.path).join("\0"), [tabs]);
   useEffect(() => {
     if (!vault || !restoreNoteTabs || hydratedTabsVault !== vault) return;
-    saveVaultNoteTabs(
-      vault,
-      tabs.map((t) => t.path),
-      activeNotePath,
-    );
-  }, [activeNotePath, hydratedTabsVault, restoreNoteTabs, tabs, vault]);
+    saveVaultNoteTabs(vault, tabPathsKey ? tabPathsKey.split("\0") : [], activeNotePath);
+  }, [activeNotePath, hydratedTabsVault, restoreNoteTabs, tabPathsKey, vault]);
   const [notePins, setNotePins] = useLocal<NotePins>(NOTE_PINS_KEY, {}, normalizeNotePins);
   const pinnedNotes = useMemo(() => new Set(notePins[vault]), [notePins, vault]);
   const toggleNote = useCallback(
@@ -787,314 +768,18 @@ export function App() {
   );
   const openCodeEditor = () =>
     api.openCodeEditorWindow("").catch((err) => notify("error", String(err)));
-  const extra: CommandItem[] = cmdOpen
-    ? [
-        ...tools.map(({ id, name, icon: Icon }) => ({
-          id: `tool:${id}`,
-          section: "Sync & App" as const,
-          title: name,
-          icon: <Icon size={15} />,
-          searchText: name,
-          run: () => setMainView(id),
-        })),
-        {
-          id: "screenshot:region",
-          section: "Sync & App" as const,
-          title: "Screenshot: Capture Region",
-          subtitle: "Freeze screen and drag-select an area",
-          icon: <Camera size={15} />,
-          searchText: "screenshot capture region crop snip sharex",
-          run: () =>
-            void api
-              .triggerScreenshotCapture("region", null, true)
-              .catch((err) => notify("error", String(err))),
-        },
-        {
-          id: "media:image-converter",
-          section: "Sync & App" as const,
-          title: "Transfer file local (Image Converter)",
-          subtitle: "Tools · PNG, JPEG, WebP, BMP, TIFF, GIF, ICO",
-          icon: <ImageIcon size={15} />,
-          searchText:
-            "tools multimedia transfer file local convert image png jpeg jpg webp bmp tiff gif ico favicon resize strip exif",
-          run: () => {
-            setMediaTool("image-converter");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "media:image-editor",
-          section: "Sync & App" as const,
-          title: "Fast image editor",
-          subtitle: "Tools · Crop, annotate, redact, adjust, frame",
-          icon: <Crop size={15} />,
-          searchText:
-            "tools image editor crop rotate flip blur pixelate redact arrow text step badge frame shadow screenshot",
-          run: () => {
-            setMediaTool("image-editor");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:pdf-studio",
-          section: "Sync & App" as const,
-          title: "PDF Studio (Merge, Split, Organize)",
-          subtitle: "Tools · PDFsam-style local PDF toolkit",
-          icon: <FileText size={15} />,
-          searchText:
-            "tools pdf studio pdfsam merge split extract reorder rotate blank page images to pdf compress metadata",
-          run: () => {
-            setPdfTab("merge");
-            setMediaTool("pdf-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:pdf-split",
-          section: "Sync & App" as const,
-          title: "PDF Studio: Split PDF",
-          subtitle: "Tools · Split by page, chunk, or custom ranges",
-          icon: <FileText size={15} />,
-          searchText: "tools pdf split extract pages ranges",
-          run: () => {
-            setPdfTab("split");
-            setMediaTool("pdf-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:pdf-export",
-          section: "Sync & App" as const,
-          title: "PDF Studio: Export to Images & Text",
-          subtitle: "Tools · Render pages at 72–300 DPI or extract plain text",
-          icon: <FileText size={15} />,
-          searchText: "tools pdf export png jpg webp dpi extract text txt",
-          run: () => {
-            setPdfTab("export");
-            setMediaTool("pdf-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:pdf-sign",
-          section: "Sync & App" as const,
-          title: "PDF Studio: Sign & Watermark",
-          subtitle: "Tools · Visual signature, text watermark, page numbers",
-          icon: <FileText size={15} />,
-          searchText: "tools pdf sign signature stamp watermark page numbers",
-          run: () => {
-            setPdfTab("sign");
-            setMediaTool("pdf-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:pdf-security",
-          section: "Sync & App" as const,
-          title: "PDF Studio: Lock / Unlock PDF",
-          subtitle: "Tools · AES-256 encryption and password removal",
-          icon: <FileText size={15} />,
-          searchText: "tools pdf lock unlock encrypt decrypt password aes",
-          run: () => {
-            setPdfTab("security");
-            setMediaTool("pdf-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:image-optimizer",
-          section: "Sync & App" as const,
-          title: "Image Optimizer & EXIF Scrubber",
-          subtitle: "Tools · TinyPNG-style PNG, target KB, lossless GPS/EXIF scrub",
-          icon: <Minimize2 size={15} />,
-          searchText: "tools image optimizer compress tinypng oxipng exif gps metadata scrub",
-          run: () => {
-            setMediaTool("image-optimizer");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:gif-studio",
-          section: "Sync & App" as const,
-          title: "GIF Studio (Media to GIF)",
-          subtitle: "Tools · Videos, GIFs & image sequences with easy presets",
-          icon: <Film size={15} />,
-          searchText: "tools gif studio video to gif image to gif boomerang meme slack discord convert compress",
-          run: () => {
-            setMediaTool("gif-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:color-studio",
-          section: "Sync & App" as const,
-          title: "Color Studio (Eyedropper, WCAG, Palettes)",
-          subtitle: "Tools · HEX, RGB, HSL, OKLCH, Tailwind, contrast checker",
-          icon: <Pipette size={15} />,
-          searchText:
-            "tools color picker eyedropper palette hex rgb hsl oklch tailwind wcag contrast",
-          run: () => {
-            setMediaTool("color-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:archive-studio",
-          section: "Sync & App" as const,
-          title: "Archive Studio & File Encryptor",
-          subtitle: "Tools · ZIP, TAR.GZ inspect/extract & AES-256-GCM .lenc",
-          icon: <Archive size={15} />,
-          searchText: "tools archive zip tar gz extract compress encrypt decrypt lenc vault",
-          run: () => {
-            setMediaTool("archive-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:api-client",
-          section: "Sync & App" as const,
-          title: "Local API Client (HTTP / REST / cURL)",
-          subtitle: "Tools · Collections, OS keyring secrets, zero CORS",
-          icon: <Send size={15} />,
-          searchText: "tools api client http rest postman insomnia curl json request env",
-          run: () => {
-            setMediaTool("api-client");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:qr-studio",
-          section: "Sync & App" as const,
-          title: "QR Studio (Create & Scan)",
-          subtitle: "Tools · URL, Wi-Fi, vCard, batch, screen/clipboard scan",
-          icon: <QrCode size={15} />,
-          searchText:
-            "tools qr code studio create generate scan decode wifi vcard url svg png logo camera clipboard screen",
-          run: () => {
-            setMediaTool("qr-studio");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "media:audio-extractor",
-          section: "Sync & App" as const,
-          title: "Audio Extractor",
-          subtitle: "Tools · MP4, MOV, WebM, MKV → MP3, M4A, WAV, OGG, FLAC",
-          icon: <Music size={15} />,
-          searchText:
-            "tools multimedia audio extractor video mp4 mov webm mkv mp3 m4a aac wav ogg flac",
-          run: () => {
-            setMediaTool("audio-extractor");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "media:sound-recorder",
-          section: "Sync & App" as const,
-          title: "Sound Recorder",
-          subtitle: "Tools · Record microphone to WAV, WebM, OGG, or M4A",
-          icon: <Mic size={15} />,
-          searchText:
-            "tools multimedia sound recorder microphone mic voice record audio wav webm ogg m4a",
-          run: () => {
-            setMediaTool("sound-recorder");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "tools:dev-utilities",
-          section: "Sync & App" as const,
-          title: "Dev utilities",
-          subtitle: "Tools · JSON, JWT, Base64, URL, Regex, Timestamp, Clipboard",
-          icon: <Wrench size={15} />,
-          searchText:
-            "tools dev utilities json jwt base64 url regex timestamp uuid sha256 clipboard history",
-          run: () => {
-            setMediaTool("dev-utilities");
-            setMainView("tools");
-          },
-        },
-        {
-          id: "util:editor",
-          section: "Sync & App" as const,
-          title: "Open Code Editor",
-          subtitle: "Edit a file or start a scratch tab",
-          icon: <FileCode2 size={15} />,
-          searchText: "standalone code editor file scratch tab",
-          run: openCodeEditor,
-        },
-        {
-          id: "util:scratchpad",
-          section: "Sync & App" as const,
-          title: "Toggle Global Scratchpad",
-          subtitle: "Always-on-top local scratch window",
-          shortcut: "Ctrl+Shift+Space",
-          icon: <Sparkles size={15} />,
-          searchText: "scratchpad quick note floating",
-          run: () => void api.toggleScratchpadWindow().catch((err) => notify("error", String(err))),
-        },
-        ...aiLaunchers
-          .filter((l) => l.enabled && (work.selectedRoot || work.roots[0]))
-          .map((l) => {
-            const targetRoot = work.selectedRoot || work.roots[0] || "";
-            return {
-              id: `ai:${l.id}`,
-              section: "Sync & App" as const,
-              title: `Launch ${l.label} in ${pathBaseName(targetRoot)}`,
-              subtitle: l.command,
-              icon: <Sparkles size={15} />,
-              searchText: `ai agent launch ${l.label} ${l.command}`,
-              run: () => launchAiCli(targetRoot, l),
-            };
-          }),
-        ...work.apps.map((a) => ({
-          id: `app:${a.id}`,
-          section: "Sync & App" as const,
-          title: "Launch " + a.name,
-          subtitle: a.path,
-          icon: <AppWindow size={15} />,
-          searchText: "launch app " + a.name,
-          run: () => work.launch(a),
-        })),
-        ...sortBookmarksPinnedFirst(bookmarks).map((b) => ({
-          id: `bookmark:${b.id}`,
-          section: "Sync & App" as const,
-          title: "Open " + b.title,
-          subtitle: b.pinned ? `Pinned · ${getBookmarkHost(b.url)}` : getBookmarkHost(b.url),
-          icon: <BookmarkIcon size={15} />,
-          searchText: `bookmark url open ${b.title} ${b.url} ${b.group} ${b.note ?? ""}`,
-          run: () => {
-            void api.openExternalUrl(b.url).catch((err) => notify("error", String(err)));
-          },
-        })),
-        ...work.profiles.map((p) => {
-          const targetRoot = work.selectedRoot || work.roots[0] || "";
-          const paneSummary = p.description?.trim() || p.panes.map((x) => x.name).join(" · ");
-          return {
-            id: `profile:${p.id}`,
-            section: "Sync & App" as const,
-            title: "Start " + p.name,
-            subtitle: targetRoot ? `${paneSummary} · in ${pathBaseName(targetRoot)}` : paneSummary,
-            icon: <SquareTerminal size={15} />,
-            searchText: `terminal profile ${p.name} ${p.description ?? ""}`,
-            run: () => work.startOnRoot(p, targetRoot),
-          };
-        }),
-        ...(SCHEDULED_JOBS_ENABLED
-          ? work.jobs.map((j) => ({
-              id: `job:${j.id}`,
-              section: "Sync & App" as const,
-              title: "Run job " + j.name,
-              subtitle: j.pane.command,
-              icon: <Clock3 size={15} />,
-              searchText: "run job " + j.name,
-              run: () => {
-                const id = work.run(j);
-                if (id) work.showOutput(id);
-              },
-            }))
-          : []),
-      ]
+  const extra = cmdOpen
+    ? buildCommands({
+        setMainView,
+        setMediaTool,
+        setPdfTab,
+        openCodeEditor,
+        aiLaunchers,
+        work,
+        launchAiCli,
+        bookmarks,
+        notify,
+      })
     : [];
 
   const refreshVault = useCallback(async () => {
@@ -1103,99 +788,6 @@ export function App() {
     if (id === treeRead.current) setVaultTree(tree);
     return tree;
   }, []);
-
-  const checkingStatus = useRef(false);
-  const refreshSyncStatus = useMemo(() => {
-    const refresh = latestRefresh(api.getSyncStatus, (status) => {
-      setSyncStatus(status);
-      if (!status.pendingReviews) setConflicts((items) => (items.length ? [] : items));
-    });
-    return async () => {
-      checkingStatus.current = true;
-      try {
-        return await refresh();
-      } catch {
-        setSyncStatus(null);
-        return null;
-      } finally {
-        checkingStatus.current = false;
-      }
-    };
-  }, []);
-
-  // A status check scans the vault. Batch bursts of successful saves.
-  const statusTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(statusTimer.current), []);
-
-  const queueStatus = useCallback(() => {
-    window.clearTimeout(statusTimer.current);
-    statusTimer.current = window.setTimeout(() => {
-      statusTimer.current = undefined;
-      void refreshSyncStatus();
-    }, 250);
-  }, [refreshSyncStatus]);
-
-  const saves = useMemo(
-    () =>
-      createNoteSaves(
-        async (path, content, version) => {
-          const saved = await api.saveNote(path, content, version);
-          setTabs((prev) =>
-            prev.map((t) =>
-              t.path === path
-                ? {
-                    ...t,
-                    savedContent: content,
-                    version: saved.version,
-                    modifiedAt: saved.modifiedAt,
-                    saveFailed: false,
-                  }
-                : t,
-            ),
-          );
-          queueStatus();
-          return saved.version;
-        },
-        (path, error) => {
-          setTabs((prev) => prev.map((t) => (t.path === path ? { ...t, saveFailed: true } : t)));
-          notify("error", `Could not save ${path}: ${String(error)}`);
-        },
-        api.markNoteDirty,
-      ),
-    [notify, queueStatus],
-  );
-
-  const lastNoteRevRef = useRef<Map<string, number>>(new Map());
-  const draftBroadcaster = useMemo(
-    () =>
-      createDraftBroadcaster((path, content, baseVersion, dirty) => {
-        void api.syncNoteDraft(path, content, baseVersion, dirty).catch(() => undefined);
-      }),
-    [],
-  );
-  useEffect(() => () => draftBroadcaster.dispose(), [draftBroadcaster]);
-
-  const saveNoteNow = useCallback(
-    (path: string) => {
-      if (saves.has(path)) {
-        void saves.flush(path);
-        return;
-      }
-      const tab = tabsRef.current.find((t) => t.path === path);
-      if (tab && tab.content !== tab.savedContent) {
-        draftBroadcaster.cancel(path);
-        saves.schedule(path, tab.content, tab.version);
-        void saves.flush(path);
-      }
-    },
-    [draftBroadcaster, saves],
-  );
-
-  useEffect(() => {
-    const flush = () => void saves.flushAll();
-    window.addEventListener("blur", flush);
-    return () => window.removeEventListener("blur", flush);
-  }, [saves]);
 
   const closeStateRef = useRef({
     tabs,
@@ -1218,11 +810,12 @@ export function App() {
     void listen("rbox-close-save-request", async () => {
       const current = closeStateRef.current;
       if (current.exitPromptOpen) return;
+      if (changing.current) return notify("info", "Finish the note operation before closing.");
       const pending = collectExitPendingItems({
         tabs: current.tabs,
         hasPendingSave: saves.has,
         settingsSaveFailed: current.settingsSaveFailed,
-        settingsSaving: settingsInFlightRef.current > 0,
+        settingsSaving: writers.busy() || settingsInFlightRef.current > 0,
         syncConnected: Boolean(current.syncStatus?.connected),
         pendingLocalChanges: current.syncStatus?.pendingLocalChanges ?? 0,
         syncRunning: syncRunning.current,
@@ -1313,11 +906,15 @@ export function App() {
 
   const withSavedNotes = useCallback(
     async (action: () => Promise<void>) => {
-      if (locked.current) return;
+      if (locked.current || changing.current || syncRunning.current) {
+        notify("info", "Wait for the current vault operation to finish.");
+        return;
+      }
       locked.current = true;
       setBusy(true);
       try {
-        if (await saves.flushAll()) await action();
+        await writers.flush();
+        if (await flushAllDirtyTabs()) await action();
       } catch (err) {
         notify("error", String(err));
       } finally {
@@ -1325,18 +922,21 @@ export function App() {
         setBusy(false);
       }
     },
-    [saves, notify],
+    [flushAllDirtyTabs, writers, notify],
   );
 
   const openNote = useCallback(
-    async (path: string) => {
-      setMainView("notes");
+    async (path: string, navigate = true) => {
+      if (touches(changing.current, path)) return;
+      if (navigate) setMainView("notes");
       const intent = ++selection.current;
       const existing = tabsRef.current.find((t) => t.path === path);
-      if (existing) {
+      openingPath.current = null;
+      if (existing && !existing.unloaded) {
         setActiveNotePath(path);
         return;
       }
+      openingPath.current = path;
       try {
         const [doc, liveDraft] = await Promise.all([
           api.readNote(path),
@@ -1348,11 +948,19 @@ export function App() {
         }
         const nextTab = overlayLiveDraft(doc, liveDraft);
         setTabs((prev) =>
-          prev.some((t) => t.path === doc.path) ? prev : [...prev, nextTab],
+          prev.some((t) => t.path === doc.path)
+            ? prev.map((t) => (t.path === doc.path && t.unloaded ? nextTab : t))
+            : [...prev, nextTab],
         );
         setActiveNotePath(doc.path);
       } catch (err) {
+        if (intent !== selection.current) return;
+        if (existing?.unloaded && String(err).startsWith("Not found:")) {
+          setTabs((current) => current.filter((t) => t !== existing));
+        }
         notify("error", `Could not open note: ${String(err)}`);
+      } finally {
+        if (selection.current === intent) openingPath.current = null;
       }
     },
     [notify],
@@ -1406,7 +1014,7 @@ export function App() {
           setSettings(fresh);
         }
       }
-      if (changed("settings/terminal-profiles.json")) {
+      if (!writers.profiles.busy() && changed("settings/terminal-profiles.json")) {
         const profiles = await api.getTerminalProfiles();
         const normalized = sortProfilesPinnedFirst(normalizeProfiles(profiles ?? []));
         if (
@@ -1417,7 +1025,7 @@ export function App() {
           work.setProfiles(normalized);
         }
       }
-      if (changed("settings/bookmarks.json")) {
+      if (!writers.bookmarks.busy() && changed("settings/bookmarks.json")) {
         const normalized = normalizeBookmarks((await api.getBookmarks()) ?? []);
         if (
           bookmarksRef.current === previous.bookmarks &&
@@ -1429,7 +1037,7 @@ export function App() {
       }
       if (!changedPaths || paths!.some(isDesktopPreferencesRepoPath)) {
         const freshDesktop = await api.getDesktopPreferences();
-        applyDesktopPreferencesToState(freshDesktop, true);
+        if (!writers.desktop.busy()) applyDesktopPreferencesToState(freshDesktop, true);
       }
     },
     [applyDesktopPreferencesToState, notify, refreshVault, saves, setBookmarks, work.setProfiles],
@@ -1441,7 +1049,7 @@ export function App() {
   }, [reloadVault]);
 
   const refreshCleanTabsFromDisk = useCallback(async () => {
-    if (locked.current || syncRunning.current) return;
+    if (locked.current || changing.current || syncRunning.current) return;
     const snapshot = tabsRef.current.filter((t) => canReloadNoteTab(t, saves.has(t.path)));
     if (snapshot.length === 0) return;
     const results = new Map<OpenTab, OpenTab | null>();
@@ -1494,6 +1102,7 @@ export function App() {
         setTabs((current) => {
           let changed = false;
           const next = current.map((tab) => {
+            if (tab.unloaded) return tab;
             const fresh = applyRemoteNoteDraft(tab, payload);
             if (fresh !== tab) changed = true;
             return fresh;
@@ -1510,7 +1119,7 @@ export function App() {
         if (payload.sourceWindow === "main") return;
         for (const tab of tabsRef.current) {
           if (!isSameNotePath(tab.path, payload.doc.path)) continue;
-          if (tab.content === payload.doc.content) {
+          if (tab.content === payload.doc.content || tab.dirtySource === "remote") {
             draftBroadcaster.cancel(tab.path);
             saves.cancel(tab.path);
           } else {
@@ -1520,6 +1129,7 @@ export function App() {
         setTabs((current) => {
           let changed = false;
           const next = current.map((tab) => {
+            if (tab.unloaded) return tab;
             const fresh = applyRemoteNoteSave(tab, payload.doc);
             if (fresh !== tab) changed = true;
             return fresh;
@@ -1532,7 +1142,7 @@ export function App() {
 
     register(
       listen<string[]>("vault-files-updated", ({ payload }) => {
-        if (!active || !payload?.length) return;
+        if (!active || !payload?.length || syncRunning.current || locked.current) return;
         void reloadVaultRef.current(payload);
       }),
     );
@@ -1556,6 +1166,13 @@ export function App() {
     }
   }, [activeNotePath, tabs]);
 
+  const unloadedActive = tabs.find((t) => t.path === activeNotePath && t.unloaded);
+  useEffect(() => {
+    if (unloadedActive && !openingPath.current && !touches(changing.current, unloadedActive.path)) {
+      void openNote(unloadedActive.path, false);
+    }
+  }, [unloadedActive, openNote, change]);
+
   const flushSettings = useCallback(async () => {
     await Promise.allSettled(Array.from(settingsPromisesRef.current));
     const pending = pendingSettingsRef.current;
@@ -1571,13 +1188,15 @@ export function App() {
     if (syncRunning.current) return;
     const ok = await confirmDialog({
       title: "Reload Luremo?",
-      message: "Notes and settings will be saved. Active terminals and unsaved tool work may be lost.",
+      message:
+        "Notes and settings will be saved. Active terminals and unsaved tool work may be lost.",
       confirmLabel: "Reload",
       tone: "warning",
     });
     if (!ok) return;
     return withSavedNotes(async () => {
       await flushSettings();
+      await writers.flush();
       window.location.reload();
     });
   };
@@ -1587,13 +1206,13 @@ export function App() {
       setExitSaving(true);
       setExitError(null);
       try {
-        const notesSaved = await saves.flushAll();
+        const notesSaved = await flushAllDirtyTabs();
         if (!notesSaved) {
           setExitError("Could not save one or more notes. Fix the error and try again.");
           return;
         }
         await flushSettings();
-        await flushDesktopPreferences().catch(() => undefined);
+        await writers.flush();
         if (alsoSync && !syncStatus?.connected) {
           setExitError("GitHub is unavailable. Save locally or retry when connected.");
           return;
@@ -1642,24 +1261,24 @@ export function App() {
       }
     },
     [
-      flushDesktopPreferences,
+      writers,
       flushSettings,
       isSyncing,
       refreshSyncStatus,
       reloadVault,
-      saves,
+      flushAllDirtyTabs,
       syncStatus?.connected,
     ],
   );
 
   const runSync = useCallback(async () => {
-    if (locked.current || syncRunning.current) return;
+    if (locked.current || changing.current || syncRunning.current) return;
     syncRunning.current = true;
     setIsSyncing(true);
     try {
       // Start with saved versions. A draft typed during this await stays protected.
-      const saved = await saves.flushAll();
-      await flushDesktopPreferences().catch(() => undefined);
+      const saved = await flushAllDirtyTabs();
+      await writers.flush();
       window.clearTimeout(statusTimer.current);
       statusTimer.current = undefined;
       const report = await api.syncNow();
@@ -1677,7 +1296,7 @@ export function App() {
       setIsSyncing(false);
       void refreshSyncStatus();
     }
-  }, [flushDesktopPreferences, notify, refreshSyncStatus, reloadVault, saves]);
+  }, [writers, notify, refreshSyncStatus, reloadVault, flushAllDirtyTabs]);
 
   const runSyncRef = useRef(runSync);
   useEffect(() => {
@@ -1898,23 +1517,9 @@ export function App() {
 
         if (plan.mode === "restore") {
           if (plan.paths.length > 0 && intent === selection.current) {
-            const results = await Promise.allSettled(plan.paths.map((p) => api.readNote(p)));
-            if (!isActive() || intent !== selection.current) return;
-            const restored: OpenTab[] = [];
-            for (const res of results) {
-              if (res.status === "fulfilled") {
-                restored.push({ ...res.value, savedContent: res.value.content });
-              }
-            }
-            if (restored.length > 0) {
-              setTabs((prev) => (prev.length ? prev : restored));
-              const targetActive =
-                plan.activePath && restored.some((t) => t.path === plan.activePath)
-                  ? plan.activePath
-                  : restored[0].path;
-              setActiveNotePath((path) => path ?? targetActive);
-              return;
-            }
+            setTabs((prev) => (prev.length ? prev : plan.paths.map(unloadedTab)));
+            setActiveNotePath((path) => path ?? plan.activePath ?? plan.paths[0]);
+            return;
           } else if (plan.paths.length === 0) {
             return;
           }
@@ -2004,7 +1609,7 @@ export function App() {
             applyDesktopPreferencesToState(merged, true);
             desktopPrefsHydratedRef.current = true;
             if (needsMigration) {
-              void api.saveDesktopPreferences(migrationPatch).catch(() => undefined);
+              writers.desktop.schedule(migrationPatch);
             }
           })
           .catch(() => {
@@ -2048,9 +1653,7 @@ export function App() {
           profilesRef.current !== initialProfiles ||
           (loadedProfiles === null && initialProfiles.length > 0)
         ) {
-          void api
-            .saveTerminalProfiles(profilesRef.current)
-            .catch((err) => notify("error", String(err)));
+          writers.profiles.schedule(profilesRef.current);
         } else if (Array.isArray(loadedProfiles)) {
           const normalized = sortProfilesPinnedFirst(normalizeProfiles(loadedProfiles));
           if (JSON.stringify(normalized) !== JSON.stringify(profilesRef.current)) {
@@ -2063,7 +1666,7 @@ export function App() {
           bookmarksRef.current !== initialBookmarks ||
           (loadedBookmarks === null && initialBookmarks.length > 0)
         ) {
-          void api.saveBookmarks(bookmarksRef.current).catch((err) => notify("error", String(err)));
+          writers.bookmarks.schedule(bookmarksRef.current);
         } else if (Array.isArray(loadedBookmarks)) {
           const normalized = normalizeBookmarks(loadedBookmarks);
           if (JSON.stringify(normalized) !== JSON.stringify(bookmarksRef.current)) {
@@ -2099,13 +1702,8 @@ export function App() {
       skipNextProfileSaveRef.current = false;
       return;
     }
-    void api
-      .saveTerminalProfiles(work.profiles)
-      .then(queueStatus)
-      .catch((err) => {
-        notify("error", `Failed saving terminal profiles: ${String(err)}`);
-      });
-  }, [notify, queueStatus, work.profiles]);
+    writers.profiles.schedule(work.profiles);
+  }, [writers, work.profiles]);
 
   useEffect(() => {
     if (!bookmarksHydratedRef.current) return;
@@ -2113,13 +1711,8 @@ export function App() {
       skipNextBookmarkSaveRef.current = false;
       return;
     }
-    void api
-      .saveBookmarks(bookmarks)
-      .then(queueStatus)
-      .catch((err) => {
-        notify("error", `Failed saving bookmarks: ${String(err)}`);
-      });
-  }, [bookmarks, notify, queueStatus]);
+    writers.bookmarks.schedule(bookmarks);
+  }, [bookmarks, writers]);
 
   useEffect(() => {
     if (!syncOnBoot) return;
@@ -2170,6 +1763,7 @@ export function App() {
         if (patch.vaultPath !== undefined) {
           setConflicts([]);
           setLastSyncReport(null);
+          openingPath.current = null;
           const intent = ++selection.current;
           setHydratedTabsVault(null);
           setSyncStatus(null);
@@ -2179,7 +1773,14 @@ export function App() {
           setActiveNotePath(null);
           setVaultTree([]);
           const tree = await refreshVault();
-          await restoreTabsForVault(nextVault, tree, settingsRef.current, intent, () => true, false);
+          await restoreTabsForVault(
+            nextVault,
+            tree,
+            settingsRef.current,
+            intent,
+            () => true,
+            false,
+          );
         }
         void refreshSyncStatus();
       };
@@ -2191,14 +1792,24 @@ export function App() {
 
   const handleNoteContentChange = useCallback(
     (path: string, content: string) => {
-      if (locked.current) return;
+      if (locked.current || touches(changing.current, path)) return;
       const tab = tabsRef.current.find((t) => t.path === path);
-      const baseVersion = tab?.version ?? "";
-      const dirty = tab ? content !== tab.savedContent : true;
-      saves.schedule(path, content, tab?.version);
+      if (!tab || tab.unloaded) return;
+      const baseVersion = tab.version;
+      const dirty = content !== tab.savedContent;
+      saves.schedule(path, content, tab.version);
       draftBroadcaster.schedule(path, content, baseVersion, dirty);
       setTabs((prev) =>
-        prev.map((t) => (t.path === path ? { ...t, content, saveFailed: false } : t)),
+        prev.map((t) =>
+          t.path === path
+            ? {
+                ...t,
+                content,
+                dirtySource: content !== t.savedContent ? "local" : undefined,
+                saveFailed: false,
+              }
+            : t,
+        ),
       );
     },
     [draftBroadcaster, saves],
@@ -2206,7 +1817,9 @@ export function App() {
 
   const handleCreateNote = useCallback(
     async (relPath: string, initialContent?: string) => {
+      if (touches(changing.current, relPath)) return false;
       try {
+        openingPath.current = null;
         const intent = ++selection.current;
         const doc = await api.createNote(relPath, initialContent);
         setTabs((prev) =>
@@ -2222,73 +1835,92 @@ export function App() {
           notify("error", `Note saved, sidebar refresh failed: ${err}`),
         );
         void refreshSyncStatus();
+        return true;
       } catch (err) {
         notify("error", String(err));
+        return false;
       }
     },
     [notify, refreshSyncStatus, refreshVault],
   );
 
-  const handleCreateFolder = useCallback(
-    async (relPath: string) => {
+  // Project the pending operation over live data. Dropping the projection on error
+  // preserves edits, saves and tab selections made while IPC was in flight.
+  const mutateTree = useCallback(
+    async (op: TreeChange) => {
+      if (locked.current || changing.current || syncRunning.current) {
+        notify("info", "Please wait for the current vault operation to finish.");
+        return false;
+      }
+      if (op.from && op.to && op.from !== op.to && hasVaultPath(vaultTree, op.to)) {
+        notify("error", "A note or folder already exists at " + op.to);
+        return false;
+      }
+      changing.current = op;
+      ++treeRead.current;
+      if (!openingPath.current || touches(op, openingPath.current)) {
+        openingPath.current = null;
+        ++selection.current;
+      }
+      setChange(op);
+      const { from, to } = op;
       try {
-        await api.createNoteFolder(relPath);
-        await refreshVault();
-      } catch (err) {
-        notify("error", String(err));
+        if (from) {
+          const affected = tabsRef.current.filter((t) => touches({ from }, t.path));
+          const saved = await Promise.all(
+            affected.map(async (tab) => {
+              draftBroadcaster.cancel(tab.path);
+              if (tab.content !== tab.savedContent && !saves.has(tab.path)) {
+                saves.schedule(tab.path, tab.content, tab.version);
+              }
+              return (await saves.flush(tab.path)) && !saves.has(tab.path);
+            }),
+          );
+          if (saved.includes(false)) return false;
+        }
+        const updated = !from
+          ? await api.createNoteFolder(to!)
+          : to
+            ? await api.renameNoteEntry(from, to)
+            : await api.deleteNoteEntry(from).then(() => undefined);
+        const committed = { from, to: updated };
+        setVaultTree((tree) => projectTree(tree, committed));
+        if (from) {
+          setNotePins((pins) => updateNotePins(pins, vault, from, updated));
+          setTabs((current) => projectTabs(current, committed));
+          if (updated) setActiveNotePath((path) => path && renamedPath(path, from, updated));
+        }
+        queueStatus();
+        void refreshVault().catch((error) => notify("error", String(error)));
+        return true;
+      } catch (error) {
+        notify("error", String(error));
+        return false;
+      } finally {
+        changing.current = null;
+        setChange(null);
       }
     },
-    [notify, refreshVault],
+    [draftBroadcaster, notify, queueStatus, refreshVault, saves, setNotePins, vault, vaultTree],
   );
 
+  const handleCreateFolder = useCallback((to: string) => mutateTree({ to }), [mutateTree]);
   const handleRenameEntry = useCallback(
-    (oldPath: string, newPath: string) =>
-      withSavedNotes(async () => {
-        const updated = await api.renameNoteEntry(oldPath, newPath);
-        setNotePins((pins) => updateNotePins(pins, vault, oldPath, updated));
-        setTabs((prev) =>
-          prev.map((tab) => {
-            const path = renamedPath(tab.path, oldPath, updated);
-            if (path === tab.path) return tab;
-            return { ...tab, path, name: stripNoteExtension(path.split("/").pop()!) };
-          }),
-        );
-        setActiveNotePath((path) => path && renamedPath(path, oldPath, updated));
-        await refreshVault();
-        void refreshSyncStatus();
-      }),
-    [withSavedNotes, refreshSyncStatus, refreshVault, vault, setNotePins],
+    (from: string, to: string) => mutateTree({ from, to }),
+    [mutateTree],
   );
-
-  const handleDeleteEntry = useCallback(
-    (path: string) =>
-      withSavedNotes(async () => {
-        await api.deleteNoteEntry(path);
-        setNotePins((pins) => updateNotePins(pins, vault, path));
-        const keep = (t: OpenTab) => t.path !== path && !t.path.startsWith(path + "/");
-        let remaining: OpenTab[] = [];
-        setTabs((prev) => {
-          remaining = prev.filter(keep);
-          return remaining;
-        });
-        setActiveNotePath((current) =>
-          remaining.some((t) => t.path === current) ? current : (remaining[0]?.path ?? null),
-        );
-        await refreshVault();
-        void refreshSyncStatus();
-      }),
-    [withSavedNotes, refreshSyncStatus, refreshVault, vault, setNotePins],
-  );
+  const handleDeleteEntry = useCallback((from: string) => mutateTree({ from }), [mutateTree]);
 
   const closeTab = useCallback(
     async (path: string) => {
+      if (touches(changing.current, path)) return;
       if (!(await saves.flush(path)) || saves.has(path)) return;
-      let fallback: string | null = null;
-      setTabs((prev) => {
-        const remaining = prev.filter((t) => t.path !== path);
-        fallback = remaining.at(-1)?.path ?? null;
-        return remaining;
-      });
+      if (openingPath.current === path) {
+        openingPath.current = null;
+        ++selection.current;
+      }
+      const fallback = tabsRef.current.filter((t) => t.path !== path).at(-1)?.path ?? null;
+      setTabs((prev) => prev.filter((t) => t.path !== path));
       setActiveNotePath((current) => (current === path ? fallback : current));
     },
     [saves],
@@ -2303,6 +1935,7 @@ export function App() {
 
   const handlePopOutNote = useCallback(
     (path: string, x?: number, y?: number) => {
+      if (touches(changing.current, path)) return;
       void (async () => {
         try {
           if (tabsRef.current.some((t) => t.path === path)) {
@@ -2337,15 +1970,23 @@ export function App() {
 
   const resolveItems = useCallback(
     async (items: ConflictItem[], resolution: ConflictResolution) => {
-      if (syncRunning.current || locked.current || !items.length) return;
+      if (syncRunning.current || locked.current || changing.current || !items.length) return;
       syncRunning.current = true;
       setIsSyncing(true);
+      const resolved: string[] = [];
       try {
-        for (const item of items) {
-          await api.resolveSyncConflict(item, resolution);
-          setConflicts((current) => current.filter((c) => c.repoPath !== item.repoPath));
-          if (resolution !== "keepLocal") await reloadVault([item.repoPath]);
+        // Finish local edits before a remote resolution can replace their file.
+        await writers.flush();
+        try {
+          for (const item of items) {
+            await api.resolveSyncConflict(item, resolution);
+            setConflicts((current) => current.filter((c) => c.repoPath !== item.repoPath));
+            resolved.push(item.repoPath);
+          }
+        } finally {
+          if (resolved.length && resolution !== "keepLocal") await reloadVault(resolved);
         }
+        if (resolved.length < conflicts.length) return;
         setConflictModalOpen(false);
       } catch (error) {
         notify("error", String(error));
@@ -2357,7 +1998,7 @@ export function App() {
       }
       await runSync();
     },
-    [notify, refreshSyncStatus, reloadVault, runSync],
+    [conflicts.length, notify, refreshSyncStatus, reloadVault, runSync, writers],
   );
 
   const handleResolveConflict = (item: ConflictItem, resolution: ConflictResolution) =>
@@ -2446,7 +2087,7 @@ export function App() {
         void runSync();
       } else if (key === "s") {
         e.preventDefault();
-        if (activeNotePath) void saves.flush(activeNotePath);
+        if (activeNotePath) saveNoteNow(activeNotePath);
       } else if (key === "w" && activeNotePath && mainView === "notes") {
         e.preventDefault();
         closeTab(activeNotePath);
@@ -2468,42 +2109,53 @@ export function App() {
     newNote,
     pendingCloseSession,
     runSync,
-    saves,
+    saveNoteNow,
     showZoomToast,
     toggleSidebar,
   ]);
 
-  // Sidebar resize drag
-  useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+  // Sidebar resize drag — attach window listeners only while actively dragging
+  const stopResizeRef = useRef<(() => void) | null>(null);
+  const startSidebarResize = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    stopResizeRef.current?.();
+    resizingRef.current = true;
+    const onMove = (ev: MouseEvent) => {
       if (!resizingRef.current) return;
-      const clientX = e.clientX;
+      const clientX = ev.clientX;
       cancelAnimationFrame(resizeRafRef.current);
       resizeRafRef.current = requestAnimationFrame(() => {
         const next = Math.min(440, Math.max(210, clientX - 46));
         setSidebarWidth(next);
       });
     };
-    const onUp = () => {
+    const cleanup = () => {
       resizingRef.current = false;
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-    window.addEventListener("blur", onUp);
-    return () => {
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      window.removeEventListener("blur", onUp);
-      cancelAnimationFrame(resizeRafRef.current);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (stopResizeRef.current === cleanup) stopResizeRef.current = null;
     };
+    stopResizeRef.current = cleanup;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
   }, []);
+  useEffect(() => () => stopResizeRef.current?.(), []);
 
   const activeSidebarOpen = mainView === "terminal" ? terminalSidebarOpen : sidebarOpen;
   const showSidebar = shouldShowSidebar(mainView, activeSidebarOpen);
 
+  const visiblePath =
+    change?.from && activeNotePath && touches({ from: change.from }, activeNotePath)
+      ? change.to
+        ? renamedPath(activeNotePath, change.from, change.to)
+        : null
+      : activeNotePath;
   const activeTab = useMemo(
-    () => tabs.find((t) => t.path === activeNotePath) ?? null,
-    [tabs, activeNotePath],
+    () => visibleTabs.find((t) => t.path === visiblePath && !t.unloaded) ?? null,
+    [visibleTabs, visiblePath],
   );
 
   const revealNote = useCallback(
@@ -2535,7 +2187,7 @@ export function App() {
         ]);
         if (!outputPath) return;
 
-        const openTab = tabsRef.current.find((t) => t.path === path);
+        const openTab = tabsRef.current.find((t) => t.path === path && !t.unloaded);
         const doc = openTab ? null : await api.readNote(path);
         const content = openTab ? openTab.content : (doc?.content ?? "");
         const title = openTab
@@ -2713,10 +2365,12 @@ export function App() {
               <NoteTree
                 pinnedNotes={pinnedNotes}
                 onTogglePin={toggleNote}
-                entries={vaultTree}
+                rawCustomOrder={rawCustomOrder}
+                setRawCustomOrder={setRawCustomOrder}
+                entries={visibleTree}
                 onSearchMode={setSearchingNotes}
                 dirtyTabs={dirtyTabs}
-                activePath={activeNotePath}
+                activePath={visiblePath}
                 searchOpenSeq={noteSearchSeq}
                 onOpenNote={openNote}
                 onOpenSearchMatch={handleOpenSearchMatch}
@@ -2752,6 +2406,11 @@ export function App() {
                       .openCodeEditorWindow(path)
                       .catch((err) => notify("error", String(err)));
                   }}
+                  onOpenGit={(path) => {
+                    void api
+                      .openGitWindow(path, work.roots)
+                      .catch((err) => notify("error", String(err)));
+                  }}
                   onOpenIde={(path, ide) => {
                     void api
                       .openFolderInIde(path, ide.command, ide.args)
@@ -2778,11 +2437,7 @@ export function App() {
               role="separator"
               aria-orientation="vertical"
               aria-label="Resize sidebar"
-              onMouseDown={(e) => {
-                if (e.button !== 0) return;
-                e.preventDefault();
-                resizingRef.current = true;
-              }}
+              onMouseDown={startSidebarResize}
             />
           </aside>
         )}
@@ -2791,8 +2446,8 @@ export function App() {
           {mainView === "notes" && (
             <>
               <TabBar
-                tabs={tabs}
-                activePath={activeNotePath}
+                tabs={visibleTabs}
+                activePath={visiblePath}
                 editorMode={settings.editorMode}
                 onSelectTab={openNote}
                 onCloseTab={closeTab}
@@ -2801,6 +2456,7 @@ export function App() {
                 onChangeEditorMode={(mode) => void updateSettings({ editorMode: mode })}
               />
               <NoteEditor
+                pending={Boolean(visiblePath && touches(change, visiblePath))}
                 tab={activeTab}
                 editorMode={settings.editorMode}
                 fontSize={settings.fontSize}
@@ -2839,6 +2495,12 @@ export function App() {
                 onChangeBarPosition={setMonitorBarPosition}
                 onToggleItem={toggleMonitorItem}
                 onShowAll={showAllMonitorItems}
+                onOpenApiUrl={(url) => {
+                  setPendingApiUrl({ url, seq: Date.now() });
+                  setMediaTool("api-client");
+                  setMainView("tools");
+                }}
+                onNotify={notify}
               />
             )}
             {mainView === "screenshot" && (
@@ -2858,6 +2520,7 @@ export function App() {
                 initialTool={mediaTool}
                 initialEditorImagePath={editorImagePath}
                 onConsumedEditorImagePath={() => setEditorImagePath(null)}
+                pendingApiUrl={pendingApiUrl}
                 initialPdfTab={pdfTab}
                 utilTab={utilRoute.tab}
                 utilTool={utilRoute.tool}
@@ -2924,6 +2587,11 @@ export function App() {
                 vault={vault}
                 openNewProfile={openNewProfile}
                 onConsumeNewProfile={consumeNewProfile}
+                onOpenGit={(path) => {
+                  void api
+                    .openGitWindow(path, work.roots)
+                    .catch((err) => notify("error", String(err)));
+                }}
               />
             )}
             {mainView === "sync" && (
@@ -2942,7 +2610,11 @@ export function App() {
                   await updateSettings(next);
                 }}
                 onApplyDesktopPreferences={async (next) => {
-                  const saved = await api.saveDesktopPreferences(next);
+                  // Desktop imports may be partial. Preserve unrelated queued preferences.
+                  await writers.desktop.flush();
+                  writers.desktop.schedule(next);
+                  await writers.desktop.flush();
+                  const saved = await api.getDesktopPreferences();
                   applyDesktopPreferencesToState(saved, true);
                 }}
                 onResolveConflict={handleResolveConflict}

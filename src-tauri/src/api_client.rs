@@ -293,9 +293,7 @@ fn is_template_only(val: &str) -> bool {
     trimmed.starts_with("{{")
         && trimmed.ends_with("}}")
         && trimmed.len() > 4
-        && trimmed[2..trimmed.len() - 2]
-            .find("}}")
-            .is_none()
+        && trimmed[2..trimmed.len() - 2].find("}}").is_none()
         && !trimmed[2..trimmed.len() - 2].contains("{{")
 }
 
@@ -511,8 +509,8 @@ pub async fn api_client_send(
         let r = request.request;
         let raw_url = interpolate_template(r.url.trim(), &vars);
         let masked_raw_url = interpolate_template(r.url.trim(), &masked_vars);
-        let parsed_url =
-            reqwest::Url::parse(&raw_url).map_err(|e| format!("Invalid URL \"{masked_raw_url}\": {e}"))?;
+        let parsed_url = reqwest::Url::parse(&raw_url)
+            .map_err(|e| format!("Invalid URL \"{masked_raw_url}\": {e}"))?;
         if !matches!(parsed_url.scheme(), "http" | "https") {
             return Err("Only http:// and https:// URLs are supported.".to_string());
         }
@@ -680,7 +678,7 @@ pub async fn api_client_send(
         let resp = builder
             .send()
             .await
-            .map_err(|e| format!("Request failed: {e}"))?;
+            .map_err(|e| format!("Request failed: {}", e.without_url()))?;
         let status = resp.status().as_u16();
         let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
         let content_type = resp
@@ -705,7 +703,7 @@ pub async fn api_client_send(
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| format!("Failed reading response body: {e}"))?
+            .map_err(|e| format!("Failed reading response body: {}", e.without_url()))?
         {
             total_bytes = total_bytes.saturating_add(chunk.len());
             if buf.len() < MAX_RESPONSE_PREVIEW_BYTES {

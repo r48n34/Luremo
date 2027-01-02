@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { hasActiveBackdrop, isSafeImageDataUrl, type BackdropConfig } from "../../lib/backdrop";
 import type { AppBackgroundImage } from "../../types";
 
@@ -8,7 +8,11 @@ interface AppBackdropProps {
 }
 
 export const AppBackdrop = memo(function AppBackdrop({ config, image }: AppBackdropProps) {
-  const showImage = config.imageEnabled && Boolean(image && isSafeImageDataUrl(image.dataUrl));
+  const isImageSafe = useMemo(
+    () => Boolean(image && isSafeImageDataUrl(image.dataUrl)),
+    [image?.dataUrl],
+  );
+  const showImage = config.imageEnabled && isImageSafe;
   const showAnim = config.animation !== "none";
 
   if (!hasActiveBackdrop(config, showImage)) {

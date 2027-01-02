@@ -16,7 +16,7 @@ import {
   Unlock,
   Upload,
 } from "lucide-react";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   IMAGE_ACCEPTED_EXTS,
   PDF_ACCEPTED_EXTS,
@@ -27,12 +27,16 @@ import {
 import { buildDefaultOutputPath, validateSplitRanges } from "../../lib/pdfTools";
 import { api } from "../../lib/tauri";
 import type { PdfFileInfo, PdfOperationResult, PdfProgressEvent } from "../../types";
-import { PdfExportPanel } from "./PdfExportPanel";
-import { PdfSignWatermarkPanel } from "./PdfSignWatermarkPanel";
 import type { OrganizedPageItem } from "./PdfThumbnailGrid";
 
 const PdfThumbnailGrid = lazy(() =>
   import("./PdfThumbnailGrid").then((m) => ({ default: m.PdfThumbnailGrid })),
+);
+const PdfExportPanel = lazy(() =>
+  import("./PdfExportPanel").then((m) => ({ default: m.PdfExportPanel })),
+);
+const PdfSignWatermarkPanel = lazy(() =>
+  import("./PdfSignWatermarkPanel").then((m) => ({ default: m.PdfSignWatermarkPanel })),
 );
 
 export type PdfTab =
@@ -133,11 +137,15 @@ export function PdfStudioTool({
     onBusyChange?.(isBusy);
   }, [isBusy, onBusyChange]);
 
+  const busyJobIdRef = useRef<string | null>(null);
+  busyJobIdRef.current = busyJobId;
+  const exportCancelRef = useRef<(() => void) | null>(null);
+
   useEffect(() => {
     let active = true;
     let unlisten: (() => void) | undefined;
     void listen<PdfProgressEvent>("pdf-job-progress", (event) => {
-      if (!active || event.payload.jobId !== busyJobId) return;
+      if (!active || event.payload.jobId !== busyJobIdRef.current) return;
       setProgressPct(event.payload.progress);
       setProgressMsg(event.payload.message);
     }).then((fn) => {
@@ -151,7 +159,7 @@ export function PdfStudioTool({
       active = false;
       unlisten?.();
     };
-  }, [busyJobId]);
+  }, []);
 
   const loadSinglePdf = useCallback(
     async (path: string) => {
@@ -569,7 +577,10 @@ export function PdfStudioTool({
             <button
               type="button"
               className="media-text-btn"
-              onClick={() => busyJobId && void api.cancelPdfJob(busyJobId)}
+              onClick={() => {
+                exportCancelRef.current?.();
+                if (busyJobId) void api.cancelPdfJob(busyJobId);
+              }}
             >
               Cancel
             </button>
@@ -1004,17 +1015,20 @@ export function PdfStudioTool({
         <div className="pdf-panel">
           {renderSinglePdfPicker()}
           {activePdf && !activePdf.encrypted && (
-            <PdfExportPanel
-              activePdf={activePdf}
-              isBusy={isBusy}
-              onStartJob={(id, msg) => {
-                setBusyJobId(id);
-                setProgressMsg(msg);
-              }}
-              onFinishJob={finishJob}
-              onCancelBusy={() => setBusyJobId(null)}
-              onNotify={onNotify}
-            />
+            <Suspense fallback={<div className="media-empty">Loading PDF export tools…</div>}>
+              <PdfExportPanel
+                activePdf={activePdf}
+                isBusy={isBusy}
+                cancelRef={exportCancelRef}
+                onStartJob={(id, msg) => {
+                  setBusyJobId(id);
+                  setProgressMsg(msg);
+                }}
+                onFinishJob={finishJob}
+                onCancelBusy={() => setBusyJobId(null)}
+                onNotify={onNotify}
+              />
+            </Suspense>
           )}
         </div>
       )}
@@ -1023,17 +1037,19 @@ export function PdfStudioTool({
         <div className="pdf-panel">
           {renderSinglePdfPicker()}
           {activePdf && !activePdf.encrypted && (
-            <PdfSignWatermarkPanel
-              activePdf={activePdf}
-              isBusy={isBusy}
-              onStartJob={(id, msg) => {
-                setBusyJobId(id);
-                setProgressMsg(msg);
-              }}
-              onFinishJob={finishJob}
-              onCancelBusy={() => setBusyJobId(null)}
-              onNotify={onNotify}
-            />
+            <Suspense fallback={<div className="media-empty">Loading sign &amp; watermark tools…</div>}>
+              <PdfSignWatermarkPanel
+                activePdf={activePdf}
+                isBusy={isBusy}
+                onStartJob={(id, msg) => {
+                  setBusyJobId(id);
+                  setProgressMsg(msg);
+                }}
+                onFinishJob={finishJob}
+                onCancelBusy={() => setBusyJobId(null)}
+                onNotify={onNotify}
+              />
+            </Suspense>
           )}
         </div>
       )}

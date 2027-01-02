@@ -123,7 +123,9 @@ export function ProjectFileViewer({
 
   const tokenizedLines = useMemo(() => {
     const lang = preview?.language ?? "plain";
-    return lines.map((line) => tokenizeCodeLine(line, lang));
+    return lines.map((line) =>
+      line.length > 16_000 ? [{ kind: "plain" as const, text: line }] : tokenizeCodeLine(line, lang),
+    );
   }, [lines, preview?.language]);
 
   const matchLines = useMemo(() => {

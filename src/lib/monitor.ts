@@ -1,8 +1,21 @@
-import type { MachineStats, ProcessEntry, ProcessSnapshot } from "./preferences";
+import type {
+  ListeningPortEntry,
+  MachineStats,
+  ProcessEntry,
+  ProcessSnapshot,
+} from "./preferences";
 
-export type MonitorSector = "all" | "memory" | "cpu" | "gpu";
+export type ConsumerSector = "memory" | "cpu" | "gpu";
+export type MonitorSector = "all" | ConsumerSector | "ports";
 export type MonitorGroupMode = "apps" | "processes";
 export type PerformanceLevel = "normal" | "elevated" | "high" | "unavailable";
+export type PortSortKey = "port" | "name" | "pid" | "memory" | "uptime";
+export type SortDirection = "asc" | "desc";
+
+export interface PortSortState {
+  key: PortSortKey;
+  direction: SortDirection;
+}
 
 export interface MonitorViewPrefs {
   showChecks: boolean;
@@ -32,7 +45,13 @@ export function normalizeMonitorViewPrefs(raw: unknown): MonitorViewPrefs {
   if (typeof r.showStorage === "boolean") base.showStorage = r.showStorage;
   if (typeof r.showDetails === "boolean") base.showDetails = r.showDetails;
   if (typeof r.showToggles === "boolean") base.showToggles = r.showToggles;
-  if (r.sector === "all" || r.sector === "memory" || r.sector === "cpu" || r.sector === "gpu") {
+  if (
+    r.sector === "all" ||
+    r.sector === "memory" ||
+    r.sector === "cpu" ||
+    r.sector === "gpu" ||
+    r.sector === "ports"
+  ) {
     base.sector = r.sector;
   }
   if (r.groupMode === "apps" || r.groupMode === "processes") {
@@ -93,7 +112,7 @@ export function formatSampleClock(timestamp: number | undefined): string {
 
 export function getSectorEntries(
   snapshot: ProcessSnapshot | null,
-  sector: Exclude<MonitorSector, "all">,
+  sector: ConsumerSector,
   groupMode: MonitorGroupMode,
 ): ProcessEntry[] {
   if (!snapshot) return [];
@@ -231,7 +250,7 @@ export function entryDisplaySubtitle(entry: ProcessEntry, groupMode: MonitorGrou
 
 export function entryBarPercent(
   entry: ProcessEntry,
-  sector: Exclude<MonitorSector, "all">,
+  sector: ConsumerSector,
 ): number {
   if (sector === "memory") return Math.max(0, Math.min(100, entry.memoryPercent));
   if (sector === "cpu") return Math.max(0, Math.min(100, entry.cpu));
@@ -248,4 +267,98 @@ export function entryPrimaryTooltip(entry: ProcessEntry): string {
   ];
   if (entry.runTime > 0) lines.push(`Uptime: ${formatRunTime(entry.runTime)}`);
   return lines.join("\n");
+}
+
+export function formatPortEndpoint(address: string, port: number): string {
+  return address.includes(":") ? `[${address}]:${port}` : `${address}:${port}`;
+}
+
+export function buildLocalhostUrl(port: number, address = "localhost"): string {
+  const host = address === "::" ? "::1" : address === "0.0.0.0" ? "127.0.0.1" : address;
+  return `http://${formatPortEndpoint(host, port)}`;
+}
+
+export function portRowKey(entry: Pick<ListeningPortEntry, "protocol" | "port" | "pid">): string {
+  return `${entry.protocol}-${entry.port}-${entry.pid}`;
+}
+
+export function defaultPortSortDirection(key: PortSortKey): SortDirection {
+  return key === "memory" || key === "uptime" ? "desc" : "asc";
+}
+
+export function nextPortSort(
+  current: PortSortState | null,
+  key: PortSortKey,
+): PortSortState | null {
+  const initial = defaultPortSortDirection(key);
+  if (!current || current.key !== key) {
+    return { key, direction: initial };
+  }
+  if (current.direction === initial) {
+    return { key, direction: initial === "asc" ? "desc" : "asc" };
+  }
+  return null;
+}
+
+function comparePositiveMetric(a: number, b: number, direction: SortDirection): number {
+  const aValid = Number.isFinite(a) && a > 0;
+  const bValid = Number.isFinite(b) && b > 0;
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return 1;
+  if (!bValid) return -1;
+  return direction === "asc" ? a - b : b - a;
+}
+
+export function sortListeningPorts(
+  entries: readonly ListeningPortEntry[],
+  sort: PortSortState | null,
+): ListeningPortEntry[] {
+  const list = [...entries];
+  if (!sort) return list;
+  const factor = sort.direction === "asc" ? 1 : -1;
+  return list.sort((a, b) => {
+    switch (sort.key) {
+      case "port":
+        return (
+          (a.port - b.port) * factor ||
+          a.protocol.localeCompare(b.protocol) * factor ||
+          a.pid - b.pid
+        );
+      case "name":
+        return (
+          a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) * factor ||
+          (a.cmdline ?? "").localeCompare(b.cmdline ?? "", undefined, { sensitivity: "base" }) *
+            factor ||
+          a.port - b.port
+        );
+      case "pid":
+        return (a.pid - b.pid) * factor || a.port - b.port;
+      case "memory":
+        return comparePositiveMetric(a.memory, b.memory, sort.direction) || a.port - b.port;
+      case "uptime":
+        return comparePositiveMetric(a.runTime, b.runTime, sort.direction) || a.port - b.port;
+    }
+  });
+}
+
+export function filterListeningPorts(
+  entries: readonly ListeningPortEntry[],
+  filter: "dev" | "all",
+  query: string,
+): ListeningPortEntry[] {
+  const q = query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (filter === "dev" && entry.category !== "dev" && entry.category !== "database") {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      String(entry.port).includes(q) ||
+      String(entry.pid).includes(q) ||
+      entry.name.toLowerCase().includes(q) ||
+      entry.rawName.toLowerCase().includes(q) ||
+      entry.address.toLowerCase().includes(q) ||
+      (entry.cmdline?.toLowerCase().includes(q) ?? false)
+    );
+  });
 }

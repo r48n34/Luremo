@@ -1,3 +1,6 @@
+import { base64ToUint8Array } from "../../lib/base64";
+import "../../styles/app.css";
+import "../../styles/tools.css";
 import "../../styles/code-editor.css";
 import { lazy, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -186,16 +189,6 @@ function detectMediaFileKind(relPath: string): MediaFileKind {
   return null;
 }
 
-function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(base64);
-  const buffer = new ArrayBuffer(binary.length);
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
 const ImageViewer = memo(function ImageViewer({
   media,
   zoom,
@@ -212,12 +205,14 @@ const ImageViewer = memo(function ImageViewer({
     [media.dataBase64, media.mimeType],
   );
   const [dims, setDims] = useState<{ width: number; height: number } | null>(null);
+  const onDimensionsRef = useRef(onDimensions);
+  onDimensionsRef.current = onDimensions;
   const isFit = zoom === "fit";
 
   useEffect(() => {
     setDims(null);
-    onDimensions(null);
-  }, [media.relPath, onDimensions]);
+    onDimensionsRef.current(null);
+  }, [media.relPath]);
 
   const zoomedStyle =
     !isFit && dims
@@ -248,7 +243,7 @@ const ImageViewer = memo(function ImageViewer({
             if (img.naturalWidth > 0 && img.naturalHeight > 0) {
               const next = { width: img.naturalWidth, height: img.naturalHeight };
               setDims(next);
-              onDimensions(next);
+              onDimensionsRef.current(next);
             }
           }}
           title={isFit ? "Click to view at actual size" : "Click to fit in window"}
@@ -2199,7 +2194,16 @@ export function CodeEditorWindow({ root, initialFiles }: CodeEditorWindowProps) 
                   }))
                 }
                 onDimensions={(dims) =>
-                  setImageDimsByPane((prev) => ({ ...prev, [paneZoomKey]: dims }))
+                  setImageDimsByPane((prev) => {
+                    const curr = prev[paneZoomKey] ?? null;
+                    if (
+                      curr === dims ||
+                      (curr && dims && curr.width === dims.width && curr.height === dims.height)
+                    ) {
+                      return prev;
+                    }
+                    return { ...prev, [paneZoomKey]: dims };
+                  })
                 }
               />
             )

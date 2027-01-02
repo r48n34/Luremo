@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use windows::core::{
-    implement, BOOL, Error, IUnknown, Interface, Ref, Result, GUID, HRESULT, PCWSTR, PWSTR,
+    implement, Error, IUnknown, Interface, Ref, Result, BOOL, GUID, HRESULT, PCWSTR, PWSTR,
 };
 use windows::Win32::Foundation::{
     CloseHandle, CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_NOTIMPL, E_POINTER,
@@ -23,8 +23,8 @@ use windows::Win32::System::Threading::{
     CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION, STARTUPINFOW,
 };
 use windows::Win32::UI::Shell::{
-    IExplorerCommand, IExplorerCommand_Impl, IEnumExplorerCommand, IFolderView, IShellBrowser,
-    IShellItem, IShellItemArray, ECF_DEFAULT, ECS_ENABLED, SID_STopLevelBrowser, SIGDN_FILESYSPATH,
+    IEnumExplorerCommand, IExplorerCommand, IExplorerCommand_Impl, IFolderView, IShellBrowser,
+    IShellItem, IShellItemArray, SID_STopLevelBrowser, ECF_DEFAULT, ECS_ENABLED, SIGDN_FILESYSPATH,
 };
 
 // {B7F04296-90A1-4A36-93D8-6F9330AB4C47}
@@ -88,7 +88,8 @@ fn folder_from_item_array(items: Option<&IShellItemArray>) -> Option<String> {
     if p.is_dir() {
         Some(path_str)
     } else {
-        p.parent().map(|parent| parent.to_string_lossy().into_owned())
+        p.parent()
+            .map(|parent| parent.to_string_lossy().into_owned())
     }
 }
 

@@ -1,3 +1,4 @@
+import "../../styles/app.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -23,8 +24,10 @@ import {
   hasVaultNoteUpdate,
   isSameNotePath,
   overlayLiveDraft,
+  renamedPath,
   shouldAcceptNoteRev,
 } from "../../lib/noteSaves";
+import { stripNoteExtension } from "../../lib/noteFormat";
 import { api } from "../../lib/tauri";
 import { resolveZoomAction, useAppZoom } from "../../lib/zoom";
 import type {
@@ -56,7 +59,11 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
   const toastTimersRef = useRef<Set<number>>(new Set());
   const revision = useRef(0);
   const lastNoteRevRef = useRef<Map<string, number>>(new Map());
+  const currentPathRef = useRef(notePath);
   const tabRef = useRef<OpenTab | null>(null);
+  useEffect(() => {
+    currentPathRef.current = notePath;
+  }, [notePath]);
   useEffect(() => {
     tabRef.current = tab;
   }, [tab]);
@@ -94,12 +101,13 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
         async (path, content, version) => {
           const saved = await api.saveNote(path, content, version);
           setTab((prev) =>
-            prev && prev.path === path
+            prev && isSameNotePath(prev.path, path)
               ? {
                   ...prev,
                   savedContent: content,
                   version: saved.version,
                   modifiedAt: saved.modifiedAt,
+                  dirtySource: prev.content === content ? undefined : prev.dirtySource,
                   saveFailed: false,
                 }
               : prev,
@@ -107,7 +115,9 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
           return saved.version;
         },
         (path, err) => {
-          setTab((prev) => (prev && prev.path === path ? { ...prev, saveFailed: true } : prev));
+          setTab((prev) =>
+            prev && isSameNotePath(prev.path, path) ? { ...prev, saveFailed: true } : prev,
+          );
           notify("error", `Could not save ${path}: ${String(err)}`);
         },
         api.markNoteDirty,
@@ -176,12 +186,13 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
     const win = getCurrentWindow();
     const ownLabel = win.label;
     const refreshFromDisk = () => {
-      if (saves.has(notePath)) return;
+      const targetPath = currentPathRef.current;
+      if (saves.has(targetPath)) return;
       const request = ++revision.current;
       void api
-        .readNote(notePath)
+        .readNote(targetPath)
         .then((doc) => {
-          if (!active || revision.current !== request || saves.has(notePath)) return;
+          if (!active || revision.current !== request || saves.has(currentPathRef.current)) return;
           setTab((prev) => (prev ? applyRemoteNoteUpdate(prev, doc) : prev));
         })
         .catch(() => undefined);
@@ -189,41 +200,77 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
 
     register(
       listen<NoteDraftEvent>("rbox-note-draft", ({ payload }) => {
-        if (!active || !isSameNotePath(payload.path, notePath)) return;
+        const targetPath = currentPathRef.current;
+        if (!active || !isSameNotePath(payload.path, targetPath)) return;
         if (!shouldAcceptNoteRev(lastNoteRevRef.current, payload.path, payload.rev)) return;
         if (payload.sourceWindow === ownLabel) return;
         revision.current++;
-        draftBroadcaster.cancel(notePath);
-        saves.cancel(notePath);
+        draftBroadcaster.cancel(targetPath);
+        saves.cancel(targetPath);
         setTab((prev) => (prev ? applyRemoteNoteDraft(prev, payload) : prev));
       }),
     );
 
     register(
       listen<NoteUpdatedEvent>("rbox-note-updated", ({ payload }) => {
-        if (!active || !isSameNotePath(payload.doc.path, notePath)) return;
+        const targetPath = currentPathRef.current;
+        if (!active || !isSameNotePath(payload.doc.path, targetPath)) return;
         if (!shouldAcceptNoteRev(lastNoteRevRef.current, payload.doc.path, payload.rev)) return;
         if (payload.sourceWindow === ownLabel) return;
         revision.current++;
         const current = tabRef.current;
-        if (current && current.content === payload.doc.content) {
-          draftBroadcaster.cancel(notePath);
-          saves.cancel(notePath);
+        if (current && (current.content === payload.doc.content || current.dirtySource === "remote")) {
+          draftBroadcaster.cancel(targetPath);
+          saves.cancel(targetPath);
         } else {
-          saves.rebaseVersion(notePath, payload.doc.version);
+          saves.rebaseVersion(targetPath, payload.doc.version);
         }
         setTab((prev) => (prev ? applyRemoteNoteSave(prev, payload.doc) : prev));
       }),
     );
 
     register(
+      listen<{ oldPath: string; newPath: string }>("rbox-note-renamed", ({ payload }) => {
+        if (!active || !payload?.oldPath || !payload?.newPath) return;
+        const targetPath = currentPathRef.current;
+        const mapped = renamedPath(targetPath, payload.oldPath, payload.newPath);
+        if (mapped === targetPath) return;
+        currentPathRef.current = mapped;
+        const nextName = stripNoteExtension(mapped.split(/[\\/]/).pop() ?? mapped);
+        document.title = `${nextName} — Luremo`;
+        setTab((prev) => (prev ? { ...prev, path: mapped, name: nextName } : prev));
+        void win.setTitle(`${nextName} — Luremo`).catch(() => undefined);
+      }),
+    );
+
+    register(
+      listen<{ path: string }>("rbox-note-deleted", ({ payload }) => {
+        if (!active || !payload?.path) return;
+        const targetPath = currentPathRef.current;
+        const normTarget = targetPath.replace(/\\/g, "/").toLowerCase();
+        const normDeleted = payload.path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+        if (normTarget !== normDeleted && !normTarget.startsWith(normDeleted + "/")) return;
+        const current = tabRef.current;
+        const dirty = Boolean(
+          saves.has(targetPath) || (current && current.content !== current.savedContent),
+        );
+        if (!dirty) {
+          void win.destroy().catch(() => undefined);
+        } else {
+          notify("error", "This note was deleted on disk. Save or copy your draft before closing.");
+        }
+      }),
+    );
+
+    register(
       listen<string[]>("vault-files-updated", ({ payload }) => {
-        if (!hasVaultNoteUpdate(payload, notePath) || saves.has(notePath)) return;
+        const targetPath = currentPathRef.current;
+        if (!hasVaultNoteUpdate(payload, targetPath) || saves.has(targetPath)) return;
         const request = ++revision.current;
         void api
-          .readNote(notePath)
+          .readNote(targetPath)
           .then((doc) => {
-            if (!active || revision.current !== request || saves.has(notePath)) return;
+            if (!active || revision.current !== request || saves.has(currentPathRef.current)) return;
             setTab((prev) => (prev ? applyRemoteNoteUpdate(prev, doc) : prev));
           })
           .catch((err) => notify("error", String(err)));
@@ -311,7 +358,14 @@ export function DetachedNoteWindow({ notePath }: DetachedNoteWindowProps) {
       saves.schedule(path, content, current?.version);
       draftBroadcaster.schedule(path, content, baseVersion, dirty);
       setTab((prev) =>
-        prev && prev.path === path ? { ...prev, content, saveFailed: false } : prev,
+        prev && isSameNotePath(prev.path, path)
+          ? {
+              ...prev,
+              content,
+              dirtySource: content !== prev.savedContent ? "local" : undefined,
+              saveFailed: false,
+            }
+          : prev,
       );
     },
     [draftBroadcaster, saves],

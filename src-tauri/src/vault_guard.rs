@@ -42,6 +42,9 @@ impl Drafts {
     pub fn unsaved_window(&self) -> Option<String> {
         self.0.keys().find(|s| s.starts_with("note-")).cloned()
     }
+    pub fn has_any_dirty(&self) -> bool {
+        !self.0.is_empty()
+    }
     pub fn dirty(&self, path: &Path) -> bool {
         let k = key(path);
         self.0
@@ -98,10 +101,13 @@ mod tests {
         assert!(check(&guards));
         guards.mark("note-1", &path, true);
         guards.mark("main", &path, true);
+        assert!(guards.has_any_dirty());
         assert!(!check(&guards));
         guards.forget("note-1");
+        assert!(guards.has_any_dirty());
         assert!(!check(&guards));
         guards.mark("main", &path, false);
+        assert!(!guards.has_any_dirty());
         assert!(check(&guards));
         storage.save_note("Draft", "v2").unwrap();
         assert!(!check(&guards));

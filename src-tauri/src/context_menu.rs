@@ -44,18 +44,14 @@ mod imp {
     use super::*;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
-    use std::process::Command;
     use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
+    use windows::Win32::Foundation::{ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegEnumKeyExW, RegOpenKeyExW,
         RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE,
         REG_OPTION_NON_VOLATILE, REG_SZ,
     };
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     fn to_wide(s: &str) -> Vec<u16> {
         OsStr::new(s).encode_wide().chain(Some(0)).collect()
@@ -205,7 +201,7 @@ mod imp {
         }
         let _guard = RegKeyGuard(hkey);
         let mut idx: u32 = 0;
-        let mut buf = [0u16; 260];
+        let mut buf = vec![0u16; 260];
         loop {
             let mut len = buf.len() as u32;
             let res = unsafe {
@@ -220,6 +216,10 @@ mod imp {
                     None,
                 )
             };
+            if res == ERROR_MORE_DATA && buf.len() < 32768 {
+                buf.resize(buf.len() * 2, 0);
+                continue;
+            }
             if res == ERROR_NO_MORE_ITEMS {
                 return false;
             }
@@ -312,9 +312,8 @@ mod imp {
             ps_single_quote(&msix.to_string_lossy()),
             ps_single_quote(&exe_dir.to_string_lossy()),
         );
-        let output = Command::new("powershell.exe")
+        let output = crate::proc_util::hidden("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| format!("Failed to invoke PowerShell: {e}"))?;
         if !output.status.success() {
@@ -333,9 +332,8 @@ mod imp {
         let script = format!(
             "Get-AppxPackage -Name '{MODERN_PKG_NAME}' | Remove-AppxPackage -ErrorAction Stop"
         );
-        let output = Command::new("powershell.exe")
+        let output = crate::proc_util::hidden("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| format!("Failed to invoke PowerShell: {e}"))?;
         if !output.status.success() {
@@ -382,9 +380,13 @@ mod imp {
 }
 
 #[tauri::command]
-pub fn get_context_menu_status(window: tauri::WebviewWindow) -> Result<ContextMenuStatus, String> {
+pub async fn get_context_menu_status(
+    window: tauri::WebviewWindow,
+) -> Result<ContextMenuStatus, String> {
     crate::require_main_window(&window)?;
-    Ok(imp::get_status())
+    tauri::async_runtime::spawn_blocking(imp::get_status)
+        .await
+        .map_err(|_| "Context menu status task failed.".to_string())
 }
 
 #[tauri::command]

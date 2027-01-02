@@ -2,7 +2,9 @@ import { useState } from 'react';
 import {
   ArrowUpRight,
   BookOpen,
-  Camera,
+  GitBranch,
+  Network,
+  Video,
   Code2,
   Download,
   Lock,
@@ -20,67 +22,115 @@ import { CtaWireframe, HeroAtmosphere } from '~/components/Artwork';
 import { GitHubMark } from '~/components/BrandMark';
 import { FeatureComparison } from '~/components/FeatureComparison';
 import { HeroWorkspacePreview } from '~/components/HeroWorkspacePreview';
-import { buildPageMeta, SITE } from '~/data/luremo';
+import { buildPageMeta, SITE, WORKSPACE_GUIDES } from '~/data/luremo';
 
 export function meta() {
+  const description =
+    'Luremo brings Markdown notes, a Git panel, nested terminal groups, screen recording, a ports inspector, and 12 offline tools into one free desktop workspace.';
+
   return buildPageMeta({
-    title: 'Luremo | Your calm, fast desktop workspace',
-    description:
-      'Obsidian-like markdown notes synced to private GitHub, multi-pane quick terminals, a built-in code editor, region screenshots, 12 offline tools, and floating system pills in one lightweight desktop app.',
+    title: 'Luremo — Local-First Developer Workspace & Offline Tools',
+    description,
     path: '/',
+    keywords: [
+      'Luremo',
+      'local-first developer workspace',
+      'markdown notes github sync',
+      'obsidian alternative',
+      'quick terminal desktop app',
+      'built-in code editor',
+      'offline pdf tools',
+      'offline image optimizer',
+      'desktop system monitor pill',
+      'tauri rust desktop app',
+    ],
+    jsonLd: [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'WebSite',
+        name: SITE.name,
+        url: `${SITE.url}/`,
+        description,
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'SoftwareApplication',
+        name: SITE.name,
+        alternateName: 'Luremo Desktop Workspace',
+        description,
+        url: `${SITE.url}/`,
+        downloadUrl: SITE.releasesUrl,
+        installUrl: `${SITE.url}/download`,
+        screenshot: `${SITE.url}/og-image.png`,
+        softwareVersion: SITE.version,
+        operatingSystem: 'Windows 10, Windows 11, macOS',
+        applicationCategory: 'DeveloperApplication',
+        applicationSubCategory: 'ProductivityApplication',
+        license: 'https://opensource.org/licenses/MIT',
+        isAccessibleForFree: true,
+        offers: {
+          '@type': 'Offer',
+          price: '0',
+          priceCurrency: 'USD',
+        },
+        featureList: [
+          'Local-first Obsidian-like Markdown notes with private GitHub sync',
+          ...WORKSPACE_GUIDES.map((guide) => guide.title),
+          'Multi-pane terminals with clickable file:line links and AI CLI launchers',
+          'Built-in split-pane code editor with file tree and project search',
+          'Region screenshots with magnifier, window snapping, and pin-to-screen',
+          'Floating Desktop Pill with live CPU, GPU, RAM, network, and Now Playing',
+          '12 pure-Rust offline built-in tools for PDF, images, GIFs, audio, QR, color, and REST APIs',
+        ],
+      },
+    ],
   });
 }
 
+const [recorder, git, ports, subgroups] = WORKSPACE_GUIDES;
 const CORE_HIGHLIGHTS = [
+  { ...recorder, label: 'Recorder', icon: Video },
+  { ...git, label: 'Git', icon: GitBranch },
+  { ...ports, label: 'Ports', icon: Network },
+  { ...subgroups, label: 'Terminals', icon: Terminal },
   {
-    id: 'screenshots',
-    label: 'Capture',
-    title: 'Screenshots',
-    description:
-      'Press Ctrl+Alt+S to capture any screen region with a pixel magnifier and window snapping. Pop-up toast to copy, pin on screen, annotate, blur sensitive text, or browse your capture history.',
-  },
-  {
-    id: 'code-editor',
+    title: 'Code editor',
     label: 'Editor',
-    title: 'Built-in code editor',
-    description:
-      'Open any project folder or scratch tab with horizontal/vertical split panes, file tree, project-wide search, symbol outline, find-and-replace, and an integrated terminal.',
+    icon: Code2,
+    path: '/docs/terminals-and-editor#code-editor',
+    summary:
+      'Open a project folder, search across files, and edit in split panes with an integrated terminal.',
   },
   {
-    id: 'terminals',
-    label: 'Terminal',
-    title: 'Quick terminals',
-    description:
-      'Multi-pane terminal sessions organized into custom groups with clickable file:line links, local command snippets, and one-click launchers for IDEs and AI coding CLIs.',
+    title: '12 offline tools',
+    label: 'Tools',
+    icon: Wrench,
+    path: '/docs/built-in-tools',
+    summary:
+      'Merge PDFs, compress images, create GIFs, or test a local API without leaving the workspace.',
   },
-  {
-    id: 'extras',
-    label: 'Extras',
-    title: '12 offline built-in tools',
-    description:
-      'Beyond the core workspace, Luremo packs PDF Studio, File Converter, Image Editor, Image Optimizer & EXIF Scrubber, GIF Studio, Color Studio, Archive Studio & Encryptor, QR Studio, Audio Extractor, Sound Recorder, Local API Client, and Quick Utilities.',
-  },
-] as const;
+];
 
 export default function HomePage() {
-  const [activeHighlightId, setActiveHighlightId] = useState<string>(CORE_HIGHLIGHTS[0].id);
-
-  const selectedHighlight =
-    CORE_HIGHLIGHTS.find((h) => h.id === activeHighlightId) ?? CORE_HIGHLIGHTS[0];
+  const [selectedHighlight, setSelectedHighlight] = useState(CORE_HIGHLIGHTS[0]);
 
   return (
     <div className="home-flow">
       {/* 1. Hero (centered stage + dual actions + interactive real Luremo desktop shell) */}
       <section className="hero-section">
         <div className="section-container hero-content">
+          <Link to="/download" className="hero-eyebrow">
+            <span className="hero-eyebrow-dot" aria-hidden="true" />
+            <span>Local-first Rust app · Beta v{SITE.version} · Free MIT License</span>
+          </Link>
           <h1 className="hero-title">
             Your calm, fast
             <br />
             developer workspace
           </h1>
           <p className="hero-subtitle">
-            Obsidian-like notes synced with GitHub, quick terminals, a built-in code editor,
-            screenshots, 12 offline tools, and floating system pills.
+            Write Markdown notes, organize terminals by project, review Git changes, and record your
+            screen. Check local ports and run 12 offline tools from the same workspace.
           </p>
           <div className="hero-actions">
             <Link to="/download" className="btn-primary">
@@ -124,10 +174,10 @@ export default function HomePage() {
               <DevWorkspaceBentoVisual />
             </div>
             <div className="bento-copy">
-              <h2 className="bento-heading">Quick terminal and code editor</h2>
+              <h2 className="bento-heading">Terminals, Git, and code</h2>
               <p className="bento-text">
-                Jump between notes and multi-pane terminals with Ctrl+`, edit local folders in split
-                panes, and keep scratch tabs one keystroke away.
+                Group directories by project, launch a split terminal, then open the Git panel to
+                review a diff and stage just the lines you want.
               </p>
             </div>
           </article>
@@ -176,16 +226,17 @@ export default function HomePage() {
       <section className="section-container section-band">
         <div className="staircase-card">
           <div className="staircase-copy">
-            <h2 className="section-heading">Capture fast, keep extras handy</h2>
-            <p className="staircase-desc">
-              <strong>{selectedHighlight.title}:</strong> {selectedHighlight.description}
+            <h2 className="section-heading">Explore the workspace</h2>
+            <p className="staircase-desc" aria-live="polite">
+              <strong>{selectedHighlight.title}</strong> — {selectedHighlight.summary}
             </p>
             <div className="staircase-links">
               <Link to="/tools" className="text-link-action">
                 See all 12 built-in tools &amp; shortcuts
               </Link>
-              <Link to="/docs/basic-settings" className="text-link-action">
-                Explore setup &amp; settings guide
+              <Link to={selectedHighlight.path} className="text-link-action">
+                Read the {selectedHighlight.title} guide{' '}
+                <ArrowUpRight size={14} aria-hidden="true" />
               </Link>
               <span className="privacy-note-inline">
                 <Lock size={14} aria-hidden="true" />
@@ -196,47 +247,18 @@ export default function HomePage() {
 
           <fieldset className="staircase-grid">
             <legend className="visually-hidden">Core features and extras</legend>
-            <div className="stair-spacer" aria-hidden="true" />
-            <div className="stair-spacer" aria-hidden="true" />
-            <button
-              type="button"
-              className={`stair-tile${activeHighlightId === 'screenshots' ? ' is-selected' : ''}`}
-              onClick={() => setActiveHighlightId('screenshots')}
-              aria-pressed={activeHighlightId === 'screenshots'}
-            >
-              <Camera size={20} aria-hidden="true" />
-              <span>Capture</span>
-            </button>
-
-            <div className="stair-spacer" aria-hidden="true" />
-            <button
-              type="button"
-              className={`stair-tile${activeHighlightId === 'code-editor' ? ' is-selected' : ''}`}
-              onClick={() => setActiveHighlightId('code-editor')}
-              aria-pressed={activeHighlightId === 'code-editor'}
-            >
-              <Code2 size={20} aria-hidden="true" />
-              <span>Editor</span>
-            </button>
-            <button
-              type="button"
-              className={`stair-tile${activeHighlightId === 'terminals' ? ' is-selected' : ''}`}
-              onClick={() => setActiveHighlightId('terminals')}
-              aria-pressed={activeHighlightId === 'terminals'}
-            >
-              <Terminal size={20} aria-hidden="true" />
-              <span>Terminal</span>
-            </button>
-
-            <button
-              type="button"
-              className={`stair-tile${activeHighlightId === 'extras' ? ' is-selected' : ''}`}
-              onClick={() => setActiveHighlightId('extras')}
-              aria-pressed={activeHighlightId === 'extras'}
-            >
-              <Wrench size={20} aria-hidden="true" />
-              <span>Extras</span>
-            </button>
+            {CORE_HIGHLIGHTS.map((item) => (
+              <button
+                key={item.path}
+                type="button"
+                className={`stair-tile${selectedHighlight === item ? ' is-selected' : ''}`}
+                onClick={() => setSelectedHighlight(item)}
+                aria-pressed={selectedHighlight === item}
+              >
+                <item.icon size={20} aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            ))}
             <Link to="/docs/github-sync" className="stair-tile stair-tile-wide">
               <GitHubMark size={20} />
               <span>GitHub Sync</span>

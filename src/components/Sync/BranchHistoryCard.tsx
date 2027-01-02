@@ -70,6 +70,7 @@ export function BranchHistoryCard({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastSyncedRef = useRef<string | null>(syncStatus.lastSyncedAt);
+  const branchReqIdRef = useRef(0);
   const commitReqIdRef = useRef(0);
   const previewReqIdRef = useRef(0);
   const currentBranch = syncStatus.repo?.branch ?? "main";
@@ -93,9 +94,11 @@ export function BranchHistoryCard({
 
   const loadBranchesAndCommits = useCallback(
     async (preferredBranch?: string) => {
+      const id = ++branchReqIdRef.current;
       setLoadingBranches(true);
       try {
         const list = await api.githubListBranches();
+        if (branchReqIdRef.current !== id) return;
         setBranches(list);
         const desired = preferredBranch ?? selectedBranch;
         const targetBranch =
@@ -106,15 +109,21 @@ export function BranchHistoryCard({
         setSelectedBranch(targetBranch);
         await loadCommits(targetBranch);
       } catch (err) {
-        onNotify("error", String(err));
+        if (id === branchReqIdRef.current) onNotify("error", String(err));
       } finally {
-        setLoadingBranches(false);
+        if (id === branchReqIdRef.current) setLoadingBranches(false);
       }
     },
     [currentBranch, loadCommits, onNotify, selectedBranch],
   );
 
   useEffect(() => {
+    lastSyncedRef.current = syncStatus.lastSyncedAt;
+    ++commitReqIdRef.current;
+    ++previewReqIdRef.current;
+    setLoadingCommits(false);
+    setLoadingPreview(false);
+    setCommits([]);
     setSelectedBranch(currentBranch);
     setPreview(null);
     setSelectedSha(null);
@@ -125,7 +134,7 @@ export function BranchHistoryCard({
   useEffect(() => {
     if (syncStatus.lastSyncedAt && syncStatus.lastSyncedAt !== lastSyncedRef.current) {
       lastSyncedRef.current = syncStatus.lastSyncedAt;
-      void loadCommits(selectedBranch);
+      if (!loadingBranches) void loadCommits(selectedBranch);
     } else {
       lastSyncedRef.current = syncStatus.lastSyncedAt;
     }
@@ -162,7 +171,6 @@ export function BranchHistoryCard({
         branch: selectedBranch,
       });
       await onRefreshStatus();
-      await loadBranchesAndCommits(selectedBranch);
       onNotify("info", `Switched sync branch to "${selectedBranch}". Syncing latest data...`);
       await onSyncNow();
     } catch (err) {
@@ -234,7 +242,8 @@ export function BranchHistoryCard({
   };
 
   const handleRestore = async () => {
-    const canRestoreApp = Boolean(preview?.settings) && SETTINGS_RESTORE_GROUPS.some((g) => selection[g.id]);
+    const canRestoreApp =
+      Boolean(preview?.settings) && SETTINGS_RESTORE_GROUPS.some((g) => selection[g.id]);
     const canRestoreDesktop = Boolean(preview?.desktopPreferences) && restoreDesktopPrefs;
     if (!canRestoreApp && !canRestoreDesktop) return;
 
@@ -247,7 +256,10 @@ export function BranchHistoryCard({
       if (canRestoreDesktop && preview?.desktopPreferences) {
         await onApplyDesktopPreferences(preview.desktopPreferences);
       }
-      onNotify("success", "Restored selected options (local vault path & pill coordinates preserved).");
+      onNotify(
+        "success",
+        "Restored selected options (local vault path & pill coordinates preserved).",
+      );
     } catch (err) {
       onNotify("error", String(err));
     } finally {
@@ -318,6 +330,7 @@ export function BranchHistoryCard({
           <select
             className="aui-input"
             aria-label="GitHub branch"
+            disabled={loadingBranches}
             value={selectedBranch}
             onChange={(e) => {
               const next = e.target.value;

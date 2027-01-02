@@ -102,15 +102,23 @@ export function PillPanelBridge(props: BridgeProps) {
     const data: PanelData = {
       config,
       theme,
-      stats,
-      processes,
+      stats: latest.current.stats,
+      processes: latest.current.processes,
       usage,
       snapshot,
       media,
       now: now.getTime(),
     };
     void emitTo("pill-panel", "pill-panel-data", data);
-  }, [config, theme, stats, processes, usage, snapshot, media, now, revision, vertical]);
+  }, [config, theme, usage, snapshot, media, now, revision, vertical]);
+
+  useEffect(() => {
+    void emitTo("pill-panel", "pill-panel-stats", stats);
+  }, [stats, revision]);
+
+  useEffect(() => {
+    void emitTo("pill-panel", "pill-panel-processes", processes);
+  }, [processes, revision]);
 
   // Playback ticks should not resend the entire dashboard.
   useEffect(() => {
@@ -131,6 +139,16 @@ export function PillPanelWindow() {
     const options = { target: "pill-panel" };
     const subscriptions = Promise.all([
       listen<PanelData | null>("pill-panel-data", ({ payload }) => setData(payload), options),
+      listen<PanelData["stats"]>(
+        "pill-panel-stats",
+        ({ payload }) => setData((prev) => (prev ? { ...prev, stats: payload } : prev)),
+        options,
+      ),
+      listen<PanelData["processes"]>(
+        "pill-panel-processes",
+        ({ payload }) => setData((prev) => (prev ? { ...prev, processes: payload } : prev)),
+        options,
+      ),
       listen<number>("pill-panel-time", ({ payload }) => setPosition(payload), options),
     ]);
     void subscriptions.then(() => {

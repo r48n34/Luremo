@@ -105,6 +105,8 @@ export function ImageEditorTool({
 
   const imgElRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const loadSeqRef = useRef(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const sourceRef = useRef<ImageEditorSource | null>(null);
   const sliderSnapshotRef = useRef<EditorDocState | null>(null);
@@ -163,11 +165,16 @@ export function ImageEditorTool({
 
   const loadFromPath = useCallback(
     async (path: string) => {
+      const seq = ++loadSeqRef.current;
       try {
         const loaded = await api.loadImageEditorSource(path);
         const img = new Image();
         img.src = loaded.previewDataUrl;
         await img.decode();
+        if (loadSeqRef.current !== seq) {
+          cleanupTempSource(loaded);
+          return;
+        }
         imgElRef.current = img;
         cleanupTempSource(sourceRef.current);
         setSource(loaded);
@@ -175,25 +182,30 @@ export function ImageEditorTool({
         setResizeW("");
         setResizeH("");
       } catch (err) {
-        onNotify("error", String(err));
+        if (loadSeqRef.current === seq) onNotify("error", String(err));
       }
     },
     [cleanupTempSource, onNotify],
   );
 
   const loadFromClipboard = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
       const loaded = await api.loadImageEditorClipboard();
       const img = new Image();
       img.src = loaded.previewDataUrl;
       await img.decode();
+      if (loadSeqRef.current !== seq) {
+        cleanupTempSource(loaded);
+        return;
+      }
       imgElRef.current = img;
       cleanupTempSource(sourceRef.current);
       setSource(loaded);
       setHistory(createHistoryState(INITIAL_EDITOR_STATE));
       onNotify("success", `Loaded ${loaded.width}×${loaded.height} image from clipboard.`);
     } catch (err) {
-      onNotify("error", String(err));
+      if (loadSeqRef.current === seq) onNotify("error", String(err));
     }
   }, [cleanupTempSource, onNotify]);
 
@@ -245,10 +257,11 @@ export function ImageEditorTool({
     return computePostTransformSize(source.width, source.height, doc.crop, doc.rotateDeg);
   }, [doc.crop, doc.rotateDeg, source]);
 
-  // Render interactive preview canvas
+  // Render cached base layer (image + filter + redactions + committed annotations)
+  // only when the document or image changes, never on every pointermove.
   useEffect(() => {
-    const canvas = canvasRef.current;
     const img = imgElRef.current;
+    const canvas = canvasRef.current;
     if (!canvas || !img || !source) return;
 
     const crop = showOriginal ? null : doc.crop;
@@ -262,40 +275,53 @@ export function ImageEditorTool({
     const targetH = rot === 90 || rot === 270 ? Math.round(sw) : Math.round(sh);
     const maxDisplay = 1400;
     const scale = Math.min(1, maxDisplay / Math.max(1, targetW, targetH));
-    canvas.width = Math.max(1, Math.round(targetW * scale));
-    canvas.height = Math.max(1, Math.round(targetH * scale));
+    const width = Math.max(1, Math.round(targetW * scale));
+    const height = Math.max(1, Math.round(targetH * scale));
 
-    const ctx = canvas.getContext("2d");
+    let baseCanvas = baseCanvasRef.current;
+    if (!baseCanvas) {
+      baseCanvas = document.createElement("canvas");
+      baseCanvasRef.current = baseCanvas;
+    }
+    if (baseCanvas.width !== width || baseCanvas.height !== height) {
+      baseCanvas.width = width;
+      baseCanvas.height = height;
+    }
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+
+    const ctx = baseCanvas.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.clearRect(0, 0, width, height);
 
     ctx.save();
     ctx.filter = showOriginal ? "none" : buildCssFilter(doc.adjustments);
-    ctx.translate(canvas.width / 2, canvas.height / 2);
+    ctx.translate(width / 2, height / 2);
     if (!showOriginal) {
       ctx.rotate((rot * Math.PI) / 180);
       ctx.scale(doc.flipH ? -1 : 1, doc.flipV ? -1 : 1);
     }
-    const drawW = rot === 90 || rot === 270 ? canvas.height : canvas.width;
-    const drawH = rot === 90 || rot === 270 ? canvas.width : canvas.height;
+    const drawW = rot === 90 || rot === 270 ? height : width;
+    const drawH = rot === 90 || rot === 270 ? width : height;
     ctx.drawImage(img, sx, sy, sw, sh, -drawW / 2, -drawH / 2, drawW, drawH);
     ctx.restore();
 
     if (!showOriginal) {
-      // Take one offscreen snapshot for fast, glitch-free blur & pixelate previews.
       let baseSnap: HTMLCanvasElement | null = null;
       if (doc.redactions.some((r) => r.kind === "blur" || r.kind === "pixelate")) {
         baseSnap = document.createElement("canvas");
-        baseSnap.width = canvas.width;
-        baseSnap.height = canvas.height;
-        baseSnap.getContext("2d")?.drawImage(canvas, 0, 0);
+        baseSnap.width = width;
+        baseSnap.height = height;
+        baseSnap.getContext("2d")?.drawImage(baseCanvas, 0, 0);
       }
 
       for (const red of doc.redactions) {
-        const rx = Math.round(red.x * canvas.width);
-        const ry = Math.round(red.y * canvas.height);
-        const rw = Math.max(1, Math.round(red.width * canvas.width));
-        const rh = Math.max(1, Math.round(red.height * canvas.height));
+        const rx = Math.round(red.x * width);
+        const ry = Math.round(red.y * height);
+        const rw = Math.max(1, Math.round(red.width * width));
+        const rh = Math.max(1, Math.round(red.height * height));
         if (red.kind === "solid") {
           ctx.fillStyle = red.color || "#111827";
           ctx.fillRect(rx, ry, rw, rh);
@@ -308,7 +334,6 @@ export function ImageEditorTool({
           ctx.drawImage(baseSnap, 0, 0);
           ctx.restore();
         } else if (baseSnap) {
-          // Fast downscale-then-nearest-upscale pixelate preview (no per-block getImageData)
           const bs = Math.max(6, Math.round(red.strength * scale));
           const mini = document.createElement("canvas");
           mini.width = Math.max(1, Math.round(rw / bs));
@@ -321,54 +346,84 @@ export function ImageEditorTool({
             ctx.drawImage(mini, 0, 0, mini.width, mini.height, rx, ry, rw, rh);
             ctx.restore();
           }
+          mini.width = 0;
+          mini.height = 0;
         }
       }
-
-      drawAnnotationsToCanvas(ctx, canvas.width, canvas.height, doc.annotations);
-
-      if (dragBox) {
-        ctx.save();
-        if (tool === "crop") {
-          ctx.strokeStyle = "#38bdf8";
-          ctx.lineWidth = 2;
-          ctx.setLineDash([6, 4]);
-          ctx.strokeRect(
-            Math.min(dragBox.startX, dragBox.curX) * canvas.width,
-            Math.min(dragBox.startY, dragBox.curY) * canvas.height,
-            Math.abs(dragBox.curX - dragBox.startX) * canvas.width,
-            Math.abs(dragBox.curY - dragBox.startY) * canvas.height,
-          );
-        } else if (tool === "pen" && dragBox.points.length > 1) {
-          drawAnnotationsToCanvas(ctx, canvas.width, canvas.height, [
-            { id: "tmp", kind: "pen", color, strokeWidth, points: dragBox.points },
-          ]);
-        } else if (tool === "arrow" || tool === "rect" || tool === "ellipse") {
-          drawAnnotationsToCanvas(ctx, canvas.width, canvas.height, [
-            {
-              id: "tmp",
-              kind: tool,
-              color,
-              strokeWidth,
-              x: tool === "arrow" ? dragBox.startX : Math.min(dragBox.startX, dragBox.curX),
-              y: tool === "arrow" ? dragBox.startY : Math.min(dragBox.startY, dragBox.curY),
-              width: tool === "arrow" ? dragBox.curX - dragBox.startX : Math.abs(dragBox.curX - dragBox.startX),
-              height: tool === "arrow" ? dragBox.curY - dragBox.startY : Math.abs(dragBox.curY - dragBox.startY),
-            },
-          ]);
-        } else if (tool === "pixelate" || tool === "blur" || tool === "solid") {
-          ctx.strokeStyle = "#f59e0b";
-          ctx.lineWidth = 2;
-          ctx.setLineDash([4, 4]);
-          ctx.strokeRect(
-            Math.min(dragBox.startX, dragBox.curX) * canvas.width,
-            Math.min(dragBox.startY, dragBox.curY) * canvas.height,
-            Math.abs(dragBox.curX - dragBox.startX) * canvas.width,
-            Math.abs(dragBox.curY - dragBox.startY) * canvas.height,
-          );
-        }
-        ctx.restore();
+      if (baseSnap) {
+        baseSnap.width = 0;
+        baseSnap.height = 0;
       }
+
+      drawAnnotationsToCanvas(ctx, width, height, doc.annotations);
     }
+
+    const displayCtx = canvas.getContext("2d");
+    if (displayCtx) {
+      displayCtx.clearRect(0, 0, width, height);
+      displayCtx.drawImage(baseCanvas, 0, 0);
+    }
+  }, [doc, showOriginal, source]);
+
+  // Composite active drag preview onto the display canvas via rAF without reallocating.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const baseCanvas = baseCanvasRef.current;
+    if (!canvas || !baseCanvas || !source) return;
+    const raf = window.requestAnimationFrame(() => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(baseCanvas, 0, 0);
+      if (!dragBox || showOriginal) return;
+      ctx.save();
+      if (tool === "crop") {
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.strokeRect(
+          Math.min(dragBox.startX, dragBox.curX) * canvas.width,
+          Math.min(dragBox.startY, dragBox.curY) * canvas.height,
+          Math.abs(dragBox.curX - dragBox.startX) * canvas.width,
+          Math.abs(dragBox.curY - dragBox.startY) * canvas.height,
+        );
+      } else if (tool === "pen" && dragBox.points.length > 1) {
+        drawAnnotationsToCanvas(ctx, canvas.width, canvas.height, [
+          { id: "tmp", kind: "pen", color, strokeWidth, points: dragBox.points },
+        ]);
+      } else if (tool === "arrow" || tool === "rect" || tool === "ellipse") {
+        drawAnnotationsToCanvas(ctx, canvas.width, canvas.height, [
+          {
+            id: "tmp",
+            kind: tool,
+            color,
+            strokeWidth,
+            x: tool === "arrow" ? dragBox.startX : Math.min(dragBox.startX, dragBox.curX),
+            y: tool === "arrow" ? dragBox.startY : Math.min(dragBox.startY, dragBox.curY),
+            width:
+              tool === "arrow"
+                ? dragBox.curX - dragBox.startX
+                : Math.abs(dragBox.curX - dragBox.startX),
+            height:
+              tool === "arrow"
+                ? dragBox.curY - dragBox.startY
+                : Math.abs(dragBox.curY - dragBox.startY),
+          },
+        ]);
+      } else if (tool === "pixelate" || tool === "blur" || tool === "solid") {
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(
+          Math.min(dragBox.startX, dragBox.curX) * canvas.width,
+          Math.min(dragBox.startY, dragBox.curY) * canvas.height,
+          Math.abs(dragBox.curX - dragBox.startX) * canvas.width,
+          Math.abs(dragBox.curY - dragBox.startY) * canvas.height,
+        );
+      }
+      ctx.restore();
+    });
+    return () => window.cancelAnimationFrame(raf);
   }, [color, doc, dragBox, showOriginal, source, strokeWidth, tool]);
 
   const getPointerNorm = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -697,6 +752,7 @@ export function ImageEditorTool({
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
+                onPointerCancel={() => setDragBox(null)}
               />
             </div>
             <div className="ie-canvas-meta">

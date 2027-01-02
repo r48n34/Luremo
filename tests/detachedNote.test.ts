@@ -174,11 +174,12 @@ test("live draft sync mirrors edits instantaneously, orders revs, and rebases sa
   expect(mirrored).toEqual({
     ...baseTab,
     content: "initial + live edit",
+    dirtySource: "remote",
     saveFailed: false,
   });
   expect(applyRemoteNoteDraft(mirrored, draft)).toBe(mirrored);
 
-  // Saving an older snapshot rebases savedContent/version without clobbering newer live edits
+  // Remote-owned draft adopts the committed save (prevents permanent divergence when a trailing throttled draft was cancelled)
   const olderSave: NoteDocument = {
     path: "Work/Plan.md",
     name: "Plan",
@@ -186,9 +187,25 @@ test("live draft sync mirrors edits instantaneously, orders revs, and rebases sa
     version: "v2",
     modifiedAt: "2026-12-29T00:01:00Z",
   };
-  const rebased = applyRemoteNoteSave(mirrored, olderSave);
-  expect(rebased).toEqual({
+  const remoteConverged = applyRemoteNoteSave(mirrored, olderSave);
+  expect(remoteConverged).toEqual({
     ...mirrored,
+    content: "initial + older",
+    savedContent: "initial + older",
+    version: "v2",
+    modifiedAt: "2026-12-29T00:01:00Z",
+    dirtySource: undefined,
+  });
+
+  // Locally edited draft rebases savedContent/version without clobbering local edits
+  const localDirty: OpenTab = {
+    ...baseTab,
+    content: "initial + local edit",
+    dirtySource: "local",
+  };
+  const rebased = applyRemoteNoteSave(localDirty, olderSave);
+  expect(rebased).toEqual({
+    ...localDirty,
     savedContent: "initial + older",
     version: "v2",
     modifiedAt: "2026-12-29T00:01:00Z",
@@ -211,6 +228,7 @@ test("live draft sync mirrors edits instantaneously, orders revs, and rebases sa
   };
   expect(overlayLiveDraft(diskDoc, draft).content).toBe("initial + live edit");
   expect(overlayLiveDraft(diskDoc, draft).savedContent).toBe("initial");
+  expect(overlayLiveDraft(diskDoc, draft).dirtySource).toBe("remote");
   expect(overlayLiveDraft(diskDoc, { ...draft, baseVersion: "v0" }).content).toBe("initial");
   expect(overlayLiveDraft(diskDoc, { ...draft, dirty: false }).content).toBe("initial");
 
@@ -225,7 +243,7 @@ test("live draft sync mirrors edits instantaneously, orders revs, and rebases sa
   expect(sent).toEqual(["a", "abc"]);
   broadcaster.dispose();
 
-  // createNoteSaves.cancel clears pending timer/dirty flag; rebaseVersion updates expected version
+  // createNoteSaves matches paths case- and slash-insensitively across all operations
   const writes: Array<{ content: string; version?: string }> = [];
   const dirtyFlags: boolean[] = [];
   const saves = createNoteSaves(
@@ -236,12 +254,13 @@ test("live draft sync mirrors edits instantaneously, orders revs, and rebases sa
     (_, dirty) => dirtyFlags.push(dirty),
   );
   saves.schedule("Work/Plan.md", "draft 1", "v1");
-  saves.cancel("Work/Plan.md");
+  expect(saves.has("work\\plan.md")).toBe(true);
+  saves.cancel("WORK\\PLAN.MD");
   expect(saves.has("Work/Plan.md")).toBe(false);
   expect(dirtyFlags).toEqual([true, false]);
 
   saves.schedule("Work/Plan.md", "draft 2", "v1");
-  saves.rebaseVersion("Work/Plan.md", "v2");
-  expect(await saves.flush("Work/Plan.md")).toBe(true);
+  saves.rebaseVersion("work\\plan.md", "v2");
+  expect(await saves.flush("WORK\\PLAN.md")).toBe(true);
   expect(writes).toEqual([{ content: "draft 2", version: "v2" }]);
 });

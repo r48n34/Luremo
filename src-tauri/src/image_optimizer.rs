@@ -9,7 +9,7 @@ use fast_image_resize::{
 };
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::webp::WebPEncoder;
-use image::{DynamicImage, ExtendedColorType, GenericImageView, RgbaImage};
+use image::{DynamicImage, ExtendedColorType, GenericImageView, ImageEncoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -439,7 +439,10 @@ pub(crate) fn strip_jpeg_metadata_lossless(bytes: &[u8]) -> Result<Vec<u8>, Stri
         if seg_len < 2 || pos + seg_len > bytes.len() {
             return Err("Truncated JPEG marker segment.".to_string());
         }
-        let drop_segment = (0xE1..=0xEF).contains(&marker) || marker == 0xFE;
+        let payload = &bytes[pos + 2..pos + seg_len];
+        let color_info = (marker == 0xE2 && payload.starts_with(b"ICC_PROFILE\0"))
+            || (marker == 0xEE && payload.starts_with(b"Adobe"));
+        let drop_segment = !color_info && ((0xE1..=0xEF).contains(&marker) || marker == 0xFE);
         if !drop_segment {
             out.extend_from_slice(&[0xFF, marker]);
             out.extend_from_slice(&bytes[pos..pos + seg_len]);
@@ -454,6 +457,7 @@ pub(crate) fn optimize_png_lossy(
     max_colors: usize,
     oxipng_level: u8,
     strip_metadata: bool,
+    profile: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
     let (w, h) = (rgba.width() as usize, rgba.height() as usize);
     if w == 0 || h == 0 {
@@ -486,7 +490,9 @@ pub(crate) fn optimize_png_lossy(
 
     let mut raw_png = Vec::new();
     {
-        let mut enc = png::Encoder::new(&mut raw_png, w as u32, h as u32);
+        let mut info = png::Info::with_size(w as u32, h as u32);
+        info.icc_profile = profile.map(std::borrow::Cow::Borrowed);
+        let mut enc = png::Encoder::with_info(&mut raw_png, info).map_err(|e| e.to_string())?;
         enc.set_color(png::ColorType::Indexed);
         enc.set_depth(png::BitDepth::Eight);
         enc.set_palette(rgb_pal);
@@ -518,11 +524,19 @@ pub(crate) fn optimize_png_lossless(
     oxipng::optimize_from_memory(bytes, &opts).map_err(|e| format!("oxipng failed: {e}"))
 }
 
-fn encode_jpeg_clean(img: &DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
+fn encode_jpeg_clean(
+    img: &DynamicImage,
+    quality: u8,
+    profile: Option<&[u8]>,
+) -> Result<Vec<u8>, String> {
     let rgb = img.to_rgb8();
     let (w, h) = rgb.dimensions();
     let mut buf = Vec::new();
     let mut enc = JpegEncoder::new_with_quality(&mut buf, quality.clamp(15, 95));
+    if let Some(icc) = profile {
+        enc.set_icc_profile(icc.to_vec())
+            .map_err(|e| e.to_string())?;
+    }
     enc.encode(rgb.as_raw(), w, h, ExtendedColorType::Rgb8)
         .map_err(|e| format!("JPEG encode failed: {e}"))?;
     Ok(buf)
@@ -550,7 +564,9 @@ fn optimize_single_bytes(
     raw_bytes: &[u8],
     ext: &str,
     opts: &ImageOptimizeOptions,
+    cancel: &AtomicBool,
 ) -> Result<(Vec<u8>, String, String), String> {
+    check_cancelled(cancel)?;
     let is_png = ext == "png";
     let is_jpg = matches!(ext, "jpg" | "jpeg");
     let is_webp = ext == "webp";
@@ -564,23 +580,27 @@ fn optimize_single_bytes(
             let clean = optimize_png_lossless(raw_bytes, opts.oxipng_level, true)?;
             return Ok((clean, "png".into(), "Lossless PNG scrub + oxipng".into()));
         }
-        let img = image::load_from_memory(raw_bytes)
+        let (img, profile) = crate::appearance::load_image_with_profile(raw_bytes)
             .map_err(|e| format!("Could not decode image: {e}"))?;
         let mut buf = Vec::new();
-        WebPEncoder::new_lossless(&mut buf)
-            .encode(
-                img.to_rgba8().as_raw(),
-                img.width(),
-                img.height(),
-                ExtendedColorType::Rgba8,
-            )
-            .map_err(|e| format!("WebP re-encode failed: {e}"))?;
+        let mut enc = WebPEncoder::new_lossless(&mut buf);
+        if let Some(icc) = profile {
+            enc.set_icc_profile(icc).map_err(|e| e.to_string())?;
+        }
+        enc.encode(
+            img.to_rgba8().as_raw(),
+            img.width(),
+            img.height(),
+            ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("WebP re-encode failed: {e}"))?;
         return Ok((buf, "webp".into(), "Clean lossless WebP".into()));
     }
 
-    let img =
-        image::load_from_memory(raw_bytes).map_err(|e| format!("Could not decode image: {e}"))?;
+    let (img, profile) = crate::appearance::load_image_with_profile(raw_bytes)
+        .map_err(|e| format!("Could not decode image: {e}"))?;
 
+    check_cancelled(cancel)?;
     if opts.mode == "target" {
         let target_bytes = (opts.target_kb.max(10)) * 1024;
         let max_passes = if opts.allow_downscale { 5 } else { 1 };
@@ -598,9 +618,10 @@ fn optimize_single_bytes(
                 let mut found: Option<(Vec<u8>, usize)> = None;
                 let mut smallest: Option<(Vec<u8>, usize)> = None;
                 while lo <= hi {
+                    check_cancelled(cancel)?;
                     let mid = (lo + hi) / 2;
                     let colors = PNG_COLOR_LADDER[mid];
-                    let cand = optimize_png_lossy(&rgba, colors, 1, true)?;
+                    let cand = optimize_png_lossy(&rgba, colors, 1, true, profile.as_deref())?;
                     if smallest.as_ref().is_none_or(|(b, _)| cand.len() < b.len()) {
                         smallest = Some((cand.clone(), colors));
                     }
@@ -635,8 +656,9 @@ fn optimize_single_bytes(
                 let mut hi = 92u8;
                 let mut found: Option<(Vec<u8>, u8)> = None;
                 while lo <= hi {
+                    check_cancelled(cancel)?;
                     let mid = (lo + hi) / 2;
-                    let cand = encode_jpeg_clean(&working, mid)?;
+                    let cand = encode_jpeg_clean(&working, mid, profile.as_deref())?;
                     if cand.len() as u64 <= target_bytes {
                         found = Some((cand, mid));
                         lo = mid.saturating_add(1);
@@ -651,7 +673,7 @@ fn optimize_single_bytes(
                     summary = format!("JPEG Q{q}{}", if pass > 0 { " (resized)" } else { "" });
                     return Ok((cand, "jpg".into(), summary));
                 }
-                let fallback = encode_jpeg_clean(&working, 22)?;
+                let fallback = encode_jpeg_clean(&working, 22, profile.as_deref())?;
                 best_ext = "jpg";
                 best_bytes = Some(fallback);
                 summary = format!("JPEG Q22{}", if pass > 0 { " (resized)" } else { "" });
@@ -675,6 +697,7 @@ fn optimize_single_bytes(
                 opts.png_colors,
                 opts.oxipng_level,
                 opts.strip_metadata,
+                profile.as_deref(),
             )?
         } else {
             optimize_png_lossless(raw_bytes, opts.oxipng_level, opts.strip_metadata)?
@@ -692,21 +715,24 @@ fn optimize_single_bytes(
 
     if is_webp {
         let mut buf = Vec::new();
-        WebPEncoder::new_lossless(&mut buf)
-            .encode(
-                img.to_rgba8().as_raw(),
-                img.width(),
-                img.height(),
-                ExtendedColorType::Rgba8,
-            )
-            .map_err(|e| format!("WebP encode failed: {e}"))?;
+        let mut enc = WebPEncoder::new_lossless(&mut buf);
+        if let Some(icc) = profile {
+            enc.set_icc_profile(icc).map_err(|e| e.to_string())?;
+        }
+        enc.encode(
+            img.to_rgba8().as_raw(),
+            img.width(),
+            img.height(),
+            ExtendedColorType::Rgba8,
+        )
+        .map_err(|e| format!("WebP encode failed: {e}"))?;
         if buf.len() < raw_bytes.len() {
             return Ok((buf, "webp".into(), "Lossless WebP".into()));
         }
         return Ok((raw_bytes.to_vec(), "webp".into(), "Already optimal".into()));
     }
 
-    let encoded = encode_jpeg_clean(&img, opts.jpeg_quality)?;
+    let encoded = encode_jpeg_clean(&img, opts.jpeg_quality, profile.as_deref())?;
     if encoded.len() < raw_bytes.len() || opts.strip_metadata {
         Ok((
             encoded,
@@ -718,7 +744,20 @@ fn optimize_single_bytes(
     }
 }
 
-fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> Result<u64, String> {
+fn check_cancelled(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) {
+        Err("Cancelled".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn write_atomic_bytes(
+    dest: &Path,
+    bytes: &[u8],
+    overwrite: bool,
+    cancel: &AtomicBool,
+) -> Result<u64, String> {
     let parent = dest
         .parent()
         .ok_or("Output path has no parent directory.")?;
@@ -730,9 +769,8 @@ fn write_atomic_bytes(dest: &Path, bytes: &[u8]) -> Result<u64, String> {
     tmp.as_file_mut()
         .write_all(bytes)
         .map_err(|e| format!("Failed writing output: {e}"))?;
-    let persisted = tmp
-        .persist(dest)
-        .map_err(|e| format!("Could not finalize output: {e}"))?;
+    check_cancelled(cancel)?;
+    let persisted = crate::fs_util::persist_output(tmp, dest, overwrite)?;
     Ok(persisted.metadata().map(|m| m.len()).unwrap_or(0))
 }
 
@@ -748,7 +786,7 @@ fn data_url_for(bytes: &[u8], ext: &str) -> String {
 }
 
 fn preview_thumbnail_data_url(bytes: &[u8], ext: &str) -> String {
-    if let Ok(img) = image::load_from_memory(bytes) {
+    if let Ok(img) = crate::appearance::load_image_limited(bytes) {
         if img.width().max(img.height()) > MAX_PREVIEW_EDGE {
             let thumb = img.thumbnail(MAX_PREVIEW_EDGE, MAX_PREVIEW_EDGE);
             let mut buf = Vec::new();
@@ -761,7 +799,7 @@ fn preview_thumbnail_data_url(bytes: &[u8], ext: &str) -> String {
                 } else {
                     return data_url_for(bytes, ext);
                 }
-            } else if let Ok(jpg) = encode_jpeg_clean(&thumb, 84) {
+            } else if let Ok(jpg) = encode_jpeg_clean(&thumb, 84, None) {
                 buf = jpg;
                 "jpg"
             } else {
@@ -789,7 +827,7 @@ pub async fn preview_optimized_image(
         let raw_bytes = fs::read(&p).map_err(|e| format!("Could not read image: {e}"))?;
         let orig_size = raw_bytes.len() as u64;
         let (opt_bytes, out_ext, summary) =
-            optimize_single_bytes(&raw_bytes, &ext, &request.options)?;
+            optimize_single_bytes(&raw_bytes, &ext, &request.options, &AtomicBool::new(false))?;
         let opt_size = opt_bytes.len() as u64;
         let savings_pct = if orig_size > 0 {
             ((orig_size as f64 - opt_size as f64) / orig_size as f64 * 100.0) as f32
@@ -948,7 +986,8 @@ pub async fn optimize_images_batch(
                         let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
                         let raw_bytes = fs::read(&p).map_err(|e| format!("Read failed: {e}"))?;
                         let (opt_bytes, out_ext, _summary) =
-                            optimize_single_bytes(&raw_bytes, &ext, options)?;
+                            optimize_single_bytes(&raw_bytes, &ext, options, cancel_flag)?;
+                        check_cancelled(cancel_flag)?;
                         let suffix = if options.mode == "scrub" {
                             "clean"
                         } else {
@@ -957,7 +996,7 @@ pub async fn optimize_images_batch(
                         let dest = reserve_unique_output_path(
                             out_dir, stem, suffix, &out_ext, overwrite, reserved,
                         )?;
-                        let size = write_atomic_bytes(&dest, &opt_bytes)?;
+                        let size = write_atomic_bytes(&dest, &opt_bytes, overwrite, cancel_flag)?;
                         Ok((dest.to_string_lossy().to_string(), size))
                     })();
 
@@ -992,7 +1031,7 @@ pub async fn optimize_images_batch(
                                 guard[idx] = Some(OptimizerItemResult {
                                     path: raw_path.clone(),
                                     ok: false,
-                                    cancelled: false,
+                                    cancelled: err == "Cancelled",
                                     output_path: None,
                                     output_size: None,
                                     error: Some(err.clone()),
@@ -1004,7 +1043,12 @@ pub async fn optimize_images_batch(
                                 OptimizerProgressEvent {
                                     job_id: job_id.clone(),
                                     path: raw_path.clone(),
-                                    status: "error".into(),
+                                    status: if err == "Cancelled" {
+                                        "cancelled"
+                                    } else {
+                                        "error"
+                                    }
+                                    .into(),
                                     progress: 0.0,
                                     output_path: None,
                                     output_size: None,
@@ -1045,11 +1089,24 @@ mod tests {
     use image::Rgba;
 
     #[test]
+    fn jpeg_scrub_preserves_icc_and_cancel_prevents_persist() {
+        let img = DynamicImage::new_rgb8(8, 8);
+        let encoded = encode_jpeg_clean(&img, 85, Some(b"test-profile")).unwrap();
+        let scrubbed = strip_jpeg_metadata_lossless(&encoded).unwrap();
+        assert!(scrubbed.windows(12).any(|w| w == b"test-profile"));
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.jpg");
+        std::fs::write(&dest, b"original").unwrap();
+        assert!(write_atomic_bytes(&dest, &scrubbed, true, &AtomicBool::new(true)).is_err());
+        assert_eq!(std::fs::read(dest).unwrap(), b"original");
+    }
+
+    #[test]
     fn strips_jpeg_app1_and_com_segments_losslessly() {
         let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(32, 32, |x, y| {
             image::Rgb([(x * 7) as u8, (y * 7) as u8, 120])
         }));
-        let base_jpg = encode_jpeg_clean(&img, 85).unwrap();
+        let base_jpg = encode_jpeg_clean(&img, 85, None).unwrap();
         // Inject a fake APP1 (EXIF) segment right after SOI
         let mut with_exif = Vec::new();
         with_exif.extend_from_slice(&base_jpg[..2]);
@@ -1084,7 +1141,7 @@ mod tests {
             image::ImageFormat::Png,
         )
         .unwrap();
-        let opt = optimize_png_lossy(&img, 64, 2, true).unwrap();
+        let opt = optimize_png_lossy(&img, 64, 2, true, None).unwrap();
         assert!(
             opt.len() < orig_png.len(),
             "expected {} < {}",
@@ -1116,7 +1173,8 @@ mod tests {
             target_kb: 15,
             allow_downscale: true,
         };
-        let (out, ext, _) = optimize_single_bytes(&raw, "jpg", &opts).unwrap();
+        let (out, ext, _) =
+            optimize_single_bytes(&raw, "jpg", &opts, &AtomicBool::new(false)).unwrap();
         assert_eq!(ext, "jpg");
         assert!(out.len() as u64 <= 15 * 1024);
     }
@@ -1145,7 +1203,8 @@ mod tests {
             target_kb: 20,
             allow_downscale: true,
         };
-        let (out, ext, _) = optimize_single_bytes(&raw, "png", &opts).unwrap();
+        let (out, ext, _) =
+            optimize_single_bytes(&raw, "png", &opts, &AtomicBool::new(false)).unwrap();
         assert_eq!(ext, "png");
         assert!(out.len() as u64 <= 20 * 1024);
     }

@@ -1,7 +1,7 @@
 import "../../styles/screenshot.css";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Copy, Crop, Download, Eye, X } from "lucide-react";
+import { Copy, Crop, Download, Eye, Loader2, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { applyRadiusToRoot, readStoredBorderRadius } from "../../lib/appearance";
 import { stripFileExtension } from "../../lib/screenshot";
@@ -107,6 +107,23 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
       .catch((err) => flashHud(String(err)));
   }, [flashHud, pinId]);
 
+  const [beautifying, setBeautifying] = useState(false);
+  const beautifyingRef = useRef(false);
+
+  const handleCopyBeautified = useCallback(() => {
+    if (beautifyingRef.current) return;
+    beautifyingRef.current = true;
+    setBeautifying(true);
+    void api
+      .copyPinnedScreenshotBeautified(pinId)
+      .then(() => flashHud("Beautified copied"))
+      .catch((err) => flashHud(String(err)))
+      .finally(() => {
+        beautifyingRef.current = false;
+        setBeautifying(false);
+      });
+  }, [flashHud, pinId]);
+
   const handleSaveAs = useCallback(async () => {
     if (!payload) return;
     try {
@@ -134,6 +151,9 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
       if (e.key === "Escape") {
         e.preventDefault();
         handleClose();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        handleCopyBeautified();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
         e.preventDefault();
         handleCopy();
@@ -150,7 +170,7 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [flashHud, handleClose, handleCopy, handleSaveAs]);
+  }, [flashHud, handleClose, handleCopy, handleCopyBeautified, handleSaveAs]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -203,6 +223,12 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
       <AppContextMenu
         actions={[
           { label: "Copy image", icon: Copy, shortcut: "Ctrl+C", run: handleCopy },
+          {
+            label: "Copy beautified",
+            icon: Sparkles,
+            shortcut: "Ctrl+Shift+C",
+            run: handleCopyBeautified,
+          },
           { label: "Save as PNG", icon: Download, shortcut: "Ctrl+S", run: handleSaveAs },
           { label: "Edit image", icon: Crop, run: handleEdit },
         ]}
@@ -245,6 +271,20 @@ export function PinnedScreenshotWindow({ pinId }: PinnedScreenshotWindowProps) {
           onClick={handleCopy}
         >
           <Copy size={13} />
+        </button>
+        <button
+          type="button"
+          className="ss-pin-btn"
+          title="Copy beautified (Ctrl+Shift+C)"
+          aria-label="Copy beautified"
+          disabled={beautifying}
+          onClick={handleCopyBeautified}
+        >
+          {beautifying ? (
+            <Loader2 size={13} className="spin" aria-hidden="true" />
+          ) : (
+            <Sparkles size={13} />
+          )}
         </button>
         <button
           type="button"

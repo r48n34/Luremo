@@ -57,7 +57,49 @@ fn insert_cache_entry(
 
 pub fn is_unc_or_device_path(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with(r"\\") || trimmed.starts_with("//")
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 2 && matches!(bytes[0], b'\\' | b'/') && matches!(bytes[1], b'\\' | b'/') {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        if let Some(name) = Path::new(trimmed).file_name().and_then(|n| n.to_str()) {
+            let base = name
+                .split('.')
+                .next()
+                .unwrap_or(name)
+                .trim_end()
+                .to_ascii_uppercase();
+            if matches!(
+                base.as_str(),
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn is_allowed_app_path(path: &Path) -> bool {
@@ -691,11 +733,7 @@ mod mac_helpers {
                 continue;
             }
             let rel = Path::new(trimmed);
-            if rel.is_absolute()
-                || !rel
-                    .components()
-                    .all(|c| matches!(c, Component::Normal(_)))
-            {
+            if rel.is_absolute() || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
                 continue;
             }
             if !candidates.iter().any(|c| c.as_str() == trimmed) {
@@ -951,8 +989,10 @@ pub async fn app_icons(
             }
 
             if !uncached.is_empty() {
-                let batch_paths: Vec<String> = uncached.iter().map(|(raw, _, _)| raw.clone()).collect();
-                let (mut extracted, batch_ok) = mac_extractor::extract_batch_data_urls(&batch_paths);
+                let batch_paths: Vec<String> =
+                    uncached.iter().map(|(raw, _, _)| raw.clone()).collect();
+                let (mut extracted, batch_ok) =
+                    mac_extractor::extract_batch_data_urls(&batch_paths);
 
                 for (raw, key, modified) in uncached {
                     let data_url = extracted
@@ -1113,8 +1153,16 @@ mod tests {
             assert!(info.width > 0 && info.width <= ICON_SIZE);
             assert!(info.height > 0 && info.height <= ICON_SIZE);
             assert_eq!(info.color_type, png::ColorType::Rgba);
-            assert!(opaque > 0, "Expected non-empty alpha for {}", target.display());
-            assert!(unique_rgb.len() >= 2, "Expected multi-color icon for {}", target.display());
+            assert!(
+                opaque > 0,
+                "Expected non-empty alpha for {}",
+                target.display()
+            );
+            assert!(
+                unique_rgb.len() >= 2,
+                "Expected multi-color icon for {}",
+                target.display()
+            );
             println!(
                 "OK: {} -> {}x{} ({} bytes, opaque={}/{}, colors={})",
                 target.file_name().unwrap_or_default().to_string_lossy(),
@@ -1135,7 +1183,7 @@ mod tests {
 
     #[test]
     fn macos_batch_parser_validates_keys_and_png_payloads() {
-        let small_png = encode_png(&vec![255u8; 4 * 4 * 4], 4, 4).expect("small png");
+        let small_png = encode_png(&[255u8; 4 * 4 * 4], 4, 4).expect("small png");
         let small_b64 = BASE64_STANDARD.encode(&small_png);
         let large_png = encode_png(&vec![128u8; 128 * 128 * 4], 128, 128).expect("large png");
         let large_b64 = BASE64_STANDARD.encode(&large_png);
@@ -1252,5 +1300,18 @@ mod tests {
             exe_url, lnk_url,
             "Shortcut icon should match target exe icon"
         );
+    }
+
+    #[test]
+    fn rejects_mixed_slash_unc_and_dos_device_names() {
+        assert!(is_unc_or_device_path(r"\\server\share"));
+        assert!(is_unc_or_device_path("//server/share"));
+        assert!(is_unc_or_device_path(r"\/server\share"));
+        assert!(is_unc_or_device_path(r"/\server\share"));
+        #[cfg(windows)]
+        {
+            assert!(is_unc_or_device_path(r"C:\temp\NUL"));
+            assert!(is_unc_or_device_path(r"C:\temp\CON.txt"));
+        }
     }
 }

@@ -306,11 +306,7 @@ pub fn count_pending_local_changes(
     if state.repo.is_none() {
         return Some(0);
     }
-    let local_files = storage.collect_syncable_files().ok()?;
-    let local_hashes: BTreeMap<String, String> = local_files
-        .iter()
-        .map(|(k, v)| (k.clone(), sha256_hex(v)))
-        .collect();
+    let local_hashes = storage.collect_syncable_hashes().ok()?;
 
     let mut count = 0usize;
     for (k, h) in &local_hashes {
@@ -820,6 +816,13 @@ pub async fn sync_with_updates(
                 storage
                     .write_synced_file(path, &bytes)
                     .map_err(|e| format!("Failed writing pulled file {}: {}", path, e))?;
+                if let Some(note_rel) = path.strip_prefix("notes/") {
+                    if let Ok(file) = storage.resolve_vault_path(note_rel) {
+                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(
+                            &file,
+                        ));
+                    }
+                }
                 // Recompute stored local hash (important for settings.json which preserves local vault_path stripped during collect)
                 let updated_hash = compute_written_hash(storage, path, &bytes);
                 state.synced_hashes.insert(path.clone(), updated_hash);
@@ -845,9 +848,16 @@ pub async fn sync_with_updates(
                 deferred.push(path.clone());
                 continue;
             }
+            let broker_key = path
+                .strip_prefix("notes/")
+                .and_then(|note_rel| storage.resolve_vault_path(note_rel).ok())
+                .map(|file| crate::note_broker::canonical_key(&file));
             storage
                 .delete_synced_file(path)
                 .map_err(|e| format!("Failed deleting local file {}: {}", path, e))?;
+            if let Some(key) = broker_key {
+                crate::note_broker::remove_by_key(&key);
+            }
             state.synced_hashes.remove(path);
             state.synced_remote_shas.remove(path);
             changed_paths.push(path.clone());
@@ -921,18 +931,37 @@ pub async fn sync_with_updates(
         let mut tree_entries = Vec::new();
         let mut new_blob_shas: BTreeMap<String, String> = BTreeMap::new();
 
-        for path in &to_push {
-            if let Some(bytes) = local_files.get(path) {
-                let blob_sha = create_blob(client, &token, &target, bytes).await?;
-                tree_entries.push(serde_json::json!({
-                    "path": path,
-                    "mode": "100644",
-                    "type": "blob",
-                    "sha": blob_sha
-                }));
-                new_blob_shas.insert(path.clone(), blob_sha);
-                pushed_count += 1;
-            }
+        let upload_items: Vec<(String, Vec<u8>)> = to_push
+            .iter()
+            .filter_map(|path| local_files.get(path).map(|b| (path.clone(), b.clone())))
+            .collect();
+        let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(6));
+        let mut join_set = tokio::task::JoinSet::new();
+        for (path, bytes) in upload_items {
+            let permit = semaphore
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| "Upload semaphore closed.".to_string())?;
+            let client = client.clone();
+            let token = token.clone();
+            let target = target.clone();
+            join_set.spawn(async move {
+                let _permit = permit;
+                let blob_sha = create_blob(&client, &token, &target, &bytes).await?;
+                Ok::<(String, String), String>((path, blob_sha))
+            });
+        }
+        while let Some(res) = join_set.join_next().await {
+            let (path, blob_sha) = res.map_err(|e| format!("Upload task failed: {e}"))??;
+            tree_entries.push(serde_json::json!({
+                "path": path,
+                "mode": "100644",
+                "type": "blob",
+                "sha": blob_sha
+            }));
+            new_blob_shas.insert(path, blob_sha);
+            pushed_count += 1;
         }
 
         for path in &to_delete_remote {
@@ -1139,6 +1168,13 @@ pub async fn resolve_conflict(
                 storage
                     .write_synced_file(repo_path, &bytes)
                     .map_err(|e| e.to_string())?;
+                if let Some(note_rel) = repo_path.strip_prefix("notes/") {
+                    if let Ok(file) = storage.resolve_vault_path(note_rel) {
+                        crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(
+                            &file,
+                        ));
+                    }
+                }
             }
             let local_hash = compute_written_hash(storage, repo_path, &bytes);
             state
@@ -1169,6 +1205,11 @@ pub async fn resolve_conflict(
             storage
                 .write_synced_file(repo_path, &bytes)
                 .map_err(|e| e.to_string())?;
+            if let Some(note_rel) = repo_path.strip_prefix("notes/") {
+                if let Ok(file) = storage.resolve_vault_path(note_rel) {
+                    crate::note_broker::remove_by_key(&crate::note_broker::canonical_key(&file));
+                }
+            }
             let local_hash = compute_written_hash(storage, repo_path, &bytes);
             state
                 .synced_hashes
@@ -2173,8 +2214,12 @@ mod tests {
             (mac_path, "m_remote"),
             (linux_path, "l_remote"),
         ]);
-        let plan_win = compute_sync_plan_for_os(&local, &remote, &map(&[]), &map(&[]), OsKind::Windows);
-        assert_eq!(plan_win.actions.get(win_path), Some(&SyncAction::CheckContentConflict));
+        let plan_win =
+            compute_sync_plan_for_os(&local, &remote, &map(&[]), &map(&[]), OsKind::Windows);
+        assert_eq!(
+            plan_win.actions.get(win_path),
+            Some(&SyncAction::CheckContentConflict)
+        );
         assert!(!plan_win.actions.contains_key(mac_path));
         assert!(!plan_win.actions.contains_key(linux_path));
 

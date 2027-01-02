@@ -59,6 +59,7 @@ interface MediaPageProps {
   initialTool?: MediaToolId | null;
   initialEditorImagePath?: string | null;
   onConsumedEditorImagePath?: () => void;
+  pendingApiUrl?: { url: string; seq: number } | null;
   initialPdfTab?: PdfTab;
   utilTab?: UtilitiesTab;
   utilTool?: UtilityToolId;
@@ -93,6 +94,7 @@ export function MediaPage({
   initialTool = null,
   initialEditorImagePath = null,
   onConsumedEditorImagePath,
+  pendingApiUrl = null,
   initialPdfTab = "merge",
   utilTab = "transforms",
   utilTool = "json",
@@ -890,7 +892,11 @@ export function MediaPage({
 
           {visited["api-client"] && (
             <div hidden={activeTool !== "api-client"}>
-              <ApiClientTool onBusyChange={handleApiBusy} onNotify={onNotify} />
+              <ApiClientTool
+                initialUrl={pendingApiUrl}
+                onBusyChange={handleApiBusy}
+                onNotify={onNotify}
+              />
             </div>
           )}
 

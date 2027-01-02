@@ -1,7 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Copy, Download, FileText, Image as ImageIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { parsePageRanges } from "../../lib/pdfTools";
 import { api } from "../../lib/tauri";
 import type { PdfFileInfo, PdfOperationResult } from "../../types";
@@ -11,24 +11,17 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 interface PdfExportPanelProps {
   activePdf: PdfFileInfo;
   isBusy: boolean;
+  cancelRef?: MutableRefObject<(() => void) | null>;
   onStartJob: (jobId: string, message: string) => void;
   onFinishJob: (result: PdfOperationResult, label: string) => void;
   onCancelBusy: () => void;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
 }
 
-function decodeBase64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
 export function PdfExportPanel({
   activePdf,
   isBusy,
+  cancelRef,
   onStartJob,
   onFinishJob,
   onCancelBusy,
@@ -42,6 +35,16 @@ export function PdfExportPanel({
   const [extractingText, setExtractingText] = useState(false);
   const [extractedText, setExtractedText] = useState("");
   const cancelExportRef = useRef(false);
+
+  useEffect(() => {
+    if (!cancelRef) return;
+    cancelRef.current = () => {
+      cancelExportRef.current = true;
+    };
+    return () => {
+      cancelRef.current = null;
+    };
+  }, [cancelRef]);
 
   const handleExportImages = async () => {
     if (isBusy) return;
@@ -60,8 +63,8 @@ export function PdfExportPanel({
     const savedPaths: string[] = [];
     let totalBytes = 0;
     try {
-      const base64 = await api.readPdfForPreview(activePdf.path);
-      pdfTask = pdfjsLib.getDocument({ data: decodeBase64ToBytes(base64) });
+      const bytes = await api.readPdfForPreview(activePdf.path);
+      pdfTask = pdfjsLib.getDocument({ data: bytes });
       const doc = await pdfTask.promise;
       const scale = dpi / 72;
       const mime =
@@ -159,8 +162,8 @@ export function PdfExportPanel({
     setExtractingText(true);
     let pdfTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
     try {
-      const base64 = await api.readPdfForPreview(activePdf.path);
-      pdfTask = pdfjsLib.getDocument({ data: decodeBase64ToBytes(base64) });
+      const bytes = await api.readPdfForPreview(activePdf.path);
+      pdfTask = pdfjsLib.getDocument({ data: bytes });
       const doc = await pdfTask.promise;
       const chunks: string[] = [];
       for (const pageNum of parsed.pages) {

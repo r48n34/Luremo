@@ -1,3 +1,4 @@
+import { useModalFocusTrap } from "../../lib/useModalFocusTrap";
 import {
   Braces,
   Clock3,
@@ -38,6 +39,7 @@ import type {
 } from "../../types";
 
 interface ApiClientToolProps {
+  initialUrl?: { url: string; seq: number } | null;
   onBusyChange?: (busy: boolean) => void;
   onNotify: (kind: "info" | "success" | "error", text: string) => void;
 }
@@ -46,7 +48,19 @@ type ReqTab = "params" | "headers" | "auth" | "body" | "settings";
 type RespTab = "body" | "headers" | "code";
 type SideTab = "collections" | "history";
 
-export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
+function ElapsedMsBadge() {
+  const [elapsedMs, setElapsedMs] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    const id = window.setInterval(() => {
+      setElapsedMs(Math.round(performance.now() - start));
+    }, 50);
+    return () => window.clearInterval(id);
+  }, []);
+  return <>{elapsedMs}ms</>;
+}
+
+export function ApiClientTool({ initialUrl = null, onBusyChange, onNotify }: ApiClientToolProps) {
   const [workspace, setWorkspace] = useState<ApiWorkspace>({
     collections: [],
     environments: [],
@@ -62,7 +76,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
   const [response, setResponse] = useState<ApiSendResponse | null>(null);
   const [prettyMode, setPrettyMode] = useState(true);
   const [sendingId, setSendingId] = useState<string | null>(null);
-  const [elapsedMs, setElapsedMs] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const sendingRef = useRef<string | null>(null);
   const workspaceRef = useRef<ApiWorkspace>(workspace);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
@@ -71,22 +85,12 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
     workspaceRef.current = workspace;
   }, [workspace]);
 
-  useEffect(() => {
-    if (!sendingId) {
-      setElapsedMs(0);
-      return;
-    }
-    const start = performance.now();
-    const id = window.setInterval(() => {
-      setElapsedMs(Math.round(performance.now() - start));
-    }, 50);
-    return () => window.clearInterval(id);
-  }, [sendingId]);
-
   // Modals
   const [curlModalOpen, setCurlModalOpen] = useState(false);
+  const curlRef = useModalFocusTrap(curlModalOpen, () => setCurlModalOpen(false));
   const [curlInput, setCurlInput] = useState("");
   const [envModalOpen, setEnvModalOpen] = useState(false);
+  const envRef = useModalFocusTrap(envModalOpen, () => setEnvModalOpen(false));
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [storedSecretIds, setStoredSecretIds] = useState<Set<string>>(new Set());
 
@@ -95,6 +99,21 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
   useEffect(() => {
     onBusyChange?.(isBusy);
   }, [isBusy, onBusyChange]);
+
+  const appliedUrlSeqRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!initialUrl || appliedUrlSeqRef.current === initialUrl.seq) return;
+    appliedUrlSeqRef.current = initialUrl.seq;
+    const nextReq = createBlankRequest();
+    nextReq.method = "GET";
+    nextReq.url = initialUrl.url;
+    nextReq.name = initialUrl.url;
+    nextReq.params = extractUrlQueryParams(initialUrl.url);
+    setRequest(nextReq);
+    setResponse(null);
+    setReqTab("params");
+    setRespTab("body");
+  }, [initialUrl]);
 
   useEffect(() => {
     let active = true;
@@ -143,6 +162,43 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
     [updateWorkspace],
   );
 
+  const debouncedSaveTimerRef = useRef<number | null>(null);
+  const pendingDebouncedRef = useRef<ApiWorkspace | null>(null);
+  const flushDebouncedWorkspace = useCallback(() => {
+    if (debouncedSaveTimerRef.current !== null) {
+      window.clearTimeout(debouncedSaveTimerRef.current);
+      debouncedSaveTimerRef.current = null;
+    }
+    const pending = pendingDebouncedRef.current;
+    if (!pending) return;
+    pendingDebouncedRef.current = null;
+    saveChainRef.current = saveChainRef.current
+      .catch(() => undefined)
+      .then(() =>
+        api.apiClientSaveWorkspace(pending).catch((err) => {
+          onNotify("error", String(err));
+        }),
+      );
+  }, [onNotify]);
+
+  const schedulePersistWorkspace = useCallback(
+    (next: ApiWorkspace) => {
+      workspaceRef.current = next;
+      setWorkspace(next);
+      pendingDebouncedRef.current = next;
+      if (debouncedSaveTimerRef.current !== null) {
+        window.clearTimeout(debouncedSaveTimerRef.current);
+      }
+      debouncedSaveTimerRef.current = window.setTimeout(() => {
+        debouncedSaveTimerRef.current = null;
+        flushDebouncedWorkspace();
+      }, 300);
+    },
+    [flushDebouncedWorkspace],
+  );
+
+  useEffect(() => flushDebouncedWorkspace, [flushDebouncedWorkspace]);
+
   const savedSnapshot = useMemo(() => {
     for (const c of workspace.collections) {
       const found = c.requests.find((r) => r.id === request.id);
@@ -151,7 +207,10 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
     return null;
   }, [request.id, workspace.collections]);
 
-  const isDirty = savedSnapshot === null || savedSnapshot !== JSON.stringify(request);
+  const isDirty = useMemo(
+    () => savedSnapshot === null || savedSnapshot !== JSON.stringify(request),
+    [request, savedSnapshot],
+  );
 
   const activeEnv = useMemo(
     () => workspace.environments.find((e) => e.id === workspace.activeEnvId) ?? null,
@@ -159,7 +218,11 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
   );
 
   useEffect(() => {
-    if (!envModalOpen || !activeEnv) return;
+    if (!envModalOpen) {
+      flushDebouncedWorkspace();
+      return;
+    }
+    if (!activeEnv) return;
     const secretIds = activeEnv.variables.filter((v) => v.secret).map((v) => v.id);
     if (secretIds.length === 0) {
       setStoredSecretIds(new Set());
@@ -169,7 +232,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
       .apiClientListEnvSecretIds(activeEnv.id, secretIds)
       .then((ids) => setStoredSecretIds(new Set(ids)))
       .catch(() => undefined);
-  }, [activeEnv, envModalOpen]);
+  }, [activeEnv, envModalOpen, flushDebouncedWorkspace]);
 
   const handleSend = async () => {
     if (sendingRef.current) return;
@@ -178,9 +241,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
     setSendingId(reqId);
     // Strip query string from url when sending params table so query keys are never duplicated
     const cleanRequest: ApiSavedRequest =
-      request.params.length > 0
-        ? { ...request, url: request.url.split("?")[0] }
-        : request;
+      request.params.length > 0 ? { ...request, url: request.url.split("?")[0] } : request;
     try {
       const resp = await api.apiClientSend({
         requestId: reqId,
@@ -270,7 +331,8 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      if (!rootRef.current || rootRef.current.offsetParent === null) return;
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleSaveToCollection();
       }
@@ -318,14 +380,18 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
           : "is-5xx"
     : "";
 
-  const displayBody = response
-    ? prettyMode && !response.isBinary
-      ? prettyFormatBody(response.bodyText, response.contentType)
-      : response.bodyText
-    : "";
+  const displayBody = useMemo(
+    () =>
+      response
+        ? prettyMode && !response.isBinary
+          ? prettyFormatBody(response.bodyText, response.contentType)
+          : response.bodyText
+        : "",
+    [prettyMode, response],
+  );
 
   return (
-    <div className="media-workspace api-workspace">
+    <div ref={rootRef} className="media-workspace api-workspace">
       <header className="media-tool-header">
         <div>
           <h2>Local API Client</h2>
@@ -552,7 +618,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                 className="aui-btn aui-btn-danger"
                 onClick={() => sendingId && void api.apiClientCancel(sendingId)}
               >
-                <Square size={13} /> Cancel ({elapsedMs}ms)
+                <Square size={13} /> Cancel (<ElapsedMsBadge />)
               </button>
             ) : (
               <button
@@ -588,7 +654,9 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                       checked={p.enabled}
                       onChange={(e) =>
                         setRequest((r) => {
-                          const params = updateKvList(r.params, p.id, { enabled: e.target.checked });
+                          const params = updateKvList(r.params, p.id, {
+                            enabled: e.target.checked,
+                          });
                           return { ...r, params, url: applyQueryParamsToUrl(r.url, params) };
                         })
                       }
@@ -1119,6 +1187,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                           void navigator.clipboard
                             .writeText(displayBody)
                             .then(() => onNotify("info", "Response copied"))
+                            .catch((err) => onNotify("error", String(err)))
                         }
                       >
                         <Copy size={12} /> Copy
@@ -1136,6 +1205,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                                     .then(() => onNotify("success", "Saved response"))
                                 : undefined,
                             )
+                            .catch((err) => onNotify("error", String(err)))
                         }
                       >
                         <Download size={12} /> Save
@@ -1178,6 +1248,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                       void navigator.clipboard
                         .writeText(exportAsCurl(request, true))
                         .then(() => onNotify("info", "cURL copied (secrets masked)"))
+                        .catch((err) => onNotify("error", String(err)))
                     }
                   >
                     <Copy size={12} /> Copy cURL
@@ -1189,6 +1260,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                       void navigator.clipboard
                         .writeText(exportAsFetch(request, true))
                         .then(() => onNotify("info", "fetch() copied"))
+                        .catch((err) => onNotify("error", String(err)))
                     }
                   >
                     <Copy size={12} /> Copy fetch()
@@ -1208,7 +1280,15 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
 
       {curlModalOpen && (
         <div className="api-modal-backdrop" onClick={() => setCurlModalOpen(false)}>
-          <div className="api-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={curlRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Import cURL"
+            tabIndex={-1}
+            className="api-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="color-strip-head">
               <strong>Import cURL command</strong>
               <button
@@ -1252,7 +1332,15 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
 
       {envModalOpen && (
         <div className="api-modal-backdrop" onClick={() => setEnvModalOpen(false)}>
-          <div className="api-modal api-env-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            ref={envRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Environment"
+            tabIndex={-1}
+            className="api-modal api-env-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="color-strip-head">
               <strong>Environments &amp; Secrets</strong>
               <div className="pdf-panel-toolbar">
@@ -1328,7 +1416,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                           placeholder="KEY"
                           value={v.key}
                           onChange={(e) =>
-                            void persistWorkspace({
+                            schedulePersistWorkspace({
                               ...workspace,
                               environments: workspace.environments.map((env) =>
                                 env.id === activeEnv.id
@@ -1373,8 +1461,12 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                                       else next.delete(v.id);
                                       return next;
                                     });
-                                    onNotify("success", val ? "Secret stored in OS keyring" : "Secret cleared");
-                                  });
+                                    onNotify(
+                                      "success",
+                                      val ? "Secret stored in OS keyring" : "Secret cleared",
+                                    );
+                                  })
+                                  .catch((err) => onNotify("error", String(err)));
                               }}
                             >
                               Save
@@ -1386,7 +1478,7 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                             placeholder="Value"
                             value={v.value}
                             onChange={(e) =>
-                              void persistWorkspace({
+                              schedulePersistWorkspace({
                                 ...workspace,
                                 environments: workspace.environments.map((env) =>
                                   env.id === activeEnv.id
@@ -1430,7 +1522,9 @@ export function ApiClientTool({ onBusyChange, onNotify }: ApiClientToolProps) {
                           className="aui-icon-btn danger"
                           onClick={() => {
                             if (v.secret) {
-                              void api.apiClientSetEnvSecret(activeEnv.id, v.id, null);
+                              void api
+                                .apiClientSetEnvSecret(activeEnv.id, v.id, null)
+                                .catch((err) => onNotify("error", String(err)));
                             }
                             void persistWorkspace({
                               ...workspace,

@@ -147,7 +147,7 @@ const DOC_PAGES: Record<string, DocPage> = {
               [
                 [{ strong: 'Terminals & Code Editor' }],
                 [
-                  'Multi-pane terminal sessions organized into custom groups, clickable ',
+                  'Nested directory groups, a Git panel for staging changes and reviewing commits, clickable ',
                   { code: 'file:line' },
                   ' links, local snippets, and a split-pane built-in code editor.',
                 ],
@@ -157,7 +157,7 @@ const DOC_PAGES: Record<string, DocPage> = {
                 [
                   'Region capture (',
                   { kbd: 'Ctrl+Alt+S' },
-                  ') with window snapping and magnifier, pop-up preview toast, pin-on-screen windows, and capture history.',
+                  ') with a magnifier and window snapping. Use Screen Recorder to save MP4, WebM, or GIF clips.',
                 ],
               ],
               [
@@ -169,7 +169,7 @@ const DOC_PAGES: Record<string, DocPage> = {
               [
                 [{ strong: 'System Monitor' }],
                 [
-                  'Live CPU, GPU, memory, network, and storage overview with Top 5 apps or processes, health checks, and row inspection.',
+                  'Check CPU, GPU, memory, network, and storage. Use Ports Inspector to find the process behind a listening port.',
                 ],
               ],
               [
@@ -206,7 +206,7 @@ const DOC_PAGES: Record<string, DocPage> = {
               {
                 index: 2,
                 label: 'Activity Ribbon',
-                detail: 'Switch between Notes, Terminals, Shots, and Tools.',
+                detail: 'Switch between Notes, Terminals, System Monitor, Screenshots, and Tools.',
               },
               {
                 index: 3,
@@ -267,11 +267,15 @@ const DOC_PAGES: Record<string, DocPage> = {
     lead: [
       'Luremo supports ',
       { strong: 'Windows 10 / 11' },
-      ' (prebuilt installers) and ',
+      ' (prebuilt ',
+      { code: '.msi' },
+      ' / ',
+      { code: '.exe' },
+      ') and ',
       { strong: 'macOS' },
-      ' (build from source; prebuilt ',
+      ' (prebuilt Apple Silicon ',
       { code: '.dmg' },
-      ' installers coming soon).',
+      ', or build from source on Intel Macs).',
     ],
     introBlocks: [
       {
@@ -358,9 +362,15 @@ const DOC_PAGES: Record<string, DocPage> = {
           {
             type: 'paragraph',
             content: [
-              'Prebuilt macOS ',
+              'Prebuilt macOS Apple Silicon ',
               { code: '.dmg' },
-              ' installers are coming soon. Today you can build Luremo natively from source on Apple Silicon or Intel Macs using the commands below (see ',
+              ' installers are published through ',
+              {
+                link: 'GitHub Releases',
+                to: 'https://github.com/r48n34/Luremo/releases',
+                external: true,
+              },
+              '. On Intel Macs, you can build Luremo natively from source using the commands below (see ',
               { link: 'Build from Source', to: '#build-from-source' },
               ').',
             ],
@@ -383,7 +393,7 @@ const DOC_PAGES: Record<string, DocPage> = {
               [
                 'macOS will ask for ',
                 { strong: 'Screen Recording' },
-                ' permission only when you use region screenshots or the eyedropper.',
+                ' permission for screenshots, screen recordings, and the eyedropper.',
               ],
               [
                 'Installed app launchers use native macOS app icon extraction (bundle ',
@@ -882,6 +892,12 @@ bun run tauri build`,
                 { strong: 'Screenshot region' },
                 ' with magnifier and window snapping.',
               ],
+              [
+                { kbd: 'Ctrl+Alt+R' },
+                ' — Select a region to record with ',
+                { link: 'Screen Recorder', to: '/docs/screenshots#screen-recorder' },
+                '.',
+              ],
             ],
           },
           {
@@ -1108,9 +1124,9 @@ bun run tauri build`,
     slug: 'terminals-and-editor',
     title: 'Terminals & Code Editor',
     description:
-      'Organize multi-pane terminals, snippets, IDE launchers, and the built-in split code editor.',
+      'Organize projects with terminal subgroups, stage changes in the Git panel, and edit files in split panes.',
     lead: [
-      'When you need developer power tools, Luremo includes multi-pane terminals and a lightweight built-in code editor right inside the same workspace.',
+      'Group related directories, run commands in split panes, and open the Git panel or code editor for the selected project.',
     ],
     introBlocks: [
       {
@@ -1172,6 +1188,45 @@ bun run tauri build`,
         ],
       },
       {
+        id: 'terminal-subgroups',
+        title: 'Terminal subgroups',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            ordered: true,
+            items: [
+              [
+                'In ',
+                { strong: 'Terminals → Directories' },
+                ', choose ',
+                { strong: 'New group' },
+                ' and name it after a client or project. Hover over its header and choose ',
+                { strong: 'New subgroup' },
+                ' to add a folder such as Frontend or API.',
+              ],
+              [
+                'Drag a directory onto the subgroup. Drop a group on another group’s center to nest it, or near the top or bottom edge to reorder it. With a group focused, use ',
+                { kbd: 'Alt+↑' },
+                ' or ',
+                { kbd: 'Alt+↓' },
+                ' to move it among siblings.',
+              ],
+              [
+                'Filter by directory or group name to find projects inside collapsed groups. Clear the filter before moving groups.',
+              ],
+            ],
+          },
+          {
+            type: 'callout',
+            tone: 'info',
+            content: [
+              'Deleting a group leaves files on disk. Its directories become ungrouped and its subgroups move up one level. Luremo adds a number to any duplicate names.',
+            ],
+          },
+        ],
+      },
+      {
         id: 'terminals-quick-guide',
         title: 'Quick Guide: Terminals',
         level: 3,
@@ -1195,6 +1250,57 @@ bun run tauri build`,
                 { code: 'file:line' },
                 ' link to preview the file.',
               ],
+            ],
+          },
+        ],
+      },
+      {
+        id: 'git-panel',
+        title: 'Git panel',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            ordered: true,
+            items: [
+              [
+                'Select a project directory in ',
+                { strong: 'Terminals' },
+                ' and click ',
+                { strong: 'Git' },
+                '. The panel uses your installed Git CLI. Open ',
+                { strong: 'Changes' },
+                ' and select a file to compare it in ',
+                { strong: 'Unified' },
+                ' or ',
+                { strong: 'Split' },
+                ' view.',
+              ],
+              [
+                'Check a file to stage it, or select individual lines or ',
+                { strong: 'Stage hunk' },
+                ' to include just part of a file. A ',
+                { strong: 'Partial' },
+                ' badge means the file still has unstaged changes.',
+              ],
+              [
+                'Enter a commit summary and choose ',
+                { strong: 'Commit' },
+                '. Open ',
+                { strong: 'Timeline' },
+                ' to inspect the files in a previous commit. Use ',
+                { strong: 'Branches' },
+                ' to switch branches or ',
+                { strong: 'Stashes' },
+                ' to set work aside.',
+              ],
+            ],
+          },
+          {
+            type: 'callout',
+            tone: 'info',
+            content: [
+              'The Git panel works on the selected project. GitHub Sync backs up your Luremo workspace separately.',
             ],
           },
         ],
@@ -1287,11 +1393,11 @@ bun run tauri build`,
 
   screenshots: {
     slug: 'screenshots',
-    title: 'Screenshots',
+    title: 'Screenshots & Screen Recorder',
     description:
-      'Capture screen regions with a magnifier, pin shots on screen, annotate, and manage history.',
+      'Take and annotate screenshots or use Screen Recorder to save a region as MP4, WebM, or GIF.',
     lead: [
-      'Capture any area of your screen in seconds, annotate or blur sensitive info, pin reference captures on top of other windows, and organize everything in History.',
+      'Capture a still image or record a walkthrough. Find stills in History and video clips and GIFs in Recordings.',
     ],
     introBlocks: [
       {
@@ -1318,6 +1424,47 @@ bun run tauri build`,
       },
     ],
     sections: [
+      {
+        id: 'screen-recorder',
+        title: 'Screen Recorder',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            ordered: true,
+            items: [
+              [
+                'Open ',
+                { strong: 'Screenshots' },
+                ' and pick a recording format and frame rate. MP4 and WebM depend on the encoders available on your device. Choose GIF for a short looping demo.',
+              ],
+              [
+                'Click ',
+                { strong: 'Record Region' },
+                ' or press ',
+                { kbd: 'Ctrl+Alt+R' },
+                ', then drag over the area you want to record. Use the floating bar to pause or resume. ',
+                { strong: 'Stop' },
+                ' saves the clip. ',
+                { kbd: 'Esc' },
+                ' in the bar discards it.',
+              ],
+              [
+                'Open ',
+                { strong: 'Screenshots → Recordings' },
+                ' to preview the clip, copy its path, or reveal the file. Delete removes the file from disk. If another app has the file open, close it and retry.',
+              ],
+            ],
+          },
+          {
+            type: 'callout',
+            tone: 'info',
+            content: [
+              'Recordings have no audio. Adjust the duration limit and cursor visibility in Screenshots → Capture & After Capture. On macOS, grant Screen Recording permission; the recorder matches your selected region from a pre-selection snapshot, so select an area with distinct static content (Last Region recording is Windows-only). Linux region capture is unavailable.',
+            ],
+          },
+        ],
+      },
       {
         id: 'capturing',
         title: 'Region Capture & Options',
@@ -1624,7 +1771,7 @@ bun run tauri build`,
     slug: 'system-monitor',
     title: 'System Monitor',
     description:
-      'Track CPU, GPU, memory, storage, and Top 5 apps or processes with health checks and inspection.',
+      'Track resource use and find which processes own listening TCP and UDP ports with Ports Inspector.',
     lead: [
       'Open ',
       { strong: 'System Monitor' },
@@ -1657,6 +1804,49 @@ bun run tauri build`,
       },
     ],
     sections: [
+      {
+        id: 'ports-inspector',
+        title: 'Ports Inspector',
+        level: 2,
+        blocks: [
+          {
+            type: 'list',
+            ordered: true,
+            items: [
+              [
+                'Open ',
+                { strong: 'System Monitor → Ports' },
+                '. Start with ',
+                { strong: 'Dev & DBs' },
+                ' for development servers and databases. Switch to ',
+                { strong: 'All listening' },
+                ' to see other processes, or enable ',
+                { strong: 'UDP' },
+                ' to include UDP sockets.',
+              ],
+              [
+                'Filter by port, app, or command. For example, search for ',
+                { code: '5173' },
+                ' and select a row to check the process ID (PID), command, working directory, and memory use. Click a column heading to sort.',
+              ],
+              [
+                'Open the row menu to copy the endpoint or reveal the executable. For an HTTP server, choose ',
+                { strong: 'Open in browser' },
+                ' or ',
+                { strong: 'Test in Local API Client' },
+                '.',
+              ],
+            ],
+          },
+          {
+            type: 'callout',
+            tone: 'warning',
+            content: [
+              'Before using Kill process, check the PID and command. Stopping a process affects every port it owns and may interrupt unsaved work.',
+            ],
+          },
+        ],
+      },
       {
         id: 'overview-and-consumers',
         title: 'Overview Cards & Top 5 Consumers',
@@ -2830,6 +3020,7 @@ bun run tauri build`,
             rows: [
               [[{ kbd: 'Ctrl+Shift+Space' }], ['Show or hide the floating Quick Scratchpad']],
               [[{ kbd: 'Ctrl+Alt+S' }], ['Capture a screenshot region with magnifier']],
+              [[{ kbd: 'Ctrl+Alt+R' }], ['Select a screen region to record']],
             ],
           },
         ],

@@ -20,17 +20,17 @@ import { luremoTheme } from './theme';
 
 export function meta() {
   return buildPageMeta({
-    title: `${SITE.name} | ${SITE.tagline}`,
+    title: `${SITE.name} — Local-First Developer Workspace & Offline Tools`,
     description:
-      'Local-first desktop workspace for Markdown notes synced with GitHub, quick terminals, a built-in code editor, screenshots, 12 offline tools, and floating system pills.',
+      'Luremo brings Markdown notes, a Git panel, nested terminal groups, screen recording, a ports inspector, and 12 offline tools into one free desktop workspace.',
     path: '/',
   });
 }
 
 export function links() {
   return [
-    { rel: 'icon', type: 'image/png', href: '/favicon.png' },
-    { rel: 'apple-touch-icon', href: '/luremo-icon.png' },
+    { rel: 'icon', type: 'image/png', sizes: '64x64', href: '/favicon.png' },
+    { rel: 'apple-touch-icon', sizes: '256x256', href: '/luremo-icon.png' },
     { rel: 'manifest', href: '/site.webmanifest' },
     { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
     {
@@ -62,7 +62,7 @@ function PageFrame({ children }: { children: React.ReactNode }) {
       // Keep raw hash fragment if it contains invalid percent-encoding.
     }
     const raf = window.requestAnimationFrame(() => {
-      document.getElementById(targetId)?.scrollIntoView();
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth' });
     });
     return () => window.cancelAnimationFrame(raf);
   }, [location.hash]);
@@ -85,7 +85,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="color-scheme" content="light dark" />
-        <meta name="theme-color" content="#0b0d12" />
+        <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+        <meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)" />
+        <meta name="referrer" content="strict-origin-when-cross-origin" />
         <ColorSchemeScript defaultColorScheme="dark" />
         <Meta />
         <Links />

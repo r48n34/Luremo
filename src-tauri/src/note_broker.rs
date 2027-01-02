@@ -2,7 +2,7 @@
 //! (modeled after VS Code's shared TextModel across floating editor windows).
 use crate::models::NoteDocument;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -26,10 +26,15 @@ pub struct NoteUpdatedEvent {
     pub source_window: String,
 }
 
+struct DraftEntry {
+    event: NoteDraftEvent,
+    dirty_windows: BTreeSet<String>,
+}
+
 #[derive(Default)]
 struct BrokerState {
     next_rev: u64,
-    drafts: BTreeMap<PathBuf, NoteDraftEvent>,
+    drafts: BTreeMap<PathBuf, DraftEntry>,
 }
 
 static BROKER: Mutex<BrokerState> = Mutex::new(BrokerState {
@@ -41,7 +46,7 @@ fn lock() -> std::sync::MutexGuard<'static, BrokerState> {
     BROKER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn path_key(path: &Path) -> PathBuf {
+pub fn canonical_key(path: &Path) -> PathBuf {
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     #[cfg(windows)]
     let path = PathBuf::from(
@@ -52,12 +57,17 @@ fn path_key(path: &Path) -> PathBuf {
     path
 }
 
+fn path_key(path: &Path) -> PathBuf {
+    canonical_key(path)
+}
+
 impl BrokerState {
     fn bump_rev(&mut self) -> u64 {
         self.next_rev = self.next_rev.saturating_add(1);
         self.next_rev
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_draft(
         &mut self,
         file: &Path,
@@ -77,12 +87,22 @@ impl BrokerState {
             base_version,
             dirty,
             rev,
-            source_window,
+            source_window: source_window.clone(),
         };
         if dirty {
-            self.drafts.insert(key, event.clone());
-        } else {
-            self.drafts.remove(&key);
+            let entry = self.drafts.entry(key).or_insert_with(|| DraftEntry {
+                event: event.clone(),
+                dirty_windows: BTreeSet::new(),
+            });
+            entry.event = event.clone();
+            entry.dirty_windows.insert(source_window);
+        } else if let Some(entry) = self.drafts.get_mut(&key) {
+            entry.dirty_windows.remove(&source_window);
+            if entry.dirty_windows.is_empty() {
+                self.drafts.remove(&key);
+            } else {
+                entry.event = event.clone();
+            }
         }
         event
     }
@@ -96,11 +116,12 @@ impl BrokerState {
         let key = path_key(file);
         let rev = self.bump_rev();
         if let Some(existing) = self.drafts.get_mut(&key) {
-            if existing.content == doc.content {
+            if existing.event.content == doc.content {
                 self.drafts.remove(&key);
             } else {
                 // Keep the newer live draft and rebase it onto the newly saved disk version.
-                existing.base_version = doc.version.clone();
+                existing.event.base_version = doc.version.clone();
+                existing.dirty_windows.remove(&source_window);
             }
         }
         NoteUpdatedEvent {
@@ -111,16 +132,18 @@ impl BrokerState {
     }
 
     fn get_draft(&self, file: &Path) -> Option<NoteDraftEvent> {
-        self.drafts.get(&path_key(file)).cloned()
+        self.drafts.get(&path_key(file)).map(|e| e.event.clone())
     }
 
-    fn remove(&mut self, file: &Path) {
-        let key = path_key(file);
-        self.drafts.retain(|k, _| !k.starts_with(&key));
+    fn remove_by_key(&mut self, key: &Path) {
+        self.drafts.retain(|k, _| !k.starts_with(key));
     }
 
     fn forget_window(&mut self, label: &str) {
-        self.drafts.retain(|_, draft| draft.source_window != label);
+        self.drafts.retain(|_, entry| {
+            entry.dirty_windows.remove(label);
+            !entry.dirty_windows.is_empty()
+        });
     }
 }
 
@@ -133,7 +156,15 @@ pub fn update_draft(
     dirty: bool,
     source_window: String,
 ) -> NoteDraftEvent {
-    lock().update_draft(file, path, name, content, base_version, dirty, source_window)
+    lock().update_draft(
+        file,
+        path,
+        name,
+        content,
+        base_version,
+        dirty,
+        source_window,
+    )
 }
 
 pub fn record_save(file: &Path, doc: NoteDocument, source_window: String) -> NoteUpdatedEvent {
@@ -144,8 +175,13 @@ pub fn get_draft(file: &Path) -> Option<NoteDraftEvent> {
     lock().get_draft(file)
 }
 
+pub fn remove_by_key(key: &Path) {
+    lock().remove_by_key(key);
+}
+
+#[allow(dead_code)]
 pub fn remove(file: &Path) {
-    lock().remove(file);
+    remove_by_key(&path_key(file));
 }
 
 pub fn forget_window(label: &str) {
@@ -196,7 +232,8 @@ mod tests {
         assert_eq!(broker.get_draft(&file).unwrap().source_window, "note-1");
 
         // Saving older text rebases the live draft onto v2 instead of clearing it.
-        let saved_old = broker.record_save(&file, doc("Work/Plan.md", "hello", "v2"), "main".into());
+        let saved_old =
+            broker.record_save(&file, doc("Work/Plan.md", "hello", "v2"), "main".into());
         assert_eq!(saved_old.rev, 3);
         let live = broker.get_draft(&file).unwrap();
         assert_eq!(live.content, "hello world");
@@ -251,10 +288,10 @@ mod tests {
             true,
             "note-b".into(),
         );
-        broker.remove(&dir);
+        broker.remove_by_key(&path_key(&dir));
         assert!(broker.get_draft(&file).is_none());
 
-        // Forgetting a window removes drafts owned by that window only.
+        // Forgetting a window removes only that window's ownership; shared drafts survive.
         let other = PathBuf::from("/vault/Other.md");
         broker.update_draft(
             &file,
@@ -277,5 +314,29 @@ mod tests {
         broker.forget_window("note-a");
         assert!(broker.get_draft(&file).is_none());
         assert!(broker.get_draft(&other).is_some());
+
+        // Shared draft edited by main and note-b survives closing note-b.
+        broker.update_draft(
+            &other,
+            "Other.md".into(),
+            "Other".into(),
+            "bc".into(),
+            "v1".into(),
+            true,
+            "main".into(),
+        );
+        broker.update_draft(
+            &other,
+            "Other.md".into(),
+            "Other".into(),
+            "bcd".into(),
+            "v1".into(),
+            true,
+            "note-b".into(),
+        );
+        broker.forget_window("note-b");
+        assert!(broker.get_draft(&other).is_some());
+        broker.forget_window("main");
+        assert!(broker.get_draft(&other).is_none());
     }
 }

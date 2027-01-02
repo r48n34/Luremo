@@ -13,16 +13,22 @@ import { SITE } from '~/data/luremo';
 import { BrandMark, GitHubMark } from './BrandMark';
 import { DocsSearchModal } from './DocsSearchModal';
 
-const NAV_LINKS = [
-  { to: '/#features', label: 'Features' },
-  { to: '/#compare', label: 'Compare' },
-  { to: '/#sync', label: 'GitHub Sync' },
+type MainNavItem = {
+  to: string;
+  label: string;
+  sectionId?: 'features' | 'compare' | 'sync';
+};
+
+const NAV_LINKS: MainNavItem[] = [
+  { to: '/#features', label: 'Features', sectionId: 'features' },
+  { to: '/#compare', label: 'Compare', sectionId: 'compare' },
+  { to: '/#sync', label: 'GitHub Sync', sectionId: 'sync' },
   { to: '/docs', label: 'Docs' },
 ];
 
 const DOCS_NAV_LINKS = [
+  { to: '/', label: 'Home' },
   { to: '/docs', label: 'Guide' },
-  { to: '/tools', label: 'Tools' },
   { to: '/download', label: 'Download' },
 ];
 
@@ -31,6 +37,7 @@ export function SiteHeader() {
   const [opened, { toggle, close }] = useDisclosure(false);
   const [searchOpened, setSearchOpened] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [activeSection, setActiveSection] = useState<string | null>(null);
   const searchShortcut = useSyncExternalStore(
     () => () => {},
     () => (/Mac|iPod|iPhone|iPad/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'),
@@ -41,6 +48,7 @@ export function SiteHeader() {
 
   const normalizePath = (p: string) => (p.length > 1 && p.endsWith('/') ? p.slice(0, -1) : p);
   const currentPath = normalizePath(location.pathname);
+  const isHome = currentPath === '/';
   const isDocs = currentPath === '/docs' || currentPath.startsWith('/docs/');
 
   useEffect(() => {
@@ -51,7 +59,32 @@ export function SiteHeader() {
   }, []);
 
   useEffect(() => {
-    if (!isDocs) return;
+    if (!isHome) return;
+
+    const sectionIds = ['features', 'compare', 'sync'];
+    const elements = sectionIds
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => Boolean(el));
+
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target.id) {
+          setActiveSection(visible[0].target.id);
+        }
+      },
+      { rootMargin: '-25% 0px -55% 0px', threshold: 0 },
+    );
+
+    for (const el of elements) observer.observe(el);
+    return () => observer.disconnect();
+  }, [isHome]);
+
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -60,7 +93,7 @@ export function SiteHeader() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isDocs]);
+  }, []);
 
   useEffect(() => {
     const meta = document.querySelector('meta[name="color-scheme"]');
@@ -73,11 +106,23 @@ export function SiteHeader() {
     setColorScheme(computedColorScheme === 'dark' ? 'light' : 'dark');
   };
 
+  const handleAnchorClick = (sectionId?: string, shouldCloseDrawer = false) => {
+    if (shouldCloseDrawer) close();
+    if (sectionId && isHome) {
+      window.requestAnimationFrame(() => {
+        document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
+      });
+    }
+  };
+
   const isCurrent = (to: string) => {
     if (to.startsWith('/#')) return false;
     if (to === '/docs') return isDocs;
     return currentPath === to;
   };
+
+  const isSectionActive = (sectionId?: string) =>
+    Boolean(isHome && sectionId && activeSection === sectionId);
 
   if (isDocs) {
     return (
@@ -105,7 +150,7 @@ export function SiteHeader() {
                 </button>
 
                 <div className="docs-header-right">
-                  <nav aria-label="Primary" className="docs-header-nav">
+                  <nav aria-label="Primary navigation" className="docs-header-nav">
                     {DOCS_NAV_LINKS.map((item) => (
                       <Link
                         key={item.to}
@@ -154,6 +199,7 @@ export function SiteHeader() {
                     onClick={toggle}
                     aria-label={opened ? 'Close navigation menu' : 'Open navigation menu'}
                     aria-expanded={opened}
+                    aria-controls="docs-mobile-drawer"
                   >
                     {opened ? <X size={19} /> : <Menu size={19} />}
                   </UnstyledButton>
@@ -166,6 +212,7 @@ export function SiteHeader() {
         <DocsSearchModal opened={searchOpened} onClose={() => setSearchOpened(false)} />
 
         <Drawer
+          id="docs-mobile-drawer"
           opened={opened}
           onClose={close}
           position="right"
@@ -187,13 +234,8 @@ export function SiteHeader() {
             </span>
           }
         >
-          <nav aria-label="Mobile" className="mobile-nav">
+          <nav aria-label="Mobile navigation" className="mobile-nav">
             <ul className="mobile-nav-list">
-              <li>
-                <Link to="/" onClick={close} className="mobile-nav-link">
-                  Home
-                </Link>
-              </li>
               {DOCS_NAV_LINKS.filter((item) => item.to !== '/download').map((item) => (
                 <li key={item.to}>
                   <Link
@@ -237,13 +279,14 @@ export function SiteHeader() {
             <span className="brand-wordmark">{SITE.name}</span>
           </Link>
 
-          <nav aria-label="Primary" className="nav-pill-desktop">
+          <nav aria-label="Primary navigation" className="nav-pill-desktop">
             <ul className="nav-pill-list">
               {NAV_LINKS.map((item) => (
                 <li key={item.to}>
                   <Link
                     to={item.to}
-                    className="nav-pill-link"
+                    onClick={() => handleAnchorClick(item.sectionId)}
+                    className={`nav-pill-link${isSectionActive(item.sectionId) ? ' is-active' : ''}`}
                     aria-current={isCurrent(item.to) ? 'page' : undefined}
                   >
                     {item.label}
@@ -254,6 +297,18 @@ export function SiteHeader() {
           </nav>
 
           <div className="header-actions-desktop">
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              radius="md"
+              onClick={() => setSearchOpened(true)}
+              className="header-icon-btn"
+              aria-label={`Search documentation (${searchShortcut})`}
+              title={`Search docs (${searchShortcut})`}
+            >
+              <Search size={16} aria-hidden="true" />
+            </ActionIcon>
+
             <ActionIcon
               variant="subtle"
               size="lg"
@@ -282,12 +337,28 @@ export function SiteHeader() {
               <GitHubMark size={18} />
             </ActionIcon>
 
-            <Link to="/download" className="header-download-btn">
-              Download
+            <Link
+              to="/download"
+              className="header-download-btn"
+              aria-current={currentPath === '/download' ? 'page' : undefined}
+            >
+              <Download size={14} aria-hidden="true" />
+              <span>Download</span>
             </Link>
           </div>
 
           <div className="mobile-header-actions">
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              radius="md"
+              onClick={() => setSearchOpened(true)}
+              className="header-icon-btn"
+              aria-label="Search documentation"
+            >
+              <Search size={16} aria-hidden="true" />
+            </ActionIcon>
+
             <ActionIcon
               variant="subtle"
               size="lg"
@@ -322,6 +393,7 @@ export function SiteHeader() {
               onClick={toggle}
               aria-label={opened ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={opened}
+              aria-controls="main-mobile-drawer"
             >
               {opened ? <X size={20} /> : <Menu size={20} />}
             </UnstyledButton>
@@ -329,7 +401,10 @@ export function SiteHeader() {
         </div>
       </header>
 
+      <DocsSearchModal opened={searchOpened} onClose={() => setSearchOpened(false)} />
+
       <Drawer
+        id="main-mobile-drawer"
         opened={opened}
         onClose={close}
         position="right"
@@ -351,10 +426,15 @@ export function SiteHeader() {
           </span>
         }
       >
-        <nav aria-label="Mobile" className="mobile-nav">
+        <nav aria-label="Mobile navigation" className="mobile-nav">
           <ul className="mobile-nav-list">
             <li>
-              <Link to="/" onClick={close} className="mobile-nav-link">
+              <Link
+                to="/"
+                onClick={close}
+                className="mobile-nav-link"
+                aria-current={isHome ? 'page' : undefined}
+              >
                 Home
               </Link>
             </li>
@@ -362,7 +442,7 @@ export function SiteHeader() {
               <li key={item.to}>
                 <Link
                   to={item.to}
-                  onClick={close}
+                  onClick={() => handleAnchorClick(item.sectionId, true)}
                   className="mobile-nav-link"
                   aria-current={isCurrent(item.to) ? 'page' : undefined}
                 >

@@ -75,6 +75,7 @@ impl PillRuntime {
     }
 
     fn suppress_move_events(&self, duration: Duration) {
+        self.move_seq.fetch_add(1, Ordering::SeqCst);
         if let Ok(mut guard) = self.suppress_move_until.lock() {
             *guard = Some(Instant::now() + duration);
         }
@@ -147,9 +148,7 @@ fn needs_media(config: &PillConfig) -> bool {
 fn needs_top_apps(config: &PillConfig) -> bool {
     config.enabled
         && config.show_top_apps
-        && config
-            .panel_sections
-            .contains(&PillPanelSectionId::Monitor)
+        && config.panel_sections.contains(&PillPanelSectionId::Monitor)
 }
 
 pub fn apply_pill_config(app: &AppHandle, config: &PillConfig) -> Result<(), String> {
@@ -312,6 +311,8 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
             _ = wake_for_procs.notified() => {}
         }
         loop {
+            // Subscribe before reading flags so notify_waiters cannot race an idle wait.
+            let notified = wake_for_procs.notified();
             let rt = app_for_procs.state::<PillRuntime>();
             if rt.loop_gen.load(Ordering::SeqCst) != gen {
                 break;
@@ -341,15 +342,15 @@ pub fn open_pill_window(app: &AppHandle, config: &PillConfig) -> Result<(), Stri
                     if rt.is_panel_visible() {
                         tokio::select! {
                             _ = tokio::time::sleep(delay) => {}
-                            _ = wake_for_procs.notified() => {}
+                            _ = notified => {}
                         }
                     } else {
-                        wake_for_procs.notified().await;
+                        notified.await;
                     }
                     continue;
                 }
             }
-            wake_for_procs.notified().await;
+            notified.await;
         }
     });
 
@@ -573,6 +574,9 @@ fn apply_tool_window_styles(app: &AppHandle, win: &WebviewWindow) {
         let hwnd_val = raw_hwnd.0 as usize;
         let _ = app.run_on_main_thread(move || {
             let hwnd = hwnd_val as HWND;
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd) } == 0 {
+                return;
+            }
             unsafe {
                 let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
                 let next = ex_style | (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) as isize;
@@ -608,6 +612,9 @@ fn ensure_win_topmost(app: &AppHandle, win: &WebviewWindow) {
         let hwnd_val = raw_hwnd.0 as usize;
         let _ = app.run_on_main_thread(move || {
             let hwnd = hwnd_val as HWND;
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd) } == 0 {
+                return;
+            }
             unsafe {
                 SetWindowPos(
                     hwnd,
@@ -698,9 +705,15 @@ pub fn handle_pill_moved(app: &AppHandle, pos: PhysicalPosition<i32>) {
             return;
         }
         let storage = app_clone.state::<AppState>().storage.clone();
+        let check = app_clone.clone();
         let updated = tauri::async_runtime::spawn_blocking(move || {
             storage
                 .update_pill_config(|cfg| {
+                    if cfg.locked
+                        || check.state::<PillRuntime>().move_seq.load(Ordering::SeqCst) != seq
+                    {
+                        return false;
+                    }
                     if cfg.x == Some(pos.x) && cfg.y == Some(pos.y) {
                         return false;
                     }
@@ -791,6 +804,7 @@ fn do_snap_pill_position(app: &AppHandle, dock: PillDockPreset) -> Result<PillCo
     if runtime.is_locked() {
         return Err("Pill position is locked. Unlock it in Settings first.".to_string());
     }
+    runtime.move_seq.fetch_add(1, Ordering::SeqCst);
     let saved = state
         .storage
         .update_pill_config(|cfg| {
@@ -839,11 +853,19 @@ pub async fn save_pill_config(
     config.opacity = config.opacity.clamp(55, 100);
     let storage = state.storage.clone();
     let (prev, saved) = tauri::async_runtime::spawn_blocking(move || {
-        let prev = storage.get_pill_config().unwrap_or_default();
-        let saved = storage
-            .save_pill_config(&config)
+        let mut prev = PillConfig::default();
+        storage
+            .update_pill_config(|current| {
+                prev = current.clone();
+                if current.dock == config.dock {
+                    config.x = current.x;
+                    config.y = current.y;
+                }
+                *current = config.clone();
+                true
+            })
             .map_err(|e| e.to_string())?;
-        Ok::<_, String>((prev, saved))
+        Ok::<_, String>((prev, config))
     })
     .await
     .map_err(|_| "Failed saving pill config".to_string())??;
@@ -872,7 +894,7 @@ pub async fn set_pill_show_top_apps(
     crate::require_main_or_pill_window(&window)?;
     let storage = state.storage.clone();
     let saved = tauri::async_runtime::spawn_blocking(move || {
-        storage
+        let saved = storage
             .update_pill_config(|cfg| {
                 if cfg.show_top_apps == show_top_apps {
                     return false;
@@ -882,7 +904,7 @@ pub async fn set_pill_show_top_apps(
             })
             .map_err(|e| e.to_string())?
             .unwrap_or_else(|| storage.get_pill_config().unwrap_or_default());
-        Ok::<_, String>(storage.get_pill_config().map_err(|e| e.to_string())?)
+        Ok::<_, String>(saved)
     })
     .await
     .map_err(|_| "Failed updating pill top apps setting".to_string())??;
@@ -1281,6 +1303,9 @@ fn apply_drag_position_win(
 
     if let Ok(raw_hwnd) = win.hwnd() {
         let hwnd = raw_hwnd.0 as HWND;
+        if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(hwnd) } == 0 {
+            return None;
+        }
         match (width, height) {
             (Some(w), Some(h)) if w.is_finite() && h.is_finite() => {
                 let target_w =

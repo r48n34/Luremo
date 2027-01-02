@@ -1,34 +1,53 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Check,
   Copy,
   Cpu,
+  ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
   Gpu,
   HardDrive,
+  Info,
+  Loader2,
   MemoryStick,
   MoreHorizontal,
+  Network,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
+  Search,
+  Send,
+  Square,
   X,
 } from "lucide-react";
 import {
+  buildLocalhostUrl,
+  formatPortEndpoint,
   buildPerformanceChecks,
   defaultMonitorViewPrefs,
   entryBarPercent,
   entryDisplaySubtitle,
   entryPrimaryTooltip,
+  filterListeningPorts,
   formatBytes,
   formatPercent,
   formatRunTime,
   formatSampleClock,
   getSectorEntries,
+  nextPortSort,
   normalizeMonitorViewPrefs,
-  type MonitorSector,
+  portRowKey,
+  sortListeningPorts,
+  type ConsumerSector,
   type MonitorViewPrefs,
+  type PortSortKey,
+  type PortSortState,
 } from "../../lib/monitor";
 import {
   refreshMonitorNow,
@@ -38,12 +57,15 @@ import {
 } from "../../lib/monitorStore";
 import {
   MONITOR_ITEMS,
+  type ListeningPortEntry,
   type MonitorBarPosition,
   type MonitorItemId,
   type MonitorVisibility,
+  type PortSnapshot,
   type ProcessEntry,
   type ProcessSnapshot,
 } from "../../lib/preferences";
+import { api } from "../../lib/tauri";
 import { computeContextMenuPosition } from "../../lib/textFormat";
 import { useLocal } from "../../lib/workbench";
 
@@ -72,7 +94,7 @@ const METRIC_CARDS: readonly {
   statKey: "cpu" | "gpu" | "used" | "down" | "up";
   label: string;
   isPercent: boolean;
-  sector?: Exclude<MonitorSector, "all">;
+  sector?: ConsumerSector;
 }[] = [
   { id: "cpu", statKey: "cpu", label: "CPU", isPercent: true, sector: "cpu" },
   {
@@ -88,7 +110,7 @@ const METRIC_CARDS: readonly {
 ];
 
 const SECTOR_META: readonly {
-  id: Exclude<MonitorSector, "all">;
+  id: ConsumerSector;
   title: string;
   shortLabel: string;
   icon: typeof MemoryStick;
@@ -104,6 +126,15 @@ interface MonitorMenuState {
   row: ProcessEntry | null;
 }
 
+interface PortMenuState {
+  key: string;
+  x: number;
+  y: number;
+  alignRight: boolean;
+  anchorTop?: number;
+  triggerEl: HTMLElement | null;
+}
+
 function SectorTable({
   sector,
   snapshot,
@@ -113,7 +144,7 @@ function SectorTable({
   onInspectRow,
   onRowContextMenu,
 }: {
-  sector: Exclude<MonitorSector, "all">;
+  sector: ConsumerSector;
   snapshot: ProcessSnapshot | null;
   groupMode: MonitorViewPrefs["groupMode"];
   showDetails: boolean;
@@ -560,6 +591,7 @@ function MonitorContextMenu({
           ["memory", "Memory"],
           ["cpu", "CPU"],
           ["gpu", "GPU"],
+          ["ports", "Listening ports"],
           ["all", "All 3 sectors"],
         ] as const
       ).map(([id, label]) => (
@@ -657,18 +689,535 @@ function MonitorContextMenu({
   );
 }
 
+function PortActionMenu({
+  menu,
+  entry,
+  isKilling,
+  onClose,
+  onInspectPort,
+  onOpenBrowser,
+  onOpenApiUrl,
+  onCopyUrl,
+  onKillPort,
+  onRevealExe,
+  onNotify,
+}: {
+  menu: PortMenuState;
+  entry: ListeningPortEntry;
+  isKilling: boolean;
+  onClose: () => void;
+  onInspectPort: (entry: ListeningPortEntry) => void;
+  onOpenBrowser: (entry: ListeningPortEntry) => void;
+  onOpenApiUrl?: (url: string) => void;
+  onCopyUrl: (entry: ListeningPortEntry) => void;
+  onKillPort: (entry: ListeningPortEntry, force: boolean) => void;
+  onRevealExe: (path: string) => void;
+  onNotify?: (kind: "info" | "success" | "error", text: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [confirmingKill, setConfirmingKill] = useState(false);
+
+  useEffect(() => {
+    setConfirmingKill(false);
+  }, [menu.key, menu.x, menu.y]);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const anchorX = menu.alignRight ? menu.x - el.offsetWidth : menu.x;
+    const pos = computeContextMenuPosition(
+      Math.max(8, anchorX),
+      menu.y,
+      el.offsetWidth,
+      el.offsetHeight,
+      window.innerWidth,
+      window.innerHeight,
+    );
+    let top = pos.top;
+    if (menu.anchorTop !== undefined && top < menu.y && menu.anchorTop - el.offsetHeight - 4 >= 8) {
+      top = menu.anchorTop - el.offsetHeight - 4;
+    }
+    el.style.left = `${pos.left}px`;
+    el.style.top = `${top}px`;
+
+    const onOutside = (event: Event) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (el.contains(target)) return;
+      if (menu.triggerEl && menu.triggerEl.contains(target)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      const items = Array.from(el.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        items[(idx + 1) % items.length].focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        items[idx <= 0 ? items.length - 1 : idx - 1].focus();
+      }
+    };
+    window.addEventListener("pointerdown", onOutside, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("scroll", onOutside, true);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("scroll", onOutside, true);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [menu, onClose, confirmingKill]);
+
+  const act = (fn: () => void) => {
+    fn();
+    onClose();
+  };
+
+  const copyPid = () => {
+    void navigator.clipboard
+      ?.writeText(String(entry.pid))
+      .then(() => onNotify?.("success", `Copied PID ${entry.pid}`))
+      .catch(() => undefined);
+  };
+
+  return (
+    <div
+      ref={ref}
+      className="monitor-context-menu monitor-port-context-menu"
+      role="menu"
+      aria-label={`Actions for port ${entry.port}`}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="monitor-menu-section-label">
+        :{entry.port} · {entry.name}
+      </div>
+      {entry.protocol === "tcp" && (
+        <button
+          type="button"
+          role="menuitem"
+          className="monitor-menu-item"
+          onClick={() => act(() => onOpenBrowser(entry))}
+        >
+          <span className="monitor-menu-check">
+            <ExternalLink size={12} aria-hidden="true" />
+          </span>
+          <span>Open in browser</span>
+        </button>
+      )}
+      {entry.protocol === "tcp" && onOpenApiUrl && (
+        <button
+          type="button"
+          role="menuitem"
+          className="monitor-menu-item"
+          onClick={() => act(() => onOpenApiUrl(buildLocalhostUrl(entry.port, entry.address)))}
+        >
+          <span className="monitor-menu-check">
+            <Send size={12} aria-hidden="true" />
+          </span>
+          <span>Test in Local API Client</span>
+        </button>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        className="monitor-menu-item"
+        onClick={() => act(() => onCopyUrl(entry))}
+      >
+        <span className="monitor-menu-check">
+          <Copy size={12} aria-hidden="true" />
+        </span>
+        <span>{entry.protocol === "tcp" ? "Copy URL" : "Copy endpoint"}</span>
+      </button>
+      <div className="monitor-menu-sep" role="separator" />
+      <button
+        type="button"
+        role="menuitem"
+        className="monitor-menu-item"
+        onClick={() => act(copyPid)}
+      >
+        <span className="monitor-menu-check">
+          <Copy size={12} aria-hidden="true" />
+        </span>
+        <span>Copy PID ({entry.pid})</span>
+      </button>
+      {entry.exePath && (
+        <button
+          type="button"
+          role="menuitem"
+          className="monitor-menu-item"
+          onClick={() => act(() => onRevealExe(entry.exePath!))}
+        >
+          <span className="monitor-menu-check">
+            <FolderOpen size={12} aria-hidden="true" />
+          </span>
+          <span>Reveal executable</span>
+        </button>
+      )}
+      <button
+        type="button"
+        role="menuitem"
+        className="monitor-menu-item"
+        onClick={() => act(() => onInspectPort(entry))}
+      >
+        <span className="monitor-menu-check">
+          <Info size={12} aria-hidden="true" />
+        </span>
+        <span>Inspect details</span>
+      </button>
+      <div className="monitor-menu-sep" role="separator" />
+      {confirmingKill ? (
+        <div
+          className="monitor-menu-kill-confirm"
+          role="group"
+          aria-label={`Confirm terminate PID ${entry.pid}`}
+        >
+          <span className="monitor-menu-kill-label">Terminate PID {entry.pid}?</span>
+          <div className="monitor-kill-confirm">
+            <button
+              type="button"
+              className="monitor-kill-btn is-danger"
+              disabled={isKilling}
+              onClick={() => act(() => onKillPort(entry, false))}
+            >
+              {isKilling ? <Loader2 size={11} className="spin" aria-hidden="true" /> : "Kill"}
+            </button>
+            <button
+              type="button"
+              className="monitor-kill-btn is-force"
+              disabled={isKilling}
+              title="Force terminate"
+              onClick={() => act(() => onKillPort(entry, true))}
+            >
+              Force
+            </button>
+            <button
+              type="button"
+              className="monitor-kill-btn"
+              disabled={isKilling}
+              onClick={() => setConfirmingKill(false)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          role="menuitem"
+          className="monitor-menu-item is-danger"
+          disabled={!entry.canTerminate || isKilling}
+          title={
+            entry.canTerminate
+              ? `Kill ${entry.name} (PID ${entry.pid})`
+              : "Protected system process or Luremo"
+          }
+          onClick={() => setConfirmingKill(true)}
+        >
+          <span className="monitor-menu-check">
+            <Square size={11} aria-hidden="true" />
+          </span>
+          <span>Kill process (PID {entry.pid})</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function portCategoryLabel(cat: ListeningPortEntry["category"]): string {
+  if (cat === "database") return "DB";
+  if (cat === "dev") return "DEV";
+  if (cat === "system") return "SYS";
+  return "APP";
+}
+
+const PORT_SORT_COLUMNS: readonly {
+  key: PortSortKey;
+  label: string;
+  title: string;
+  className: string;
+  align: "left" | "right";
+}[] = [
+  { key: "port", label: "PORT", title: "port", className: "col-port", align: "right" },
+  {
+    key: "name",
+    label: "PROCESS / COMMAND",
+    title: "process name",
+    className: "col-name",
+    align: "left",
+  },
+  { key: "pid", label: "PID", title: "PID", className: "col-pid", align: "right" },
+  { key: "memory", label: "MEMORY", title: "memory", className: "col-metric", align: "right" },
+  { key: "uptime", label: "UPTIME", title: "uptime", className: "col-time", align: "right" },
+];
+
+export function PortsTable({
+  snapshot,
+  loading,
+  error,
+  filter,
+  includeUdp,
+  query,
+  sort,
+  selectedKey,
+  activeMenuKey,
+  killingKey,
+  onChangeFilter,
+  onToggleUdp,
+  onChangeQuery,
+  onToggleSort,
+  onSelect,
+  onOpenActionMenu,
+  onRowContextMenu,
+}: {
+  snapshot: PortSnapshot | null;
+  loading: boolean;
+  error: string;
+  filter: "dev" | "all";
+  includeUdp: boolean;
+  query: string;
+  sort: PortSortState | null;
+  selectedKey: string | null;
+  activeMenuKey: string | null;
+  killingKey: string | null;
+  onChangeFilter: (next: "dev" | "all") => void;
+  onToggleUdp: () => void;
+  onChangeQuery: (next: string) => void;
+  onToggleSort: (key: PortSortKey) => void;
+  onSelect: (entry: ListeningPortEntry) => void;
+  onOpenActionMenu: (entry: ListeningPortEntry, anchorEl: HTMLButtonElement) => void;
+  onRowContextMenu: (e: React.MouseEvent, entry: ListeningPortEntry) => void;
+}) {
+  const rows = useMemo(
+    () => sortListeningPorts(filterListeningPorts(snapshot?.entries ?? [], filter, query), sort),
+    [snapshot, filter, query, sort],
+  );
+
+  return (
+    <section className="monitor-sector is-ports" aria-label="Local listening ports">
+      <div className="monitor-sector-head monitor-ports-head">
+        <div className="monitor-sector-title">
+          <Network size={14} aria-hidden="true" />
+          <span className="monitor-sector-code">LISTENING PORTS</span>
+          <span className="monitor-sector-tag">
+            {rows.length}
+            {snapshot ? ` / ${snapshot.totalCount}` : ""}
+          </span>
+        </div>
+
+        <div className="monitor-ports-controls">
+          <div className="segmented monitor-ports-filter" role="group" aria-label="Port filter">
+            <button
+              type="button"
+              className={`segmented-btn ${filter === "dev" ? "is-active" : ""}`}
+              aria-pressed={filter === "dev"}
+              onClick={() => onChangeFilter("dev")}
+            >
+              Dev &amp; DBs
+            </button>
+            <button
+              type="button"
+              className={`segmented-btn ${filter === "all" ? "is-active" : ""}`}
+              aria-pressed={filter === "all"}
+              onClick={() => onChangeFilter("all")}
+            >
+              All listening
+            </button>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={includeUdp}
+            className={`monitor-toggle-chip ${includeUdp ? "is-on" : ""}`}
+            onClick={onToggleUdp}
+            title="Include UDP sockets"
+          >
+            UDP
+          </button>
+          <label className="monitor-ports-search">
+            <Search size={12} aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              placeholder="Filter port, app, cmd…"
+              aria-label="Filter listening ports"
+              onChange={(e) => onChangeQuery(e.target.value)}
+            />
+          </label>
+        </div>
+      </div>
+
+      {error && <div className="monitor-sector-empty">{error}</div>}
+      {!error && snapshot?.note && (
+        <div className="monitor-ports-note">{snapshot.note}</div>
+      )}
+
+      {!error && rows.length === 0 ? (
+        <div className="monitor-sector-empty">
+          {loading && !snapshot ? (
+            <span className="monitor-inline-loading">
+              <Loader2 size={14} className="spin" aria-hidden="true" />
+              Scanning local listening ports…
+            </span>
+          ) : query.trim()
+            ? `No listening ports match "${query.trim()}".`
+            : filter === "dev"
+              ? "No dev servers or databases detected. Switch to All listening to see system sockets."
+              : "No listening sockets reported."}
+        </div>
+      ) : (
+        !error && (
+          <div className="monitor-table-wrap">
+            <table className="monitor-table monitor-ports-table">
+              <thead>
+                <tr>
+                  {PORT_SORT_COLUMNS.map((col) => {
+                    const isActive = sort?.key === col.key;
+                    const ariaSort = isActive
+                      ? sort.direction === "asc"
+                        ? "ascending"
+                        : "descending"
+                      : "none";
+                    return (
+                      <th
+                        key={col.key}
+                        scope="col"
+                        className={`${col.className} is-sortable ${isActive ? "is-sorted" : ""}`}
+                        aria-sort={ariaSort}
+                      >
+                        <button
+                          type="button"
+                          className={`monitor-sort-btn ${col.align === "left" ? "is-left" : "is-right"}`}
+                          title={`Sort by ${col.title}`}
+                          onClick={() => onToggleSort(col.key)}
+                        >
+                          <span>{col.label}</span>
+                          <span className="monitor-sort-icon" aria-hidden="true">
+                            {isActive ? (
+                              sort.direction === "asc" ? (
+                                <ArrowUp size={11} />
+                              ) : (
+                                <ArrowDown size={11} />
+                              )
+                            ) : (
+                              <ArrowUpDown size={10} />
+                            )}
+                          </span>
+                        </button>
+                      </th>
+                    );
+                  })}
+                  <th scope="col" className="col-actions">
+                    ACTIONS
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((entry) => {
+                  const key = portRowKey(entry);
+                  const isSelected = selectedKey === key;
+                  const isMenuOpen = activeMenuKey === key;
+                  const isKilling = killingKey === key;
+                  const wildcard = entry.address === "0.0.0.0" || entry.address === "::";
+                  const scopeLabel = entry.isLoopback ? "localhost" : wildcard ? "*" : "interface";
+                  const ipBadge = entry.ipVersions.join("+");
+                  return (
+                    <tr
+                      key={key}
+                      className={`monitor-table-row ${isSelected || isMenuOpen ? "is-selected" : ""}`}
+                      onClick={() => onSelect(entry)}
+                      onContextMenu={(e) => onRowContextMenu(e, entry)}
+                    >
+                      <td className="col-port">
+                        <div className="monitor-port-cell">
+                          <span className="monitor-port-num">:{entry.port}</span>
+                          <span className="monitor-port-meta">
+                            <span>{entry.protocol.toUpperCase()}</span>
+                            <span>{ipBadge}</span>
+                            <span title={entry.address}>{scopeLabel}</span>
+                          </span>
+                        </div>
+                      </td>
+                      <td className="col-name">
+                        <div className="monitor-proc-cell">
+                          <span className="monitor-proc-title-row">
+                            <span className="monitor-proc-name">{entry.name}</span>
+                            <span className={`monitor-port-cat is-${entry.category}`}>
+                              {portCategoryLabel(entry.category)}
+                            </span>
+                            {entry.isSelf && <span className="monitor-port-cat is-self">Luremo</span>}
+                          </span>
+                          {entry.cmdline && (
+                            <span className="monitor-port-cmd" title={entry.cmdline}>
+                              {entry.cmdline}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="col-pid">{entry.pid}</td>
+                      <td className="col-metric">{entry.memory > 0 ? formatBytes(entry.memory) : "—"}</td>
+                      <td className="col-time">{formatRunTime(entry.runTime)}</td>
+                      <td
+                        className="col-actions"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="monitor-port-actions">
+                          <button
+                            type="button"
+                            className={`monitor-port-icon-btn monitor-port-menu-btn ${isMenuOpen ? "is-active" : ""}`}
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            aria-label={`Actions for port ${entry.port} (${entry.name})`}
+                            title="Actions"
+                            disabled={isKilling}
+                            onClick={(e) => onOpenActionMenu(entry, e.currentTarget)}
+                          >
+                            {isKilling ? (
+                              <Loader2 size={13} className="spin" aria-hidden="true" />
+                            ) : (
+                              <MoreHorizontal size={14} aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+    </section>
+  );
+}
+
 export function Monitor({
   visibility,
   barPosition,
   onChangeBarPosition,
   onToggleItem,
   onShowAll,
+  onOpenApiUrl,
+  onNotify,
 }: {
   visibility: MonitorVisibility;
   barPosition: MonitorBarPosition;
   onChangeBarPosition: (pos: MonitorBarPosition) => void;
   onToggleItem: (id: MonitorItemId) => void;
   onShowAll: () => void;
+  onOpenApiUrl?: (url: string) => void;
+  onNotify?: (kind: "info" | "success" | "error", text: string) => void;
 }) {
   const { samples, error, paused, processes, processError, processRefreshing } =
     useMonitorSnapshot();
@@ -678,13 +1227,163 @@ export function Monitor({
     normalizeMonitorViewPrefs,
   );
   const [menu, setMenu] = useState<MonitorMenuState | null>(null);
+  const [portMenu, setPortMenu] = useState<PortMenuState | null>(null);
   const [inspected, setInspected] = useState<ProcessEntry | null>(null);
+  const [portsSnapshot, setPortsSnapshot] = useState<PortSnapshot | null>(null);
+  const [portsLoading, setPortsLoading] = useState(false);
+  const [portsError, setPortsError] = useState("");
+  const [portsFilter, setPortsFilter] = useState<"dev" | "all">("dev");
+  const [portsIncludeUdp, setPortsIncludeUdp] = useState(false);
+  const [portsQuery, setPortsQuery] = useState("");
+  const [portsSort, setPortsSort] = useState<PortSortState | null>(null);
+  const [inspectedPortKey, setInspectedPortKey] = useState<string | null>(null);
+  const [killingKey, setKillingKey] = useState<string | null>(null);
+  const portsSeqRef = useRef(0);
+  const portsInFlightRef = useRef(false);
+  const killRefreshTimerRef = useRef<number | undefined>(undefined);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+
+  const inspectedPort = useMemo(() => {
+    if (!inspectedPortKey || !portsSnapshot) return null;
+    return (
+      portsSnapshot.entries.find((e) => portRowKey(e) === inspectedPortKey) ?? null
+    );
+  }, [inspectedPortKey, portsSnapshot]);
+
+  const activePortMenuEntry = useMemo(() => {
+    if (!portMenu) return null;
+    return (
+      portsSnapshot?.entries.find((e) => portRowKey(e) === portMenu.key) ?? null
+    );
+  }, [portMenu, portsSnapshot]);
+
+  useEffect(() => {
+    if (portMenu && !activePortMenuEntry) setPortMenu(null);
+    if (inspectedPortKey && !inspectedPort) setInspectedPortKey(null);
+  }, [portMenu, activePortMenuEntry, inspectedPortKey, inspectedPort]);
+
+  const refreshPorts = useCallback(
+    async (includeUdp = portsIncludeUdp, silent = false) => {
+      if (silent && portsInFlightRef.current) return;
+      const seq = ++portsSeqRef.current;
+      portsInFlightRef.current = true;
+      if (!silent) setPortsLoading(true);
+      try {
+        const snap = await api.machineListeningPorts(includeUdp);
+        if (seq !== portsSeqRef.current) return;
+        setPortsSnapshot(snap);
+        setPortsError("");
+      } catch (err) {
+        if (seq !== portsSeqRef.current) return;
+        setPortsError(String(err));
+      } finally {
+        if (seq === portsSeqRef.current) {
+          portsInFlightRef.current = false;
+          if (!silent) setPortsLoading(false);
+        }
+      }
+    },
+    [portsIncludeUdp],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (killRefreshTimerRef.current !== undefined) {
+        window.clearTimeout(killRefreshTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setProcessPollingEnabled(true);
     return () => setProcessPollingEnabled(false);
   }, []);
+
+  // Fetch ports once on mount / UDP toggle for the badge count.
+  useEffect(() => {
+    if (paused) return;
+    void refreshPorts(portsIncludeUdp, false);
+  }, [paused, portsIncludeUdp, refreshPorts]);
+
+  // Silently poll every 3s only while the Ports tab is active.
+  useEffect(() => {
+    if (paused || prefs.sector !== "ports") return;
+    void refreshPorts(portsIncludeUdp, true);
+    const id = window.setInterval(() => {
+      if (!document.hidden) void refreshPorts(portsIncludeUdp, true);
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [paused, portsIncludeUdp, prefs.sector, refreshPorts]);
+
+  const handleKillPort = useCallback(
+    async (entry: ListeningPortEntry, force: boolean) => {
+      const key = portRowKey(entry);
+      const prevSnapshot = portsSnapshot;
+      // Invalidate any in-flight pre-kill poll so it cannot overwrite the optimistic removal.
+      ++portsSeqRef.current;
+      portsInFlightRef.current = false;
+      setPortsLoading(false);
+      setKillingKey(key);
+      if (inspectedPort?.pid === entry.pid) {
+        setInspectedPortKey(null);
+      }
+      if (prevSnapshot) {
+        const remaining = prevSnapshot.entries.filter((e) => e.pid !== entry.pid);
+        setPortsSnapshot({
+          ...prevSnapshot,
+          entries: remaining,
+          devCount: remaining.filter((e) => e.category === "dev" || e.category === "database")
+            .length,
+          totalCount: remaining.length,
+        });
+      }
+      try {
+        await api.terminateLocalProcess(entry.pid, force);
+        onNotify?.("success", `Terminated ${entry.name} (PID ${entry.pid}).`);
+        if (killRefreshTimerRef.current !== undefined) {
+          window.clearTimeout(killRefreshTimerRef.current);
+        }
+        killRefreshTimerRef.current = window.setTimeout(() => {
+          killRefreshTimerRef.current = undefined;
+          void refreshPorts(portsIncludeUdp, true);
+        }, 350);
+      } catch (err) {
+        setPortsSnapshot(prevSnapshot);
+        onNotify?.("error", String(err));
+      } finally {
+        setKillingKey(null);
+      }
+    },
+    [inspectedPort, onNotify, portsIncludeUdp, portsSnapshot, refreshPorts],
+  );
+
+  const handleCopyPortUrl = useCallback(
+    (entry: ListeningPortEntry) => {
+      const url = entry.protocol === "tcp"
+        ? buildLocalhostUrl(entry.port, entry.address)
+        : formatPortEndpoint(entry.address, entry.port);
+      void navigator.clipboard
+        ?.writeText(url)
+        .then(() => onNotify?.("success", `Copied ${url}`))
+        .catch(() => undefined);
+    },
+    [onNotify],
+  );
+
+  const handleOpenPortBrowser = useCallback(
+    (entry: ListeningPortEntry) => {
+      const url = buildLocalhostUrl(entry.port, entry.address);
+      void api.openExternalUrl(url).catch((err) => onNotify?.("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleRevealExe = useCallback(
+    (exePath: string) => {
+      void api.revealProcessExecutable(exePath).catch((err) => onNotify?.("error", String(err)));
+    },
+    [onNotify],
+  );
 
   const updatePrefs = (patch: Partial<MonitorViewPrefs>) => {
     setPrefs((prev) => normalizeMonitorViewPrefs({ ...prev, ...patch }));
@@ -693,6 +1392,9 @@ export function Monitor({
   const resetView = () => {
     setPrefs(defaultMonitorViewPrefs());
     setInspected(null);
+    setInspectedPortKey(null);
+    setPortsSort(null);
+    setPortMenu(null);
   };
 
   const s = samples.at(-1);
@@ -709,10 +1411,19 @@ export function Monitor({
     () => buildPerformanceChecks(s, processes, peakCpu),
     [s, processes, peakCpu],
   );
-  const visibleSectors: Exclude<MonitorSector, "all">[] =
-    prefs.sector === "all" ? ["memory", "cpu", "gpu"] : [prefs.sector];
+  const visibleSectors: ConsumerSector[] =
+    prefs.sector === "all"
+      ? ["memory", "cpu", "gpu"]
+      : prefs.sector === "ports"
+        ? []
+        : [prefs.sector];
 
-  const openMenuAt = (x: number, y: number, row: ProcessEntry | null = null) => {
+  const openMenuAt = (
+    x: number,
+    y: number,
+    row: ProcessEntry | null = null,
+  ) => {
+    setPortMenu(null);
     setMenu({ x, y, row });
   };
 
@@ -726,7 +1437,39 @@ export function Monitor({
     e.preventDefault();
     e.stopPropagation();
     setInspected(entry);
+    setInspectedPortKey(null);
     openMenuAt(e.clientX, e.clientY, entry);
+  };
+
+  const handlePortContextMenu = (e: React.MouseEvent, entry: ListeningPortEntry) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu(null);
+    setPortMenu({
+      key: portRowKey(entry),
+      x: e.clientX,
+      y: e.clientY,
+      alignRight: false,
+      triggerEl: null,
+    });
+  };
+
+  const handleOpenPortActionMenu = (entry: ListeningPortEntry, anchorEl: HTMLButtonElement) => {
+    const key = portRowKey(entry);
+    if (portMenu && portMenu.key === key && portMenu.triggerEl === anchorEl) {
+      setPortMenu(null);
+      return;
+    }
+    setMenu(null);
+    const rect = anchorEl.getBoundingClientRect();
+    setPortMenu({
+      key,
+      x: rect.right,
+      y: rect.bottom + 4,
+      alignRight: true,
+      anchorTop: rect.top,
+      triggerEl: anchorEl,
+    });
   };
 
   const handleMenuButtonClick = () => {
@@ -785,12 +1528,15 @@ export function Monitor({
               className="aui-btn monitor-header-icon-btn"
               aria-label="Refresh monitor snapshot"
               title="Refresh now"
-              onClick={() => void refreshMonitorNow()}
-              disabled={processRefreshing}
+              onClick={() => {
+                void refreshMonitorNow();
+                void refreshPorts(portsIncludeUdp);
+              }}
+              disabled={processRefreshing || portsLoading}
             >
               <RefreshCw
                 size={15}
-                className={processRefreshing ? "spin" : undefined}
+                className={processRefreshing || portsLoading ? "spin" : undefined}
                 aria-hidden="true"
               />
             </button>
@@ -959,34 +1705,175 @@ export function Monitor({
                     {item.shortLabel}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className={`segmented-btn ${prefs.sector === "ports" ? "is-active" : ""}`}
+                  aria-pressed={prefs.sector === "ports"}
+                  onClick={() => updatePrefs({ sector: "ports" })}
+                >
+                  <span>Ports</span>
+                  {portsSnapshot && portsSnapshot.devCount > 0 && (
+                    <span className="monitor-tab-badge">{portsSnapshot.devCount}</span>
+                  )}
+                </button>
               </div>
             </div>
 
             <div className="monitor-console-right">
-              <span className="monitor-sample-clock" title="Last process sample time">
-                {processes?.warmingUp ? "warming up…" : formatSampleClock(processes?.timestamp)}
+              <span className="monitor-sample-clock" title="Last sample time">
+                {prefs.sector === "ports"
+                  ? portsLoading && !portsSnapshot
+                    ? "scanning…"
+                    : formatSampleClock(portsSnapshot?.timestamp)
+                  : processes?.warmingUp
+                    ? "warming up…"
+                    : formatSampleClock(processes?.timestamp)}
               </span>
             </div>
           </div>
 
           <div className="monitor-sectors-stack">
-            {visibleSectors.map((sec) => (
-              <SectorTable
-                key={sec}
-                sector={sec}
-                snapshot={processes}
-                groupMode={prefs.groupMode}
-                showDetails={prefs.showDetails}
-                selectedPid={inspected?.pid ?? null}
-                onInspectRow={(entry) =>
-                  setInspected((prev) => (prev && prev.pid === entry.pid ? null : entry))
-                }
-                onRowContextMenu={handleRowContextMenu}
+            {prefs.sector === "ports" ? (
+              <PortsTable
+                snapshot={portsSnapshot}
+                loading={portsLoading}
+                error={portsError}
+                filter={portsFilter}
+                includeUdp={portsIncludeUdp}
+                query={portsQuery}
+                sort={portsSort}
+                selectedKey={inspectedPortKey}
+                activeMenuKey={portMenu?.key ?? null}
+                killingKey={killingKey}
+                onChangeFilter={setPortsFilter}
+                onToggleUdp={() => setPortsIncludeUdp((prev) => !prev)}
+                onChangeQuery={setPortsQuery}
+                onToggleSort={(key) => setPortsSort((prev) => nextPortSort(prev, key))}
+                onSelect={(entry) => {
+                  const key = portRowKey(entry);
+                  setInspected(null);
+                  setInspectedPortKey((prev) => (prev === key ? null : key));
+                }}
+                onOpenActionMenu={handleOpenPortActionMenu}
+                onRowContextMenu={handlePortContextMenu}
               />
-            ))}
+            ) : (
+              visibleSectors.map((sec) => (
+                <SectorTable
+                  key={sec}
+                  sector={sec}
+                  snapshot={processes}
+                  groupMode={prefs.groupMode}
+                  showDetails={prefs.showDetails}
+                  selectedPid={inspected?.pid ?? null}
+                  onInspectRow={(entry) => {
+                    setInspectedPortKey(null);
+                    setInspected((prev) => (prev && prev.pid === entry.pid ? null : entry));
+                  }}
+                  onRowContextMenu={handleRowContextMenu}
+                />
+              ))
+            )}
           </div>
 
-          {inspected && (
+          {prefs.sector === "ports" && inspectedPort && (
+            <div className="monitor-row-inspector" role="region" aria-label="Selected port details">
+              <div className="monitor-inspector-head">
+                <strong>
+                  :{inspectedPort.port} · {inspectedPort.name}
+                </strong>
+                <span className="monitor-inspector-raw">
+                  {inspectedPort.protocol.toUpperCase()} {inspectedPort.ipVersions.join("+")} ·{" "}
+                  {formatPortEndpoint(inspectedPort.address, inspectedPort.port)}
+                </span>
+                <button
+                  type="button"
+                  className="monitor-inspector-close"
+                  aria-label="Close port details"
+                  onClick={() => setInspectedPortKey(null)}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="monitor-inspector-grid">
+                <div>
+                  <span>PID</span>
+                  <b>{inspectedPort.pid}</b>
+                </div>
+                <div>
+                  <span>Category</span>
+                  <b>{portCategoryLabel(inspectedPort.category)}</b>
+                </div>
+                <div>
+                  <span>Memory</span>
+                  <b>{inspectedPort.memory > 0 ? formatBytes(inspectedPort.memory) : "—"}</b>
+                </div>
+                <div>
+                  <span>CPU</span>
+                  <b>{formatPercent(inspectedPort.cpu)}</b>
+                </div>
+                <div>
+                  <span>Uptime</span>
+                  <b>{formatRunTime(inspectedPort.runTime)}</b>
+                </div>
+                {inspectedPort.cwd && (
+                  <div className="is-wide">
+                    <span>Working dir</span>
+                    <b className="monitor-inspector-path" title={inspectedPort.cwd}>
+                      {inspectedPort.cwd}
+                    </b>
+                  </div>
+                )}
+                {inspectedPort.cmdline && (
+                  <div className="is-wide">
+                    <span>Command</span>
+                    <b className="monitor-inspector-path" title={inspectedPort.cmdline}>
+                      {inspectedPort.cmdline}
+                    </b>
+                  </div>
+                )}
+                {inspectedPort.exePath && (
+                  <div className="is-wide">
+                    <span>Executable</span>
+                    <b className="monitor-inspector-path" title={inspectedPort.exePath}>
+                      {inspectedPort.exePath}
+                    </b>
+                  </div>
+                )}
+              </div>
+              <div className="monitor-inspector-actions">
+                {inspectedPort.protocol === "tcp" && (
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => handleOpenPortBrowser(inspectedPort)}
+                  >
+                    <ExternalLink size={12} aria-hidden="true" /> Open in browser
+                  </button>
+                )}
+                {inspectedPort.protocol === "tcp" && onOpenApiUrl && (
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => onOpenApiUrl(buildLocalhostUrl(inspectedPort.port, inspectedPort.address))}
+                  >
+                    <Send size={12} aria-hidden="true" /> Test in API Client
+                  </button>
+                )}
+                {inspectedPort.exePath && (
+                  <button
+                    type="button"
+                    className="aui-btn aui-btn-sm"
+                    onClick={() => handleRevealExe(inspectedPort.exePath!)}
+                  >
+                    <FolderOpen size={12} aria-hidden="true" /> Reveal executable
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {prefs.sector !== "ports" && inspected && (
             <div className="monitor-row-inspector" role="region" aria-label="Selected item details">
               <div className="monitor-inspector-head">
                 <strong>{inspected.name}</strong>
@@ -1089,6 +1976,25 @@ export function Monitor({
           onTogglePause={onTogglePause}
           onInspectRow={(entry) => setInspected(entry)}
           onResetView={resetView}
+        />
+      )}
+
+      {portMenu && activePortMenuEntry && (
+        <PortActionMenu
+          menu={portMenu}
+          entry={activePortMenuEntry}
+          isKilling={killingKey === portMenu.key}
+          onClose={() => setPortMenu(null)}
+          onInspectPort={(entry) => {
+            setInspected(null);
+            setInspectedPortKey(portRowKey(entry));
+          }}
+          onOpenBrowser={handleOpenPortBrowser}
+          onOpenApiUrl={onOpenApiUrl}
+          onCopyUrl={handleCopyPortUrl}
+          onKillPort={(entry, force) => void handleKillPort(entry, force)}
+          onRevealExe={handleRevealExe}
+          onNotify={onNotify}
         />
       )}
     </div>

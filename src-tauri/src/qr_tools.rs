@@ -231,7 +231,8 @@ fn build_qr_output(req: &QrGenerateRequest) -> Result<QrGenerateResult, String> 
     }
 
     if let Some(logo) = logo_path {
-        let logo_img = image::open(&logo).map_err(|e| format!("Failed opening logo image: {e}"))?;
+        let logo_img = crate::appearance::open_image_limited(&logo)
+            .map_err(|e| format!("Failed opening logo image: {e}"))?;
         let box_px = (qr_px as f32 * 0.22).round().max(16.0) as u32;
         let pad_px = (box_px as f32 * 0.14).round().max(4.0) as u32;
         let outer = box_px + pad_px * 2;
@@ -451,7 +452,8 @@ pub async fn decode_qr_from_file(
     require_main_window(&window)?;
     let valid_path = validate_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let img = image::open(&valid_path).map_err(|e| format!("Failed reading image: {e}"))?;
+        let img = crate::appearance::open_image_limited(&valid_path)
+            .map_err(|e| format!("Failed reading image: {e}"))?;
         Ok(decode_qr_from_dynamic_image(&img))
     })
     .await
@@ -473,8 +475,8 @@ pub async fn decode_qr_from_bytes(
         let bytes = BASE64
             .decode(raw.as_bytes())
             .map_err(|e| format!("Invalid image data: {e}"))?;
-        let img =
-            image::load_from_memory(&bytes).map_err(|e| format!("Failed decoding image: {e}"))?;
+        let img = crate::appearance::load_image_limited(&bytes)
+            .map_err(|e| format!("Failed decoding image: {e}"))?;
         Ok(decode_qr_from_dynamic_image(&img))
     })
     .await

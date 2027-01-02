@@ -15,6 +15,8 @@ import {
   FolderOpen,
   FolderPlus,
   Folders,
+  GitBranch,
+  GripVertical,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -33,8 +35,11 @@ import { ProjectFileTree } from "./ProjectFileTree";
 import { api } from "../../lib/tauri";
 import {
   blankPane,
+  filterRootGroupsAndRoots,
   findBlockedEnvKeys,
+  flattenRootGroupTree,
   getPaneSteps,
+  getRootGroupDescendants,
   getRootGroupId,
   hasRootGroupName,
   mergeEnv,
@@ -62,6 +67,7 @@ interface TerminalSidebarProps {
   onOpenExplorer: (path: string) => void;
   onOpenExternalTerminal: (path: string) => void;
   onOpenCodeEditor: (path: string) => void;
+  onOpenGit?: (path: string) => void;
   onOpenIde: (path: string, ide: IdeEntry) => void;
   onOpenIdeSettings: () => void;
   onCopyPath: (path: string) => void;
@@ -85,9 +91,14 @@ interface GroupMenuState {
   left: number;
 }
 
+interface HeaderMenuState {
+  top: number;
+  left: number;
+}
+
 type PendingRemoval =
   | { kind: "directory"; root: string }
-  | { kind: "group"; group: RootGroup; directoryCount: number };
+  | { kind: "group"; group: RootGroup; directoryCount: number; subgroupCount: number };
 
 type ContextSubmenuId = "profiles" | "ides" | "agents" | "files" | "groups";
 
@@ -133,6 +144,35 @@ interface PendingDrag {
   active: boolean;
 }
 
+interface GroupDragState {
+  id: string;
+  name: string;
+  parentId: string | null;
+  x: number;
+  y: number;
+}
+
+type GroupDropTargetState =
+  | {
+      kind: "group";
+      id: string;
+      parentId: string | null;
+      position: "before" | "after" | "into";
+    }
+  | {
+      kind: "promote";
+    };
+
+interface PendingGroupDrag {
+  id: string;
+  name: string;
+  parentId: string | null;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  active: boolean;
+}
+
 const DRAG_THRESHOLD_PX = 4;
 
 export function TerminalSidebar({
@@ -145,6 +185,7 @@ export function TerminalSidebar({
   onOpenExplorer,
   onOpenExternalTerminal,
   onOpenCodeEditor,
+  onOpenGit,
   onOpenIde,
   onOpenIdeSettings,
   onCopyPath,
@@ -165,11 +206,14 @@ export function TerminalSidebar({
     removeRootGroup,
     toggleRootGroup,
     expandRootGroup,
+    moveRootGroup,
+    moveRootGroupParent,
     setRootGroup,
     moveRootToGroup,
     selectedRoot,
     setSelectedRoot,
     addRoot,
+    addRoots,
     removeRoot,
     togglePinRoot,
     reorderRoots,
@@ -185,11 +229,13 @@ export function TerminalSidebar({
   const [addingToGroupId, setAddingToGroupId] = useState<string | null>(null);
   const [draftPath, setDraftPath] = useState("");
   const [creatingGroup, setCreatingGroup] = useState(false);
+  const [pendingParentGroupId, setPendingParentGroupId] = useState<string | null>(null);
   const [draftGroupName, setDraftGroupName] = useState("");
   const [pendingAssignRoot, setPendingAssignRoot] = useState<string | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [groupMenu, setGroupMenu] = useState<GroupMenuState | null>(null);
+  const [groupSubmenu, setGroupSubmenu] = useState<{ top: number; left: number } | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [pulsingRootKey, setPulsingRootKey] = useState("");
   const pulseTimerRef = useRef<number | undefined>(undefined);
@@ -197,10 +243,13 @@ export function TerminalSidebar({
   const [contextMenu, setContextMenu] = useState<MenuState | null>(null);
   const [submenu, setSubmenu] = useState<SubmenuState | null>(null);
   const [rootActionsMenu, setRootActionsMenu] = useState<MenuState | null>(null);
+  const [headerMenu, setHeaderMenu] = useState<HeaderMenuState | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<PendingRemoval | null>(null);
   const [removalReturnFocus, setRemovalReturnFocus] = useState<HTMLElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
+  const [groupDragState, setGroupDragState] = useState<GroupDragState | null>(null);
+  const [groupDropTarget, setGroupDropTarget] = useState<GroupDropTargetState | null>(null);
   const addInputRef = useRef<HTMLInputElement | null>(null);
   const newGroupInputRef = useRef<HTMLInputElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,23 +257,30 @@ export function TerminalSidebar({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const groupMenuRef = useRef<HTMLDivElement | null>(null);
+  const groupSubmenuRef = useRef<HTMLDivElement | null>(null);
+  const groupSubmenuCloseTimerRef = useRef<number | undefined>(undefined);
   const rootActionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const submenuRef = useRef<HTMLDivElement | null>(null);
   const submenuCloseTimerRef = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLDivElement | null>(null);
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const pendingDragRef = useRef<PendingDrag | null>(null);
   const dropTargetRef = useRef<DropTargetState | null>(null);
+  const pendingGroupDragRef = useRef<PendingGroupDrag | null>(null);
+  const groupDropTargetRef = useRef<GroupDropTargetState | null>(null);
   const suppressClickRef = useRef(false);
   const suppressClickTimerRef = useRef<number | undefined>(undefined);
   const cleanupDragRef = useRef<(() => void) | null>(null);
   const reorderRootsRef = useRef(reorderRoots);
+  const moveRootGroupParentRef = useRef(moveRootGroupParent);
   const moveRootToGroupRef = useRef(moveRootToGroup);
   const rootGroupsRef = useRef(rootGroups);
   const rootGroupMapRef = useRef(rootGroupMap);
   const pinnedRootsRef = useRef(pinnedRoots);
   const expandRootGroupRef = useRef(expandRootGroup);
   reorderRootsRef.current = reorderRoots;
+  moveRootGroupParentRef.current = moveRootGroupParent;
   moveRootToGroupRef.current = moveRootToGroup;
   rootGroupsRef.current = rootGroups;
   rootGroupMapRef.current = rootGroupMap;
@@ -289,10 +345,16 @@ export function TerminalSidebar({
   }, [renamingGroupId]);
 
   useEffect(() => {
-    if (!groupMenu) return;
+    if (!groupMenu) {
+      setGroupSubmenu(null);
+      window.clearTimeout(groupSubmenuCloseTimerRef.current);
+      return;
+    }
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (groupMenuRef.current?.contains(target)) return;
+      if (groupMenuRef.current?.contains(target) || groupSubmenuRef.current?.contains(target)) {
+        return;
+      }
       setGroupMenu(null);
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -306,6 +368,7 @@ export function TerminalSidebar({
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onClose);
     return () => {
+      window.clearTimeout(groupSubmenuCloseTimerRef.current);
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onClose);
@@ -337,6 +400,32 @@ export function TerminalSidebar({
       window.removeEventListener("blur", onClose);
     };
   }, [rootActionsMenu]);
+
+  useEffect(() => {
+    if (!headerMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (headerMenuRef.current?.contains(target) || target?.closest(".term-sidebar-more-btn")) {
+        return;
+      }
+      setHeaderMenu(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setHeaderMenu(null);
+      }
+    };
+    const onClose = () => setHeaderMenu(null);
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onClose);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [headerMenu]);
 
   // Clamp popovers directly in layout phase so they never clip or trigger an extra re-render.
   useLayoutEffect(() => {
@@ -375,6 +464,20 @@ export function TerminalSidebar({
   }, [groupMenu]);
 
   useLayoutEffect(() => {
+    const el = groupSubmenuRef.current;
+    if (!groupSubmenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    el.style.top = `${Math.max(8, Math.min(groupSubmenu.top, maxTop))}px`;
+    const parentRect = groupMenuRef.current?.getBoundingClientRect();
+    if (parentRect && rect.right > window.innerWidth - 8) {
+      el.style.left = `${Math.max(8, parentRect.left - rect.width - 4)}px`;
+    } else if (rect.left < 8) {
+      el.style.left = "8px";
+    }
+  }, [groupSubmenu]);
+
+  useLayoutEffect(() => {
     const el = rootActionsMenuRef.current;
     if (!rootActionsMenu || !el) return;
     const rect = el.getBoundingClientRect();
@@ -383,6 +486,16 @@ export function TerminalSidebar({
     el.style.top = `${Math.max(8, Math.min(rootActionsMenu.top, maxTop))}px`;
     el.style.left = `${Math.max(8, Math.min(rootActionsMenu.left, maxLeft))}px`;
   }, [rootActionsMenu]);
+
+  useLayoutEffect(() => {
+    const el = headerMenuRef.current;
+    if (!headerMenu || !el) return;
+    const rect = el.getBoundingClientRect();
+    const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    el.style.top = `${Math.max(8, Math.min(headerMenu.top, maxTop))}px`;
+    el.style.left = `${Math.max(8, Math.min(headerMenu.left, maxLeft))}px`;
+  }, [headerMenu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -445,6 +558,28 @@ export function TerminalSidebar({
     }, 140);
   };
 
+  const cancelGroupSubmenuClose = () => {
+    window.clearTimeout(groupSubmenuCloseTimerRef.current);
+  };
+
+  const scheduleGroupSubmenuClose = () => {
+    window.clearTimeout(groupSubmenuCloseTimerRef.current);
+    groupSubmenuCloseTimerRef.current = window.setTimeout(() => {
+      setGroupSubmenu(null);
+    }, 140);
+  };
+
+  const openGroupSubmenuFromItem = (el: HTMLElement, itemCount: number) => {
+    cancelGroupSubmenuClose();
+    const rect = el.getBoundingClientRect();
+    const subWidth = 244;
+    const estHeight = Math.min(340, 20 + Math.max(1, itemCount) * 36);
+    const fitsRight = rect.right + 4 + subWidth <= window.innerWidth - 8;
+    const left = fitsRight ? rect.right + 4 : Math.max(8, rect.left - subWidth - 4);
+    const top = Math.max(8, Math.min(rect.top - 5, window.innerHeight - estHeight - 8));
+    setGroupSubmenu({ top, left });
+  };
+
   const openSubmenuFromItem = (id: ContextSubmenuId, el: HTMLElement, itemCount: number) => {
     cancelSubmenuClose();
     const rect = el.getBoundingClientRect();
@@ -459,63 +594,113 @@ export function TerminalSidebar({
   const validIdes = useMemo(() => configuredIdes(ides), [ides]);
 
   const isFiltering = query.trim().length > 0;
-  const filteredRoots = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return roots;
-    return roots.filter(
-      (r) => r.toLowerCase().includes(q) || pathBaseName(r).toLowerCase().includes(q),
-    );
-  }, [query, roots]);
-
   const pinnedKeySet = useMemo(
     () => new Set(pinnedRoots.map((p) => rootKey(p)).filter(Boolean)),
     [pinnedRoots],
   );
-  const pinnedList = useMemo(
-    () => filteredRoots.filter((r) => pinnedKeySet.has(rootKey(r))),
-    [filteredRoots, pinnedKeySet],
+  const pinnedList = useMemo(() => {
+    const base = roots.filter((r) => pinnedKeySet.has(rootKey(r)));
+    const q = query.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (r) => r.toLowerCase().includes(q) || pathBaseName(r).toLowerCase().includes(q),
+    );
+  }, [pinnedKeySet, query, roots]);
+  const allUnpinnedRoots = useMemo(
+    () => roots.filter((r) => !pinnedKeySet.has(rootKey(r))),
+    [pinnedKeySet, roots],
   );
-  const unpinnedList = useMemo(
-    () => filteredRoots.filter((r) => !pinnedKeySet.has(rootKey(r))),
-    [filteredRoots, pinnedKeySet],
+  const { visibleGroupIds, visibleRoots: unpinnedList } = useMemo(
+    () => filterRootGroupsAndRoots(allUnpinnedRoots, rootGroups, rootGroupMap, query),
+    [allUnpinnedRoots, query, rootGroupMap, rootGroups],
   );
   const { grouped: groupedUnpinned, ungrouped: ungroupedUnpinned } = useMemo(
     () => partitionRootsByGroup(unpinnedList, rootGroups, rootGroupMap),
     [rootGroupMap, rootGroups, unpinnedList],
   );
-  const visibleGroups = useMemo(
-    () =>
-      isFiltering ? groupedUnpinned.filter((entry) => entry.roots.length > 0) : groupedUnpinned,
-    [groupedUnpinned, isFiltering],
-  );
+  const flatRootGroupTree = useMemo(() => flattenRootGroupTree(rootGroups), [rootGroups]);
+  const groupPathLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of flatRootGroupTree) {
+      map.set(entry.group.id, entry.pathLabel);
+    }
+    return map;
+  }, [flatRootGroupTree]);
+  const rootGroupsByParent = useMemo(() => {
+    const validIds = new Set(rootGroups.map((g) => g.id));
+    const map = new Map<string | null, RootGroup[]>();
+    for (const g of rootGroups) {
+      const pid = g.parentId && validIds.has(g.parentId) && g.parentId !== g.id ? g.parentId : null;
+      const list = map.get(pid);
+      if (list) list.push(g);
+      else map.set(pid, [g]);
+    }
+    return map;
+  }, [rootGroups]);
+  const rootsByGroupId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const entry of groupedUnpinned) {
+      map.set(entry.group.id, entry.roots);
+    }
+    return map;
+  }, [groupedUnpinned]);
+  const subtreeDirCount = useMemo(() => {
+    const counts = new Map<string, number>();
+    const visit = (gid: string, seen: Set<string>): number => {
+      if (counts.has(gid)) return counts.get(gid)!;
+      if (seen.has(gid)) return 0;
+      seen.add(gid);
+      let total = rootsByGroupId.get(gid)?.length ?? 0;
+      for (const child of rootGroupsByParent.get(gid) ?? []) {
+        total += visit(child.id, seen);
+      }
+      counts.set(gid, total);
+      return total;
+    };
+    for (const g of rootGroups) {
+      visit(g.id, new Set());
+    }
+    return counts;
+  }, [rootGroups, rootGroupsByParent, rootsByGroupId]);
+  const visibleRootGroups = useMemo(() => {
+    const top = rootGroupsByParent.get(null) ?? [];
+    if (!isFiltering) return top;
+    return top.filter((g) => visibleGroupIds.has(g.id));
+  }, [isFiltering, rootGroupsByParent, visibleGroupIds]);
   const addingGroup = useMemo(
     () => (addingToGroupId ? (rootGroups.find((g) => g.id === addingToGroupId) ?? null) : null),
     [addingToGroupId, rootGroups],
   );
+  const addingGroupLabel = addingGroup ? (groupPathLabels.get(addingGroup.id) ?? addingGroup.name) : "";
+  const pendingParentGroupLabel = pendingParentGroupId
+    ? (groupPathLabels.get(pendingParentGroupId) ?? "")
+    : "";
   const newGroupDuplicate = useMemo(
-    () => creatingGroup && hasRootGroupName(rootGroups, draftGroupName),
-    [creatingGroup, draftGroupName, rootGroups],
-  );
-  const renameDuplicate = useMemo(
     () =>
-      Boolean(
-        renamingGroupId &&
-        renameDraft.trim() &&
-        hasRootGroupName(rootGroups, renameDraft, renamingGroupId),
-      ),
-    [renameDraft, renamingGroupId, rootGroups],
+      creatingGroup &&
+      hasRootGroupName(rootGroups, draftGroupName, undefined, pendingParentGroupId),
+    [creatingGroup, draftGroupName, pendingParentGroupId, rootGroups],
   );
+  const renameDuplicate = useMemo(() => {
+    if (!renamingGroupId || !renameDraft.trim()) return false;
+    const target = rootGroups.find((g) => g.id === renamingGroupId);
+    return hasRootGroupName(rootGroups, renameDraft, renamingGroupId, target?.parentId ?? null);
+  }, [renameDraft, renamingGroupId, rootGroups]);
   const contextMenuGroupId = useMemo(
     () => (contextMenu ? getRootGroupId(rootGroupMap, rootGroups, contextMenu.root) : null),
     [contextMenu, rootGroupMap, rootGroups],
   );
-  const contextMenuGroupName = useMemo(
-    () =>
-      contextMenuGroupId
-        ? (rootGroups.find((g) => g.id === contextMenuGroupId)?.name ?? null)
-        : null,
-    [contextMenuGroupId, rootGroups],
-  );
+  const contextMenuGroupName = contextMenuGroupId
+    ? (groupPathLabels.get(contextMenuGroupId) ?? null)
+    : null;
+  const existingCandidateRoots = useMemo(() => {
+    if (!groupMenu) return [];
+    const targetId = groupMenu.group.id;
+    return roots.filter((r) => {
+      if (pinnedKeySet.has(rootKey(r))) return false;
+      return getRootGroupId(rootGroupMap, rootGroups, r) !== targetId;
+    });
+  }, [groupMenu, pinnedKeySet, rootGroupMap, rootGroups, roots]);
   const actionsRoot = rootActionsMenu?.root ?? "";
   const actionsRootPinned = Boolean(actionsRoot) && pinnedKeySet.has(rootKey(actionsRoot));
   const actionsRootName = actionsRoot ? pathBaseName(actionsRoot) : "";
@@ -563,10 +748,26 @@ export function TerminalSidebar({
     setActive("");
   };
 
-  const openNewGroupForm = (assignRoot: string | null = null) => {
+  const pickDirectories = async (targetGroupId?: string | null) => {
+    const picked = await api.pickFolders("Add project root directories");
+    if (picked.length === 0) return;
+    const gid = targetGroupId !== undefined ? targetGroupId : addingToGroupId;
+    addRoots(picked, gid ?? undefined);
+    setDraftPath("");
+    setAdding(false);
+    setAddingToGroupId(null);
+    setActive("");
+  };
+
+  const openNewGroupForm = (
+    assignRoot: string | null = null,
+    parentGroupId: string | null = null,
+  ) => {
+    setGroupMenu(null);
     setAdding(false);
     setAddingToGroupId(null);
     setPendingAssignRoot(assignRoot);
+    setPendingParentGroupId(parentGroupId);
     setDraftGroupName("");
     setCreatingGroup(true);
     setSidebarTab("roots");
@@ -574,13 +775,14 @@ export function TerminalSidebar({
 
   const submitNewGroup = () => {
     if (newGroupDuplicate) return;
-    const created = addRootGroup(draftGroupName);
+    const created = addRootGroup(draftGroupName, pendingParentGroupId);
     if (!created) return;
     if (pendingAssignRoot) {
       setRootGroup(pendingAssignRoot, created.id);
     }
     setDraftGroupName("");
     setPendingAssignRoot(null);
+    setPendingParentGroupId(null);
     setCreatingGroup(false);
   };
 
@@ -598,7 +800,8 @@ export function TerminalSidebar({
       return;
     }
     if (renamingGroupId && renameDraft.trim()) {
-      if (hasRootGroupName(rootGroups, renameDraft, renamingGroupId)) {
+      const target = rootGroups.find((g) => g.id === renamingGroupId);
+      if (hasRootGroupName(rootGroups, renameDraft, renamingGroupId, target?.parentId ?? null)) {
         if (keepOpenOnDuplicate) return;
         setRenamingGroupId(null);
         return;
@@ -612,6 +815,7 @@ export function TerminalSidebar({
     setGroupMenu(null);
     setCreatingGroup(false);
     setPendingAssignRoot(null);
+    setPendingParentGroupId(null);
     setAddingToGroupId(groupId);
     setAdding(true);
     setSidebarTab("roots");
@@ -649,13 +853,15 @@ export function TerminalSidebar({
         !pinnedKeySet.has(rootKey(root)) &&
         getRootGroupId(rootGroupMap, rootGroups, root) === group.id,
     ).length;
+    const subgroupCount = rootGroups.filter((g) => g.parentId === group.id).length;
     setMenu(null);
     setContextMenu(null);
     setGroupMenu(null);
     setRootActionsMenu(null);
+    setHeaderMenu(null);
     setSubmenu(null);
     setRemovalReturnFocus(trigger);
-    setPendingRemoval({ kind: "group", group, directoryCount });
+    setPendingRemoval({ kind: "group", group, directoryCount, subgroupCount });
   };
 
   const closeRemoveConfirm = () => {
@@ -679,14 +885,35 @@ export function TerminalSidebar({
     e.preventDefault();
     e.stopPropagation();
     const menuWidth = 212;
-    const estHeight = 128;
+    const estHeight = 244;
     const left = Math.max(8, Math.min(e.clientX, window.innerWidth - menuWidth - 8));
     const top = Math.max(8, Math.min(e.clientY, window.innerHeight - estHeight - 8));
     setMenu(null);
     setContextMenu(null);
     setRootActionsMenu(null);
+    setHeaderMenu(null);
     setSubmenu(null);
+    setGroupSubmenu(null);
     setGroupMenu({ group, top, left });
+  };
+
+  const toggleHeaderMenu = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 236;
+    const estHeight = 156;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - 8));
+    const top =
+      rect.bottom + 4 + estHeight > window.innerHeight
+        ? Math.max(8, rect.top - estHeight - 4)
+        : rect.bottom + 4;
+    setMenu(null);
+    setContextMenu(null);
+    setGroupMenu(null);
+    setRootActionsMenu(null);
+    setSubmenu(null);
+    setHeaderMenu((prev) => (prev ? null : { top, left }));
   };
 
   const openProfileMenuAt = (
@@ -705,6 +932,7 @@ export function TerminalSidebar({
     setContextMenu(null);
     setGroupMenu(null);
     setRootActionsMenu(null);
+    setHeaderMenu(null);
     setMenu((prev) => (prev && rootKey(prev.root) === rootKey(root) ? null : { root, top, left }));
   };
 
@@ -722,6 +950,7 @@ export function TerminalSidebar({
     setMenu(null);
     setContextMenu(null);
     setGroupMenu(null);
+    setHeaderMenu(null);
     setSubmenu(null);
     setRootActionsMenu((prev) =>
       prev && rootKey(prev.root) === rootKey(root) ? null : { root, top, left },
@@ -741,6 +970,7 @@ export function TerminalSidebar({
     setMenu(null);
     setGroupMenu(null);
     setRootActionsMenu(null);
+    setHeaderMenu(null);
     setSubmenu(null);
     setContextMenu({ root, top, left });
   };
@@ -876,6 +1106,7 @@ export function TerminalSidebar({
         setContextMenu(null);
         setGroupMenu(null);
         setRootActionsMenu(null);
+        setHeaderMenu(null);
         window.getSelection()?.removeAllRanges();
         document.body.classList.add("is-term-root-dragging");
         setDragState({
@@ -1044,6 +1275,257 @@ export function TerminalSidebar({
     window.addEventListener("blur", onCancel);
   };
 
+  const startGroupDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    group: RootGroup,
+    canDrag: boolean,
+  ) => {
+    if (!canDrag || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest(".term-group-actions, input, a, select, textarea")) return;
+
+    cleanupDragRef.current?.();
+    const pending: PendingGroupDrag = {
+      id: group.id,
+      name: group.name,
+      parentId: group.parentId ?? null,
+      startX: e.clientX,
+      startY: e.clientY,
+      pointerId: e.pointerId,
+      active: false,
+    };
+    pendingGroupDragRef.current = pending;
+    const excludedIds = new Set<string>([
+      pending.id,
+      ...getRootGroupDescendants(rootGroupsRef.current, pending.id),
+    ]);
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onCancel);
+      document.body.classList.remove("is-term-root-dragging");
+      pendingGroupDragRef.current = null;
+      groupDropTargetRef.current = null;
+      cleanupDragRef.current = null;
+      setGroupDragState(null);
+      setGroupDropTarget(null);
+    };
+
+    const finish = (commit: boolean) => {
+      const wasActive = pending.active;
+      const drop = groupDropTargetRef.current;
+      cleanup();
+      if (wasActive) {
+        suppressClickRef.current = true;
+        window.clearTimeout(suppressClickTimerRef.current);
+        suppressClickTimerRef.current = window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        if (commit && drop) {
+          if (drop.kind === "promote") {
+            moveRootGroupParentRef.current(pending.id, null);
+          } else if (drop.position === "into") {
+            moveRootGroupParentRef.current(pending.id, drop.id);
+          } else {
+            moveRootGroupParentRef.current(pending.id, drop.parentId, drop.id, drop.position);
+          }
+        }
+      }
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      if (!pending.active) {
+        if (
+          Math.hypot(ev.clientX - pending.startX, ev.clientY - pending.startY) < DRAG_THRESHOLD_PX
+        ) {
+          return;
+        }
+        pending.active = true;
+        setMenu(null);
+        setContextMenu(null);
+        setGroupMenu(null);
+        setRootActionsMenu(null);
+        setHeaderMenu(null);
+        window.getSelection()?.removeAllRanges();
+        document.body.classList.add("is-term-root-dragging");
+        setGroupDragState({
+          id: pending.id,
+          name: pending.name,
+          parentId: pending.parentId,
+          x: ev.clientX,
+          y: ev.clientY,
+        });
+      } else if (ghostRef.current) {
+        ghostRef.current.style.transform = `translate3d(${ev.clientX + 12}px, ${ev.clientY - 14}px, 0)`;
+      }
+
+      const container = listRef.current;
+      let nextTarget: GroupDropTargetState | null = null;
+      if (container && pending.parentId !== null) {
+        const ungroupZone = container.querySelector<HTMLElement>(".term-ungrouped-drop-zone");
+        if (ungroupZone) {
+          const rect = ungroupZone.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            nextTarget = { kind: "promote" };
+          }
+        }
+      }
+      if (!nextTarget && container) {
+        const headers = Array.from(
+          container.querySelectorAll<HTMLElement>(".term-group-header"),
+        ).filter((el) => {
+          const gid = el.dataset.groupId ?? "";
+          return Boolean(gid) && !excludedIds.has(gid);
+        });
+        for (const header of headers) {
+          const rect = header.getBoundingClientRect();
+          if (ev.clientY >= rect.top && ev.clientY <= rect.bottom) {
+            const gid = header.dataset.groupId ?? "";
+            const headerParentId = header.dataset.groupParent || null;
+            const zone = Math.max(5, rect.height * 0.25);
+            if (ev.clientY < rect.top + zone) {
+              nextTarget = { kind: "group", id: gid, parentId: headerParentId, position: "before" };
+            } else if (ev.clientY > rect.bottom - zone) {
+              nextTarget = { kind: "group", id: gid, parentId: headerParentId, position: "after" };
+            } else if (gid !== pending.parentId) {
+              nextTarget = { kind: "group", id: gid, parentId: gid, position: "into" };
+            }
+            break;
+          }
+        }
+        if (!nextTarget) {
+          const childContainers = Array.from(
+            container.querySelectorAll<HTMLElement>(".term-group-children"),
+          ).filter((el) => {
+            const gid = el.dataset.groupId ?? "";
+            return Boolean(gid) && !excludedIds.has(gid) && gid !== pending.parentId;
+          });
+          let deepestEl: HTMLElement | null = null;
+          let smallestHeight = Number.POSITIVE_INFINITY;
+          for (const el of childContainers) {
+            const rect = el.getBoundingClientRect();
+            if (
+              ev.clientY >= rect.top &&
+              ev.clientY <= rect.bottom &&
+              rect.height < smallestHeight
+            ) {
+              smallestHeight = rect.height;
+              deepestEl = el;
+            }
+          }
+          if (deepestEl) {
+            const gid = deepestEl.dataset.groupId ?? "";
+            nextTarget = { kind: "group", id: gid, parentId: gid, position: "into" };
+          }
+        }
+        if (!nextTarget && headers.length > 0) {
+          // Above the first or below the last group folder targets top level so dropping
+          // outside the tree never nests into a deep subgroup; inter-group gaps snap to
+          // the nearest eligible header to prevent flickering to the list bottom.
+          const topHeaders = headers.filter((el) => !el.dataset.groupParent);
+          const groupFolders = Array.from(
+            container.querySelectorAll<HTMLElement>(".term-group-folder"),
+          ).filter((el) => {
+            const gid = el.dataset.groupId ?? "";
+            return Boolean(gid) && !excludedIds.has(gid);
+          });
+          const lastBottom = groupFolders.reduce(
+            (max, el) => Math.max(max, el.getBoundingClientRect().bottom),
+            Number.NEGATIVE_INFINITY,
+          );
+          if (topHeaders.length > 0 && ev.clientY < topHeaders[0].getBoundingClientRect().top) {
+            nextTarget = {
+              kind: "group",
+              id: topHeaders[0].dataset.groupId ?? "",
+              parentId: null,
+              position: "before",
+            };
+          } else if (topHeaders.length > 0 && ev.clientY > lastBottom) {
+            const lastHeader = topHeaders[topHeaders.length - 1];
+            nextTarget = {
+              kind: "group",
+              id: lastHeader.dataset.groupId ?? "",
+              parentId: null,
+              position: "after",
+            };
+          } else {
+            let bestEl: HTMLElement | null = null;
+            let bestDist = Number.POSITIVE_INFINITY;
+            for (const header of headers) {
+              const rect = header.getBoundingClientRect();
+              const mid = rect.top + rect.height / 2;
+              const dist = Math.abs(ev.clientY - mid);
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestEl = header;
+              }
+            }
+            if (bestEl) {
+              const rect = bestEl.getBoundingClientRect();
+              const gid = bestEl.dataset.groupId ?? "";
+              const headerParentId = bestEl.dataset.groupParent || null;
+              nextTarget = {
+                kind: "group",
+                id: gid,
+                parentId: headerParentId,
+                position: ev.clientY < rect.top + rect.height / 2 ? "before" : "after",
+              };
+            }
+          }
+        }
+      }
+
+      if (nextTarget) {
+        const parent = nextTarget.kind === "promote" ? null : nextTarget.parentId;
+        if (
+          parent !== pending.parentId &&
+          hasRootGroupName(rootGroupsRef.current, pending.name, pending.id, parent)
+        ) {
+          nextTarget = null;
+        }
+      }
+      const prev = groupDropTargetRef.current;
+      const changed =
+        prev?.kind !== nextTarget?.kind ||
+        (prev?.kind === "group" &&
+          nextTarget?.kind === "group" &&
+          (prev.id !== nextTarget.id ||
+            prev.parentId !== nextTarget.parentId ||
+            prev.position !== nextTarget.position));
+      if (changed) {
+        groupDropTargetRef.current = nextTarget;
+        setGroupDropTarget(nextTarget);
+      }
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pending.pointerId) return;
+      finish(true);
+    };
+
+    const onCancel = () => {
+      finish(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onCancel);
+  };
+
   const renderRootGroup = (root: string, groupId: string | null = null) => {
     const key = rootKey(root);
     const pinned = pinnedKeySet.has(key);
@@ -1174,6 +1656,190 @@ export function TerminalSidebar({
     );
   };
 
+  const renderGroupNode = (group: RootGroup) => {
+    const directRoots = rootsByGroupId.get(group.id) ?? [];
+    const rawChildren = rootGroupsByParent.get(group.id) ?? [];
+    const childGroups = isFiltering
+      ? rawChildren.filter((child) => visibleGroupIds.has(child.id))
+      : rawChildren;
+    const totalDirCount = subtreeDirCount.get(group.id) ?? directRoots.length;
+    const isExpanded = isFiltering || !group.collapsed;
+    const isDropTarget =
+      (dropTarget?.kind === "group" && dropTarget.groupId === group.id) ||
+      (groupDropTarget?.kind === "group" &&
+        groupDropTarget.position === "into" &&
+        groupDropTarget.id === group.id);
+    const groupDropPos =
+      groupDropTarget?.kind === "group" &&
+      groupDropTarget.id === group.id &&
+      groupDropTarget.position !== "into"
+        ? groupDropTarget.position
+        : null;
+    const isRenaming = renamingGroupId === group.id;
+    const canDragGroup = !isFiltering && !isRenaming && rootGroups.length > 1;
+    const isGroupDragging = groupDragState !== null && groupDragState.id === group.id;
+
+    const groupLabel = groupPathLabels.get(group.id) ?? group.name;
+    return (
+      <div
+        key={group.id}
+        className={["term-group-folder", isGroupDragging ? "is-dragging" : ""]
+          .filter(Boolean)
+          .join(" ")}
+        data-group-id={group.id}
+        data-group-parent={group.parentId ?? ""}
+      >
+        <div
+          className={[
+            "term-group-header",
+            isDropTarget ? "is-drop-target" : "",
+            canDragGroup ? "is-draggable" : "",
+            groupDropPos === "before" ? "is-drop-before" : "",
+            groupDropPos === "after" ? "is-drop-after" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          data-group-id={group.id}
+          data-group-parent={group.parentId ?? ""}
+          onPointerDown={(e) => startGroupDrag(e, group, canDragGroup)}
+          onContextMenu={(e) => openGroupContextMenu(e, group)}
+          title={
+            canDragGroup
+              ? `${groupLabel} (${totalDirCount}) — Drag onto a group to nest, edge to reorder, or Alt+↑/↓ · Right-click for options`
+              : `${groupLabel} (${totalDirCount}) — Right-click for options`
+          }
+        >
+          {isRenaming ? (
+            <div className="term-group-toggle-wrap">
+              <span className="term-group-chevron" aria-hidden="true">
+                {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              </span>
+              <span className="term-group-icon" aria-hidden="true">
+                {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
+              </span>
+              <input
+                ref={renameInputRef}
+                className={`term-group-rename-input ${renameDuplicate ? "is-invalid" : ""}`}
+                aria-label={`Rename group ${group.name}`}
+                aria-invalid={renameDuplicate || undefined}
+                title={renameDuplicate ? "A group with this name already exists here" : undefined}
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                onBlur={() => commitRenameGroup(false)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitRenameGroup(true);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    cancelRenameRef.current = true;
+                    setRenamingGroupId(null);
+                  }
+                }}
+              />
+            </div>
+          ) : (
+            <>
+              {canDragGroup && (
+                <span
+                  className="term-group-drag-handle"
+                  aria-hidden="true"
+                  title="Drag to move or reorder group"
+                >
+                  <GripVertical size={12} />
+                </span>
+              )}
+              <button
+                type="button"
+                className="term-group-toggle"
+                aria-expanded={isExpanded}
+                aria-disabled={isFiltering}
+                onClick={() => {
+                  if (isFiltering) return;
+                  if (suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
+                  toggleRootGroup(group.id);
+                }}
+                onKeyDown={(e) => {
+                  if (!isFiltering && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                    e.preventDefault();
+                    moveRootGroup(group.id, e.key === "ArrowUp" ? -1 : 1);
+                  }
+                }}
+              >
+                <span className="term-group-chevron" aria-hidden="true">
+                  {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                </span>
+                <span className="term-group-icon" aria-hidden="true">
+                  {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
+                </span>
+                <span className="term-group-name">{group.name}</span>
+              </button>
+              <span className="term-group-count">{totalDirCount}</span>
+              <div className="term-group-actions">
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  title="New subgroup"
+                  aria-label={`New subgroup in ${group.name}`}
+                  onClick={() => openNewGroupForm(null, group.id)}
+                >
+                  <Folders size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  title="Add directory to group"
+                  aria-label={`Add directory to ${group.name}`}
+                  onClick={() => openAddToGroup(group.id)}
+                >
+                  <Plus size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  title="Rename group"
+                  aria-label={`Rename ${group.name}`}
+                  onClick={() => startRenameGroup(group)}
+                >
+                  <Pencil size={11} />
+                </button>
+                <button
+                  type="button"
+                  className="aui-icon-btn danger"
+                  title="Delete group (directories and subgroups are kept)"
+                  aria-label={`Delete ${group.name}`}
+                  onClick={() => openRemoveRootGroupConfirm(group)}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        {isExpanded && (
+          <div className="term-group-children" data-group-id={group.id}>
+            {childGroups.map((child) => renderGroupNode(child))}
+            {directRoots.map((r) => renderRootGroup(r, group.id))}
+            {childGroups.length === 0 && directRoots.length === 0 && !isFiltering && (
+              <button
+                type="button"
+                className="term-group-empty-hint"
+                onClick={() => openAddToGroup(group.id)}
+              >
+                Empty group — drop a directory here or click to add
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
       <div className="sidebar-header">
@@ -1199,7 +1865,10 @@ export function TerminalSidebar({
             role="tab"
             aria-selected={sidebarTab === "files"}
             className={`segmented-btn ${sidebarTab === "files" ? "is-active" : ""}`}
-            onClick={() => setSidebarTab("files")}
+            onClick={() => {
+              setHeaderMenu(null);
+              setSidebarTab("files");
+            }}
           >
             Files
           </button>
@@ -1213,9 +1882,11 @@ export function TerminalSidebar({
                 title="New group"
                 aria-label="New group"
                 onClick={() => {
-                  if (creatingGroup && !pendingAssignRoot) {
+                  setHeaderMenu(null);
+                  if (creatingGroup && !pendingAssignRoot && !pendingParentGroupId) {
                     setCreatingGroup(false);
                     setDraftGroupName("");
+                    setPendingParentGroupId(null);
                   } else {
                     openNewGroupForm(null);
                   }
@@ -1229,12 +1900,25 @@ export function TerminalSidebar({
                 title="Add directory"
                 aria-label="Add directory"
                 onClick={() => {
+                  setHeaderMenu(null);
                   setCreatingGroup(false);
                   setPendingAssignRoot(null);
+                  setPendingParentGroupId(null);
                   void pickDirectory(null);
                 }}
               >
                 <FolderPlus size={15} />
+              </button>
+              <button
+                type="button"
+                className="aui-icon-btn term-sidebar-more-btn"
+                title="More directory options"
+                aria-label="More directory options"
+                aria-haspopup="menu"
+                aria-expanded={Boolean(headerMenu)}
+                onClick={toggleHeaderMenu}
+              >
+                <MoreHorizontal size={15} aria-hidden="true" />
               </button>
             </>
           )}
@@ -1264,10 +1948,25 @@ export function TerminalSidebar({
                   <span>Move "{pathBaseName(pendingAssignRoot)}" into new group</span>
                 </div>
               )}
+              {pendingParentGroupId && pendingParentGroupLabel && (
+                <div className="term-sidebar-add-target">
+                  <Folders size={12} />
+                  <span>New subgroup in "{pendingParentGroupLabel}"</span>
+                  <button
+                    type="button"
+                    className="aui-icon-btn"
+                    title="Create top-level group instead"
+                    aria-label="Create top-level group instead"
+                    onClick={() => setPendingParentGroupId(null)}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              )}
               <input
                 ref={newGroupInputRef}
                 className={`aui-input ${newGroupDuplicate ? "is-invalid" : ""}`}
-                placeholder="Group name…"
+                placeholder={pendingParentGroupId ? "Subgroup name…" : "Group name…"}
                 aria-invalid={newGroupDuplicate || undefined}
                 value={draftGroupName}
                 onChange={(e) => setDraftGroupName(e.target.value)}
@@ -1277,12 +1976,15 @@ export function TerminalSidebar({
                     setCreatingGroup(false);
                     setDraftGroupName("");
                     setPendingAssignRoot(null);
+                    setPendingParentGroupId(null);
                   }
                 }}
               />
               {newGroupDuplicate && (
                 <div className="term-sidebar-add-error" role="alert">
-                  A group with this name already exists.
+                  {pendingParentGroupId
+                    ? "A subgroup with this name already exists in this group."
+                    : "A group with this name already exists."}
                 </div>
               )}
               <div className="term-sidebar-add-actions">
@@ -1300,6 +2002,7 @@ export function TerminalSidebar({
                     setCreatingGroup(false);
                     setDraftGroupName("");
                     setPendingAssignRoot(null);
+                    setPendingParentGroupId(null);
                   }}
                 >
                   Cancel
@@ -1319,7 +2022,7 @@ export function TerminalSidebar({
               {addingGroup && (
                 <div className="term-sidebar-add-target">
                   <Folder size={12} />
-                  <span>Add to "{addingGroup.name}"</span>
+                  <span>Add to "{addingGroupLabel}"</span>
                   <button
                     type="button"
                     className="aui-icon-btn"
@@ -1395,7 +2098,7 @@ export function TerminalSidebar({
             </form>
           )}
 
-          {roots.length > 0 && (
+          {(roots.length > 0 || rootGroups.length > 0) && (
             <div className="sidebar-search">
               <div className="aui-input-wrap">
                 <span className="aui-input-icon">
@@ -1403,9 +2106,15 @@ export function TerminalSidebar({
                 </span>
                 <input
                   className="aui-input has-icon"
-                  placeholder="Filter directories…"
+                  placeholder="Filter directories & groups…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape" && query) {
+                      e.preventDefault();
+                      setQuery("");
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -1440,8 +2149,13 @@ export function TerminalSidebar({
                   </button>
                 </form>
               </div>
-            ) : isFiltering && filteredRoots.length === 0 ? (
-              <div className="term-sidebar-no-match">No directories match "{query}".</div>
+            ) : isFiltering &&
+              pinnedList.length === 0 &&
+              unpinnedList.length === 0 &&
+              visibleRootGroups.length === 0 ? (
+              <div className="term-sidebar-no-match">
+                No directories or groups match "{query}".
+              </div>
             ) : (
               <div ref={listRef} className="term-root-list">
                 {pinnedList.length > 0 && (
@@ -1453,146 +2167,27 @@ export function TerminalSidebar({
                   </>
                 )}
 
-                {visibleGroups.length > 0 && (
+                {visibleRootGroups.length > 0 && (
                   <div
                     className={`term-groups-section ${pinnedList.length > 0 ? "term-root-section-spaced" : ""}`}
                   >
-                    {visibleGroups.map(({ group, roots: groupRoots }) => {
-                      const isExpanded = isFiltering || !group.collapsed;
-                      const isDropTarget =
-                        dropTarget?.kind === "group" && dropTarget.groupId === group.id;
-                      const isRenaming = renamingGroupId === group.id;
-                      return (
-                        <div key={group.id} className="term-group-folder" data-group-id={group.id}>
-                          <div
-                            className={`term-group-header ${isDropTarget ? "is-drop-target" : ""}`}
-                            data-group-id={group.id}
-                            onContextMenu={(e) => openGroupContextMenu(e, group)}
-                            title={`${group.name} (${groupRoots.length}) — Right-click for options`}
-                          >
-                            {isRenaming ? (
-                              <div className="term-group-toggle-wrap">
-                                <span className="term-group-chevron" aria-hidden="true">
-                                  {isExpanded ? (
-                                    <ChevronDown size={13} />
-                                  ) : (
-                                    <ChevronRight size={13} />
-                                  )}
-                                </span>
-                                <span className="term-group-icon" aria-hidden="true">
-                                  {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
-                                </span>
-                                <input
-                                  ref={renameInputRef}
-                                  className={`term-group-rename-input ${renameDuplicate ? "is-invalid" : ""}`}
-                                  aria-label={`Rename group ${group.name}`}
-                                  aria-invalid={renameDuplicate || undefined}
-                                  title={
-                                    renameDuplicate
-                                      ? "A group with this name already exists"
-                                      : undefined
-                                  }
-                                  value={renameDraft}
-                                  onChange={(e) => setRenameDraft(e.target.value)}
-                                  onClick={(e) => e.stopPropagation()}
-                                  onBlur={() => commitRenameGroup(false)}
-                                  onKeyDown={(e) => {
-                                    e.stopPropagation();
-                                    if (e.key === "Enter") {
-                                      e.preventDefault();
-                                      commitRenameGroup(true);
-                                    } else if (e.key === "Escape") {
-                                      e.preventDefault();
-                                      cancelRenameRef.current = true;
-                                      setRenamingGroupId(null);
-                                    }
-                                  }}
-                                />
-                              </div>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  className="term-group-toggle"
-                                  aria-expanded={isExpanded}
-                                  onClick={() => toggleRootGroup(group.id)}
-                                >
-                                  <span className="term-group-chevron" aria-hidden="true">
-                                    {isExpanded ? (
-                                      <ChevronDown size={13} />
-                                    ) : (
-                                      <ChevronRight size={13} />
-                                    )}
-                                  </span>
-                                  <span className="term-group-icon" aria-hidden="true">
-                                    {isExpanded ? <FolderOpen size={14} /> : <Folder size={14} />}
-                                  </span>
-                                  <span className="term-group-name">{group.name}</span>
-                                </button>
-                                <span className="term-group-count">{groupRoots.length}</span>
-                                <div className="term-group-actions">
-                                  <button
-                                    type="button"
-                                    className="aui-icon-btn"
-                                    title="Add directory to group"
-                                    aria-label={`Add directory to ${group.name}`}
-                                    onClick={() => openAddToGroup(group.id)}
-                                  >
-                                    <Plus size={12} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="aui-icon-btn"
-                                    title="Rename group"
-                                    aria-label={`Rename ${group.name}`}
-                                    onClick={() => startRenameGroup(group)}
-                                  >
-                                    <Pencil size={11} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="aui-icon-btn danger"
-                                    title="Delete group (directories are kept)"
-                                    aria-label={`Delete ${group.name}`}
-                                    onClick={() => openRemoveRootGroupConfirm(group)}
-                                  >
-                                    <Trash2 size={11} />
-                                  </button>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                          {isExpanded && (
-                            <div className="term-group-children">
-                              {groupRoots.length === 0 ? (
-                                <button
-                                  type="button"
-                                  className="term-group-empty-hint"
-                                  onClick={() => openAddToGroup(group.id)}
-                                >
-                                  Empty group — drop a directory here or click to add
-                                </button>
-                              ) : (
-                                groupRoots.map((r) => renderRootGroup(r, group.id))
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                    {visibleRootGroups.map((group) => renderGroupNode(group))}
                   </div>
                 )}
 
                 {(ungroupedUnpinned.length > 0 ||
-                  (dragState !== null && !dragState.pinned && dragState.groupId !== null)) && (
+                  (dragState !== null && !dragState.pinned && dragState.groupId !== null) ||
+                  (groupDragState !== null && groupDragState.parentId !== null)) && (
                   <>
-                    {(pinnedList.length > 0 || visibleGroups.length > 0) && (
+                    {(pinnedList.length > 0 || visibleRootGroups.length > 0) && (
                       <div
                         className={[
                           "term-root-section-label",
                           "term-root-section-spaced",
-                          visibleGroups.length > 0 ? "term-ungrouped-drop-zone" : "",
-                          dropTarget?.kind === "ungroup" ? "is-drop-target" : "",
+                          visibleRootGroups.length > 0 ? "term-ungrouped-drop-zone" : "",
+                          dropTarget?.kind === "ungroup" || groupDropTarget?.kind === "promote"
+                            ? "is-drop-target"
+                            : "",
                         ]
                           .filter(Boolean)
                           .join(" ")}
@@ -1600,6 +2195,9 @@ export function TerminalSidebar({
                         Directories
                         {dropTarget?.kind === "ungroup" && (
                           <span className="term-ungroup-hint">Drop to remove from group</span>
+                        )}
+                        {groupDropTarget?.kind === "promote" && (
+                          <span className="term-ungroup-hint">Drop to move to top level</span>
                         )}
                       </div>
                     )}
@@ -1632,17 +2230,17 @@ export function TerminalSidebar({
         </>
       )}
 
-      {dragState && (
+      {(dragState || groupDragState) && (
         <div
           ref={ghostRef}
           className="term-root-drag-ghost"
           aria-hidden="true"
           style={{
-            transform: `translate3d(${dragState.x + 12}px, ${dragState.y - 14}px, 0)`,
+            transform: `translate3d(${(dragState ?? groupDragState)!.x + 12}px, ${(dragState ?? groupDragState)!.y - 14}px, 0)`,
           }}
         >
-          <Folder size={13} />
-          <span>{pathBaseName(dragState.root)}</span>
+          {groupDragState ? <Folders size={13} /> : <Folder size={13} />}
+          <span>{groupDragState ? groupDragState.name : pathBaseName(dragState!.root)}</span>
         </div>
       )}
 
@@ -1689,6 +2287,24 @@ export function TerminalSidebar({
               <strong>Open code editor</strong>
             </span>
           </button>
+          {onOpenGit && (
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onMouseEnter={scheduleSubmenuClose}
+              onClick={() => {
+                const target = contextMenu.root;
+                setContextMenu(null);
+                onOpenGit(target);
+              }}
+            >
+              <GitBranch size={14} />
+              <span className="term-menu-item-body">
+                <strong>Open Git view</strong>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={`term-menu-item ${submenu?.id === "profiles" ? "is-sub-open" : ""}`}
@@ -1969,7 +2585,7 @@ export function TerminalSidebar({
 
           {submenu.id === "groups" && (
             <>
-              {rootGroups.map((group) => {
+              {flatRootGroupTree.map(({ group, depth, pathLabel }) => {
                 const isMember = contextMenuGroupId === group.id;
                 return (
                   <button
@@ -1977,6 +2593,10 @@ export function TerminalSidebar({
                     type="button"
                     className="term-menu-item"
                     role="menuitem"
+                    title={pathLabel}
+                    style={
+                      depth > 0 ? { paddingLeft: `${8 + Math.min(depth, 5) * 12}px` } : undefined
+                    }
                     onClick={() => {
                       const target = contextMenu.root;
                       setContextMenu(null);
@@ -2084,6 +2704,98 @@ export function TerminalSidebar({
         </div>
       )}
 
+      {headerMenu && (
+        <div
+          ref={headerMenuRef}
+          className="term-menu-popover term-sidebar-header-menu"
+          role="menu"
+          aria-label="Directory import options"
+          style={{ top: headerMenu.top, left: headerMenu.left }}
+        >
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setHeaderMenu(null);
+              setCreatingGroup(false);
+              setPendingAssignRoot(null);
+              setPendingParentGroupId(null);
+              void pickDirectories(null);
+            }}
+          >
+            <FolderPlus size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>Add multiple directories…</strong>
+              <small>Select several folders at once</small>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setHeaderMenu(null);
+              setCreatingGroup(false);
+              setPendingAssignRoot(null);
+              setPendingParentGroupId(null);
+              setAddingToGroupId(null);
+              setAdding(true);
+            }}
+          >
+            <FolderInput size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>Add directory by path…</strong>
+              <small>Paste a folder path manually</small>
+            </span>
+          </button>
+          <div className="term-menu-divider" role="separator" />
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onClick={() => {
+              setHeaderMenu(null);
+              openNewGroupForm(null);
+            }}
+          >
+            <Folders size={14} aria-hidden="true" />
+            <span className="term-menu-item-body">
+              <strong>New group…</strong>
+              <small>Organize directories into a group</small>
+            </span>
+          </button>
+          {onOpenGit && (() => {
+            const target = work.selectedRoot || work.roots[0];
+            return (
+              <>
+                <div className="term-menu-divider" role="separator" />
+                <button
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  disabled={!target}
+                  onClick={() => {
+                    setHeaderMenu(null);
+                    if (target) onOpenGit(target);
+                  }}
+                >
+                  <GitBranch size={14} aria-hidden="true" />
+                  <span className="term-menu-item-body">
+                    <strong>Open Git view</strong>
+                    <small>
+                      {target
+                        ? `Open ${pathBaseName(target) || target} in Git window`
+                        : "Add a directory first"}
+                    </small>
+                  </span>
+                </button>
+              </>
+            );
+          })()}
+        </div>
+      )}
+
       {groupMenu && (
         <div
           ref={groupMenuRef}
@@ -2092,13 +2804,17 @@ export function TerminalSidebar({
           aria-label={`Actions for group ${groupMenu.group.name}`}
           style={{ top: groupMenu.top, left: groupMenu.left }}
         >
-          <div className="term-menu-header" title={groupMenu.group.name}>
-            {groupMenu.group.name}
+          <div
+            className="term-menu-header"
+            title={groupPathLabels.get(groupMenu.group.id) ?? groupMenu.group.name}
+          >
+            {groupPathLabels.get(groupMenu.group.id) ?? groupMenu.group.name}
           </div>
           <button
             type="button"
             className="term-menu-item"
             role="menuitem"
+            onMouseEnter={scheduleGroupSubmenuClose}
             onClick={() => openAddToGroup(groupMenu.group.id)}
           >
             <FolderPlus size={14} />
@@ -2110,6 +2826,56 @@ export function TerminalSidebar({
             type="button"
             className="term-menu-item"
             role="menuitem"
+            onMouseEnter={scheduleGroupSubmenuClose}
+            onClick={() => {
+              const targetGroupId = groupMenu.group.id;
+              setGroupMenu(null);
+              void pickDirectories(targetGroupId);
+            }}
+          >
+            <Folders size={14} />
+            <span className="term-menu-item-body">
+              <strong>Add multiple directories…</strong>
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`term-menu-item ${groupSubmenu ? "is-sub-open" : ""}`}
+            role="menuitem"
+            aria-haspopup="menu"
+            aria-expanded={Boolean(groupSubmenu)}
+            onMouseEnter={(e) =>
+              openGroupSubmenuFromItem(e.currentTarget, existingCandidateRoots.length)
+            }
+            onMouseLeave={scheduleGroupSubmenuClose}
+            onClick={(e) =>
+              openGroupSubmenuFromItem(e.currentTarget, existingCandidateRoots.length)
+            }
+          >
+            <FolderInput size={14} />
+            <span className="term-menu-item-body">
+              <strong>Add existing directory…</strong>
+            </span>
+            <ChevronRight size={13} className="term-menu-caret" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onMouseEnter={scheduleGroupSubmenuClose}
+            onClick={() => openNewGroupForm(null, groupMenu.group.id)}
+          >
+            <Plus size={14} />
+            <span className="term-menu-item-body">
+              <strong>New subgroup…</strong>
+            </span>
+          </button>
+          <div className="term-menu-divider" />
+          <button
+            type="button"
+            className="term-menu-item"
+            role="menuitem"
+            onMouseEnter={scheduleGroupSubmenuClose}
             onClick={() => startRenameGroup(groupMenu.group)}
           >
             <Pencil size={14} />
@@ -2122,6 +2888,7 @@ export function TerminalSidebar({
             type="button"
             className="term-menu-item danger"
             role="menuitem"
+            onMouseEnter={scheduleGroupSubmenuClose}
             onClick={() => {
               const group = groupMenu.group;
               openRemoveRootGroupConfirm(group, groupToggleButtonFor(group.id));
@@ -2132,6 +2899,49 @@ export function TerminalSidebar({
               <strong>Delete group</strong>
             </span>
           </button>
+        </div>
+      )}
+
+      {groupMenu && groupSubmenu && (
+        <div
+          ref={groupSubmenuRef}
+          className="term-menu-popover term-submenu-popover"
+          role="menu"
+          aria-label={`Add existing directory to ${groupMenu.group.name}`}
+          style={{ top: groupSubmenu.top, left: groupSubmenu.left }}
+          onMouseEnter={cancelGroupSubmenuClose}
+          onMouseLeave={scheduleGroupSubmenuClose}
+        >
+          {existingCandidateRoots.length === 0 ? (
+            <div className="term-menu-header">No other directories available</div>
+          ) : (
+            existingCandidateRoots.map((root) => {
+              const currentGid = getRootGroupId(rootGroupMap, rootGroups, root);
+              const currentLabel = currentGid
+                ? (groupPathLabels.get(currentGid) ?? "Ungrouped")
+                : "Ungrouped";
+              return (
+                <button
+                  key={rootKey(root)}
+                  type="button"
+                  className="term-menu-item"
+                  role="menuitem"
+                  title={`${root}\nCurrently: ${currentLabel}`}
+                  onClick={() => {
+                    const targetGroupId = groupMenu.group.id;
+                    setGroupMenu(null);
+                    setRootGroup(root, targetGroupId);
+                  }}
+                >
+                  <Folder size={14} />
+                  <span className="term-menu-item-body">
+                    <strong>{pathBaseName(root)}</strong>
+                    <small>{currentLabel}</small>
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
       )}
 
@@ -2193,6 +3003,23 @@ export function TerminalSidebar({
               <strong>Open code editor</strong>
             </span>
           </button>
+          {onOpenGit && (
+            <button
+              type="button"
+              className="term-menu-item"
+              role="menuitem"
+              onClick={() => {
+                const target = actionsRoot;
+                setRootActionsMenu(null);
+                onOpenGit(target);
+              }}
+            >
+              <GitBranch size={14} aria-hidden="true" />
+              <span className="term-menu-item-body">
+                <strong>Open Git view</strong>
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className="term-menu-item"
@@ -2365,19 +3192,43 @@ export function TerminalSidebar({
         <TerminalRemoveConfirmModal
           title="Delete group?"
           description={
-            pendingRemoval.directoryCount === 0
+            pendingRemoval.directoryCount === 0 && pendingRemoval.subgroupCount === 0
               ? "This deletes the empty group. No directories or files will be removed."
-              : `This deletes the group and moves its ${pendingRemoval.directoryCount} ${
-                  pendingRemoval.directoryCount === 1 ? "directory" : "directories"
-                } back to the ungrouped list. Nothing on disk is removed.`
+              : [
+                  "This deletes the group.",
+                  pendingRemoval.directoryCount > 0
+                    ? `Its ${pendingRemoval.directoryCount} ${
+                        pendingRemoval.directoryCount === 1 ? "directory" : "directories"
+                      } will move back to the ungrouped list.`
+                    : "",
+                  pendingRemoval.subgroupCount > 0
+                    ? `Its ${pendingRemoval.subgroupCount} ${
+                        pendingRemoval.subgroupCount === 1 ? "subgroup" : "subgroups"
+                      } will move up one level. Duplicate names will get a number.`
+                    : "",
+                  "Nothing on disk is removed.",
+                ]
+                  .filter(Boolean)
+                  .join(" ")
           }
           targetName={pendingRemoval.group.name}
           targetDetail={
-            pendingRemoval.directoryCount === 0
+            pendingRemoval.directoryCount === 0 && pendingRemoval.subgroupCount === 0
               ? "Empty group"
-              : `${pendingRemoval.directoryCount} ${
-                  pendingRemoval.directoryCount === 1 ? "directory" : "directories"
-                }`
+              : [
+                  pendingRemoval.directoryCount > 0
+                    ? `${pendingRemoval.directoryCount} ${
+                        pendingRemoval.directoryCount === 1 ? "directory" : "directories"
+                      }`
+                    : "",
+                  pendingRemoval.subgroupCount > 0
+                    ? `${pendingRemoval.subgroupCount} ${
+                        pendingRemoval.subgroupCount === 1 ? "subgroup" : "subgroups"
+                      }`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
           }
           targetIcon={<Folders size={16} />}
           confirmLabel="Delete group"

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useDeferredValue, useMemo } from "react";
 import { tokenizeMarkdown, type MdToken } from "../../lib/mdHighlight";
 
 // Keep whole-document fence and frontmatter parsing, but only reconcile changed
@@ -20,17 +20,20 @@ const HighlightLines = memo(
 );
 
 export const MarkdownHighlight = memo(function MarkdownHighlight({ content }: { content: string }) {
-  const tokens = tokenizeMarkdown(content);
-  const groups = [];
-  let start = 0;
-  let lines = 0;
-  for (let i = 0; i < tokens.length; i++) {
-    if (tokens[i].text === "\n") lines++;
-    if (lines === 64 || i === tokens.length - 1) {
-      groups.push(<HighlightLines key={groups.length} tokens={tokens.slice(start, i + 1)} />);
-      start = i + 1;
-      lines = 0;
+  const deferred = useDeferredValue(content);
+  return useMemo(() => {
+    const tokens = tokenizeMarkdown(deferred);
+    const groups = [];
+    let start = 0;
+    let lines = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].text === "\n") lines++;
+      if (lines === 64 || i === tokens.length - 1) {
+        groups.push(<HighlightLines key={groups.length} tokens={tokens.slice(start, i + 1)} />);
+        start = i + 1;
+        lines = 0;
+      }
     }
-  }
-  return groups;
+    return groups;
+  }, [deferred]);
 });

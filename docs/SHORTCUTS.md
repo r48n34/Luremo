@@ -10,6 +10,7 @@ On macOS, use **`Cmd`** instead of **`Ctrl`**.
 | :--- | :--- |
 | **`Ctrl+Shift+Space`** | Show or hide the floating Quick Scratchpad *(customizable in Settings → Workspace & OS)* |
 | **`Ctrl+Alt+S`** | Capture a screenshot region *(customizable in Screenshots → Hotkeys)* |
+| **`Ctrl+Alt+R`** | Record a screen region as MP4, WebM, or GIF *(customizable in Screenshots → Hotkeys)* |
 
 On Windows, you can also assign a custom global hotkey for **Capture Last Region** in **Screenshots → Hotkeys**.
 

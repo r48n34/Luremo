@@ -163,7 +163,7 @@ mod win_media {
         let mut buf = vec![0u8; loaded];
         reader.ReadBytes(&mut buf).ok()?;
 
-        let img = image::load_from_memory(&buf).ok()?;
+        let img = crate::appearance::load_image_limited(&buf).ok()?;
         let resized = img.thumbnail(THUMBNAIL_DIM, THUMBNAIL_DIM);
         let mut out = Cursor::new(Vec::new());
         resized.write_to(&mut out, image::ImageFormat::Png).ok()?;

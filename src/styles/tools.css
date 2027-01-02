@@ -1166,6 +1166,7 @@ button.tool-card:hover,
 .settings-row:not(.settings-row-stacked) {
   flex-wrap: wrap;
 }
+.tool-page > header > .tool-header-actions,
 .tool-page > header > .monitor-header-actions {
   flex: 0 0 auto;
   display: flex;
@@ -1805,10 +1806,14 @@ button.tool-card:hover,
   text-align: left;
   cursor: pointer;
 }
-.monitor-menu-item:hover,
-.monitor-menu-item:focus-visible {
+.monitor-menu-item:hover:not(:disabled),
+.monitor-menu-item:focus-visible:not(:disabled) {
   background: var(--aui-hover);
   outline: none;
+}
+.monitor-menu-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .monitor-menu-check {
   width: 14px;
@@ -1823,6 +1828,288 @@ button.tool-card:hover,
   height: 1px;
   margin: 4px 6px;
   background: var(--aui-border);
+}
+.monitor-menu-item.is-danger {
+  color: var(--aui-danger, #ef4444);
+}
+.monitor-menu-item.is-danger:hover:not(:disabled),
+.monitor-menu-item.is-danger:focus-visible:not(:disabled) {
+  background: rgba(239, 68, 68, 0.14);
+}
+.monitor-menu-kill-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+}
+.monitor-menu-kill-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--aui-ink-secondary);
+}
+
+/* ---- Local Ports & Dev Process Inspector ---- */
+.monitor-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: var(--aui-accent-soft, rgba(59, 130, 246, 0.18));
+  color: var(--aui-accent, #60a5fa);
+}
+.monitor-ports-head {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.monitor-ports-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.monitor-ports-filter .segmented-btn {
+  font-size: 11.5px;
+  padding: 3px 9px;
+}
+.monitor-ports-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius-sm);
+  background: var(--aui-inset);
+  color: var(--aui-ink-muted);
+}
+.monitor-ports-search input {
+  border: none;
+  background: transparent;
+  color: var(--aui-ink);
+  font-size: 12px;
+  width: 155px;
+  outline: none;
+}
+.monitor-ports-note {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: var(--aui-warning, #f59e0b);
+  border-bottom: 1px solid var(--aui-border);
+}
+.monitor-table thead th.is-sortable {
+  padding: 0;
+}
+.monitor-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+  transition: color var(--aui-dur-fast) var(--aui-ease), background var(--aui-dur-fast) var(--aui-ease);
+}
+.monitor-sort-btn.is-left {
+  justify-content: flex-start;
+}
+.monitor-sort-btn.is-right {
+  justify-content: flex-end;
+}
+.monitor-sort-btn:hover,
+.monitor-sort-btn:focus-visible {
+  color: var(--aui-ink);
+  background: var(--aui-hover);
+  outline: none;
+}
+.monitor-table thead th.is-sorted .monitor-sort-btn {
+  color: var(--aui-ink);
+}
+.monitor-sort-icon {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.28;
+  transition: opacity var(--aui-dur-fast) var(--aui-ease), color var(--aui-dur-fast) var(--aui-ease);
+}
+.monitor-sort-btn:hover .monitor-sort-icon,
+.monitor-sort-btn:focus-visible .monitor-sort-icon {
+  opacity: 0.75;
+}
+.monitor-table thead th.is-sorted .monitor-sort-icon {
+  opacity: 1;
+  color: var(--aui-accent, #60a5fa);
+}
+.monitor-ports-table .col-port {
+  width: 132px;
+  white-space: nowrap;
+}
+.monitor-ports-table .col-pid {
+  width: 72px;
+  font-variant-numeric: tabular-nums;
+  color: var(--aui-ink-muted);
+  white-space: nowrap;
+}
+.monitor-ports-table .col-actions {
+  width: 76px;
+  text-align: right;
+  white-space: nowrap;
+}
+.monitor-port-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.monitor-port-num {
+  font-family: var(--aui-font-mono, monospace);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--aui-accent, #60a5fa);
+  font-variant-numeric: tabular-nums;
+}
+.monitor-port-meta {
+  display: inline-flex;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--aui-ink-faint);
+  letter-spacing: 0.02em;
+}
+.monitor-proc-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.monitor-port-cat {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--aui-inset);
+  color: var(--aui-ink-muted);
+}
+.monitor-port-cat.is-dev {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+.monitor-port-cat.is-database {
+  background: rgba(167, 139, 250, 0.16);
+  color: #a78bfa;
+}
+.monitor-port-cat.is-system {
+  background: rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+}
+.monitor-port-cat.is-self {
+  background: rgba(96, 165, 250, 0.16);
+  color: #60a5fa;
+}
+.monitor-port-cmd {
+  font-family: var(--aui-font-mono, monospace);
+  font-size: 11px;
+  color: var(--aui-ink-muted);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-port-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.monitor-port-icon-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--aui-radius-xs);
+  background: var(--aui-surface);
+  color: var(--aui-ink-secondary);
+  cursor: pointer;
+}
+.monitor-port-icon-btn:hover:not(:disabled),
+.monitor-port-menu-btn.is-active {
+  border-color: var(--aui-accent, #60a5fa);
+  color: var(--aui-ink);
+  background: var(--aui-hover);
+}
+.monitor-port-menu-btn.is-active {
+  background: var(--aui-accent-soft, rgba(59, 130, 246, 0.18));
+  color: var(--aui-accent, #60a5fa);
+}
+.monitor-port-icon-btn.is-danger:hover:not(:disabled) {
+  border-color: rgba(239, 68, 68, 0.6);
+  color: #ef4444;
+  background: rgba(239, 68, 68, 0.14);
+}
+.monitor-port-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.monitor-kill-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.monitor-inline-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.monitor-kill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--aui-radius-xs);
+  border: 1px solid var(--aui-border);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.monitor-kill-btn.is-danger {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.2);
+  color: #ef4444;
+}
+.monitor-kill-btn.is-force {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+}
+.monitor-inspector-grid .is-wide {
+  grid-column: 1 / -1;
+}
+.monitor-inspector-path {
+  font-family: var(--aui-font-mono, monospace);
+  font-size: 11.5px;
+  word-break: break-all;
+}
+.monitor-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 /* ---- Redesigned AI Usage Page ---- */
@@ -3097,9 +3384,32 @@ button.tool-card:hover,
   gap: 3px;
 }
 .term-group-folder {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: opacity var(--aui-dur-fast) var(--aui-ease);
+}
+.term-group-folder.is-dragging {
+  opacity: 0.45;
+}
+.term-group-header.is-drop-before::before,
+.term-group-header.is-drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 2px;
+  border-radius: 99px;
+  background: var(--aui-accent);
+  pointer-events: none;
+  z-index: 3;
+}
+.term-group-header.is-drop-before::before {
+  top: -2px;
+}
+.term-group-header.is-drop-after::after {
+  bottom: -2px;
 }
 .term-group-header {
   position: relative;
@@ -3116,6 +3426,32 @@ button.tool-card:hover,
   transition:
     background var(--aui-dur-fast) var(--aui-ease),
     border-color var(--aui-dur-fast) var(--aui-ease);
+}
+.term-group-header.is-draggable,
+.term-group-header.is-draggable .term-group-toggle {
+  cursor: grab;
+}
+.term-group-header.is-draggable:active,
+.term-group-header.is-draggable .term-group-toggle:active {
+  cursor: grabbing;
+}
+.term-group-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  margin-right: -3px;
+  color: var(--aui-ink-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+  transition:
+    opacity var(--aui-dur-fast) var(--aui-ease),
+    color var(--aui-dur-fast) var(--aui-ease);
+}
+.term-group-header:hover .term-group-drag-handle,
+.term-group-header:focus-within .term-group-drag-handle {
+  opacity: 0.9;
+  color: var(--aui-ink-secondary);
 }
 .term-group-header:hover {
   background: var(--aui-hover);
@@ -3189,7 +3525,7 @@ button.tool-card:hover,
 .term-group-actions {
   display: none;
   align-items: center;
-  gap: 1px;
+  gap: 0;
   flex-shrink: 0;
 }
 .term-group-header:hover .term-group-actions,
@@ -3286,11 +3622,15 @@ button.tool-card:hover,
 }
 .term-ungroup-hint {
   margin-left: auto;
+  min-width: 0;
   font-size: 10px;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
   color: var(--aui-accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .term-root-row.is-dragging {
   opacity: 0.4;
@@ -5029,6 +5369,7 @@ body.is-term-profile-dragging * {
 .term-sidebar-tabs .segmented-btn {
   flex: 1 1 0;
   justify-content: center;
+  padding-inline: 6px;
   white-space: nowrap;
 }
 
@@ -5036,8 +5377,19 @@ body.is-term-profile-dragging * {
    on the Files tab. */
 .term-sidebar-actions {
   flex-shrink: 0;
-  min-width: 54px;
+  min-width: 82px;
   justify-content: flex-end;
+}
+
+.term-sidebar-more-btn[aria-expanded="true"] {
+  background: var(--aui-accent-soft);
+  color: var(--aui-accent);
+}
+
+.term-sidebar-header-menu {
+  width: 236px;
+  padding: 4px;
+  gap: 1px;
 }
 
 .proj-file-tree {

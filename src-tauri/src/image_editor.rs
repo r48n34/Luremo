@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use tauri::WebviewWindow;
 
 const MAX_PREVIEW_EDGE: u32 = 2200;
-const MAX_EDITOR_EDGE: u32 = 16_384;
+pub(crate) const MAX_EDITOR_EDGE: u32 = 16_384;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -184,7 +184,8 @@ fn build_editor_source(path: &Path, is_temp: bool) -> Result<ImageEditorSource, 
     if !meta.is_file() {
         return Err("Selected path is not a regular file.".to_string());
     }
-    let img = image::open(path).map_err(|e| format!("Failed to decode image: {e}"))?;
+    let img = crate::appearance::open_image_limited(path)
+        .map_err(|e| format!("Failed to decode image: {e}"))?;
     let (width, height) = img.dimensions();
     let max_edge = width.max(height);
     let preview = if max_edge > MAX_PREVIEW_EDGE {
@@ -402,7 +403,7 @@ fn round_corners(img: &mut RgbaImage, radius: u32) {
     }
 }
 
-fn apply_frame(inner: RgbaImage, opts: &EditorFrameOptions) -> RgbaImage {
+pub(crate) fn apply_frame(inner: RgbaImage, opts: &EditorFrameOptions) -> RgbaImage {
     let pad = opts.padding.min(400);
     let (iw, ih) = inner.dimensions();
     let out_w = iw.saturating_add(pad * 2).min(MAX_EDITOR_EDGE);
@@ -417,13 +418,24 @@ fn apply_frame(inner: RgbaImage, opts: &EditorFrameOptions) -> RgbaImage {
 
     let mut canvas = RgbaImage::new(out_w, out_h);
     let denom = (out_w.saturating_add(out_h).saturating_sub(2)).max(1) as f32;
+    let inv_denom = 1.0 / denom;
+    let sr = f32::from(start_rgb[0]);
+    let sg = f32::from(start_rgb[1]);
+    let sb = f32::from(start_rgb[2]);
+    let dr = f32::from(end_rgb[0]) - sr;
+    let dg = f32::from(end_rgb[1]) - sg;
+    let db = f32::from(end_rgb[2]) - sb;
+    let canvas_buf = canvas.as_mut();
+    let row_stride = out_w as usize * 4;
     for y in 0..out_h {
-        for x in 0..out_w {
-            let t = ((x + y) as f32 / denom).clamp(0.0, 1.0);
-            let r = (f32::from(start_rgb[0]) * (1.0 - t) + f32::from(end_rgb[0]) * t).round() as u8;
-            let g = (f32::from(start_rgb[1]) * (1.0 - t) + f32::from(end_rgb[1]) * t).round() as u8;
-            let b = (f32::from(start_rgb[2]) * (1.0 - t) + f32::from(end_rgb[2]) * t).round() as u8;
-            canvas.put_pixel(x, y, Rgba([r, g, b, 255]));
+        let row = &mut canvas_buf[(y as usize * row_stride)..((y as usize + 1) * row_stride)];
+        let y_f = y as f32;
+        for (x, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let t = ((x as f32 + y_f) * inv_denom).clamp(0.0, 1.0);
+            px[0] = (sr + dr * t).round() as u8;
+            px[1] = (sg + dg * t).round() as u8;
+            px[2] = (sb + db * t).round() as u8;
+            px[3] = 255;
         }
     }
 
@@ -435,19 +447,30 @@ fn apply_frame(inner: RgbaImage, opts: &EditorFrameOptions) -> RgbaImage {
     if opts.shadow && pad > 0 {
         let mut shadow_mask = RgbaImage::new(out_w, out_h);
         let sy_offset = (pad / 5).min(18) as i64;
-        for y in 0..ih {
-            for x in 0..iw {
-                let a = rounded.get_pixel(x, y)[3];
+        let src_buf = rounded.as_raw();
+        let src_stride = iw as usize * 4;
+        let dst_buf = shadow_mask.as_mut();
+        let pad_x = pad as usize;
+        let copy_w = (iw as usize).min((out_w as usize).saturating_sub(pad_x));
+        let copy_h = ih.min(out_h.saturating_sub(pad));
+        for y in 0..copy_h {
+            let ty = i64::from(pad + y) + sy_offset;
+            if ty < 0 || ty >= i64::from(out_h) {
+                continue;
+            }
+            let src_row =
+                &src_buf[(y as usize * src_stride)..(y as usize * src_stride + copy_w * 4)];
+            let dst_row = &mut dst_buf[(ty as usize * row_stride + pad_x * 4)
+                ..(ty as usize * row_stride + (pad_x + copy_w) * 4)];
+            for (src_px, dst_px) in src_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst_row.as_chunks_mut::<4>().0)
+            {
+                let a = src_px[3];
                 if a > 0 {
-                    let tx = i64::from(pad + x);
-                    let ty = i64::from(pad + y) + sy_offset;
-                    if tx >= 0 && ty >= 0 && tx < i64::from(out_w) && ty < i64::from(out_h) {
-                        shadow_mask.put_pixel(
-                            tx as u32,
-                            ty as u32,
-                            Rgba([0, 0, 0, (f32::from(a) * 0.42) as u8]),
-                        );
-                    }
+                    dst_px[3] = (f32::from(a) * 0.42) as u8;
                 }
             }
         }
@@ -497,8 +520,8 @@ pub(crate) fn render_edited_image(
     request: &ImageEditorExportRequest,
 ) -> Result<DynamicImage, String> {
     let src_path = validate_image_path(&request.source_path)?;
-    let mut img =
-        image::open(&src_path).map_err(|e| format!("Failed to decode source image: {e}"))?;
+    let mut img = crate::appearance::open_image_limited(&src_path)
+        .map_err(|e| format!("Failed to decode source image: {e}"))?;
 
     // 1. Crop (normalized coordinates against source orientation)
     if let Some(crop) = &request.crop {
@@ -559,7 +582,7 @@ pub(crate) fn render_edited_image(
         let bytes = BASE64
             .decode(strip_data_url_prefix(overlay_raw))
             .map_err(|e| format!("Invalid annotation overlay encoding: {e}"))?;
-        let overlay_img = image::load_from_memory(&bytes)
+        let overlay_img = crate::appearance::load_image_limited(&bytes)
             .map_err(|e| format!("Failed decoding annotation overlay: {e}"))?;
         let fitted = if overlay_img.width() != rgba.width() || overlay_img.height() != rgba.height()
         {
@@ -775,5 +798,20 @@ mod tests {
     fn rejects_unc_paths() {
         assert!(validate_image_path(r"\\server\share\pic.png").is_err());
         assert!(validate_image_path("relative/pic.png").is_err());
+    }
+
+    #[test]
+    fn apply_frame_clamps_wide_image_with_shadow_without_panic() {
+        let wide = RgbaImage::new(MAX_EDITOR_EDGE, 4);
+        let opts = EditorFrameOptions {
+            enabled: true,
+            padding: 40,
+            radius: 0,
+            shadow: true,
+            background: "#000000".to_string(),
+            gradient_end: None,
+        };
+        let framed = apply_frame(wide, &opts);
+        assert_eq!(framed.dimensions(), (MAX_EDITOR_EDGE, 84));
     }
 }

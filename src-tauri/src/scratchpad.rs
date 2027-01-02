@@ -2,11 +2,13 @@ use crate::models::NoteDocument;
 use crate::AppState;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const SCRATCHPAD_LABEL: &str = "scratchpad";
 pub const SCRATCHPAD_HOTKEY_ID: &str = "scratchpad";
 const MAX_SCRATCHPAD_BYTES: usize = 2 * 1024 * 1024;
+static SCRATCHPAD_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 pub struct ScratchpadRuntime;
@@ -30,20 +32,8 @@ fn save_scratchpad_file(path: &std::path::Path, content: &str) -> Result<(), Str
     if content.len() > MAX_SCRATCHPAD_BYTES {
         return Err("Scratchpad content exceeds 2 MiB limit.".to_string());
     }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("md.tmp");
-    fs::write(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-    }
-    fs::rename(&tmp, path).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        e.to_string()
-    })
+    let _guard = SCRATCHPAD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::storage::write_atomic(path, content.as_bytes(), false, true).map_err(|e| e.to_string())
 }
 
 fn scratchpad_is_focused(window: &WebviewWindow) -> bool {
@@ -60,7 +50,8 @@ pub fn toggle_window_inner(app: &AppHandle) -> Result<bool, String> {
     if let Some(existing) = app.get_webview_window(SCRATCHPAD_LABEL) {
         let visible = existing.is_visible().unwrap_or(false);
         if visible && scratchpad_is_focused(&existing) {
-            existing.hide().map_err(|e| e.to_string())?;
+            tauri::Emitter::emit_to(&existing, SCRATCHPAD_LABEL, "scratchpad-hide", ())
+                .map_err(|e| e.to_string())?;
             return Ok(false);
         }
         let _ = existing.unminimize();
@@ -121,24 +112,28 @@ pub async fn toggle_scratchpad_window(
 }
 
 #[tauri::command]
-pub fn read_scratchpad(
+pub async fn read_scratchpad(
     window: WebviewWindow,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     crate::require_main_or_scratchpad_window(&window)?;
     let path = scratchpad_file_path(state.storage.app_data_dir());
-    read_scratchpad_file(&path)
+    tauri::async_runtime::spawn_blocking(move || read_scratchpad_file(&path))
+        .await
+        .map_err(|_| "Failed reading scratchpad.".to_string())?
 }
 
 #[tauri::command]
-pub fn save_scratchpad(
+pub async fn save_scratchpad(
     window: WebviewWindow,
     state: State<'_, AppState>,
     content: String,
 ) -> Result<(), String> {
     crate::require_main_or_scratchpad_window(&window)?;
     let path = scratchpad_file_path(state.storage.app_data_dir());
-    save_scratchpad_file(&path, &content)
+    tauri::async_runtime::spawn_blocking(move || save_scratchpad_file(&path, &content))
+        .await
+        .map_err(|_| "Failed saving scratchpad.".to_string())?
 }
 
 #[tauri::command]

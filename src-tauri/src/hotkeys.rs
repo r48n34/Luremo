@@ -14,6 +14,7 @@ pub struct HotkeyStatus {
 
 #[derive(Default)]
 pub struct HotkeyRegistry {
+    updating: Mutex<()>,
     entries: Mutex<HashMap<String, RegisteredEntry>>,
 }
 
@@ -148,17 +149,26 @@ where
     let registry = app.state::<HotkeyRegistry>();
     let manager = app.global_shortcut();
 
-    // Unregister only this action's previous binding so other actions stay active.
-    let previous = {
-        let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
-        guard.remove(action_id).and_then(|entry| entry.parsed)
-    };
-    if let Some(parsed) = previous {
-        let _ = manager.unregister(parsed);
-    }
-
+    let _updating = registry
+        .updating
+        .try_lock()
+        .map_err(|_| "Another shortcut is being configured.")?;
     let trimmed = shortcut_str.trim();
+    let previous = registry
+        .entries
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(action_id)
+        .and_then(|entry| entry.parsed);
     if trimmed.is_empty() {
+        if let Some(old) = previous {
+            manager.unregister(old).map_err(|e| e.to_string())?;
+        }
+        registry
+            .entries
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(action_id);
         return Ok(String::new());
     }
 
@@ -169,6 +179,9 @@ where
             trimmed,
             action_display_name(&conflict_id)
         );
+        if previous.is_some() {
+            return Err(msg);
+        }
         let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
         guard.insert(
             action_id.to_string(),
@@ -187,6 +200,9 @@ where
         Ok(sc) => sc,
         Err(e) => {
             let msg = format!("Invalid shortcut '{}': {}", trimmed, e);
+            if previous.is_some() {
+                return Err(msg);
+            }
             let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
             guard.insert(
                 action_id.to_string(),
@@ -202,6 +218,9 @@ where
         }
     };
 
+    if previous == Some(parsed) {
+        return Ok(trimmed.to_string());
+    }
     let app_handle = app.clone();
     match manager.on_shortcut(parsed, move |_app, _shortcut, event| {
         if event.state == ShortcutState::Pressed {
@@ -209,6 +228,12 @@ where
         }
     }) {
         Ok(()) => {
+            if let Some(old) = previous {
+                if let Err(error) = manager.unregister(old) {
+                    let _ = manager.unregister(parsed);
+                    return Err(error.to_string());
+                }
+            }
             let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
             guard.insert(
                 action_id.to_string(),
@@ -224,6 +249,9 @@ where
         }
         Err(err) => {
             let msg = format!("Could not register global hotkey '{}': {}", trimmed, err);
+            if previous.is_some() {
+                return Err(msg);
+            }
             let mut guard = registry.entries.lock().unwrap_or_else(|e| e.into_inner());
             guard.insert(
                 action_id.to_string(),

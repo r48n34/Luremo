@@ -78,20 +78,7 @@ async fn set_usage_key_inner(provider: String, key: Option<String>) -> Result<()
 
 const MAX_CLI_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 
-fn usage_http_client() -> Result<&'static reqwest::Client, String> {
-    static CLIENT: std::sync::OnceLock<Result<reqwest::Client, String>> =
-        std::sync::OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(20))
-                .build()
-                .map_err(|_| "Could not initialize client".to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
-}
+use crate::http::usage_http_client;
 
 #[cfg(not(windows))]
 fn cli(name: &str) -> Command {
@@ -105,6 +92,8 @@ fn cli(name: &str) -> Command {
 
 #[cfg(windows)]
 mod win_cli {
+    use crate::proc_util::create_kill_on_close_job;
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle};
     use std::{
         fs::File,
         io::{BufRead, BufReader, Read, Write},
@@ -124,11 +113,7 @@ mod win_cli {
             OPEN_EXISTING,
         },
         System::{
-            JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-                SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-            },
+            JobObjects::{AssignProcessToJobObject, TerminateJobObject},
             Pipes::CreatePipe,
             Threading::{
                 CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
@@ -179,19 +164,7 @@ mod win_cli {
         }
 
         fn kill_and_close(&self) {
-            if let Ok(mut guard) = self.0.lock() {
-                if let Some(handles) = guard.take() {
-                    unsafe {
-                        // Terminate via Job Object first so .cmd/.bat shim child trees cannot leak.
-                        if let Some(j) = handles.job {
-                            TerminateJobObject(j as HANDLE, 1);
-                            CloseHandle(j as HANDLE);
-                        }
-                        TerminateProcess(handles.process as HANDLE, 1);
-                        CloseHandle(handles.process as HANDLE);
-                    }
-                }
-            }
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
 
         fn handle_clone(&self) -> Self {
@@ -199,32 +172,15 @@ mod win_cli {
         }
     }
 
-    fn create_kill_on_close_job() -> Option<RawHandleGuard> {
-        unsafe {
-            let job = CreateJobObjectW(null(), null());
-            if job.is_null() {
-                return None;
-            }
-            let guard = RawHandleGuard(job);
-            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let ok = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                &info as *const _ as *const std::ffi::c_void,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            if ok == 0 {
-                return None;
-            }
-            Some(guard)
-        }
-    }
-
-    impl Drop for ProcessGuard {
+    impl Drop for ProcessHandles {
         fn drop(&mut self) {
-            if Arc::strong_count(&self.0) == 1 {
-                self.kill_and_close();
+            unsafe {
+                if let Some(job) = self.job {
+                    TerminateJobObject(job as HANDLE, 1);
+                    CloseHandle(job as HANDLE);
+                }
+                TerminateProcess(self.process as HANDLE, 1);
+                CloseHandle(self.process as HANDLE);
             }
         }
     }
@@ -496,11 +452,9 @@ mod win_cli {
         }
 
         let job = create_kill_on_close_job().and_then(|g| {
-            let assigned = unsafe { AssignProcessToJobObject(g.0, pi.hProcess) } != 0;
+            let assigned = unsafe { AssignProcessToJobObject(g.as_raw_handle(), pi.hProcess) } != 0;
             if assigned {
-                let h = g.0;
-                std::mem::forget(g);
-                Some(h)
+                Some(g.into_raw_handle())
             } else {
                 None
             }

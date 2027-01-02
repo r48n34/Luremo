@@ -56,7 +56,19 @@ const server = http.createServer((req, res) => {
               autoSyncIntervalSecs: 0,
               githubClientId: "",
             };
-            const n = scenario === "fresh" ? 2 : 1000;
+            if (scenario === "rollback" || scenario === "lazyClose") {
+              localStorage.setItem(
+                "rbox.noteTabs",
+                JSON.stringify({
+                  "C:/bench": { paths: ["Welcome.md", "n1.md"], activePath: "Welcome.md" },
+                }),
+              );
+              localStorage.setItem(
+                "rbox.noteTreeCustomOrder",
+                JSON.stringify({ "": ["Welcome.md", "n1.md"] }),
+              );
+            }
+            const n = ["fresh", "rollback", "lazyClose"].includes(scenario) ? 2 : 1000;
             const tree = Array.from({ length: n }, (_, i) => ({
               name: i ? "n" + i : "Welcome",
               path: i ? "n" + i + ".md" : "Welcome.md",
@@ -66,6 +78,14 @@ const server = http.createServer((req, res) => {
               size: 42,
             }));
             const data = {
+              get_active_screen_recording: {
+                format: "gif",
+                sessionId: "demo",
+                paused: false,
+                frameCount: 12,
+                elapsedMs: 1000,
+                fps: 12,
+              },
               get_settings: settings,
               get_vault_tree: tree,
               get_vault_dir: "C:/bench",
@@ -119,7 +139,30 @@ const server = http.createServer((req, res) => {
               convertFileSrc: (s) => s,
               async invoke(k, a) {
                 counts[k] = (counts[k] || 0) + 1;
+                if (scenario === "recorder" && k === "finish_screen_recording") {
+                  // Leave encoding pending until the test cancels it.
+                  return new Promise(() => {});
+                }
                 if (k === "save_scratchpad") window.savedDraft = a.content;
+                if (scenario === "lazyClose" && k === "read_note") {
+                  await new Promise((resolve) => {
+                    window.finishRead = resolve;
+                  });
+                  return { path: a.path, name: "Welcome", content: a.path, version: "original" };
+                }
+                if (scenario === "rollback" && k === "read_note") {
+                  return {
+                    ...tree.find((item) => item.path === a.path),
+                    content: a.path,
+                    version: "original",
+                  };
+                }
+                if (scenario === "rollback" && k === "rename_note_entry") {
+                  await new Promise((resolve) => {
+                    window.rejectMove = resolve;
+                  });
+                  throw Error("Rename failed");
+                }
                 if (scenario === "selection" && k === "read_note") {
                   if (a.path === "Welcome.md") await new Promise((r) => setTimeout(r, 600));
                   return { path: a.path, name: a.path, content: a.path, version: "original" };
@@ -172,6 +215,7 @@ const server = http.createServer((req, res) => {
         await page.goto(
           root +
             ({
+              recorder: "?window=screen-recorder",
               editor: "?window=editor",
               detached: "?note=Welcome.md",
               scratchpad: "?window=scratchpad",
@@ -223,7 +267,65 @@ const server = http.createServer((req, res) => {
           if (!save || save.x + save.width > 820 || save.y + save.height > 540)
             throw Error("Save button is outside the minimum window");
         }
+        if (scenario === "lazyClose") {
+          await page.waitForFunction(() => Boolean(window.finishRead));
+          await page.getByLabel("Close n1", { exact: true }).click();
+          await page.getByLabel("Close n1", { exact: true }).waitFor({ state: "hidden" });
+          await page.evaluate(() => window.finishRead());
+          await page.waitForFunction(
+            () => document.querySelector(".editor-textarea")?.value === "Welcome.md",
+          );
+        }
+        if (scenario === "rollback") {
+          const editor = page.getByLabel("Markdown editor");
+          await editor.waitFor();
+          if (await page.evaluate(() => counts.read_note !== 1))
+            throw Error("Inactive tabs read at startup");
+          await page.getByLabel("More actions for Welcome").click();
+          await page.getByRole("menuitem", { name: "Rename" }).click();
+          const rename = page.locator(".tree-inline-form input");
+          await rename.fill("Moved");
+          await rename.press("Enter");
+          await page.locator(".tab-item-title", { hasText: "Moved" }).waitFor();
+          await page.locator(".tab-item-title", { hasText: "n1" }).click();
+          await page.waitForFunction(
+            () => document.querySelector(".editor-textarea")?.value === "n1.md",
+          );
+          await editor.fill("edit during move");
+          await page.evaluate(() => window.rejectMove());
+          await page.locator(".tab-item-title", { hasText: "Welcome" }).waitFor();
+          if ((await editor.inputValue()) !== "edit during move")
+            throw Error("Unrelated edits rolled back");
+          if (
+            await page.evaluate(
+              () =>
+                counts.read_note !== 2 ||
+                localStorage.getItem("rbox.noteTreeCustomOrder").includes("Moved"),
+            )
+          )
+            throw Error("Incorrect tab loading or custom order");
+        }
+        if (scenario === "recorder") {
+          await page.getByTitle("Stop and save recording").click();
+          await page.waitForFunction(() => counts.finish_screen_recording === 1);
+          await page.getByTitle("Cancel and discard").click();
+          await page.waitForFunction(() => counts.cancel_screen_recording === 1);
+        }
         const time = await page.evaluate(async (scenario) => {
+          if (scenario === "lazyClose") {
+            const ready = performance.now();
+            return {
+              ready,
+              first: ready,
+              input: [0],
+              ok:
+                counts.read_note === 1 && document.querySelectorAll(".tab-item-title").length === 1,
+            };
+          }
+          if (scenario === "recorder") {
+            const ready = performance.now();
+            return { ready, first: ready, input: [0], ok: counts.cancel_screen_recording === 1 };
+          }
           const wait = async (get) => {
             let t = performance.now();
             while (!get() && performance.now() - t < 3000) await new Promise(requestAnimationFrame);
@@ -239,6 +341,10 @@ const server = http.createServer((req, res) => {
               input: [0],
               ok: counts.save_scratchpad === 1 && !counts["plugin:window|hide"],
             };
+          }
+          if (scenario === "rollback") {
+            const ready = performance.now();
+            return { ready, first: ready, input: [0], ok: counts.rename_note_entry === 1 };
           }
           if (scenario === "selection") {
             await wait(() => counts.read_note);

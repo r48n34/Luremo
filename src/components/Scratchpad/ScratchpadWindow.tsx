@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import "../../styles/app.css";
+import { listen } from "@tauri-apps/api/event";
+import { createWriter } from "../../lib/writer";
+import type { ThemeMode } from "../../types";
+import { useMemo, useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Braces, Copy, FilePlus, Pin, Trash2, X } from "lucide-react";
 import { decodeBase64Utf8, formatJson } from "../../lib/devUtils";
@@ -22,7 +26,47 @@ export function ScratchpadWindow() {
   const [pinned, setPinned] = useState(true);
   const [status, setStatus] = useState("Local only");
   const [shortcutLabel, setShortcutLabel] = useState("Esc to hide");
-  const saveTimerRef = useRef<number | undefined>(undefined);
+  const sequence = useRef(0);
+  const pinPending = useRef(false);
+  const writer = useMemo(
+    () =>
+      createWriter(
+        async ({ text, seq }: { text: string; seq: number }) => {
+          try {
+            await api.saveScratchpad(text);
+            if (seq === sequence.current) setStatus("Saved locally");
+          } catch (error) {
+            if (seq === sequence.current) setStatus("Save failed: " + String(error));
+            throw error;
+          }
+        },
+        () => {},
+      ),
+    [],
+  );
+  const hide = useCallback(() => {
+    void writer
+      .flush()
+      .then(() => getCurrentWindow().hide())
+      .catch(() => undefined);
+  }, [writer]);
+  useEffect(() => {
+    const flush = () => void writer.flush().catch(() => undefined);
+    const listeners = [
+      listen<ThemeMode>("rbox-theme-updated", (event) =>
+        applyThemeToRoot(document.documentElement, event.payload),
+      ),
+      listen("scratchpad-hide", hide),
+    ];
+    window.addEventListener("blur", flush);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      for (const listener of listeners) void listener.then((unlisten) => unlisten());
+      window.removeEventListener("blur", flush);
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [writer, hide]);
   const [loaded, setLoaded] = useState(false);
   useWindowMaximizedAttr();
 
@@ -72,7 +116,6 @@ export function ScratchpadWindow() {
       active = false;
       window.removeEventListener("storage", onStorage);
       window.removeEventListener("focus", refreshShortcut);
-      window.clearTimeout(saveTimerRef.current);
     };
   }, []);
 
@@ -80,9 +123,7 @@ export function ScratchpadWindow() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !getActiveDialog()) {
         e.preventDefault();
-        void getCurrentWindow()
-          .hide()
-          .catch(() => undefined);
+        hide();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -93,13 +134,7 @@ export function ScratchpadWindow() {
     if (!loaded) return;
     setContent(next);
     setStatus("Saving…");
-    window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void api
-        .saveScratchpad(next)
-        .then(() => setStatus("Saved locally"))
-        .catch((err) => setStatus(`Save failed: ${String(err)}`));
-    }, 250);
+    writer.schedule({ text: next, seq: ++sequence.current });
   };
 
   const clearScratchpad = async () => {
@@ -113,9 +148,16 @@ export function ScratchpadWindow() {
   };
 
   const togglePin = () => {
+    if (pinPending.current) return;
+    pinPending.current = true;
     const next = !pinned;
     setPinned(next);
-    void api.setScratchpadPin(next).catch(() => undefined);
+    void api
+      .setScratchpadPin(next)
+      .catch(() => setPinned(!next))
+      .finally(() => {
+        pinPending.current = false;
+      });
   };
 
   const handleFormatJson = () => {
@@ -179,11 +221,7 @@ export function ScratchpadWindow() {
             showMaximize={false}
             closeLabel="Hide scratchpad"
             closeTitle="Hide (Esc)"
-            onClose={() =>
-              void getCurrentWindow()
-                .hide()
-                .catch(() => undefined)
-            }
+            onClose={() => hide()}
           />
         )}
         <strong>Scratchpad</strong>
@@ -251,11 +289,7 @@ export function ScratchpadWindow() {
               type="button"
               className="aui-icon-btn"
               title="Hide (Esc)"
-              onClick={() =>
-                void getCurrentWindow()
-                  .hide()
-                  .catch(() => undefined)
-              }
+              onClick={() => hide()}
             >
               <X size={14} />
             </button>

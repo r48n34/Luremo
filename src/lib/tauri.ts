@@ -1,5 +1,6 @@
 import { projectIndex } from "./projectIndex";
 import { invoke } from "@tauri-apps/api/core";
+import type { PortSnapshot } from "./preferences";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { openUrl as openerOpenUrl } from "@tauri-apps/plugin-opener";
 import type {
@@ -71,6 +72,18 @@ import type {
   PillNoticeEvent,
   ProjectFileEntry,
   ProjectFilePreview,
+  GitBranchEntry,
+  GitChangedFile,
+  GitCommitEntry,
+  GitCommitFile,
+  GitFileDiff,
+  GitFileStatus,
+  GitImageDiff,
+  GitRepoOverview,
+  GitRepoSummary,
+  GitStashEntry,
+  GitUndoResult,
+  GitWorkspaceSnapshot,
   ProjectGitBlameLine,
   ProjectGlobalSearchRequest,
   ProjectGlobalSearchResult,
@@ -84,6 +97,10 @@ import type {
   RecordingFileResult,
   RecordingStartRequest,
   RecordingStartResponse,
+  ActiveRecorderSessionInfo,
+  ScreenRecordFormat,
+  ScreenRecorderSettings,
+  ScreenRecordingItem,
   HotkeyStatus,
   PinnedScreenshotPayload,
   ScreenshotCaptureResult,
@@ -245,6 +262,83 @@ export const api = {
   getProjectGitBlameLine: (root: string, relPath: string, line: number) =>
     invoke<ProjectGitBlameLine | null>("get_project_git_blame_line", { root, relPath, line }),
 
+  // Dedicated Git Pane (GitHub Desktop-style)
+  openGitWindow: (root: string, roots?: string[]) =>
+    invoke<void>("open_git_window", { root, roots: roots ?? null }),
+  gitInitRepo: (root: string) => invoke<void>("git_init_repo", { root }),
+  gitInspectRepos: (roots: string[]) => invoke<GitRepoSummary[]>("git_inspect_repos", { roots }),
+  gitWorkspaceSnapshot: (root: string, historyLimit = 50) =>
+    invoke<GitWorkspaceSnapshot>("git_workspace_snapshot", { root, historyLimit }),
+  gitRepoOverview: (root: string) => invoke<GitRepoOverview>("git_repo_overview", { root }),
+  gitStatus: (root: string) => invoke<GitChangedFile[]>("git_status", { root }),
+  gitWorkingDiff: (root: string, relPath: string, ignoreWhitespace = false) =>
+    invoke<GitFileDiff>("git_working_diff", { root, relPath, ignoreWhitespace }),
+  gitImageDiff: (
+    root: string,
+    relPath: string,
+    commitSha?: string | null,
+    oldPath?: string | null,
+  ) =>
+    invoke<GitImageDiff>("git_image_diff", {
+      root,
+      relPath,
+      commitSha: commitSha ?? null,
+      oldPath: oldPath ?? null,
+    }),
+  gitSetFilesStaged: (root: string, paths: string[], staged: boolean) =>
+    invoke<void>("git_set_files_staged", { root, paths, staged }),
+  gitApplyPatch: (root: string, patch: string, cached: boolean, reverse: boolean) =>
+    invoke<void>("git_apply_patch", { root, patch, cached, reverse }),
+  gitDiscardFiles: (root: string, paths: string[]) =>
+    invoke<void>("git_discard_files", { root, paths }),
+  gitIgnorePattern: (root: string, pattern: string) =>
+    invoke<void>("git_ignore_pattern", { root, pattern }),
+  gitCommit: (root: string, summary: string, description: string, amend = false) =>
+    invoke<string>("git_commit", { root, summary, description, amend }),
+  gitUndoLastCommit: (root: string) => invoke<GitUndoResult>("git_undo_last_commit", { root }),
+  gitHistory: (root: string, limit = 50, skip = 0) =>
+    invoke<GitCommitEntry[]>("git_history", { root, limit, skip }),
+  gitCommitFiles: (root: string, sha: string) =>
+    invoke<GitCommitFile[]>("git_commit_files", { root, sha }),
+  gitCommitFileDiff: (
+    root: string,
+    sha: string,
+    relPath: string,
+    ignoreWhitespace = false,
+    status?: GitFileStatus | null,
+    oldPath?: string | null,
+  ) =>
+    invoke<GitFileDiff>("git_commit_file_diff", {
+      root,
+      sha,
+      relPath,
+      ignoreWhitespace,
+      status: status ?? null,
+      oldPath: oldPath ?? null,
+    }),
+  gitListBranches: (root: string) => invoke<GitBranchEntry[]>("git_list_branches", { root }),
+  gitCheckoutBranch: (root: string, name: string, isRemote = false) =>
+    invoke<void>("git_checkout_branch", { root, name, isRemote }),
+  gitCreateBranch: (root: string, name: string, fromRef?: string | null) =>
+    invoke<void>("git_create_branch", { root, name, fromRef: fromRef ?? null }),
+  gitDeleteBranch: (root: string, name: string, force = false) =>
+    invoke<void>("git_delete_branch", { root, name, force }),
+  gitFetch: (root: string) => invoke<string>("git_fetch", { root }),
+  gitPull: (root: string) => invoke<string>("git_pull", { root }),
+  gitPush: (root: string, setUpstream = false) =>
+    invoke<string>("git_push", { root, setUpstream }),
+  gitStashList: (root: string) => invoke<GitStashEntry[]>("git_stash_list", { root }),
+  gitStashPush: (root: string, message?: string | null, includeUntracked = true) =>
+    invoke<void>("git_stash_push", {
+      root,
+      message: message ?? null,
+      includeUntracked,
+    }),
+  gitStashApply: (root: string, index: number, pop = false) =>
+    invoke<void>("git_stash_apply", { root, index, pop }),
+  gitStashDrop: (root: string, index: number) =>
+    invoke<void>("git_stash_drop", { root, index }),
+
   // Local-only Clipboard History
   getClipboardHistory: () => invoke<ClipboardEntry[]>("get_clipboard_history"),
   getClipboardPaused: () => invoke<boolean>("get_clipboard_paused"),
@@ -334,7 +428,8 @@ export const api = {
 
   // PDF Studio (Rust lopdf runtime)
   probePdfFiles: (paths: string[]) => invoke<PdfFileInfo[]>("probe_pdf_files", { paths }),
-  readPdfForPreview: (path: string) => invoke<string>("read_pdf_for_preview", { path }),
+  readPdfForPreview: async (path: string) =>
+    new Uint8Array(await invoke<ArrayBuffer>("read_pdf_for_preview", { path })),
   mergePdfs: (request: PdfMergeRequest) => invoke<PdfOperationResult>("merge_pdfs", { request }),
   splitPdf: (request: PdfSplitRequest) => invoke<PdfOperationResult>("split_pdf", { request }),
   organizePdf: (request: PdfOrganizeRequest) =>
@@ -428,6 +523,7 @@ export const api = {
   scanScreenshotQr: (id: string) => invoke<QrDecodedItem[]>("scan_screenshot_qr", { id }),
   copyScreenshotText: (text: string) => invoke<void>("copy_screenshot_text", { text }),
   copyScreenshotImage: (id: string) => invoke<void>("copy_screenshot_image", { id }),
+  copyScreenshotBeautified: (id: string) => invoke<void>("copy_screenshot_beautified", { id }),
   copyScreenshotPath: (id: string, format?: ScreenshotFormat) =>
     invoke<void>("copy_screenshot_path", { id, format: format ?? null }),
   revealScreenshotInOs: (id: string, format?: ScreenshotFormat) =>
@@ -450,6 +546,8 @@ export const api = {
   getPinnedScreenshot: (pinId: string) =>
     invoke<PinnedScreenshotPayload>("get_pinned_screenshot", { pinId }),
   copyPinnedScreenshot: (pinId: string) => invoke<void>("copy_pinned_screenshot", { pinId }),
+  copyPinnedScreenshotBeautified: (pinId: string) =>
+    invoke<void>("copy_pinned_screenshot_beautified", { pinId }),
   savePinnedScreenshotAs: (pinId: string, destPath: string) =>
     invoke<void>("save_pinned_screenshot_as", { pinId, destPath }),
   resizePinnedWindow: (width: number, height: number) =>
@@ -460,6 +558,53 @@ export const api = {
   hideScreenshotToast: () => invoke<void>("hide_screenshot_toast"),
   openScreenshotInEditor: (id: string) => invoke<void>("open_screenshot_in_editor", { id }),
   openScreenshotInHistory: (id: string) => invoke<void>("open_screenshot_in_history", { id }),
+
+  // Quick Region Screen Recorder (GIF / MP4 / WebM)
+  getScreenRecorderSettings: () =>
+    invoke<ScreenRecorderSettings>("get_screen_recorder_settings"),
+  saveScreenRecorderSettings: (settings: ScreenRecorderSettings) =>
+    invoke<ScreenRecorderSettings>("save_screen_recorder_settings", { settings }),
+  startScreenRecording: (
+    formatOverride?: ScreenRecordFormat | null,
+    fpsOverride?: number | null,
+    useLastRegion = false,
+  ) =>
+    invoke<ActiveRecorderSessionInfo | null>("start_screen_recording", {
+      formatOverride: formatOverride ?? null,
+      fpsOverride: fpsOverride ?? null,
+      useLastRegion,
+    }),
+  getActiveScreenRecording: () =>
+    invoke<ActiveRecorderSessionInfo | null>("get_active_screen_recording"),
+  togglePauseScreenRecording: () =>
+    invoke<ActiveRecorderSessionInfo>("toggle_pause_screen_recording"),
+  recorderTakeLatestFrame: (sessionId: string, afterSeq: number) =>
+    invoke<ArrayBuffer>("recorder_take_latest_frame", { sessionId, afterSeq }),
+  recorderAppendChunk: (sessionId: string, chunk: ArrayBuffer) =>
+    invoke<number>("recorder_append_chunk", chunk, {
+      headers: { "x-session-id": sessionId },
+    }),
+  finishScreenRecording: (
+    sessionId: string,
+    durationMs?: number | null,
+    frameCount?: number | null,
+  ) =>
+    invoke<ScreenRecordingItem>("finish_screen_recording", {
+      sessionId,
+      durationMs: durationMs ?? null,
+      frameCount: frameCount ?? null,
+    }),
+  cancelScreenRecording: () => invoke<void>("cancel_screen_recording"),
+  getScreenRecordingsHistory: () =>
+    invoke<ScreenRecordingItem[]>("get_screen_recordings_history"),
+  deleteScreenRecording: (id: string, deleteFile = false) =>
+    invoke<void>("delete_screen_recording", { id, deleteFile }),
+  readScreenRecordingBytes: (id: string) =>
+    invoke<ArrayBuffer>("read_screen_recording_bytes", { id }),
+  revealScreenRecordingInOs: (id: string) =>
+    invoke<void>("reveal_screen_recording_in_os", { id }),
+  copyScreenRecordingPath: (id: string) =>
+    invoke<void>("copy_screen_recording_path", { id }),
 
   // File Manager & Code IDEs
   openFolderInExplorer: (path: string) => invoke<void>("open_folder_in_explorer", { path }),
@@ -491,6 +636,15 @@ export const api = {
       title,
     });
     return typeof selected === "string" ? selected : null;
+  },
+  pickFolders: async (title = "Select Folders"): Promise<string[]> => {
+    const selected = await openDialog({
+      directory: true,
+      multiple: true,
+      title,
+    });
+    if (Array.isArray(selected)) return selected;
+    return typeof selected === "string" ? [selected] : [];
   },
   pickExecutable: async (title = "Select IDE Executable"): Promise<string | null> => {
     const selected = await openDialog({
@@ -671,6 +825,14 @@ export const api = {
   // App Updater (check-only via GitHub Releases)
   getUpdaterInfo: () => invoke<UpdaterInfo>("get_updater_info"),
   checkAppUpdate: () => invoke<UpdateCheckResult>("check_app_update"),
+
+  // Local Listening Ports (System Monitor)
+  machineListeningPorts: (includeUdp = false) =>
+    invoke<PortSnapshot>("machine_listening_ports", { includeUdp }),
+  terminateLocalProcess: (pid: number, force = false) =>
+    invoke<void>("terminate_local_process", { pid, force }),
+  revealProcessExecutable: (path: string) =>
+    invoke<void>("reveal_process_executable", { path }),
 };
 
 export const pendingProjectIndex = projectIndex(api.listProjectFilesIndex);

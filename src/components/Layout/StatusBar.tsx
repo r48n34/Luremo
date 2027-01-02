@@ -1,5 +1,5 @@
 import { Activity, Cloud, CloudOff, Monitor, RefreshCw } from "lucide-react";
-import { useMonitorSnapshot } from "../../lib/monitorStore";
+import { useMonitorStats } from "../../lib/monitorStore";
 import {
   formatStatusBarStats,
   type MonitorBarPosition,
@@ -14,7 +14,7 @@ function StatusBarMonitor({
   visibility: MonitorVisibility;
   onOpenMonitor: () => void;
 }) {
-  const { samples } = useMonitorSnapshot();
+  const { samples } = useMonitorStats();
   const statItems = formatStatusBarStats(samples.at(-1), visibility);
   if (statItems.length === 0) return null;
 

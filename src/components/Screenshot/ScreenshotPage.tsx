@@ -19,23 +19,28 @@ import {
   LayoutGrid,
   Link,
   List,
+  Loader2,
   Pencil,
   Pin,
   RotateCcw,
   Search,
   Settings2,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Trash2,
+  Video,
   X,
   Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatBytes } from "../../lib/mediaTools";
 import {
+  DEFAULT_SCREENSHOT_BEAUTIFY,
   FILENAME_TOKENS,
   PNG_COMPRESSION_OPTIONS,
   PREVIEW_POPUP_DURATION_OPTIONS,
+  SCREENSHOT_BEAUTIFY_PRESETS,
   SCREENSHOT_DELAY_OPTIONS,
   SCREENSHOT_FORMAT_OPTIONS,
   SCREENSHOT_HOTKEY_META,
@@ -67,6 +72,16 @@ import {
   type EditableScreenshotSettings,
 } from "../../lib/screenshotSettings";
 import {
+  DEFAULT_SCREEN_RECORDER_SETTINGS,
+  SCREEN_RECORD_DURATION_OPTIONS,
+  SCREEN_RECORD_FORMAT_OPTIONS,
+  SCREEN_RECORD_FPS_OPTIONS,
+  formatRecordingDuration,
+  getSupportedScreenRecordFormats,
+  normalizeScreenRecorderPatch,
+  pickFallbackScreenRecordFormat,
+} from "../../lib/screenRecorder";
+import {
   ScreenshotThumbnail,
   invalidateScreenshotThumbnails,
   primeScreenshotThumbnail,
@@ -76,6 +91,9 @@ import type {
   DuplicateAction,
   HotkeyStatus,
   PngCompression,
+  ScreenRecordFormat,
+  ScreenRecorderSettings,
+  ScreenRecordingItem,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotFormat,
@@ -89,7 +107,7 @@ import {
 } from "./ScreenshotCardContextMenu";
 import { ScreenshotLightbox } from "./ScreenshotLightbox";
 
-type ScreenshotTab = "history" | "capture" | "destinations" | "hotkeys";
+type ScreenshotTab = "history" | "recordings" | "capture" | "destinations" | "hotkeys";
 type HistoryViewMode = "grid" | "list";
 
 interface ScreenshotPageProps {
@@ -198,6 +216,27 @@ export function ScreenshotPage({
   const [reload, setReload] = useState(0);
   const [clearing, setClearing] = useState(false);
   const [bindingBusy, setBindingBusy] = useState(false);
+  const [recSettings, setRecSettings] = useState<ScreenRecorderSettings>(
+    DEFAULT_SCREEN_RECORDER_SETTINGS,
+  );
+  const [recordingHistory, setRecordings] = useState<ScreenRecordingItem[]>([]);
+  const [deleting, setDeleting] = useState(new Set<string>());
+  const recordings = useMemo(
+    () => recordingHistory.filter((r) => !deleting.has(r.id)),
+    [recordingHistory, deleting],
+  );
+  const recRead = useRef(0);
+  const [recBusy, setRecBusy] = useState(false);
+  const [recPreview, setRecPreview] = useState<{ item: ScreenRecordingItem; url: string } | null>(
+    null,
+  );
+  const [recPreviewLoading, setRecPreviewLoading] = useState(false);
+  const [recPreviewLoadingId, setRecPreviewLoadingId] = useState<string | null>(null);
+  const [beautifyingId, setBeautifyingId] = useState<string | null>(null);
+  const beautifyingRef = useRef(false);
+  const recSettingsSeqRef = useRef(0);
+  const recPreviewSeqRef = useRef(0);
+  const supportedRecFormats = useMemo(() => getSupportedScreenRecordFormats(), []);
   const [hotkeyStatuses, setHotkeyStatuses] = useState<Record<string, HotkeyStatus>>({});
   const [scratchpadShortcut, setScratchpadShortcut] = useState<string | null>(null);
   const [capturingMode, setCapturingMode] = useState<ScreenshotMode | null>(null);
@@ -245,6 +284,166 @@ export function ScreenshotPage({
     (patch: EditableScreenshotSettings, debounceMs = 0) =>
       settings.current?.update(patch, debounceMs),
     [],
+  );
+
+  const refreshRecordings = useCallback(async () => {
+    try {
+      const seq = ++recRead.current;
+      const items = await api.getScreenRecordingsHistory();
+      if (seq === recRead.current) setRecordings(items);
+    } catch {
+      // Ignore if unavailable during initial mount.
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const seq = recSettingsSeqRef.current;
+    void api
+      .getScreenRecorderSettings()
+      .then((s) => {
+        if (!active || seq !== recSettingsSeqRef.current) return;
+        const safeFmt = pickFallbackScreenRecordFormat(s.format, supportedRecFormats);
+        setRecSettings({ ...s, format: safeFmt });
+      })
+      .catch(() => undefined);
+    void refreshRecordings();
+    let unlistenSaved: (() => void) | undefined;
+    let unlistenRecError: (() => void) | undefined;
+    void listen<ScreenRecordingItem>("screen-recording-saved", (e) => {
+      if (!active) return;
+      void refreshRecordings();
+      onNotify("success", `Recording saved: ${e.payload.fileName}`);
+    }).then((fn) => {
+      if (!active) return fn();
+      unlistenSaved = fn;
+    });
+    void listen<string>("screen-recorder-error", (e) => {
+      if (!active) return;
+      onNotify("error", e.payload || "Screen recording failed.");
+    }).then((fn) => {
+      if (!active) return fn();
+      unlistenRecError = fn;
+    });
+    return () => {
+      active = false;
+      unlistenSaved?.();
+      unlistenRecError?.();
+    };
+  }, [onNotify, refreshRecordings, supportedRecFormats]);
+
+  useEffect(() => {
+    return () => {
+      if (recPreview?.url) URL.revokeObjectURL(recPreview.url);
+    };
+  }, [recPreview]);
+
+  useEffect(() => {
+    if (!recPreview) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        ++recPreviewSeqRef.current;
+        setRecPreview(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [recPreview]);
+
+  const recWrites = useRef(Promise.resolve());
+  const recSettingsRef = useRef(recSettings);
+  recSettingsRef.current = recSettings;
+  const updateRecSettings = useCallback(
+    (patch: Partial<ScreenRecorderSettings>) => {
+      const seq = ++recSettingsSeqRef.current;
+      const next = normalizeScreenRecorderPatch(recSettingsRef.current, patch);
+      recSettingsRef.current = next;
+      setRecSettings(next);
+      recWrites.current = recWrites.current
+        .then(() => api.saveScreenRecorderSettings(next))
+        .then((saved) => {
+          if (seq === recSettingsSeqRef.current) setRecSettings(saved);
+        })
+        .catch((err) => onNotify("error", String(err)));
+    },
+    [onNotify],
+  );
+
+  const handleStartRecording = useCallback(async () => {
+    if (recBusy) return;
+    setRecBusy(true);
+    try {
+      await recWrites.current;
+      const fmt = pickFallbackScreenRecordFormat(recSettings.format, supportedRecFormats);
+      await api.startScreenRecording(fmt, recSettings.fps, false);
+    } catch (err) {
+      onNotify("error", String(err));
+    } finally {
+      setRecBusy(false);
+    }
+  }, [onNotify, recBusy, recSettings.format, recSettings.fps, supportedRecFormats]);
+
+  const handlePreviewRecording = useCallback(
+    async (item: ScreenRecordingItem) => {
+      if (!item.fileExists) {
+        onNotify("error", "Recording file no longer exists on disk.");
+        return;
+      }
+      const seq = ++recPreviewSeqRef.current;
+      setRecPreviewLoading(true);
+      setRecPreviewLoadingId(item.id);
+      try {
+        const bytes = await api.readScreenRecordingBytes(item.id);
+        const mime =
+          item.format === "mp4" ? "video/mp4" : item.format === "webm" ? "video/webm" : "image/gif";
+        const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+        if (seq !== recPreviewSeqRef.current) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        setRecPreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { item, url };
+        });
+      } catch (err) {
+        if (seq === recPreviewSeqRef.current) onNotify("error", String(err));
+      } finally {
+        if (seq === recPreviewSeqRef.current) {
+          setRecPreviewLoading(false);
+          setRecPreviewLoadingId(null);
+        }
+      }
+    },
+    [onNotify],
+  );
+
+  const handleDeleteRecording = useCallback(
+    async (item: ScreenRecordingItem, deleteFile: boolean) => {
+      if (recPreview?.item.id === item.id || recPreviewLoadingId === item.id) {
+        ++recPreviewSeqRef.current;
+        setRecPreview(null);
+        setRecPreviewLoading(false);
+        setRecPreviewLoadingId(null);
+      }
+      try {
+        setDeleting((prev) => new Set(prev).add(item.id));
+        await api.deleteScreenRecording(item.id, deleteFile);
+        setRecordings((prev) => prev.filter((r) => r.id !== item.id));
+        // A save event may have started a read before this deletion was committed.
+        void refreshRecordings();
+        onNotify("info", deleteFile ? "Recording deleted." : "Removed from history.");
+      } catch (err) {
+        onNotify("error", String(err));
+      } finally {
+        setDeleting((prev) => {
+          const next = new Set(prev);
+          next.delete(item.id);
+          return next;
+        });
+      }
+    },
+    [onNotify, recPreview, recPreviewLoadingId, refreshRecordings],
   );
 
   const refreshHistory = useCallback(async () => {
@@ -416,7 +615,8 @@ export function ScreenshotPage({
     [history, query, filter],
   );
   const contextMenuItem = useMemo(
-    () => (contextMenu ? filteredHistory.find((item) => item.id === contextMenu.itemId) ?? null : null),
+    () =>
+      contextMenu ? (filteredHistory.find((item) => item.id === contextMenu.itemId) ?? null) : null,
     [contextMenu, filteredHistory],
   );
   useEffect(() => {
@@ -563,6 +763,23 @@ export function ScreenshotPage({
     [onNotify],
   );
 
+  const handleCopyBeautified = useCallback(
+    (item: ScreenshotHistoryItem) => {
+      if (beautifyingRef.current) return;
+      beautifyingRef.current = true;
+      setBeautifyingId(item.id);
+      void api
+        .copyScreenshotBeautified(item.id)
+        .then(() => onNotify("success", "Beautified image copied to clipboard."))
+        .catch((err) => onNotify("error", String(err)))
+        .finally(() => {
+          beautifyingRef.current = false;
+          setBeautifyingId(null);
+        });
+    },
+    [onNotify],
+  );
+
   const handleCopyPath = useCallback(
     (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => {
       void api
@@ -575,9 +792,7 @@ export function ScreenshotPage({
 
   const handleReveal = useCallback(
     (item: ScreenshotHistoryItem, format?: ScreenshotFormat) => {
-      void api
-        .revealScreenshotInOs(item.id, format)
-        .catch((err) => onNotify("error", String(err)));
+      void api.revealScreenshotInOs(item.id, format).catch((err) => onNotify("error", String(err)));
     },
     [onNotify],
   );
@@ -694,7 +909,9 @@ export function ScreenshotPage({
       const ids = [...selectedIds];
       if (ids.length === 0) return;
       const idSet = new Set(ids);
-      const prevPinned = new Map(history.filter((x) => idSet.has(x.id)).map((x) => [x.id, x.pinned]));
+      const prevPinned = new Map(
+        history.filter((x) => idSet.has(x.id)).map((x) => [x.id, x.pinned]),
+      );
       setBatchBusy(true);
       setHistory((prev) => prev.map((x) => (idSet.has(x.id) ? { ...x, pinned } : x)));
       try {
@@ -726,10 +943,7 @@ export function ScreenshotPage({
     void api
       .copyScreenshotText(paths.join("\n"))
       .then(() =>
-        onNotify(
-          "success",
-          `Copied ${paths.length} file path${paths.length === 1 ? "" : "s"}`,
-        ),
+        onNotify("success", `Copied ${paths.length} file path${paths.length === 1 ? "" : "s"}`),
       )
       .catch(() => onNotify("error", "Could not copy paths to clipboard."));
   }, [history, onNotify, selectedIds]);
@@ -904,6 +1118,51 @@ export function ScreenshotPage({
               <RotateCcw size={15} />
               <span>{isMacOs ? "Reselect Region" : "Last Region"}</span>
             </button>
+            <div className="ss-rec-controls">
+              <button
+                type="button"
+                className="aui-btn ss-cap-btn"
+                disabled={captureBusy || recBusy}
+                title="Select a region and record video (MP4, WebM, or GIF)"
+                onClick={() => void handleStartRecording()}
+              >
+                {recBusy ? (
+                  <Loader2 size={15} className="spin" aria-hidden="true" />
+                ) : (
+                  <Video size={15} />
+                )}
+                <span>{recBusy ? "Selecting…" : "Record Region"}</span>
+              </button>
+              <select
+                className="ss-rec-select"
+                value={recSettings.format}
+                aria-label="Recording format"
+                onChange={(e) =>
+                  updateRecSettings({ format: e.target.value as ScreenRecordFormat })
+                }
+              >
+                {SCREEN_RECORD_FORMAT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} disabled={!supportedRecFormats[opt.id]}>
+                    {opt.label}
+                    {!supportedRecFormats[opt.id] ? " (N/A)" : ""}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="ss-rec-select"
+                value={recSettings.fps}
+                aria-label="Recording FPS"
+                onChange={(e) => updateRecSettings({ fps: Number(e.target.value) })}
+              >
+                {SCREEN_RECORD_FPS_OPTIONS.filter(
+                  (fps) => recSettings.format !== "gif" || fps <= 20,
+                ).map((fps) => (
+                  <option key={fps} value={fps}>
+                    {fps} fps
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="ss-quick-controls">
@@ -968,6 +1227,19 @@ export function ScreenshotPage({
           >
             <History size={14} /> History
             {history.length > 0 && <span className="ss-tab-count">{history.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "recordings"}
+            className={`ss-tab ${tab === "recordings" ? "is-active" : ""}`}
+            onClick={() => {
+              setTab("recordings");
+              void refreshRecordings();
+            }}
+          >
+            <Video size={14} /> Recordings
+            {recordings.length > 0 && <span className="ss-tab-count">{recordings.length}</span>}
           </button>
           <button
             type="button"
@@ -1111,10 +1383,12 @@ export function ScreenshotPage({
             </div>
 
             {selectMode && (
-              <div className="aui-card ss-batch-bar" role="region" aria-label="Batch selection actions">
-                <span className="ss-batch-count">
-                  {selectedIds.size} selected
-                </span>
+              <div
+                className="aui-card ss-batch-bar"
+                role="region"
+                aria-label="Batch selection actions"
+              >
+                <span className="ss-batch-count">{selectedIds.size} selected</span>
                 <button
                   type="button"
                   className="aui-btn aui-btn-sm"
@@ -1178,7 +1452,10 @@ export function ScreenshotPage({
             {clearConfirmOpen && (
               <div className="aui-card ss-clear-banner">
                 <span>
-                  Clear {clearKeepPinned && pinnedCount > 0 ? history.length - pinnedCount : history.length}{" "}
+                  Clear{" "}
+                  {clearKeepPinned && pinnedCount > 0
+                    ? history.length - pinnedCount
+                    : history.length}{" "}
                   screenshot history entries?
                 </span>
                 {pinnedCount > 0 && (
@@ -1189,7 +1466,9 @@ export function ScreenshotPage({
                       checked={clearKeepPinned}
                       onChange={(e) => setClearKeepPinned(e.target.checked)}
                     />
-                    <span>Keep {pinnedCount} pinned favorite{pinnedCount === 1 ? "" : "s"}</span>
+                    <span>
+                      Keep {pinnedCount} pinned favorite{pinnedCount === 1 ? "" : "s"}
+                    </span>
                   </label>
                 )}
                 <label className="ss-check-inline">
@@ -1283,7 +1562,9 @@ export function ScreenshotPage({
                             setPreviewId(item.id);
                           }
                         }}
-                        aria-label={selectMode ? `Select ${item.fileName}` : `Preview ${item.fileName}`}
+                        aria-label={
+                          selectMode ? `Select ${item.fileName}` : `Preview ${item.fileName}`
+                        }
                       >
                         <ScreenshotThumbnail item={item} size={24} />
                         {selectMode ? (
@@ -1414,6 +1695,20 @@ export function ScreenshotPage({
                             <button
                               type="button"
                               className="aui-icon-btn"
+                              title="Copy beautified"
+                              aria-label="Copy beautified"
+                              disabled={beautifyingId === item.id}
+                              onClick={() => handleCopyBeautified(item)}
+                            >
+                              {beautifyingId === item.id ? (
+                                <Loader2 size={13} className="spin" aria-hidden="true" />
+                              ) : (
+                                <Sparkles size={13} />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="aui-icon-btn"
                               title="Copy file path"
                               aria-label="Copy file path"
                               onClick={() => handleCopyPath(item)}
@@ -1484,13 +1779,15 @@ export function ScreenshotPage({
                       return (
                         <tr
                           key={item.id}
-                          className={[
-                            isMissing ? "is-missing" : "",
-                            isSelected ? "is-selected" : "",
-                            isContextTarget ? "is-context-target" : "",
-                          ]
-                            .filter(Boolean)
-                            .join(" ") || undefined}
+                          className={
+                            [
+                              isMissing ? "is-missing" : "",
+                              isSelected ? "is-selected" : "",
+                              isContextTarget ? "is-context-target" : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" ") || undefined
+                          }
                           onContextMenu={(e) => openCardContextMenu(e, item)}
                         >
                           {selectMode && (
@@ -1569,11 +1866,7 @@ export function ScreenshotPage({
                                 }}
                               >
                                 {item.pinned && (
-                                  <Star
-                                    size={11}
-                                    fill="currentColor"
-                                    className="ss-inline-star"
-                                  />
+                                  <Star size={11} fill="currentColor" className="ss-inline-star" />
                                 )}
                                 {item.fileName}
                               </button>
@@ -1634,6 +1927,20 @@ export function ScreenshotPage({
                                     onClick={() => handleCopyImage(item)}
                                   >
                                     <Copy size={13} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="aui-icon-btn"
+                                    title="Copy beautified"
+                                    aria-label="Copy beautified"
+                                    disabled={beautifyingId === item.id}
+                                    onClick={() => handleCopyBeautified(item)}
+                                  >
+                                    {beautifyingId === item.id ? (
+                                      <Loader2 size={13} className="spin" aria-hidden="true" />
+                                    ) : (
+                                      <Sparkles size={13} />
+                                    )}
                                   </button>
                                   <button
                                     type="button"
@@ -1976,6 +2283,367 @@ export function ScreenshotPage({
                 </details>
               </div>
             </div>
+
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <div className="ss-card-title-group">
+                  <h2>
+                    <Sparkles size={15} aria-hidden="true" /> Beautify preset (One-click copy)
+                  </h2>
+                  <p>
+                    Frame any screenshot with a gradient backdrop, rounded corners, and a soft
+                    shadow from the toast, history, lightbox, or pinned window.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="aui-btn aui-btn-sm"
+                  title="Reset beautify preset to defaults"
+                  onClick={() =>
+                    void updateConfig({ beautify: { ...DEFAULT_SCREENSHOT_BEAUTIFY } })
+                  }
+                >
+                  <RotateCcw size={12} aria-hidden="true" /> Reset
+                </button>
+              </div>
+
+              <div className="ss-beautify-grid">
+                <div className="ss-beautify-controls">
+                  <div className="ss-beautify-row">
+                    <span className="ss-beautify-label">Backdrop preset</span>
+                    <div className="ss-beautify-swatches" role="group" aria-label="Beautify preset">
+                      {SCREENSHOT_BEAUTIFY_PRESETS.map((preset) => {
+                        const active = config.beautify.presetId === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className={`ss-beautify-swatch ${active ? "is-active" : ""}`}
+                            title={preset.label}
+                            aria-label={`${preset.label} preset`}
+                            aria-pressed={active}
+                            style={{
+                              background: `linear-gradient(135deg, ${preset.background}, ${preset.gradientEnd})`,
+                            }}
+                            onClick={() =>
+                              void updateConfig({
+                                beautify: {
+                                  ...config.beautify,
+                                  presetId: preset.id,
+                                  background: preset.background,
+                                  gradientEnd: preset.gradientEnd,
+                                },
+                              })
+                            }
+                          >
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="ss-beautify-colors">
+                    <label className="ss-beautify-color-field">
+                      <span>Start</span>
+                      <input
+                        type="color"
+                        value={config.beautify.background}
+                        aria-label="Gradient start color"
+                        onChange={(e) =>
+                          void updateConfig(
+                            {
+                              beautify: {
+                                ...config.beautify,
+                                presetId: "custom",
+                                background: e.target.value,
+                              },
+                            },
+                            150,
+                          )
+                        }
+                      />
+                    </label>
+                    <label className="ss-beautify-color-field">
+                      <span>End</span>
+                      <input
+                        type="color"
+                        value={config.beautify.gradientEnd ?? config.beautify.background}
+                        aria-label="Gradient end color"
+                        onChange={(e) =>
+                          void updateConfig(
+                            {
+                              beautify: {
+                                ...config.beautify,
+                                presetId: "custom",
+                                gradientEnd: e.target.value,
+                              },
+                            },
+                            150,
+                          )
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <label className="ss-beautify-slider">
+                    <span className="ss-beautify-slider-head">
+                      <span>Padding</span>
+                      <strong>{config.beautify.padding} px</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={160}
+                      step={4}
+                      value={config.beautify.padding}
+                      aria-label="Beautify padding"
+                      onChange={(e) =>
+                        void updateConfig(
+                          {
+                            beautify: {
+                              ...config.beautify,
+                              padding: Number(e.target.value),
+                            },
+                          },
+                          150,
+                        )
+                      }
+                    />
+                  </label>
+
+                  <label className="ss-beautify-slider">
+                    <span className="ss-beautify-slider-head">
+                      <span>Corner radius</span>
+                      <strong>{config.beautify.radius} px</strong>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={48}
+                      step={2}
+                      value={config.beautify.radius}
+                      aria-label="Beautify corner radius"
+                      onChange={(e) =>
+                        void updateConfig(
+                          {
+                            beautify: {
+                              ...config.beautify,
+                              radius: Number(e.target.value),
+                            },
+                          },
+                          150,
+                        )
+                      }
+                    />
+                  </label>
+
+                  <ToggleSettingRow
+                    title="Drop shadow"
+                    description="Add a soft ambient shadow beneath the framed screenshot."
+                    checked={config.beautify.shadow}
+                    onChange={(checked) =>
+                      void updateConfig({
+                        beautify: { ...config.beautify, shadow: checked },
+                      })
+                    }
+                  />
+                </div>
+
+                <div className="ss-beautify-preview-wrap" aria-label="Beautify live preview">
+                  <div
+                    className="ss-beautify-preview-bg"
+                    style={{
+                      padding: `${Math.round(config.beautify.padding * 0.35)}px`,
+                      background: `linear-gradient(135deg, ${config.beautify.background}, ${config.beautify.gradientEnd ?? config.beautify.background})`,
+                    }}
+                  >
+                    <div
+                      className="ss-beautify-preview-shot"
+                      style={{
+                        borderRadius: `${Math.round(config.beautify.radius * 0.65)}px`,
+                        boxShadow: config.beautify.shadow
+                          ? "0 12px 28px rgba(0, 0, 0, 0.38)"
+                          : "none",
+                      }}
+                    >
+                      <div className="ss-beautify-mock-bar">
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                      <div className="ss-beautify-mock-lines">
+                        <div className="is-short" />
+                        <div />
+                        <div className="is-mid" />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="aui-card ss-settings-card">
+              <div className="ss-card-head">
+                <div className="ss-card-title-group">
+                  <h2>
+                    <Video size={15} aria-hidden="true" /> Screen recorder (No audio v1)
+                  </h2>
+                  <p>
+                    Record any screen region locally as MP4, WebM, or GIF with zero FFmpeg required.
+                  </p>
+                </div>
+              </div>
+
+              <div className="ss-settings-rows">
+                <div className="ss-setting-row">
+                  <div className="ss-setting-label">
+                    <span className="ss-setting-title">Default format</span>
+                    <span className="ss-setting-desc">
+                      MP4/WebM use your WebView media encoder; GIF uses the built-in Rust encoder.
+                    </span>
+                  </div>
+                  <select
+                    className="aui-select"
+                    value={recSettings.format}
+                    onChange={(e) =>
+                      updateRecSettings({ format: e.target.value as ScreenRecordFormat })
+                    }
+                  >
+                    {SCREEN_RECORD_FORMAT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id} disabled={!supportedRecFormats[opt.id]}>
+                        {opt.label}
+                        {!supportedRecFormats[opt.id] ? " (Unavailable)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="ss-setting-row">
+                  <div className="ss-setting-label">
+                    <span className="ss-setting-title">Max recording duration</span>
+                    <span className="ss-setting-desc">
+                      Automatically stops and saves if this limit is reached.
+                    </span>
+                  </div>
+                  <select
+                    className="aui-select"
+                    value={recSettings.maxDurationSecs}
+                    onChange={(e) => updateRecSettings({ maxDurationSecs: Number(e.target.value) })}
+                  >
+                    {SCREEN_RECORD_DURATION_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <ToggleSettingRow
+                  title="Include mouse cursor"
+                  description="Show the pointer inside recorded video clips and GIFs."
+                  checked={recSettings.includeCursor}
+                  onChange={(checked) => updateRecSettings({ includeCursor: checked })}
+                />
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ===================== RECORDINGS TAB ===================== */}
+        {tab === "recordings" && (
+          <section className="ss-panel" role="tabpanel" aria-label="Recorded screen clips">
+            {recordings.length === 0 ? (
+              <div className="aui-card ss-empty">
+                <Video size={26} strokeWidth={1.5} />
+                <h3>No recordings yet</h3>
+                <p>
+                  Click <strong>Record Region</strong> above (or press{" "}
+                  <kbd className="ss-inline-kbd">Ctrl+Alt+R</kbd>) to capture a quick MP4, WebM, or
+                  GIF clip.
+                </p>
+              </div>
+            ) : (
+              <div className="ss-rec-grid">
+                {recordings.map((rec) => (
+                  <div className="ss-rec-card" key={rec.id}>
+                    <div className="ss-rec-card-head">
+                      <span className="ss-rec-card-title" title={rec.fileName}>
+                        {rec.fileName}
+                      </span>
+                      <span className="ss-fmt-badge">{rec.format.toUpperCase()}</span>
+                    </div>
+                    <div className="ss-rec-meta">
+                      <span>
+                        {rec.width}×{rec.height}
+                      </span>
+                      <span>·</span>
+                      <span>{rec.fps} fps</span>
+                      <span>·</span>
+                      <span>{formatRecordingDuration(rec.durationMs)}</span>
+                      <span>·</span>
+                      <span>{formatBytes(rec.sizeBytes)}</span>
+                    </div>
+                    <div className="ss-rec-meta">
+                      <span>{formatScreenshotTimestamp(rec.createdAt)}</span>
+                      {!rec.fileExists && <span className="ss-missing-badge">File missing</span>}
+                    </div>
+                    <div className="ss-rec-actions">
+                      <button
+                        type="button"
+                        className="aui-btn aui-btn-sm aui-btn-primary"
+                        disabled={!rec.fileExists || recPreviewLoading}
+                        onClick={() => void handlePreviewRecording(rec)}
+                      >
+                        {recPreviewLoadingId === rec.id ? (
+                          <>
+                            <Loader2 size={12} className="spin" aria-hidden="true" /> Loading…
+                          </>
+                        ) : (
+                          "Preview"
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="aui-icon-btn"
+                        title="Copy file path"
+                        aria-label="Copy recording path"
+                        onClick={() =>
+                          void api
+                            .copyScreenRecordingPath(rec.id)
+                            .then(() => onNotify("success", "Recording path copied."))
+                            .catch((e) => onNotify("error", String(e)))
+                        }
+                      >
+                        <Link size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="aui-icon-btn"
+                        title="Reveal in folder"
+                        aria-label="Reveal recording in folder"
+                        onClick={() =>
+                          void api
+                            .revealScreenRecordingInOs(rec.id)
+                            .catch((e) => onNotify("error", String(e)))
+                        }
+                      >
+                        <FolderOpen size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="aui-icon-btn"
+                        title="Delete recording"
+                        aria-label="Delete recording"
+                        onClick={() => void handleDeleteRecording(rec, true)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
 
@@ -2135,7 +2803,11 @@ export function ScreenshotPage({
                   </span>
                   <div className="ss-preview-list">
                     {filenamePreviews.map((p) => (
-                      <code key={p} className="ss-preview-line" title={`${folderTail(effectiveSaveDir)}/${p}`}>
+                      <code
+                        key={p}
+                        className="ss-preview-line"
+                        title={`${folderTail(effectiveSaveDir)}/${p}`}
+                      >
                         <span className="ss-preview-dir">{folderTail(effectiveSaveDir)}/</span>
                         {p}
                       </code>
@@ -2499,6 +3171,7 @@ export function ScreenshotPage({
           onPinToScreen={handlePinToScreen}
           onEditImage={onEditImage}
           onCopyImage={handleCopyImage}
+          onCopyBeautified={handleCopyBeautified}
           onCopyPath={handleCopyPath}
           onReveal={handleReveal}
           onRename={(item) => {
@@ -2516,6 +3189,8 @@ export function ScreenshotPage({
             onNavigate={(id) => setPreviewId(id)}
             onClose={() => setPreviewId(null)}
             onCopyImage={handleCopyImage}
+            onCopyBeautified={handleCopyBeautified}
+            beautifying={beautifyingId === previewItem.id}
             onCopyPath={handleCopyPath}
             onReveal={handleReveal}
             onPinToScreen={handlePinToScreen}
@@ -2525,6 +3200,42 @@ export function ScreenshotPage({
             onDelete={handleDelete}
             onNotify={onNotify}
           />
+        )}
+
+        {recPreview && (
+          <div
+            className="ss-rec-preview-modal"
+            role="dialog"
+            aria-label="Recording preview"
+            onClick={() => {
+              ++recPreviewSeqRef.current;
+              setRecPreview(null);
+            }}
+          >
+            <div className="ss-rec-preview-card" onClick={(e) => e.stopPropagation()}>
+              <div className="ss-rec-card-head">
+                <span className="ss-rec-card-title">{recPreview.item.fileName}</span>
+                <button
+                  type="button"
+                  className="aui-icon-btn"
+                  aria-label="Close recording preview"
+                  onClick={() => {
+                    ++recPreviewSeqRef.current;
+                    setRecPreview(null);
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="ss-rec-preview-stage">
+                {recPreview.item.format === "gif" ? (
+                  <img src={recPreview.url} alt={recPreview.item.fileName} />
+                ) : (
+                  <video src={recPreview.url} controls autoPlay loop />
+                )}
+              </div>
+            </div>
+          </div>
         )}
       </div>
     </div>

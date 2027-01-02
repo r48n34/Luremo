@@ -19,15 +19,6 @@ interface PdfSignWatermarkPanelProps {
 
 type SigSource = "draw" | "type" | "upload";
 
-function decodeBase64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
 export function PdfSignWatermarkPanel({
   activePdf,
   isBusy,
@@ -90,9 +81,9 @@ export function PdfSignWatermarkPanel({
     setPageDataUrl(null);
     void (async () => {
       try {
-        const base64 = await api.readPdfForPreview(activePdf.path);
+        const bytes = await api.readPdfForPreview(activePdf.path);
         if (!active) return;
-        pdfTask = pdfjsLib.getDocument({ data: decodeBase64ToBytes(base64) });
+        pdfTask = pdfjsLib.getDocument({ data: bytes });
         const doc = await pdfTask.promise;
         if (active) setPdfDoc(doc);
       } catch {
@@ -109,26 +100,39 @@ export function PdfSignWatermarkPanel({
   useEffect(() => {
     if (!pdfDoc) return;
     let active = true;
+    let renderTask: ReturnType<Awaited<ReturnType<typeof pdfDoc.getPage>>["render"]> | null = null;
+    let renderedPage: Awaited<ReturnType<typeof pdfDoc.getPage>> | null = null;
+    let canvas: HTMLCanvasElement | null = null;
     void (async () => {
       try {
         const page = await pdfDoc.getPage(Math.min(previewPage, pdfDoc.numPages));
+        renderedPage = page;
+        if (!active) return;
         const vp = page.getViewport({ scale: 1.0 });
-        const canvas = document.createElement("canvas");
+        canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(vp.width));
         canvas.height = Math.max(1, Math.round(vp.height));
         const ctx = canvas.getContext("2d");
         if (!ctx) return;
-        await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
+        renderTask = page.render({ canvas, canvasContext: ctx, viewport: vp });
+        await renderTask.promise;
         if (active) {
           setPageAspect(canvas.width / canvas.height);
           setPageDataUrl(canvas.toDataURL("image/png"));
         }
       } catch {
         if (active) setPageDataUrl(null);
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        renderedPage?.cleanup();
       }
     })();
     return () => {
       active = false;
+      renderTask?.cancel();
     };
   }, [pdfDoc, previewPage]);
 
